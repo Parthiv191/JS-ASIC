@@ -38,7 +38,10 @@ module engine #(
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
     input  wire [63:0]  line_cfg,     // LINE[0..7]: pin[2:0] od[3] owner[5:4] idle[6] gated[7]
     input  wire [95:0]  lane_cfg,     // LANE[0..3], bytes b0-b2 (architecture §4)
-    input  wire [335:0] prof_tab,     // PROF[1..7]: {max, nom, min} per profile
+    // Profiles, {max, nom, min}: the top muxes the shared PROF[1..7] by prof_idx next to the
+    // table, so each engine takes 48 wires, not the whole table. PROF0 is IDLE.
+    output wire [2:0]   prof_idx,
+    input  wire [47:0]  prof_sh,      // PROF[prof_idx], for prof_idx 1..7
     input  wire [8:0]   abort_pc,
     input  wire [15:0]  bus_cfg,      // {BUS_CONFIRM, b[2:0], a[2:0], BUS_KIND} (architecture §4)
     input  wire [7:0]   pin_in,       // every pin as it is now (drives merged, before sync)
@@ -319,18 +322,15 @@ module engine #(
   reg         s_srcfifo, s_fwait;      // src = FIFO; still waiting for the word
   reg  signed [23:0] slot_age, samp_age;
 
-  reg  [47:0] p7;                      // this engine's private profile 7, copied at RUN
+  // Profile 7 is per-engine (isa §1), initialised from the shared PROF7 at RUN and then written
+  // only by PROF, which isn't built (it halts as ILLEGAL): until it is, it always equals PROF7,
+  // so it comes from the shared table like the others. Restore the private copy with PROF.
   reg  [47:0] prof;
+  assign prof_idx = pf_pi[2:0];
   always @* begin
     case (pf_pi[2:0])
       3'd0:    prof = {16'hFFFF, 16'h0000, 16'h0000};   // IDLE = (0, 0, INF)
-      3'd7:    prof = p7;
-      3'd1:    prof = prof_tab[0 +: 48];     // explicit: no inline index arithmetic (see project.v)
-      3'd2:    prof = prof_tab[48 +: 48];
-      3'd3:    prof = prof_tab[96 +: 48];
-      3'd4:    prof = prof_tab[144 +: 48];
-      3'd5:    prof = prof_tab[192 +: 48];
-      default: prof = prof_tab[240 +: 48];   // 6
+      default: prof = prof_sh;
     endcase
   end
 
@@ -1019,7 +1019,6 @@ module engine #(
       fv_pc    <= 9'd0;
       fv_kind  <= 4'd0;
       fv_valid <= 1'b0;
-      p7       <= {16'hFFFF, 32'h0};
       acc_pend <= 1'b0; acc_clrq <= 1'b0; wq_v <= 1'b0; wq_rd <= 3'd0; wq_val <= 16'h0;
       ev_q <= 11'h0; evpc_q <= 9'd0; evq_st <= 1'b0;
       pop_wait <= 1'b0; pop_rd <= 3'd0; stalled <= 1'b0; s_srcfifo <= 1'b0; s_fwait <= 1'b0;
@@ -1131,7 +1130,6 @@ module engine #(
         acc_pend <= 1'b0;
         acc_clrq <= 1'b0;
         to_flag  <= 1'b0;
-        p7       <= prof_tab[288 +: 48];
         // preload: the engine sees idle levels at now 0-1 and the real wire from
         // now 2 (as of now 0), as the model does
         sync_s   <= preload;

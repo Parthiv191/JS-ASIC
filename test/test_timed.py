@@ -392,3 +392,17 @@ async def test_xfer_od_late_single_bit(dut):
     assert await eng_read(host, E_TB, 3) == 20
     assert await get_reg(host, 3) == 1        # released, and the pad reads 1
     assert await viol(host) == 1 << OVERRUN
+
+
+@cocotb.test()
+async def test_every_profile(dut):
+    """Each owned HOLD moves tb by its profile's nom (isa §4.2), so seven HOLDs on profiles 1-7 with
+    distinct noms end at tb = their sum: every PROF slot reaches the engine, PROF7 through the
+    copy made at RUN."""
+    noms = {i: 40 + 10 * i for i in range(1, 8)}
+    prog = [hold(0, i & 1, Owner.P0, i) for i in range(1, 8)] + [HALT]
+    host, _ = await setup(dut, prog, lines=lines_with(L0=PP0),
+                          profs={i: (n - 5, n, n + 5) for i, n in noms.items()})
+    await wait_halted(host)
+    assert await viol(host) == 0
+    assert await eng_read(host, E_TB, 3) == sum(noms.values())

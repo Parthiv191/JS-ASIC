@@ -283,11 +283,31 @@ module tt_um_prot_emu_SAP (
     end
   end
 
+  // each engine's selected shared profile, muxed here next to the table (PROF[1..7])
+  wire [2:0]  e0_prof_idx, e1_prof_idx;
+  reg  [47:0] e0_prof_sh, e1_prof_sh;
+  function [47:0] prof_of;   // PROF[i], i = 1..7 (0, IDLE, is handled in the engine)
+    input [2:0] i;
+    case (i)
+      3'd1: prof_of = prof_all[95:48];
+      3'd2: prof_of = prof_all[143:96];
+      3'd3: prof_of = prof_all[191:144];
+      3'd4: prof_of = prof_all[239:192];
+      3'd5: prof_of = prof_all[287:240];
+      3'd6: prof_of = prof_all[335:288];
+      default: prof_of = prof_all[383:336];
+    endcase
+  endfunction
+  always @* begin
+    e0_prof_sh = prof_of(e0_prof_idx);
+    e1_prof_sh = prof_of(e1_prof_idx);
+  end
+
   engine #(.E(0)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_tab(prof_all[383:48]), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
+      .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
       .fetch(e0_fetch), .fetch_addr(e0_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e0_low), .drv_high(e0_high),
       .reg_sel(e0_reg_sel), .reg_we(e0_reg_we), .reg_wdata({hwdata, e0_reg_lo}),
@@ -303,7 +323,7 @@ module tt_um_prot_emu_SAP (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_tab(prof_all[383:48]), .abort_pc(abort_pc),
+      .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
       .fetch(e1_fetch), .fetch_addr(e1_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e1_low), .drv_high(e1_high),
       .reg_sel(e1_reg_sel), .reg_we(e1_reg_we), .reg_wdata({hwdata, e1_reg_lo}),
