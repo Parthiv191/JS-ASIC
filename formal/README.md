@@ -1,12 +1,13 @@
 # Formal proofs (SymbiYosys)
 
-Unbounded proofs of the chip's small blocks against reference models written apart from the RTL
+Unbounded proofs of the chip's blocks against reference models written apart from the RTL
 (verification.md §1, "Formal proofs"). Each block has a folder with its properties
 (`*_formal.sv`) and a SymbiYosys file (`*.sby`). The RTL in `src/` is read unchanged.
 
 | Block | Proves | Status |
 |---|---|---|
 | `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each SCK rise the host makes in a frame reaches host_spi as one rise with the host's MOSI bit, so the reference reads the bytes the host sent. Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, and in a read `addr` holds the next byte to fetch from its `rd` through the byte (project.v decodes it 4 clk after `rd`). `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
+| `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | **fails on `main`** (12-02): the RXDATA bug, three traces below. With the patch suggested in #94, PDR finds no counterexample; the proof waits for devOps's fix |
 
 **What is assumed.** For host_spi:
 - **The host keeps §4's timing at its pins.**
@@ -53,6 +54,42 @@ Unbounded proofs of the chip's small blocks against reference models written apa
 - **One thing to watch for:** slang drops `(* anyconst *)` and doesn't parse `$anyconst`. For a
   symbolic constant, use a register with no initial value that keeps its value.
 
+### host_fifo
+**What is assumed: almost nothing.**
+- **The host's pins are free.** Frames come in any shape and at any speed (a byte can take 16 clk,
+  where §4 asks for at least 64), and can be cut anywhere, CS glitches included. That covers every
+  host §4 allows, and more.
+- **Engine 0 pushes any word into RX at any cycle, and pops TX at any cycle when TX has a word.**
+  The last part holds by construction: each term of `engine.v`'s `tx_pop` includes `tx_ne`.
+- **The SRAM columns return anything.**
+
+**How it is built.**
+- **The whole chip, with cut points.** `read_slang` flattens the design. `cutpoint` makes engine 0's
+  FIFO requests (`rx_push`, `rx_wval`, `tx_pop`) and its other outputs free, so the rest of the
+  engine drops out and about 2,000 cells are left.
+- **What the host gets is read inside host_spi.** It is the byte host_spi loads at each byte
+  boundary, which formal/host_spi proves MISO then carries. The RXDATA check follows each byte the
+  host gets, and the RX count when that byte was fetched (a byte ahead).
+- **Following one word.** Each FIFO's order check follows one word, picked freely as it is pushed.
+  It counts the words ahead of it and asserts that it is the head when it pops.
+- **PDR, with no helper invariants.** Nothing in the check depends on how the RTL implements the
+  rule, so it can check devOps's fix as it is.
+- **Reach tasks**, each expected to fail, show that the free host and engine reach:
+  - a whole word reaching the host;
+  - a read that finds RX empty, with a push landing before the read ends;
+  - a second word in one pair-mode stream;
+  - a TXDATA word reaching the engine;
+  - a high-byte write while TX is full.
+
+**What it found on `main`'s RTL** (12-02). Each trace came from PDR, starting at reset, within minutes:
+- **A read that starts at RXDATA's high byte** (0x2033) returns the head's high byte, then pops the
+  whole word. Its low byte never reaches the host.
+- **A push during a read that found RX empty.** The host gets 0x0000, but the high byte's end pops
+  the word anyway. The trace had reads starting at 0x2033 assumed away (`-D NO_HI_FIRST`).
+- **A frame cut just after a fetch,** in the first version of #94's suggested patch (now replaced).
+  The fetch's capture, 4 clk later, set the patch's word-taken flag after the frame had ended.
+  The next frame then popped a word whose low byte it never sent.
+
 ## Running
 Needs YosysHQ's OSS CAD Suite: yosys with its slang plugin, yosys-abc, sby, yices. On Windows,
 unpack a release at least two weeks old and put its `bin` and `lib` first on PATH. Then, from a
@@ -61,4 +98,5 @@ block's folder:
 ```sh
 sby -f host_spi.sby            # every task; exit 0 when each ends as expected (a few minutes)
 sby -f host_spi.sby prove      # one task
+sby -f host_fifo.sby           # fails on main's RTL until the RXDATA fix (#94)
 ```

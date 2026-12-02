@@ -1,0 +1,56 @@
+# Formal checks of the host port's FIFO paths (TXDATA, RXDATA) on the whole chip; see
+# host_fifo_formal.sv. Run from this folder: sby -f host_fifo.sby. `prove` must pass (PDR); each
+# reach_* task must FAIL (`expect fail`), its trace showing that the free host and engine reach
+# that case.
+[tasks]
+prove
+reach_word
+reach_empty
+reach_stream
+reach_tx
+reach_full
+
+[options]
+mode prove
+reach_word: expect fail
+reach_empty: expect fail
+reach_stream: expect fail
+reach_tx: expect fail
+reach_full: expect fail
+
+[engines]
+abc pdr
+
+[script]
+plugin -i slang
+prove: read_slang project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_word: read_slang -D REACH -D REACH_WORD project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_empty: read_slang -D REACH -D REACH_EMPTY project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_stream: read_slang -D REACH -D REACH_STREAM project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_tx: read_slang -D REACH -D REACH_TX project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_full: read_slang -D REACH -D REACH_FULL project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+hierarchy -top host_fifo_formal
+proc
+# the SRAM macros (sram_bb.v has their ports only) return anything
+setundef -undriven -anyseq
+# engine 0 pushes and pops at will; its other outputs are free too, so the rest of it drops out
+cutpoint w:chip.u_eng0.rx_push w:chip.u_eng0.rx_wval w:chip.u_eng0.tx_pop
+cutpoint w:chip.e0_running w:chip.e0_halted w:chip.e0_viol w:chip.e0_evt w:chip.e0_irq w:chip.e0_irq_id w:chip.e0_pc w:chip.e0_fv_pc w:chip.e0_fv_kind w:chip.e0_now w:chip.e0_tb w:chip.e0_reg w:chip.e0_low w:chip.e0_high w:chip.e0_fetch w:chip.e0_fetch_addr
+opt_clean
+prep -top host_fifo_formal
+# PDR reads an AIG: bit-blast, and let the x of an out-of-range part-select be anything
+async2sync
+dffunmap
+techmap
+opt -fast
+setundef -anyseq
+opt_clean
+
+[files]
+../../src/project.v
+../../src/host_spi.v
+../../src/engine.v
+../../src/uart_tx.v
+../../src/prog_mem.v
+sram_bb.v
+host_fifo_formal.sv
