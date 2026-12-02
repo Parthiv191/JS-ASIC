@@ -7,7 +7,7 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
 | Block | Proves | Status |
 |---|---|---|
 | `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each SCK rise the host makes in a frame reaches host_spi as one rise with the host's MOSI bit, so the reference reads the bytes the host sent. Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, and in a read `addr` holds the next byte to fetch from its `rd` through the byte (project.v decodes it 4 clk after `rd`). `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
-| `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | **fails on `main`** (12-02): the RXDATA bug, three traces below. With the patch suggested in #94, PDR finds no counterexample; the proof waits for devOps's fix |
+| `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | **fails on `main`** (12-02): #83 fixed the RXDATA race, but its snapshot outlives its frame (below). With #94's follow-up patch, PDR finds no counterexample through frame 146 and every reach task fails as it must; the unbounded proof needs helper invariants |
 
 **What is assumed.** For host_spi:
 - **The host keeps §4's timing at its pins.**
@@ -81,14 +81,27 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
   - a TXDATA word reaching the engine;
   - a high-byte write while TX is full.
 
-**What it found on `main`'s RTL** (12-02). Each trace came from PDR, starting at reset, within minutes:
-- **A read that starts at RXDATA's high byte** (0x2033) returns the head's high byte, then pops the
-  whole word. Its low byte never reaches the host.
-- **A push during a read that found RX empty.** The host gets 0x0000, but the high byte's end pops
-  the word anyway. The trace had reads starting at 0x2033 assumed away (`-D NO_HI_FIRST`).
-- **A frame cut just after a fetch,** in the first version of #94's suggested patch (now replaced).
-  The fetch's capture, 4 clk later, set the patch's word-taken flag after the frame had ended.
-  The next frame then popped a word whose low byte it never sent.
+**What it found** (12-02). Each trace came from PDR, starting at reset, within minutes:
+- **On the RTL before #83:**
+  - **A read that starts at RXDATA's high byte** (0x2033) returned the head's high byte, then
+    popped the whole word. Its low byte never reached the host.
+  - **A push during a read that found RX empty.** The host got 0x0000, but the high byte's end
+    popped the word anyway. The trace had reads starting at 0x2033 assumed away (`-D NO_HI_FIRST`).
+- **In the first version of #94's suggested patch:** a frame cut just after a fetch. The fetch's
+  capture, 4 clk later, set the patch's word-taken flag after the frame had ended. The next frame
+  then popped a word whose low byte it never sent.
+- **On `main` (#83's fix):** the same thing through `rx_snapped`, which no frame boundary clears.
+  A read cut after its fetch of 0x2032, or a read-ahead fetch of 0x2032 that is never sent, leaves
+  a valid snapshot behind. A later read starting at 0x2033 returns that word's high byte and pops
+  the head, even after a SOFT_RESET, so its low byte, or a whole newer word, never reaches the host.
+  #94 has a follow-up patch.
+
+**The AIG.** PDR reads an AIG, so `host_fifo.sby` bit-blasts the design itself.
+- **First, a register with no initial value becomes one with any initial value**
+  (`formalff -ff2anyinit`, sby's own order).
+- **No optimisation pass may run before that.** `opt_dff` folds a held register with no initial
+  value into an x, which a later `setundef` frees on every cycle. A symbolic constant then stops
+  being constant, and a proof can pass vacuously: in the fetch proof, a planted bug got through.
 
 ## Running
 Needs YosysHQ's OSS CAD Suite: yosys with its slang plugin, yosys-abc, sby, yices. On Windows,
