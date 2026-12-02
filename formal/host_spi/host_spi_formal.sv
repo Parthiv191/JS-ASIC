@@ -1,9 +1,14 @@
 `default_nettype none
 
 // Formal properties of src/host_spi.v (architecture §4) against a reference model of the frame
-// written apart from it. The host is any mode-0 host with SCK <= clk/8; the bus is any memory that
-// presents a byte within 32 clk of its address settling (host_spi.v's contract). The memory is
-// symbolic: one address A and its byte V, both free, so a proof covers every address and value.
+// written apart from it.
+// - The host is any mode-0 host at its pins: CS moves only while SCK is low, and each SCK level
+//   lasts >= 4 clk (SCK <= clk/8 at an even duty cycle). The chip's synchronizers each add 0 or 1
+//   clk, independently, so host_spi may see SCK levels of 3 clk and CS within a clk of an SCK edge.
+//   MOSI is free.
+// - The bus is any memory that answers an `rd`: 32 clk after an `rd` with `addr` = A, `rdata` is
+//   V until the next `rd` (host_spi.v's contract). A and V are free, so a property about the byte
+//   at A covers every address and value.
 //
 // `REACH` swaps the proofs for reachability checks, each expected to fail: a proof that passes there
 // means the assumptions shut out what it names. The helper invariants at the end tie host_spi's
@@ -11,9 +16,11 @@
 // hierarchical references need the slang frontend (`read_slang`).
 module host_spi_formal (
     input wire       clk,
-    input wire       sck,
-    input wire       mosi,
+    input wire       sck_p,     // the host's pins
+    input wire       cs_p,
+    input wire       sck,       // what host_spi sees: each pin through its synchronizer
     input wire       cs,
+    input wire       mosi,
     input wire [7:0] rdata
 );
   wire        miso, wr, rd, frame_end, tx_valid, sent;
@@ -29,19 +36,23 @@ module host_spi_formal (
       .tx_valid(tx_valid), .sent(sent), .sent_addr(sent_addr));
 
   // ---------------------------------------------------------------- the host
-  reg       sck_q = 1'b0, cs_q = 1'b0, cs_q2 = 1'b0, miso_q = 1'b0, miso_q2 = 1'b0;
-  reg [2:0] held = 3'd4;    // cycles sck_q's level has lasted, saturating at 4
+  reg       sck_p_q = 1'b0, cs_p_q = 1'b0, sck_q = 1'b0, cs_q = 1'b0, cs_q2 = 1'b0, miso_q = 1'b0;
+  reg [2:0] held_p = 3'd4;  // cycles sck_p_q's level has lasted, saturating at 4
+  reg [2:0] held = 3'd4;    // the same for sck_q (the synchronized SCK)
   always @(posedge clk) begin
-    sck_q <= sck; cs_q <= cs; cs_q2 <= cs_q; miso_q <= miso; miso_q2 <= miso_q;
-    held  <= (sck != sck_q) ? 3'd1 : (held == 3'd4 ? 3'd4 : held + 3'd1);
+    sck_p_q <= sck_p; cs_p_q <= cs_p; sck_q <= sck; cs_q <= cs; cs_q2 <= cs_q; miso_q <= miso;
+    held_p <= (sck_p != sck_p_q) ? 3'd1 : (held_p == 3'd4 ? 3'd4 : held_p + 3'd1);
+    held   <= (sck != sck_q) ? 3'd1 : (held == 3'd4 ? 3'd4 : held + 3'd1);
   end
   wire s_rise = cs && sck && !sck_q;
 
   always @(*) begin
-    if (init) assume (!cs && !sck);
-    assume (sck == sck_q || held == 3'd4);          // each SCK level lasts >= 4 clk: SCK <= clk/8
-    if (!cs) assume (!sck);                         // mode 0: SCK idles low
-    if (cs != cs_q) assume (!sck && !sck_q);        // CS moves only with SCK low
+    if (init) assume (!cs_p && !sck_p && !cs && !sck);
+    assume (sck_p == sck_p_q || held_p == 3'd4);    // pins: each SCK level lasts >= 4 clk
+    if (!cs_p) assume (!sck_p);                     // mode 0: SCK idles low
+    if (cs_p != cs_p_q) assume (!sck_p);            // CS moves only while SCK is low
+    assume (sck == sck_p || sck == sck_p_q);        // each synchronizer adds 0 or 1 clk
+    assume (cs == cs_p || cs == cs_p_q);
   end
 
   // ---------------------------------------------------------------- the bus: a symbolic memory
@@ -50,13 +61,14 @@ module host_spi_formal (
   reg [15:0] A;
   reg [7:0]  V;
   always @(posedge clk) begin A <= A; V <= V; end
-  reg [15:0] addr_q;
-  reg [5:0]  settled = 6'd0;   // cycles addr has held, saturating at 32
+  reg [15:0] rd_addr = 16'd0;
+  reg [5:0]  since_rd = 6'd0;   // cycles since the last rd, saturating at 32
+  reg        rd_seen = 1'b0;
   always @(posedge clk) begin
-    addr_q  <= addr;
-    settled <= (addr != addr_q) ? 6'd0 : (settled == 6'd32 ? 6'd32 : settled + 6'd1);
+    if (rd) begin rd_addr <= addr; since_rd <= 6'd0; rd_seen <= 1'b1; end
+    else since_rd <= (since_rd == 6'd32) ? 6'd32 : since_rd + 6'd1;
   end
-  always @(*) if (addr == A && addr == addr_q && settled == 6'd32) assume (rdata == V);
+  always @(*) if (rd_seen && rd_addr == A && since_rd == 6'd32) assume (rdata == V);
 
   // ---------------------------------------------------------------- the reference frame
   // Bytes: 0 CMD (bit 7 read, bit 6 pair), 1 ADDR_H, 2 ADDR_L, then data. A read frame shifts a
@@ -103,30 +115,41 @@ module host_spi_formal (
     end
   end
 
-  // the MISO bit the host samples at this rise: bit 7 - sbit of the byte now shifting out
+  // a read frame's data byte is shifting out; MISO carries bit 7 - sbit of the byte at s_addr
   wire on_data  = sbyte == 2'd3 && s_read && s_dummy;
   wire want_bit = V[3'd7 - sbit];
+  // a frame was cut mid-byte (CS rose with bits of a byte taken)
+  reg s_cut = 1'b0;
+  always @(posedge clk) if (cs_q && !cs && sbit != 3'd0) s_cut <= 1'b1;
 
 `ifndef REACH
   always @(posedge clk) if (!init && !past_init) begin
     assert (wr == x_wr);
     if (wr) assert (wdata == x_wdata && addr == x_addr);
     assert (rd == x_rd);
+    // an rd names the next byte to fetch: the first data byte after ADDR_L, then each one after it
+    if (rd) assert (addr == (s_dummy ? s_next : s_addr));
     assert (sent == x_sent);
     if (sent) assert (sent_addr == x_addr);
     assert (frame_end == (cs_q2 && !cs_q));
   end
-  always @(*) if (!init && s_rise) begin
-    if (!on_data) assert (!miso);                     // CMD, ADDR and the dummy byte: 0
-    if (on_data) assert (miso == miso_q && miso == miso_q2);   // a data bit: stable for 3 clk
-    if (on_data && s_addr == A) assert (miso == want_bit);
+  always @(*) if (!init) begin
+    // MISO on every cycle of a frame, so it moves right after each sample (architecture §4): 0
+    // through CMD, ADDR and the dummy byte, then each data byte's bits
+    if (cs && !on_data) assert (!miso);
+    if (cs && on_data && s_addr == A) assert (miso == want_bit);
+    // the byte now shifting out (RXDATA's read-ahead acts on it, project.v)
+    assert (tx_valid == on_data);
+    if (on_data) assert (tx_addr == s_addr);
   end
 
   // ---- helper invariants: host_spi's state against the reference (`NO_HELPERS` leaves them out,
   // so a planted bug counts as caught only by the properties above)
 `ifndef NO_HELPERS
   always @(*) if (!init) begin
-    assert (held >= 3'd1 && held <= 3'd4 && settled <= 6'd32 && cyc <= 7'd64);   // the counters' ranges
+    assert (held >= 3'd1 && held <= 3'd4 && held_p >= 3'd1 && held_p <= 3'd4 && since_rd <= 6'd32
+            && cyc <= 7'd64);                                       // the counters' ranges
+    assert (sck == sck_q || held >= 3'd3);                          // synced SCK levels: >= 3 clk
     assert (dut.sck_d == sck_q && dut.cs_d == cs_q);
     assert (dut.bitcnt == sbit && dut.phase == sbyte && dut.sr == s_sh[6:0]);
     assert (dut.is_read == s_read && dut.pair == s_pair);
@@ -136,20 +159,20 @@ module host_spi_formal (
     if (x_rd) assert (sbyte == 2'd3 && sbit == 3'd0 && sck_q && s_read);
     if (sbyte == 2'd3 && !s_read) assert (dut.addr == (x_wr ? x_addr : s_addr));
     if (sbyte == 2'd3 && s_read) begin
-      assert (dut.tx_valid == s_dummy);
       if (!s_dummy) assert (dut.addr == s_addr && dut.tx == 8'd0);
-      if (s_dummy) assert (dut.tx_addr == s_addr && dut.addr == s_next);
+      if (s_dummy) assert (dut.addr == s_next);
       if (s_dummy && s_addr == A) assert (dut.tx == (V << sbit));
     end
     if (sbyte != 2'd3 || !s_read) assert (dut.tx == 8'd0);
-    // a read frame's address holds through each byte, so it has settled by the byte's end (where
-    // the next byte is latched): its eight rises take >= 8 clk each (SCK <= clk/8)
+    // a read frame fetches at each byte's end (rd), and latches the fetched byte at the next one,
+    // eight rises later; synced SCK levels last >= 3 clk, so >= 6 clk a bit, and the fetch has had
+    // 32 clk. held is how long sck_q's level has lasted: high, at least 6 sbit - 1 + held cycles
+    // since the byte ended; low, 3 more (the high level before it lasted 3 or more)
     if (cs && sbyte == 2'd3 && s_read) begin
-      // held is how long sck_q's level has lasted: high, at least 8 sbit - 1 + held cycles since
-      // the byte ended; low, 4 more (the high level before it lasted 4 or more)
-      if (sck_q) assert ({4'd0, cyc} + 11'd1 >= {8'd0, sbit} * 11'd8 + {8'd0, held});
-      else       assert ({4'd0, cyc} >= {8'd0, sbit} * 11'd8 + 11'd3 + {8'd0, held});
-      if (cyc != 7'd0) assert (addr == addr_q && {5'd0, settled} >= ((cyc > 7'd33) ? 11'd32 : {4'd0, cyc} - 11'd1));
+      if (sck_q) assert ({4'd0, cyc} + 11'd1 >= {8'd0, sbit} * 11'd6 + {8'd0, held});
+      else       assert ({4'd0, cyc} >= {8'd0, sbit} * 11'd6 + 11'd2 + {8'd0, held});
+      if (cyc != 7'd0) assert (rd_seen && rd_addr == dut.addr
+                               && {5'd0, since_rd} >= ((cyc > 7'd33) ? 11'd32 : {4'd0, cyc} - 11'd1));
     end
   end
 `endif
@@ -162,6 +185,8 @@ module host_spi_formal (
     assert (!(sent && sent_addr == A && miso_q == V[0]));
 `elsif REACH_PAIR
     assert (!(sent && s_pair && sent_addr[0]));
+`elsif REACH_CUT
+    assert (!(sent && s_cut));
 `endif
   end
 `endif

@@ -7,6 +7,7 @@ prove
 reach_wr
 reach_sent
 reach_pair
+reach_cut
 
 [options]
 mode prove
@@ -14,18 +15,21 @@ prove: depth 12
 reach_wr: expect fail
 reach_sent: expect fail
 reach_pair: expect fail
+reach_cut: expect fail
 
 [engines]
 prove: smtbmc yices
 reach_wr: abc pdr
 reach_sent: abc pdr
 reach_pair: abc pdr
+reach_cut: abc pdr
 
 [script]
 plugin -i slang
 reach_wr: read_slang -D REACH -D REACH_WR host_spi.v host_spi_formal.sv --top host_spi_formal
 reach_sent: read_slang -D REACH -D REACH_SENT host_spi.v host_spi_formal.sv --top host_spi_formal
 reach_pair: read_slang -D REACH -D REACH_PAIR host_spi.v host_spi_formal.sv --top host_spi_formal
+reach_cut: read_slang -D REACH -D REACH_CUT host_spi.v host_spi_formal.sv --top host_spi_formal
 prove: read_slang host_spi.v host_spi_formal.sv --top host_spi_formal
 prep -top host_spi_formal
 

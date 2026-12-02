@@ -65,7 +65,8 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 ## 4. Host interface (SPI target)
 
 **Timing:**
-- Mode 0, MSB first, SCK ≤ clk/8. MOSI and SCK are synchronized.
+- Mode 0, MSB first, SCK ≤ clk/8 with each SCK level ≥ 4 clk (an even duty cycle); CS moves
+  only while SCK is low. MOSI, SCK and CS are synchronized, each on its own.
 - MOSI is sampled on the synchronized SCK rise. MISO moves to its next bit right after that
   sample.
 - The next read byte is fetched ahead, so **read-ahead never has side effects**. RXDATA pops

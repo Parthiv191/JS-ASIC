@@ -6,30 +6,43 @@ Unbounded proofs of the chip's small blocks against reference models written apa
 
 | Block | Proves | Status |
 |---|---|---|
-| `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4), for any mode-0 host with SCK <= clk/8 and any memory: each `wr` carries its byte and address (auto-increment or pair), `rd` and `sent` pulse where the frame says with the right `sent_addr`, MISO carries every read byte's bits given the bus's 32-clk contract (and is stable for 3 clk before each SCK rise on a data bit), is 0 through CMD, ADDR and the dummy byte, and `frame_end` follows CS | proven (12-02) |
+| `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, with `addr` the next byte to fetch. `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
+
+**What is assumed.** For host_spi:
+- **The host keeps §4's timing at its pins.** It runs mode 0, each SCK level lasts >= 4 clk, and
+  CS moves only while SCK is low. Each of the chip's synchronizers adds 0 or 1 clk on its own, so
+  host_spi may see a 3-clk SCK level and CS within a clk of an SCK edge. MOSI is free.
+- **The memory answers an `rd` within 32 clk**, as host_spi.v's header contract says: the byte at
+  the `rd`'s address holds until the next `rd`.
+- **Where §4 is silent, the reference copies the RTL:** each pulse's latency (`wr`, `rd` and
+  `sent` one clk after the bit that makes them, `frame_end` two after CS), and MISO being 0 outside
+  data.
 
 **How each proof is built.**
 - **The memory is symbolic.** One address `A` and byte `V` start anywhere and hold, so a property
   about the byte at `A` covers every address and value.
 - **The proof is k-induction (yices, depth 12) and takes seconds.** Helper invariants tie the
   block's internal state to the reference's: counters, phases, addresses, and the byte on MISO.
-  They also cover the timing that makes the bus contract hold. A byte's 8 SCK rises take
-  >= 63 clk, so its address has settled when the next byte is latched. The invariants are proven
-  with the rest, and they make the proof inductive. They read internal signals by hierarchical
-  reference, so the frontend is slang (`read_slang`).
+  They also cover the timing that makes the bus contract hold. A byte's 8 SCK rises take at
+  least 6 clk each, so the byte fetched at one byte's end has had 32 clk by the next end, where
+  it is latched. The invariants are proven with the rest, and they make the proof inductive.
+  They read internal signals by hierarchical reference, so the frontend is slang (`read_slang`).
 - **Reach tasks** guard against a vacuous pass. A proof can pass when its assumptions rule out
   the cases it names. Each `reach_*` task asserts that one such case never happens, and must
   FAIL: PDR finds the trace at any depth. The tasks are marked `expect fail`, so sby succeeds only
   when the proofs pass and every reach trace is found.
 - **Planted bugs** show the properties are tight enough. With the helper invariants left out
-  (`NO_HELPERS`), so that only the black-box properties count, PDR finds a trace for each of six
-  planted host_spi bugs:
+  (`NO_HELPERS`), so that only the black-box properties count, PDR finds a trace for each of eight
+  planted host_spi bugs. The last two come from the review; the first version of these properties
+  missed both:
   - pair mode toggling bit 1 instead of bit 0;
   - a written byte losing its last bit;
   - `sent_addr` taking the next address;
   - the dummy byte carrying data;
   - `frame_end` on CS assert instead of deassert;
-  - no `rd` after ADDR_L.
+  - no `rd` after ADDR_L;
+  - MISO lagging its shift by 4 clk, which a real host would sample as the previous bit;
+  - a read's address advancing 1 clk after its `rd`, so the `rd` names the old byte.
 - **One thing to watch for:** slang drops `(* anyconst *)` and doesn't parse `$anyconst`. For a
   symbolic constant, use a register with no initial value that keeps its value.
 
@@ -39,6 +52,6 @@ unpack a release at least two weeks old and put its `bin` and `lib` first on PAT
 block's folder:
 
 ```sh
-sby -f host_spi.sby            # every task; exit 0 when each ends as expected (about a minute)
+sby -f host_spi.sby            # every task; exit 0 when each ends as expected (a few minutes)
 sby -f host_spi.sby prove      # one task
 ```
