@@ -23,12 +23,12 @@ abc pdr
 
 [script]
 plugin -i slang
-prove: read_slang project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
-reach_word: read_slang -D REACH -D REACH_WORD project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
-reach_empty: read_slang -D REACH -D REACH_EMPTY project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
-reach_stream: read_slang -D REACH -D REACH_STREAM project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
-reach_tx: read_slang -D REACH -D REACH_TX project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
-reach_full: read_slang -D REACH -D REACH_FULL project.v host_spi.v engine.v uart_tx.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+prove: read_slang project.v host_spi.v engine.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_word: read_slang -D REACH -D REACH_WORD project.v host_spi.v engine.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_empty: read_slang -D REACH -D REACH_EMPTY project.v host_spi.v engine.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_stream: read_slang -D REACH -D REACH_STREAM project.v host_spi.v engine.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_tx: read_slang -D REACH -D REACH_TX project.v host_spi.v engine.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
+reach_full: read_slang -D REACH -D REACH_FULL project.v host_spi.v engine.v prog_mem.v sram_bb.v host_fifo_formal.sv --top host_fifo_formal
 hierarchy -top host_fifo_formal
 proc
 # the SRAM macros (sram_bb.v has their ports only) return anything
@@ -50,7 +50,6 @@ opt_clean
 ../../src/project.v
 ../../src/host_spi.v
 ../../src/engine.v
-../../src/uart_tx.v
 ../../src/prog_mem.v
 sram_bb.v
 host_fifo_formal.sv
