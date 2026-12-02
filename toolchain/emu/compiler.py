@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from .desc import MON, SHARED, Description, LaneRef, LineRef, Step
 from .image import IDLE, BusCfg, Image, LaneCfg, LineCfg
 from .isa import (
-    F_ABORT, F_CHK, F_MSB, F_REG, F_RESYNC, INF, NUM_LANES, NUM_LINES, NUM_PROFILES, PROG_DEPTH, TIMED_OPS,
+    F_ABORT, F_CHK, F_IRQ, F_MSB, F_REG, F_RESYNC, INF, NUM_LANES, NUM_LINES, NUM_PROFILES, PROG_DEPTH, TIMED_OPS,
     AluOp, BrCond, BusKind, CondKind, Dst, FzOp, Instr, Op, Owner, RawOp, Role, Src, cond_operand, encode, li,
     role_if_operand, role_mask, unpack_cond, unpack_xfer, xfer_operand,
 )
@@ -786,7 +786,7 @@ def _instr(desc, s: Step, a: dict, target, lane_index) -> Instr:
     if k == "pop":
         return Instr(Op.POP, rd=reg(a["rd"]))
     if k == "mark":
-        return Instr(Op.MARK, operand=_imm(a["id"]))
+        return Instr(Op.MARK, operand=_imm(a["id"]), flags=F_IRQ if a.get("irq") else 0)
     if k in ("fz_next", "fz_end"):
         return Instr(Op.FZ, rd=reg(a["rd"]), sub=int(FzOp.NEXT if k == "fz_next" else FzOp.END))
     if k == "fz_tok":
