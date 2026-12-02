@@ -194,5 +194,5 @@ sby -f host_spi.sby            # every task; exit 0 when each ends as expected (
 sby -f host_spi.sby prove      # one task
 sby -f fetch.sby               # about a minute
 sby -f bus.sby                 # under a minute
-sby -f host_fifo.sby           # fails on main's RTL until the RXDATA fix (#94)
+sby -f host_fifo.sby           # fails on main until devOps's RXDATA follow-up (#94)
 ```
