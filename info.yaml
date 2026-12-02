@@ -20,7 +20,6 @@ project:
     - "project.v"
     - "host_spi.v"
     - "engine.v"
-    - "uart_tx.v"
     - "prog_mem.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
