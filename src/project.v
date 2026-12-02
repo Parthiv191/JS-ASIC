@@ -147,10 +147,12 @@ module tt_um_prot_emu_SAP (
   wire soft_reset0 = gwr & (off == 8'h05) & hwdata[0];
   wire irq_clr0    = gwr & (off == 8'h06) & hwdata[0];
   wire e0_reg_we   = ewr & (off == 8'h15) & ~e0_running;
+  reg        rx_snapped;   // the last engine-0 fetch was RXDATA's low byte (snap holds its word)
+  reg        rx_pop_ok;    // the RXDATA high byte fetched last came from a valid word: pop it
   // TXDATA (0x30, pair) pushes on its high byte; RXDATA (0x32, pair) pops once its high byte has
   // fully shifted out to the host (architecture §4), so read-ahead never pops
   wire e0_tx_push  = ewr & (off == 8'h31);
-  wire e0_rx_pop   = hsent & (hsent_addr == 16'h2033);
+  wire e0_rx_pop   = hsent & (hsent_addr == 16'h2033) & rx_pop_ok;
   wire [15:0] e0_viol_clr = {(ewr && off == 8'h07) ? hwdata : 8'h00,
                              (ewr && off == 8'h06) ? hwdata : 8'h00};
 
@@ -187,7 +189,7 @@ module tt_um_prot_emu_SAP (
       bus_cfg       <= 16'h0;
     end else begin
       if (ph) run_eff <= run;   // the next cycle has ph = 0
-      if (soft_reset0) run[0] <= 1'b0;
+      if (soft_reset0) begin run[0] <= 1'b0; run_eff[0] <= 1'b0; end
       if (refuse) host_err <= 1'b1;
       if (gwr) begin
         case (off)
@@ -311,12 +313,16 @@ module tt_um_prot_emu_SAP (
       8'h02:        e_val = {18'h0, e0_rx_count == 4'd0, e0_rx_count == 4'd8,
                              e0_tx_count == 3'd0, e0_tx_count == 3'd4, e0_halted, e0_running};
       8'h03:        e_val = {16'h0, e0_rx_count, 1'b0, e0_tx_count};
-      // RXDATA. Its low byte is fetched one byte ahead: if the byte now shifting out is RXDATA's
-      // high byte, it pops when it finishes, so the low byte comes from the next entry
-      8'h32:        e_val = (htx_valid && htx_addr == 16'h2033) ?
-                              ((e0_rx_count >= 4'd2) ? {8'h0, e0_rx_next} : 24'h0) :
-                              ((e0_rx_count != 4'd0) ? {8'h0, e0_rx_head} : 24'h0);
-      8'h33:        e_val = (e0_rx_count != 4'd0) ? {16'h0, e0_rx_head[15:8]} : 24'h0;
+      // RXDATA. The low byte's fetch snapshots the whole word and whether it is valid (bit 16);
+      // the high byte comes from that snapshot, and the pop happens only if it was valid, so a
+      // word pushed between the two fetches stays in the FIFO. The low byte is fetched one byte
+      // ahead: if the byte now shifting out is a valid RXDATA high byte, it pops when it
+      // finishes, so the low byte comes from the next entry
+      8'h32:        begin e_multi = 1'b1;
+                      e_val = (htx_valid && htx_addr == 16'h2033 && rx_pop_ok) ?
+                                ((e0_rx_count >= 4'd2) ? {8'h1, e0_rx_next} : 24'h0) :
+                                ((e0_rx_count != 4'd0) ? {8'h1, e0_rx_head} : 24'h0);
+                    end
       8'h04, 8'h05: begin e_val = {15'h0, e0_pc};      e_multi = 1'b1; end
       8'h06, 8'h07: begin e_val = {8'h0, e0_viol};     e_multi = 1'b1; end
       8'h08:        e_val = {18'h0, e0_evt};
@@ -329,7 +335,7 @@ module tt_um_prot_emu_SAP (
       default: ;
     endcase
     case (off)
-      8'h05, 8'h07, 8'h0B, 8'h0D, 8'h15, 8'h17, 8'h1B: e_byte = 2'd1;
+      8'h05, 8'h07, 8'h0B, 8'h0D, 8'h15, 8'h17, 8'h1B, 8'h33: e_byte = 2'd1;
       8'h18, 8'h1C:                                    e_byte = 2'd2;
       default:                                         e_byte = 2'd0;
     endcase
@@ -340,9 +346,13 @@ module tt_um_prot_emu_SAP (
       rd_q   <= 4'h0;
       hrdata <= 8'h00;
       snap   <= 24'h0;
+      rx_snapped <= 1'b0;
+      rx_pop_ok  <= 1'b0;
     end else begin
       rd_q <= {rd_q[2:0], hrd};
       if (rd_q[3]) begin
+        rx_snapped <= in_eng0 && off == 8'h32;
+        if (in_eng0 && off == 8'h33) rx_pop_ok <= rx_snapped & snap[16];
         if (in_glob)
           case (off)
             8'h00:   hrdata <= ID;
@@ -361,7 +371,8 @@ module tt_um_prot_emu_SAP (
             default: hrdata <= 8'h00;
           endcase
         else if (in_eng0) begin
-          if (e_multi && e_byte != 2'd0) hrdata <= snap[{e_byte, 3'b000} +: 8];
+          if (off == 8'h33)              hrdata <= rx_snapped ? snap[15:8] : 8'h00;
+          else if (e_multi && e_byte != 2'd0) hrdata <= snap[{e_byte, 3'b000} +: 8];
           else                           hrdata <= e_val[7:0];
           if (e_multi && e_byte == 2'd0) snap <= e_val;
         end
