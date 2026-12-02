@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from emu.compiler import compile_desc
-from emu.cosim import Kind, Pulse, act, compare, compare_pins, expected, pins, replay
+from emu.cosim import Kind, Pulse, act, compare, compare_pins, expected, pins, replay, status
 from emu.desc import Description
 from emu.isa import Role
 from emu.model.engine import Event
@@ -260,3 +260,27 @@ def test_act_stays_1_while_the_engine_never_halts():
     t = System([EngineSpec(compile_desc(d, check_timing=False), Role.P1)]).run(200)
     assert t.engines[0].halt_cycle is None and act(t, 0, range(0, 5)) == [0, 0, 1, 1, 1]
     assert act(t, 0, range(t.ticks, t.ticks + 3)) == [1, 1, 1]
+
+
+# ---------------------------------------------------------------- the status the host reads
+def test_status_takes_viol_bits_first_viol_and_the_last_irq():
+    """isa §7: VIOL has a bit per kind logged but BUS; FIRST_VIOL the first fatal or timing kind,
+    the lowest code among those in its cycle; IRQ_ID the last MARK with IRQ's id (a MARK without
+    IRQ raises nothing). Built by hand, not from the code under test."""
+    from types import SimpleNamespace
+
+    from emu.isa import F_IRQ, Instr, Op, Owner
+    instrs = [Instr(Op.MARK, flags=F_IRQ, operand=7), Instr(Op.MARK, operand=9), Instr(Op.MARK, flags=F_IRQ, operand=0x123),
+              Instr(Op.HALT)]
+    img = SimpleNamespace(instrs=lambda: instrs)
+    ev = [Event("MARK", 0, 3, measured=7), Event("BUS", 1, 4), Event("OVERFLOW", 1, 5), Event("MARK", 1, 6, measured=9),
+          Event("TIMEOUT", 1, 8), Event("EARLY", 1, 8), Event("ABORT", 1, 8), Event("LEVEL", 2, 20),
+          Event("MARK", 2, 21, measured=0x123)]
+    tr = SimpleNamespace(engines=[SimpleNamespace(events=ev)])
+    st = status(tr, 0, img)
+    assert st.viol == (1 << 7) | (1 << 2) | (1 << 1) | (1 << 6) | (1 << 3)    # no bit 9 (BUS)
+    assert st.first == (1, 1)                        # cycle 8: EARLY (1) beats TIMEOUT (2) and ABORT (6)
+    assert (st.irq, st.irq_id, st.err) == (True, 0x123, True)
+    quiet = status(SimpleNamespace(engines=[SimpleNamespace(events=[Event("BUS", 0, 1), Event("MARK", 1, 2, measured=9)])]),
+                   0, img)
+    assert (quiet.viol, quiet.first, quiet.irq, quiet.irq_id, quiet.err) == (0, None, False, 0, False)
