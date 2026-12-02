@@ -1,0 +1,34 @@
+# Formal proofs of the host SPI port (src/host_spi.v); see host_spi_formal.sv.
+# Run from this folder: sby -f host_spi.sby. `prove` must pass (k-induction, a few seconds, the
+# helper invariants making it inductive); each reach_* task must FAIL (`expect fail`), its trace,
+# found by PDR at any depth, showing that the assumptions leave that case reachable.
+[tasks]
+prove
+reach_wr
+reach_sent
+reach_pair
+
+[options]
+mode prove
+prove: depth 12
+reach_wr: expect fail
+reach_sent: expect fail
+reach_pair: expect fail
+
+[engines]
+prove: smtbmc yices
+reach_wr: abc pdr
+reach_sent: abc pdr
+reach_pair: abc pdr
+
+[script]
+plugin -i slang
+reach_wr: read_slang -D REACH -D REACH_WR host_spi.v host_spi_formal.sv --top host_spi_formal
+reach_sent: read_slang -D REACH -D REACH_SENT host_spi.v host_spi_formal.sv --top host_spi_formal
+reach_pair: read_slang -D REACH -D REACH_PAIR host_spi.v host_spi_formal.sv --top host_spi_formal
+prove: read_slang host_spi.v host_spi_formal.sv --top host_spi_formal
+prep -top host_spi_formal
+
+[files]
+../../src/host_spi.v
+host_spi_formal.sv
