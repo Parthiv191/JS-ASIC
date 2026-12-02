@@ -367,8 +367,8 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
 - Check values for "123456789": CCITT-FALSE `0x29B1`, MODBUS `0x4B37`, CRC-5/USB `0x19`.
 
 ### 4.5 `MARK id [IRQ]`
-Logs `MARK(id)`. With IRQ it logs `IRQ(id)` instead, latches `id` and raises the IRQ until the
-host clears it.
+Logs `MARK(id)` (a capture MARK record, §7). With IRQ it also latches `id` in IRQ_ID, replacing
+any earlier one, and raises the IRQ until the host clears it.
 
 ### 4.6 `FZ` and `src = FZ`
 The fuzz unit is attached to engine 0. Its algorithm is in `bus-fuzzer.md` §2–3; this is what a
