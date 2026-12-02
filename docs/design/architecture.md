@@ -126,7 +126,7 @@ DBG_HALT):
 | FIRST_VIOL_PC/KIND | re-arm when the host clears VIOL to 0 |
 | engine STATUS | bit 0 running, 1 halted, 2 TX full, 3 TX empty, 4 RX full, 5 RX empty |
 | FIFO counts | TX count in [2:0] (0–4), RX count in [7:4] (0–8); bit 3 reads 0 |
-| RXDATA | reading an empty RX FIFO returns 0 and pops nothing |
+| RXDATA | A word is its low byte, then its high byte, in one frame. The low byte's fetch (a byte ahead) takes the head word, or the next one in a pair-mode stream whose previous word is about to pop. The high byte reads that same word, which pops once the high byte's last bit has shifted out. If RX had no word for it, both bytes read 0 and nothing pops, even if the engine pushes during the read. A high byte with no low byte just before it reads 0 and pops nothing. |
 | REG_DATA | a write commits on the high byte |
 | PIN_CTRL | bit 0 gpio_override, bit 1 loopback; readable |
 | GPIO override | the host's drive flops replace the engines' drives (no merge), before RUN too. They take PIN_OUT and PIN_OE_SET one cycle after the write. |

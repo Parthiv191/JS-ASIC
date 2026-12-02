@@ -29,7 +29,7 @@ reset ─► load over host SPI ─► ROLE, RUN ─► drive uio_in by clk coun
 | per-tick drives | `toolchain/emu/model/system.py` | `System.run` records each engine's drives per tick, and the drive after the run, so the wire can be rebuilt without engine `e` |
 | monitor | `test/cosim/monitor.py` | every clk: records the pins and ACT, drives `uio_in`, and on RTL samples `tb.user_project.u_eng0.tr_*` into the same pulses |
 | `replay(specs, e, glitches)` | `toolchain/emu/cosim.py` | runs the model and checks the rules below; returns the expected pulses and the stimulus |
-| harness | `test/cosim/harness.py` | `cosim(dut, rep, role)`: reset, load, run, check the alignment, compare the pulses, the pins and ACT, then read back r0–r7 |
+| harness | `test/cosim/harness.py` | `cosim(dut, rep, role)`: reset, load, run, check the alignment, compare the pulses, the pins and ACT, then read back r0–r7 and the FIFOs. With `poll_rx=True` the host reads RXDATA throughout the run |
 | tests | `test/cosim/test_cosim.py` | §4 |
 
 The model side is plain Python, so pytest checks it without a simulator. The cocotb side imports
@@ -177,6 +177,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | random program | ctl, per, mon (k mod 3) | `COSIM_RANDOM` (24) random programs from `emu/gen`, each the first accepted recipe from its seed whose RTL party needs at most 4 host words, against peers at a tolerance corner. Every random program here (bus and lead ones too) declares its lines in an order and puts them on pins both drawn from its seed, so the RTL's line indices and LINE pin map vary: an RTL that puts line i on pin i, whatever the map, passes all 24 with the identity map and fails 22 of 24 so. 60 pass; a model whose followers see edges a cycle early (EDGE_LAT − 1), which passes every oracle on the model, fails 10 of 12 |
 | random bus program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_BUS` (12) random I2C programs from `emu/gen`'s bus family (plain drives on SDA and SCL by both parties, HALTs in role blocks), each the first accepted recipe from its seed. None has a lead block or an ABORT step: lead recipes compile about one in forty, so the first accepted one never is |
 | random lead program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_LEAD` (6) bus programs with lead blocks, each the first accepted recipe from seed 50000 + 1000 k whose run takes a bus exit to `abort_pc` (the RTL's role does; for ctl, which takes none, a peer). An RTL with no bus exits fails 4 of 6 (tgt and mon), and passes every random bus program |
+| rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Before devOps's RXDATA fix (#83), a push during a read of an empty RX tore the word or popped it unseen, and the host lost 4 of the 8 |
 
 Every test compares the pins, ACT and the status, at gate level too. There, illegal and role branches check
 only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
