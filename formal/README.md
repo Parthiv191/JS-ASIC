@@ -6,14 +6,20 @@ Unbounded proofs of the chip's small blocks against reference models written apa
 
 | Block | Proves | Status |
 |---|---|---|
-| `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, with `addr` the next byte to fetch. `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
+| `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each SCK rise the host makes in a frame reaches host_spi as one rise with the host's MOSI bit, so the reference reads the bytes the host sent. Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, and in a read `addr` holds the next byte to fetch from its `rd` through the byte (project.v decodes it 4 clk after `rd`). `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
 
 **What is assumed.** For host_spi:
-- **The host keeps §4's timing at its pins.** It runs mode 0, each SCK level lasts >= 4 clk, and
-  CS moves only while SCK is low. Each of the chip's synchronizers adds 0 or 1 clk on its own, so
-  host_spi may see a 3-clk SCK level and CS within a clk of an SCK edge. MOSI is free.
+- **The host keeps §4's timing at its pins.**
+  - It runs mode 0, and each SCK level lasts >= 4 clk.
+  - CS falls >= 1 clk before the first SCK rise, rises only while SCK is low, and stays high
+    >= 4 clk between frames.
+  - MOSI moves only while SCK is low, >= 2 clk before the next rise.
+  - Each of the chip's synchronizers adds 0 or 1 clk on its own, so host_spi may see a 3-clk SCK
+    level and CS within a clk of an SCK edge.
+  - The channel assertions check that every pin rise still reaches host_spi intact. Relax the CS
+    lead to under a clk and they fail: the first bit is lost.
 - **The memory answers an `rd` within 32 clk**, as host_spi.v's header contract says: the byte at
-  the `rd`'s address holds until the next `rd`.
+  the `rd`'s address holds until the next `rd`. The model gives it 33 clk, which is lenient.
 - **Where §4 is silent, the reference copies the RTL:** each pulse's latency (`wr`, `rd` and
   `sent` one clk after the bit that makes them, `frame_end` two after CS), and MISO being 0 outside
   data.
@@ -32,9 +38,9 @@ Unbounded proofs of the chip's small blocks against reference models written apa
   FAIL: PDR finds the trace at any depth. The tasks are marked `expect fail`, so sby succeeds only
   when the proofs pass and every reach trace is found.
 - **Planted bugs** show the properties are tight enough. With the helper invariants left out
-  (`NO_HELPERS`), so that only the black-box properties count, PDR finds a trace for each of eight
-  planted host_spi bugs. The last two come from the review; the first version of these properties
-  missed both:
+  (`NO_HELPERS`), so that only the black-box properties count, PDR finds a trace for each of nine
+  planted host_spi bugs. The last three come from the review; earlier versions of these
+  properties missed all three:
   - pair mode toggling bit 1 instead of bit 0;
   - a written byte losing its last bit;
   - `sent_addr` taking the next address;
@@ -42,7 +48,8 @@ Unbounded proofs of the chip's small blocks against reference models written apa
   - `frame_end` on CS assert instead of deassert;
   - no `rd` after ADDR_L;
   - MISO lagging its shift by 4 clk, which a real host would sample as the previous bit;
-  - a read's address advancing 1 clk after its `rd`, so the `rd` names the old byte.
+  - a read's address advancing 1 clk after its `rd`, so the `rd` names the old byte;
+  - a read's address changing between `rd`s, where project.v still decodes it.
 - **One thing to watch for:** slang drops `(* anyconst *)` and doesn't parse `$anyconst`. For a
   symbolic constant, use a register with no initial value that keeps its value.
 
