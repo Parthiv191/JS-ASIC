@@ -419,3 +419,28 @@ async def test_trace_port(dut):
     assert marks == [(1, 0x42, 4)]
     assert int(eng.tr_halted.value) == 1
     assert int(eng.tr_tb.value) == 0
+
+
+@cocotb.test()
+async def test_soft_reset_releases_pins(dut):
+    """SOFT_RESET on a running engine releases its pins and keeps them released, whichever
+    clock phase the write lands in: the engine must not take its start step again."""
+    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
+    lines[0] = line_byte(0, od=False, owner=0, idle=0)   # PP, P0, idle 0: driven from the start
+    loop = Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=0)
+    for pre in range(4):   # every alignment of the write with the two phases
+        await reset(dut)
+        host = Host(dut)
+        await run_program(host, [encode(loop)], 0, lines)
+        await ClockCycles(dut.clk, 50 + pre)
+        oe = []
+
+        async def watch():
+            for _ in range(600):
+                await ClockCycles(dut.clk, 1)
+                oe.append(int(dut.uio_oe.value) & 1)
+        w = cocotb.start_soon(watch())
+        await host.write(SOFT_RESET, [1])
+        await w
+        first = oe.index(0)
+        assert 1 not in oe[first:], f"alignment {pre}: pin 0 driven again after SOFT_RESET"
