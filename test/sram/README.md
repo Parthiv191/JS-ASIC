@@ -1,7 +1,7 @@
 # Vendored SRAM simulation models
 
 Byte-for-byte copies of the IHP Open PDK's behavioural models for the
-`RM_IHPSG13_1P_256x16_c2_bm_bist` single-port SRAM macro, for simulation only.
+`RM_IHPSG13_1P_512x32_c2_bm_bist` single-port SRAM macro (and its shared behavioural core), for simulation only.
 The RTL and gate-level cocotb runs need them; CI's RTL test job has no PDK
 installed. LibreLane never reads these files: it gets the macro's LEF, GDS and
 liberty from the PDK through `MACROS` in `src/config.json`.
