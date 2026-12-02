@@ -10,6 +10,8 @@ src/config_merged.json
 test/sim_build
 test/__pycache__/
 test/results.xml
+test/cosim/results.xml
+test/cosim/sim_build
 test/gate_level_netlist.v
 
 # local python env
