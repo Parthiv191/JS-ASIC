@@ -21,17 +21,17 @@ from cocotb.triggers import RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from emu.isa import AluOp, BrCond, F_ABORT, Instr, Op, Owner, RawOp, Role, encode, li, role_if_operand
+from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
-from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, RUN, STATUS_HOST_ERR, Host, eng_read, reset, run_program,
-                  wait_halted, write_tables)
+from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, RUN, STATUS_HOST_ERR, Host, reset, run_program,
+                  wait_halted)
 
 GL = os.environ.get("GATES") == "yes"
 
 STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x03, 0x0A, 0x10, 0x12, 0x14
 MEM2_BUSY = 1 << 3
 T_DATA, T_BUS, T_EVENT, T_MARK, T_MEAS, T_TIME_EXT = 0, 1, 2, 3, 4, 15
-K_OVERRUN, K_LEVEL, K_ABORT = 0, 3, 6
+K_OVERRUN, K_LEVEL = 0, 3
 HALT = Instr(Op.HALT)
 
 if not GL:
@@ -167,7 +167,7 @@ async def test_mem2_busy(dut):
     assert await status() & STATUS_HOST_ERR, "a column 2 write while busy was not refused"
     await host.write(ERR_CLR, [1])
     assert await host.read_words(COL2, 1) == [0], "column 2 doesn't read 0 while busy"
-    await host.write(CAP_CTRL, [0x3E])                    # shift 15, engine 1, off
+    await host.write(CAP_CTRL, [0x7E])                    # report_en (not built), shift 15, engine 1, off
     assert (await host.read(CAP_CTRL, 1))[0] == 0x3E and not await status() & MEM2_BUSY
     await host.write(MEM2_MODE, [0])
     assert not await status() & STATUS_HOST_ERR and (await host.read(MEM2_MODE, 1))[0] == 0
@@ -255,12 +255,15 @@ def model(img, role, glitches=()):
     return replay(specs, 0, glitches=glitches)
 
 
-async def run_replay(dut, rep, role, shift=0):
+async def run_replay(dut, rep, role, shift, n):
     """The co-sim harness's run (test/cosim/harness.py) with capture on before RUN: the model's
-    other engines replayed into uio_in, and the trace port checked against the model."""
+    other engines replayed into uio_in, and the trace port checked against the model. Column 2's
+    first n + 1 words are filled with a non-record (type 13) first: the SRAM model powers up as X,
+    and the read-ahead past the last record would put X on MISO, which the Monitor reads."""
     await reset(dut)
     dut.uio_in.value = rep.stimulus[0]
     host = Host(dut)
+    await host.write_words(COL2, [0xDEADBEEF] * (n + 1))
     for addr, data in rep.image.host_writes():
         await host.write(addr, data)
     await host.write(ENG0 + E_ROLE, [int(role)])
@@ -276,7 +279,7 @@ async def run_replay(dut, rep, role, shift=0):
 
 async def check_model(dut, rep, role, shift=0):
     want, want_lost = reference(rep, role, shift)
-    host = await run_replay(dut, rep, role, shift)
+    host = await run_replay(dut, rep, role, shift, len(want))
     recs, lost = await cap_read(host)
     assert same(recs, want) and lost == want_lost, \
         f"{role.name}: RTL (CAP_LOST {lost})\n{show(recs)}\nmodel (CAP_LOST {want_lost})\n{show(want)}"
@@ -290,7 +293,7 @@ async def test_i2c_write(dut, role):
     runs no detector: BUS records only for P1 and MON. DATA: the byte for those who follow it,
     the ACK for those who follow that. MEAS from both bus CONDs; MARK 1."""
     r = Role[role]
-    recs, _ = await check_model(dut, model(i2c_write(), r), r, shift=1)
+    recs, _ = await check_model(dut, model(i2c_write(), r), r)
     types = [t for t, _, _ in recs]
     assert types.count(T_MEAS) == 2 and types[-1] == T_MARK
     assert ([(t, v) for t, _, v in recs if t == T_BUS] == ([] if r == Role.P0 else [(T_BUS, 0), (T_BUS, 1)]))
@@ -304,7 +307,7 @@ async def test_select_duplex(dut, role):
     """A duplex SPI byte under SELECT (test_bus.spi_select): each role follows at least one data
     line, so each gets one DATA record, packed (0x3C << 8 | 0xA4)."""
     r = Role[role]
-    recs, _ = await check_model(dut, model(spi_select(), r), r)
+    recs, _ = await check_model(dut, model(spi_select(), r), r, shift=1)
     assert [v for t, _, v in recs if t == T_DATA] == [0x3CA4]
 
 
@@ -318,12 +321,17 @@ async def test_i2c_bus_exit(dut, role):
 
 
 @cocotb.test(skip=GL)
-async def test_queue_drop(dut):
-    """A HOLD followed late (now 10, past its midpoint) with ABORT, its line glitched low: OVERRUN,
-    LEVEL and ABORT in one cycle. The 2-entry queue takes the first two in kind order and drops
-    ABORT (CAP_LOST 1). MARK 1 (now 2) comes before, MARK 9 at abort_pc after."""
+@cocotb.parametrize(cs_fall=[None, 8, 9])
+async def test_queue_drop(dut, cs_fall):
+    """A HOLD (pc 4) followed late (now 10, past its midpoint) with ABORT, its line glitched low:
+    OVERRUN, LEVEL and ABORT in one cycle, 8 after MARK 1 (now 2). The 2-entry queue takes the
+    first two in kind order and drops ABORT (CAP_LOST 1). A SELECT START confirmed in that cycle
+    (cs falls at tick 8) goes first, so LEVEL is dropped too (CAP_LOST 2); one confirmed the
+    cycle after (tick 9) gets the second entry as it moves on (Δt 1). MARK 9 at abort_pc ends it."""
     d = Description("drop", parties=("a", "b"))
     ln = d.line("l", owner="a", idle=1)
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=0)
     d.mark(1)
     for _ in range(3):
         d.nop()
@@ -333,9 +341,11 @@ async def test_queue_drop(dut):
     d.mark(9)
     d.halt()
     d.abort_to("x")
-    img = compile_desc(d, check_timing=False)
-    rep = model(img, Role.P1, glitches=[Glitch(0, 0, 40, 0)])
-    recs, lost = await check_model(dut, rep, Role.P1)
-    ev = [(K_OVERRUN, 4), (K_LEVEL, 4)]
-    assert recs[:3] == [(T_MARK, recs[0][1], 1)] + [(T_EVENT, dt, pc << 4 | k) for (k, pc), dt in zip(ev, (8, 0))]
-    assert recs[3][0] == T_MARK and recs[3][2] == 9 and lost == 1
+    img = compile_desc(d, check_timing=False, check_levels=False)
+    glitches = [Glitch(0, 0, 40, 0)] + ([] if cs_fall is None else [Glitch(1, cs_fall, 30, 0)])
+    recs, lost = await check_model(dut, model(img, Role.P1, glitches), Role.P1)
+    overrun, level, start = (T_EVENT, 8, 4 << 4 | K_OVERRUN), (T_EVENT, 0, 4 << 4 | K_LEVEL), (T_BUS, 1, 0)
+    want = {None: ([overrun, level], 1), 8: ([(T_BUS, 8, 0), (T_EVENT, 0, 4 << 4 | K_OVERRUN)], 2),
+            9: ([overrun, level, start], 1)}[cs_fall]
+    assert recs[1:-1] == want[0] and lost == want[1], show(recs)
+    assert recs[0][::2] == (T_MARK, 1) and recs[-1][::2] == (T_MARK, 9)
