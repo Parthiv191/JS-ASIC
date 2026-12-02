@@ -1,0 +1,148 @@
+`default_nettype none
+
+// Formal properties of engine 0's bus detector (isa §4.7) against a reference written from §4.7's
+// table, on engine.v alone.
+// - The pins are free, and so are the program (sram_dout), RUN and SOFT_RESET.
+// - The tables are held constants that start anywhere: the role, LINE[0..7] and the bus's kind,
+//   lines and confirm count (the host writes them only while stopped).
+// - bus.sby frees s0, `running` and `tick`, so the fetch and execute logic drops out, and the
+//   detector must be right for any run, halt and RUN pattern. The reference reads them too: they
+//   are the time base, not the detector.
+// What the detector reads is each pin through its synchronizer (`sync_s`) and the same a cycle
+// earlier (`sync_p`, which #83 preloads at RUN, so a level from before RUN makes no edge).
+// The hierarchical references need the slang frontend (`read_slang`).
+module bus_formal (
+    input wire        clk,
+    input wire [7:0]  pin_in,
+    input wire        run_in,
+    input wire        soft_reset,
+    input wire [31:0] sram_dout
+);
+  reg init = 1'b1;
+  always @(posedge clk) init <= 1'b0;
+
+  // held constants that start anywhere
+  reg [1:0]  role;
+  reg [63:0] line_cfg;
+  reg [15:0] bus_cfg;
+  always @(posedge clk) begin role <= role; line_cfg <= line_cfg; bus_cfg <= bus_cfg; end
+
+  // the phase bit, and RUN taking effect on a ph = 0 cycle (project.v)
+  reg ph = 1'b0, run = 1'b0;
+  always @(posedge clk) begin
+    ph <= init ? 1'b0 : ~ph;
+    if (init) run <= 1'b0; else if (ph) run <= run_in;
+  end
+
+  wire [8:0] fetch_addr;
+  wire [7:0] drv_low, drv_high, evt_unused;
+  engine #(.E(0)) dut (
+      .clk(clk), .rst_n(!init), .ph(ph), .run(run), .soft_reset(soft_reset), .role(role),
+      .line_cfg(line_cfg), .lane_cfg(96'h0), .prof_tab(336'h0), .abort_pc(9'd0), .bus_cfg(bus_cfg),
+      .pin_in(pin_in), .fetch(), .fetch_addr(fetch_addr), .sram_dout(sram_dout),
+      .drv_low(drv_low), .drv_high(drv_high), .reg_sel(3'd0), .reg_we(1'b0), .reg_wdata(16'h0),
+      .reg_rdata(), .viol_clr(16'h0), .irq_clr(1'b0), .running(), .halted(), .viol(), .evt(),
+      .irq(), .irq_id(), .xpc(), .fv_pc(), .fv_kind(), .now_o(), .tb_o(), .tx_push(1'b0),
+      .tx_wdata(16'h0), .tx_count(), .rx_pop(1'b0), .rx_count(), .rx_head(), .rx_next());
+
+  // ---------------------------------------------------------------- the reference (isa §4.7)
+  localparam [7:0] E = 8'd3;                      // EDGE_LAT
+  localparam [23:0] AGE_MAX = 24'h400000;         // the 2^22 clamp (isa §4.1)
+  wire [1:0] kind = bus_cfg[1:0];
+  wire [2:0] la = bus_cfg[4:2], lb = bus_cfg[7:5];
+  wire [7:0] cf = bus_cfg[15:8];
+  wire       i2c = kind == 2'd1, sel = kind == 2'd2;
+  wire [2:0] pa = line_cfg[{la, 3'd0} +: 3], pb = line_cfg[{lb, 3'd0} +: 3];
+  // the master line is bus_b (SCL) for I2C and bus_a (CS) for SELECT; its owner doesn't detect
+  wire [1:0] m_own = i2c ? line_cfg[{lb, 3'd4} +: 2] : line_cfg[{la, 3'd4} +: 2];
+  wire       live  = !init;
+  wire       running = dut.running, s0 = dut.s0, tick = dut.tick;
+  wire       detects = running && (i2c || sel) && (role == 2'd2 || m_own != role);
+  wire       a = dut.sync_s[pa], a_q = dut.sync_p[pa], b = dut.sync_s[pb], b_q = dut.sync_p[pb];
+
+  // a candidate at cycle c: an edge of bus_a; on I2C while bus_b read 1 now and a cycle ago
+  wire       cand = detects && a != a_q && (!i2c || (b && b_q));
+  // the pending candidate: n = cycles since c, its new level, and whether it is a rise (STOP)
+  reg        pv = 1'b0;
+  reg  [7:0] pn;
+  reg        plvl;
+  // its window holds this cycle: I2C, bus_b stays 1; SELECT, bus_a keeps its new level
+  wire       holds = i2c ? b : a == plvl;
+  // confirmed at the end of cycle c + confirm; in that cycle a window that held is confirmed
+  // first, then a new edge is the candidate
+  wire       conf_p = detects && pv && holds && pn == cf;
+  wire       conf_c = cand && cf == 8'd0;
+  wire       conf   = conf_p || conf_c;
+  wire       stop   = conf_p ? plvl : a;          // rise = STOP, fall = START
+  wire [8:0] age    = conf_p ? {1'b0, pn} + {1'b0, E} : {1'b0, E};   // now - (c - EDGE_LAT), up to 255 + 3
+  always @(posedge clk) begin
+    if (!live || soft_reset || !run || s0) pv <= 1'b0;
+    else begin
+      if (!detects || (pv && !holds) || conf_p) pv <= 1'b0;
+      else if (pv) pn <= pn + 8'd1;
+      if (cand && !conf_c) begin pv <= 1'b1; pn <= 8'd1; plvl <= a; end
+    end
+  end
+
+  // the anchors, as ages now - start_e and now - stop_e: 0 at reset, 1 the cycle after s0 (both
+  // anchors := 0 at now = 0), set on confirmation, else one more per tick up to the clamp
+  reg [23:0] start_age = 24'd0, stop_age = 24'd0;
+  always @(posedge clk) begin
+    if (!live || soft_reset) begin start_age <= 24'd0; stop_age <= 24'd0; end
+    else if (!run) ;
+    else if (s0) begin start_age <= 24'd1; stop_age <= 24'd1; end
+    else begin
+      start_age <= (conf && !stop) ? {15'h0, age} + 24'd1 : !tick ? start_age :
+                   (start_age >= AGE_MAX) ? AGE_MAX : start_age + 24'd1;
+      stop_age  <= (conf && stop) ? {15'h0, age} + 24'd1 : !tick ? stop_age :
+                   (stop_age >= AGE_MAX) ? AGE_MAX : stop_age + 24'd1;
+    end
+  end
+
+`ifndef REACH
+  always @(*) begin
+    if (live) begin
+      // B1: the START and STOP flags are set in exactly the cycles the reference confirms
+      assert (dut.evt_set[0] == (conf && !stop));
+      assert (dut.evt_set[1] == (conf && stop));
+      // B2: each anchor is c - EDGE_LAT of the candidate that set it, clamped at 2^22
+      assert (dut.start_age == $signed(start_age));
+      assert (dut.stop_age == $signed(stop_age));
+    end
+  end
+
+`ifndef NO_HELPERS
+  // helper invariants: the RTL's pending candidate is the reference's
+  always @(*) begin
+    if (live) begin
+      assert (dut.cand_v == pv);
+      if (pv) assert (dut.cand_n == pn && dut.cand_lvl == plvl && dut.cand_stop == plvl);
+      if (pv) assert (pn >= 8'd1 && pn <= cf);
+      assert (start_age <= AGE_MAX && stop_age <= AGE_MAX);
+    end
+  end
+`endif
+`else
+  // ---------------------------------------------------------------- reach checks
+  // Each asserts that a case never happens and must fail: the free pins and program reach it.
+  always @(*) begin
+    if (live) begin
+`ifdef REACH_START
+      assert (!(conf && !stop && i2c));                 // an I2C START confirmed
+`endif
+`ifdef REACH_STOP
+      assert (!(conf && stop && sel));                  // a SELECT STOP confirmed
+`endif
+`ifdef REACH_WINDOW
+      assert (!(conf_p && cf >= 8'd2));                 // a confirm after a window of 2 or more
+`endif
+`ifdef REACH_BOTH
+      assert (!(conf_p && cand));                       // confirmed in the cycle a new edge comes
+`endif
+`ifdef REACH_DROP
+      assert (!(pv && !holds && detects && cf >= 8'd2));  // a window that fails
+`endif
+    end
+  end
+`endif
+endmodule

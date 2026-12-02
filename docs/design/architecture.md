@@ -58,6 +58,10 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 - **Column 2 in capture mode** is a record FIFO. The writer appends; REPORT drains behind it in
   idle cycles, and the writer has priority. Records that don't fit are **dropped** and counted
   in `CAP_LOST`.
+  - Until REPORT (Plus) is built, nothing drains it, so it is a linear log of 512 records. Every
+    record after that is dropped and counted.
+  - `CAP_COUNT` counts the records written (0–512). `CAP_LOST` is 16 bits and saturates.
+  - While column 2 is busy, a host write sets `host_err` and a host read returns 0.
 - Changing `MEM2_MODE` while column 2 is busy is refused (`host_err`).
 - Column 2 powers up as random data. FZ_CTRL.clear (256 cycles) must finish before a RUN that
   fuzzes; a RUN during the clear sets `host_err` and is ignored.
@@ -99,7 +103,7 @@ trigger, W1C = write 1 to clear):
 | Addr | Contents |
 |---|---|
 | **0x0000 global** | 00 ID (0x5E) · 01 VERSION · 02 SCRATCH (RW) · 03 STATUS (boot_done, boot_err, host_err, mem2_busy, testmode, loopback) · 04 RUN · 05 SOFT_RESET (W1) · 06 IRQ (W1C) · 07 ERR_CLR (W1) · 08 DBG_HALT · 09 DBG_STEP (W1) · 0A MEM2_MODE · 0B PIN_CTRL (gpio_override, loopback) · 0C PINS (R) · 0D PIN_OE (R) · 0E PIN_OUT (W) · 0F PIN_OE_SET (W) · 10 CAP_CTRL (enable, engine, Δt shift, report_en) · 12 CAP_COUNT · 14 CAP_LOST · 16 REPORT_DIV (default 434 = 115200) · 18 ERR_MASK · 1A sizes (program/64, profiles, lanes, engines) |
-| **0x0400 shared tables (W, while stopped)** | 00–2F PROF[0..7] (min, nom, max LE; PROF0 ignored; PROF7 is copied into each engine's private slot at RUN) · 30–37 LINE[0..7], 1 byte each: `pin[2:0] od[3] owner[5:4] idle[6] gated[7]`; an unused slot is a released OD line, `0x68 + pin`, on a pin no line uses (the free pins in ascending order: the chip merges the slots per pin, so a slot on a line's pin would make that line OD); with no lines that is `0x68 + i`, each slot's reset value · 38–47 LANE[0..3], 4 bytes each: `{b0: data[2:0] clk[5:3] has_clk cpol · b1: cpha data2[3:1] has_d2 stretch nrzi · b2: ldelay[3:0] stuff_n[6:4] d2_comp · b3: 0}` · 4A ABORT_PC · 4C CRC width, 4D flags (bit 0 lsb_first), 4E poly, 50 init, 52 xorout · 54 BUS_KIND (0 NONE, 1 I2C, 2 SELECT, 3 SE0) · 55 BUS_AB (a[2:0], b[5:3]) · 56 BUS_CONFIRM · 57 PROF_SHIFT |
+| **0x0400 shared tables (W, while stopped)** | 00–2F PROF[0..7] (min, nom, max LE; PROF0 ignored; PROF7 is engine-private once `PROF` (Plus) is built; until then each engine reads the shared PROF7, so a resume uses what the host wrote while no engine ran) · 30–37 LINE[0..7], 1 byte each: `pin[2:0] od[3] owner[5:4] idle[6] gated[7]`; an unused slot is a released OD line, `0x68 + pin`, on a pin no line uses (the free pins in ascending order: the chip merges the slots per pin, so a slot on a line's pin would make that line OD); with no lines that is `0x68 + i`, each slot's reset value · 38–47 LANE[0..3], 4 bytes each: `{b0: data[2:0] clk[5:3] has_clk cpol · b1: cpha data2[3:1] has_d2 stretch nrzi · b2: ldelay[3:0] stuff_n[6:4] d2_comp · b3: 0}` · 4A ABORT_PC · 4C CRC width, 4D flags (bit 0 lsb_first), 4E poly, 50 init, 52 xorout · 54 BUS_KIND (0 NONE, 1 I2C, 2 SELECT, 3 SE0) · 55 BUS_AB (a[2:0], b[5:3]) · 56 BUS_CONFIRM · 57 PROF_SHIFT |
 | **0x1000–0x17FF** | program SRAM, 512 words × 4 bytes, little-endian (a word commits on its 4th byte) |
 | **0x2000 + 0x100·e** engine e | 00 ROLE (W) · 02 STATUS (running, halted, FIFO flags) · 03 FIFO counts · 04 PC · 06 VIOL (W1C, `isa.md` §7) · 08 EVT · 0A IRQ_ID · 0C FIRST_VIOL_PC · 0E FIRST_VIOL_KIND · 10 BREAK_PC (bit 15 = enable) · 12 REG_SEL (W) · 14 REG_DATA (r[REG_SEL]; writable while stopped or halted) · 16 TB · 1A NOW (3 bytes each) · 20 DBG_EXEC (W, 4 bytes; the 4th runs it) · 30 TXDATA (pair; pushes on the high byte) · 32 RXDATA (pair) |
 | **0x3000–0x37FF** | column 2 SRAM, 512 × 4 bytes, host access when idle |
@@ -115,6 +119,7 @@ DBG_HALT):
 | STATUS | bit 0 boot_done (1 when no boot runs), 1 boot_err, 2 host_err, 3 mem2_busy, 4 testmode, 5 loopback |
 | RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it and releases its lines; its state stays readable. r0–r7 keep their values (`isa.md` §1). |
 | SOFT_RESET | also clears that engine's RUN bit, so the engine is left stopped |
+| CAP_CTRL | bit 0 enable, bit 1 engine, bits [5:2] the Δt prescale exponent; `report_en` (Plus) isn't built yet. A write with enable set restarts the log |
 | IRQ | one W1C bit per engine |
 | ERR_CLR | clears `STATUS.host_err` |
 | ERR pin | the OR of the VIOL bits under ERR_MASK (all bits until ERR_MASK is built) |

@@ -1,0 +1,55 @@
+# Formal checks of engine 0's bus detector (isa §4.7); see bus_formal.sv.
+# Run from this folder: sby -f bus.sby. `prove` must pass (k-induction, the helper invariants
+# making it inductive); each reach_* task must FAIL (`expect fail`), its trace showing that the
+# free pins and program reach that case.
+[tasks]
+prove
+reach_start
+reach_stop
+reach_window
+reach_both
+reach_drop
+
+[options]
+mode prove
+prove: depth 4
+reach_start: expect fail
+reach_stop: expect fail
+reach_window: expect fail
+reach_both: expect fail
+reach_drop: expect fail
+
+[engines]
+prove: smtbmc yices
+reach_start: abc pdr
+reach_stop: abc pdr
+reach_window: abc pdr
+reach_both: abc pdr
+reach_drop: abc pdr
+
+[script]
+plugin -i slang
+prove: read_slang engine.v bus_formal.sv --top bus_formal
+reach_start: read_slang -D REACH -D REACH_START engine.v bus_formal.sv --top bus_formal
+reach_stop: read_slang -D REACH -D REACH_STOP engine.v bus_formal.sv --top bus_formal
+reach_window: read_slang -D REACH -D REACH_WINDOW engine.v bus_formal.sv --top bus_formal
+reach_both: read_slang -D REACH -D REACH_BOTH engine.v bus_formal.sv --top bus_formal
+reach_drop: read_slang -D REACH -D REACH_DROP engine.v bus_formal.sv --top bus_formal
+hierarchy -top bus_formal
+proc
+# the time base is free: when RUN's first own cycle comes, whether the engine runs, and when time ticks
+cutpoint w:dut.s0 w:dut.running w:dut.tick
+opt_clean
+prep -top bus_formal
+# PDR reads an AIG. First a register with no initial value becomes one with any initial value
+# (sby's own order), so no pass can fold a held register into a constant; then bit-blast, and let
+# the x of an out-of-range part-select be anything
+async2sync
+formalff -ff2anyinit
+techmap
+setundef -anyseq
+opt_clean
+
+[files]
+../../src/engine.v
+bus_formal.sv
