@@ -245,9 +245,7 @@ POLL_PUSHES = [0x1111 * (i + 1) for i in range(8)]  # 8: the RX FIFO's depth, so
 POLL_EVERY = 1500                                     # clk between pushes: DELAY 1495 (1496), LI, PUSH
 
 
-# expect_fail until the RTL's RXDATA keeps architecture §4's rule: a read that starts with RX empty
-# pops, or tears, the word the engine pushes during it (devOps: remove expect_fail with the fix)
-@cocotb.test(expect_fail=True)
+@cocotb.test()
 async def test_rxdata_polled(dut):
     """PUSH 8 words, 1500 clk apart, while the host reads RXDATA throughout the run, as a host
     streaming RX would. Each read takes about 400 clk and the gaps between them vary, so the
