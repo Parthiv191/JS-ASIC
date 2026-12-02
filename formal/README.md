@@ -8,6 +8,7 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
 |---|---|---|
 | `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each SCK rise the host makes in a frame reaches host_spi as one rise with the host's MOSI bit, so the reference reads the bytes the host sent. Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, and in a read `addr` holds the next byte to fetch from its `rd` through the byte (project.v decodes it 4 clk after `rd`). `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
 | `fetch/` | Engine 0's fetch (isa §4.0) on the whole chip: column 1, its port shared with the host (`mem_port` in project.v), and the prefetch register. **F1:** engine 0 reads column 1 only on its own cycles (`ph` = 0). **F2:** every instruction starts with the word column 1 holds at its pc. **F3:** no instruction is skipped or repeated: each start's pc is 0 after RUN, `abort_pc` after an abort, or else the successor the last instruction presented, and a word is fetched between any two starts. This holds for every step timing and branch outcome, and with the host reading column 1 while the engine runs | proven (12-02) |
+| `bus/` | Engine 0's bus detector (isa §4.7) against a reference written from §4.7's table, for I2C and SELECT in every role. **B1:** the START and STOP flags are set in exactly the cycles the reference confirms. A candidate is an edge of `bus_a`, on I2C only while `bus_b` read 1 now and a cycle ago. It is confirmed when its window holds for the next `bus_confirm` cycles (I2C: `bus_b` stays 1; SELECT: `bus_a` keeps its level). A new edge replaces it, except in its confirm cycle. The master line's owner doesn't detect. **B2:** each anchor is the confirmed candidate's cycle less EDGE_LAT, as an age that clamps at 2^22 | proven (12-02) |
 
 **What is assumed.** For host_spi:
 - **The host keeps §4's timing at its pins.**
@@ -58,6 +59,38 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
   no optimisation pass before that. `opt_dff` folds a held register with no initial value into an
   x, which a later `setundef` frees on every cycle. A symbolic constant then stops being constant,
   and a proof can pass vacuously. A first version of the fetch proof did: a planted bug got through.
+
+### bus
+**What is assumed.**
+- **The pins, the program, RUN and SOFT_RESET are free.**
+- **The tables are held constants that start anywhere:** the role, LINE[0..7], and the bus's kind,
+  lines and confirm count. The host writes them only while stopped.
+- **The time base is free.** `bus.sby` cuts `s0`, `running` and `tick` out of `engine.v`, so the
+  fetch and execute logic drops out. The detector must then be right for any run, halt and RUN
+  pattern. The reference reads the same three signals.
+- **What the detector reads** is each pin through its synchronizer, and the same a cycle earlier
+  (`sync_p`, which #83 preloads at RUN, so a level from before RUN makes no edge).
+
+**How it is built.**
+- **The proof is k-induction (yices, depth 4)** with helper invariants that tie the RTL's pending
+  candidate to the reference's. It takes seconds, and covers the 2^22 clamp, which no trace from
+  reset reaches.
+- **Reach tasks**, each expected to fail, show that these cases happen:
+  - an I2C START confirmed;
+  - a SELECT STOP confirmed;
+  - a confirm after a window of 2 or more cycles;
+  - a confirm in the cycle a new edge comes;
+  - a window that fails.
+- **Planted bugs.** With the helper invariants left out, so that only B1 and B2 count, PDR finds a
+  trace for each of these six within 9 cycles:
+  - I2C without the "`bus_b` read 1 a cycle ago" check;
+  - a confirm one cycle early;
+  - an anchor off by one;
+  - the master line's owner detecting;
+  - a new edge dropping the pending candidate in its confirm cycle;
+  - SELECT not checking that `bus_a` keeps its level.
+- **My reference had one bug, now fixed.** Its age was 8 bits wide, so it wrapped at a confirm
+  count of 253 + EDGE_LAT, where the RTL's is 24 bits wide.
 
 ### fetch
 **What is assumed.**
@@ -110,4 +143,5 @@ block's folder:
 sby -f host_spi.sby            # every task; exit 0 when each ends as expected (a few minutes)
 sby -f host_spi.sby prove      # one task
 sby -f fetch.sby               # about a minute
+sby -f bus.sby                 # under a minute
 ```
