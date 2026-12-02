@@ -12,9 +12,9 @@ import cocotb
 from harness import GATES, CosimMismatch, cosim
 
 from emu.compiler import compile_desc
-from emu.cosim import Kind, pulse, replay
+from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import INF, Instr, Op, Role, decode, encode
+from emu.isa import F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 
@@ -446,6 +446,20 @@ async def test_illegal(dut):
     img = replace(frame(), words=[encode(Instr(Op.ALU, sub=10)), encode(Instr(Op.HALT))], debug={})
     rep = model(img, Role.P0, peers=False)
     assert pulse(2, Kind.EVT, 0, 10) in rep.expected
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
+async def test_mark_irq(dut):
+    """isa §4.5, §7: a MARK with IRQ raises the IRQ pin and latches its id, a later one's id
+    replaces it, and a MARK without IRQ changes neither; the harness compares IRQ_ID and the pin.
+    (Raw words: a description can't ask for IRQ yet.)"""
+    words = [Instr(Op.MARK, flags=F_IRQ, operand=0x12), Instr(Op.MARK, flags=F_IRQ, operand=0x345),
+             Instr(Op.MARK, operand=0x7), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = model(img, Role.P0, peers=False)
+    st = status(rep.trace, 0, img)
+    assert (st.irq, st.irq_id, st.viol) == (True, 0x345, 0)
     await cosim(dut, rep, Role.P0)
 
 
