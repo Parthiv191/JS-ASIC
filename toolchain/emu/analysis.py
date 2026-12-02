@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .compiler import Diagnostic, Lowered
+from .compiler import Diagnostic, Lowered, Span
 from .image import Profile
 from .isa import (
-    EDGE_LAT as E, F_ABORT, F_CHK, F_REG, INF, ISSUE, NUM_REGS, QUANT as Q, U, BrCond, BusKind, Dst, Instr, Op, Owner,
+    EDGE_LAT as E, F_ABORT, F_CHK, F_REG, INF, ISSUE, NUM_REGS, QUANT as Q, TIMED_OPS, U, BrCond, BusKind, Dst,
+    Instr, Op, Owner,
     CondKind, FzOp, RawOp, Role, Src, FZ_END_CYCLES, FZ_NEXT_CYCLES, FZ_TOK_CYCLES,
     reg_of, unpack_cond, unpack_role_if, unpack_xfer,
 )
@@ -159,6 +160,8 @@ def check_branches(desc, low: Lowered) -> list[Diagnostic]:
 _LG, _SHUT = "LG", "SHUT"   # a pending OD let-go (low until the lane's next clock edge); a shut gate
 _LGX = "LG?"                # a pending OD let-go of a bit of unknown level (taken at that edge)
 _SHUT1 = "SHUT?"            # a gated line shut on some paths, released or driven 1 on the others
+_LGU = "LG??"               # unknown, and it may hold a let-go: one path's let-go met a drive, or an
+                            # unknown, on another. Nothing but a new drive resolves it
 _READS_1 = (_SHUT, _SHUT1, 1)
 # A let-go taken at an edge a COND or HOLD made: ("REL", k), possibly still low for k more cycles
 # (the release comes ldelay after the edge, isa §4.3). An XFER's own edges release it within that
@@ -169,17 +172,116 @@ def _rel(v) -> bool:
     return isinstance(v, tuple)
 
 
+def _letgo(v) -> bool:
+    """A let-go may still release the line later."""
+    return v in (_LG, _LGX, _LGU) or _rel(v)
+
+
 def _join(x, y):
     """Two paths' drives: the same, a gated line that reads 1 on both, a let-go pending on one
-    and released (or pending) on the other, or unknown."""
+    and released (or pending) on the other, a let-go held (not yet taken) on one and taken or
+    released on the other (it may still be held), a let-go on one and anything else on the other
+    (unknown, and it may still release: plain unknown would hide it from the SCL check), or
+    unknown."""
     if x == y:
         return x
     if _rel(x) and (_rel(y) or y == 1) or _rel(y) and x == 1:
         return ("REL", max(v[1] for v in (x, y) if _rel(v)))
-    if {x, y} <= {_LG, _LGX, 1} if not (_rel(x) or _rel(y)) else False:
+    if all(v in (_LG, _LGX, 1) or _rel(v) for v in (x, y)):
         return _LGX
+    if _letgo(x) or _letgo(y):
+        return _LGU
     return _SHUT1 if x in _READS_1 and y in _READS_1 else None
 _PARTIES = (Role.P0, Role.P1)
+
+
+def _leaves(ins: Instr, ln: int, lines, lanes):
+    """What `ins` leaves line `ln` at for a party that drives it there, as check_levels' step()
+    has it: a COND its post-edge level, a HOLD its level, an XFER its clock at cpol, a PP data line
+    or a bit from ONES at that, an OD data line's let-go of a 0 or an unknown bit (clocked), or
+    unknown (unclocked); a RAW: unknown."""
+    if ins.op == Op.COND:
+        return 0 if CondKind(unpack_cond(ins.operand)[0]) in (CondKind.FALL, CondKind.START) else 1
+    if ins.op == Op.HOLD:
+        return ins.operand & 1
+    if ins.op == Op.XFER:
+        la = lanes[ins.line]
+        const = {Src.ZERO: 0, Src.ONES: 1}.get(unpack_xfer(ins.operand)[1])
+        if ln == la.clk:
+            return la.cpol
+        if lines[ln].kind == "pp" or const == 1:
+            return const
+        return (_LG if const == 0 else _LGX) if la.clk is not None else None
+    return None
+
+
+def _halt_after(instrs: list[Instr], ends, role: Role, apc) -> bool:
+    """`role` may halt after one of the CONDs at `ends`, before any timed step or abort_pc."""
+    seen, todo = set(), [n for e in ends for n in successors(instrs, e, role)]
+    while todo:
+        q = todo.pop()
+        if q in seen or q == apc:
+            continue
+        seen.add(q)
+        if instrs[q].op == Op.HALT:
+            return True
+        if instrs[q].op not in TIMED_OPS:
+            todo.extend(successors(instrs, q, role))
+    return False
+
+
+def _halt_release(lines, owner: Role) -> dict:
+    """line -> what a HALT leaves `owner`'s drive of it at (isa §4.1): its OD lines released, its
+    gated lines shut; its PP lines keep their level (absent)."""
+    return {i: 1 if ln.kind == "od" else _SHUT for i, ln in enumerate(lines)
+            if ln.kind == "od" or ln.gated and int(ln.owner) == int(owner)}
+
+
+def away_regions(instrs: list[Instr], spans: list[Span]) -> list[tuple]:
+    """(block, leader, owner, region, ends) for each lead block whose leader's exit follows its
+    bus COND's owner (R3-lead): the pcs on the owner's role path from the block's successor S up
+    to a COND START/STOP that ends the leader's exit (one of the kind it follows; a START too where
+    that step has ABORT; any, where an earlier step of the exit has ABORT), and those ends."""
+    out = []
+    for sp in spans:
+        if not sp.lead:
+            continue
+        (leader,) = sp.roles
+        body = [instrs[q] for q in range(sp.start, sp.end)]
+        bus = [i for i in body if i.op == Op.COND and unpack_cond(i.operand)[0] in (CondKind.START, CondKind.STOP)]
+        followed = [i for i in bus if i.owner in (Owner.P0, Owner.P1) and int(i.owner) != int(leader)]
+        if not followed:
+            continue
+        kinds = {CondKind(unpack_cond(i.operand)[0]) for i in followed}
+        if any(i.flags & F_ABORT for i in followed):
+            kinds.add(CondKind.START)
+        if any(i.op in TIMED_OPS and i.flags & F_ABORT and all(i is not f for f in followed) for i in body):
+            kinds |= {CondKind.START, CondKind.STOP}
+        owner = Role(int(followed[0].owner))
+        region, ends, seen, todo = set(), set(), set(), [sp.end]
+        while todo:
+            pc = todo.pop()
+            if pc in seen or pc >= len(instrs) or instrs[pc].op == Op.HALT:
+                continue
+            seen.add(pc)
+            ins = instrs[pc]
+            if ins.op == Op.COND and unpack_cond(ins.operand)[0] in kinds:
+                ends.add(pc)
+                continue
+            region.add(pc)
+            todo.extend(successors(instrs, pc, owner))
+        out.append((sp, leader, owner, region, ends))
+    return out
+
+
+def leaders_away(instrs: list[Instr], spans: list[Span]) -> dict[int, set]:
+    """pc -> the parties that may be away there: a lead block's leader whose exit follows its bus
+    COND, while that COND's owner runs on from the block's successor without it (away_regions)."""
+    away: dict[int, set] = {}
+    for _, leader, _, region, _ in away_regions(instrs, spans):
+        for pc in region:
+            away.setdefault(pc, set()).add(leader)
+    return away
 
 
 def check_levels(desc, low: Lowered) -> list[Diagnostic]:
@@ -197,12 +299,19 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
     - a gated line is released while its gate is shut: at RUN and after a SELECT STOP, until the
       next timed step its engine runs. RAW SET does nothing then (isa §2). Where a path with the
       gate shut meets one where the line is released or 1, it reads 1 (_SHUT1);
-    - a role block r skips leaves unknown whatever its parties may drive in it;
+    - a role block r skips leaves its parties' drives as they were or at a level one of their drives
+      in it leaves (a RAW's: unknown);
+    - a lead block's leader that follows its exit's bus COND may be away while its owner runs on from
+      the block's successor (R3-lead): its drives there may or may not be made;
     - anything else, and paths that disagree, leave a drive unknown.
 
     COND START/STOP are the edges on `bus_a` (START = FALL, STOP = RISE); on I2C, SCL must be high
     too. On SELECT, a HOLD or RAW SET by CS's owner must keep CS at its level (R1-bus, its own
-    walk, which also starts at abort_pc). The paths from an abort or bus exit into abort_pc are not walked yet (isa §5, open)."""
+    walk, which also starts at abort_pc). On I2C, R1-bus: a HOLD, COND FALL/RISE or RAW SET/REL on
+    SDA comes with SCL low or leaves SDA as it is, and a HALT doesn't release SDA with SCL high (nor,
+    by SCL's owner, SCL before an SDA let-go's release). Of the
+    paths from an abort or bus exit into abort_pc, only the others' bus exit from a lead block's
+    successor, where its exit makes its own bus COND, is walked (isa §5, open)."""
     instrs = low.instrs
     diags = _Diags(desc, low)
     img = low.image
@@ -214,6 +323,8 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
     scl = img.bus.b if kind == BusKind.I2C else None
     span_at = {pc: sp for sp in low.spans for pc in range(sp.start, sp.end)}
     block_at = {sp.role_if_pc: sp for sp in low.spans}
+    away = leaders_away(instrs, low.spans)
+    regions = away_regions(instrs, low.spans)
 
     def runs(pc: int) -> tuple:
         sp = span_at.get(pc)
@@ -245,8 +356,57 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             out += [(q, ins.ra) for q in ex]
         return out
 
-    touched = {sp.role_if_pc: {(q, ln) for pc in range(sp.start, sp.end) for q, ln in drives(pc)}
-               for sp in low.spans}
+    def paced(sp: Span) -> bool:
+        """A lead block whose successor S waits for the leader: it clocks S, or owns it (R3-lead).
+        The others then wait in S until the leader's exit makes its bus COND, a bus exit for them,
+        so they never run past S on an exit path. Not a COND START: a followed START ignores the
+        STOP (§4.2), and the others complete it when the leader comes back from abort_pc. (With S
+        another party's, they run on meanwhile: isa §5 R1-bus, open.)"""
+        s = instrs[sp.end] if sp.end < len(instrs) else None
+        if not sp.lead or s is None or s.op == Op.COND and edge_line(s)[0] == CondKind.START:
+            return False
+        (leader,) = sp.roles
+        if s.op == Op.XFER and lanes[s.line].clk is not None:
+            return int(lines[lanes[s.line].clk].owner) == int(leader)
+        return s.owner != Owner.SHARED and int(s.owner) == int(leader)
+
+    def to_exit(sp: Span) -> set[int]:
+        """The block's pcs a party that skips it meets the drives of. A paced lead block's other
+        paths run a bus COND and branch to abort_pc (R3-lead), a bus exit for the others before S
+        completes, so only those on a path to its fall-through exit."""
+        if not paced(sp):
+            return set(range(sp.start, sp.end))
+        (leader,) = sp.roles
+        ok: set[int] = set()
+        grew = True
+        while grew:
+            grew = False
+            for pc in range(sp.start, sp.end):
+                if pc not in ok and any(s == sp.end or s in ok for s in _role_successors(instrs, pc, leader)):
+                    ok.add(pc)
+                    grew = True
+        return ok
+
+    def block_drives(sp: Span) -> dict:
+        """(party, line) -> what the block may leave it at: any of its drives there (or none)."""
+        out: dict = {}
+        for pc in to_exit(sp):
+            for q, ln in drives(pc):
+                v = _leaves(instrs[pc], ln, lines, lanes)
+                out[(q, ln)] = _join(out[(q, ln)], v) if (q, ln) in out else v
+        return out
+
+    touched = {sp.role_if_pc: block_drives(sp) for sp in low.spans}
+
+    def owner_halt(owner, ends) -> dict:
+        """A followed exit's owner that may halt after that COND instead of going on at abort_pc
+        (R3-lead) leaves the leader, back at abort_pc, its lines as a HALT releases them. (Where it
+        goes on there, the leader's walk gets there too along its fall-through path, the owner's
+        drives made.)"""
+        return _halt_release(lines, owner) if _halt_after(instrs, ends, owner, apc) else {}
+    # a party that may HALT in a block another skips has released its lines (isa §4.1), or not
+    halted = {sp.role_if_pc: {q for pc in range(sp.start, sp.end) if instrs[pc].op == Op.HALT for q in runs(pc)}
+              for sp in low.spans}
 
     def wire(st, i):
         ln = lines[i]
@@ -256,7 +416,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
         vals = [st[int(q)][i] for q in _PARTIES]
         if any(v in (0, _LG) for v in vals):
             return 0
-        return None if any(v is None or v == _LGX or _rel(v) for v in vals) else 1
+        return None if any(v is None or v in (_LGX, _LGU) or _rel(v) for v in vals) else 1
 
     ppm = img.tolerance_ppm
 
@@ -282,7 +442,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
                     if dl is not None:
                         for q in _PARTIES:
                             v = st[int(q)][dl]
-                            if not (v in (_LG, _LGX) or _rel(v)):
+                            if not _letgo(v):
                                 continue
                             if how == "maybe":
                                 if scl is not None and dl == bus_a:
@@ -290,8 +450,8 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
                                               f"edge here, which may take the let-go on SDA "
                                               f"({lines[dl].name}) and release it later with SCL high: "
                                               f"a STOP to the others (isa §4.3, §4.7)")
-                                st[int(q)][dl] = None
-                            elif _rel(v):
+                                st[int(q)][dl] = _LGU if v == _LGU else None
+                            elif _rel(v) or v == _LGU and how == "cond":
                                 pass
                             elif how == "cond" or la.ldelay > H - E - 2:
                                 if how == "xfer" and scl is not None and dl == bus_a:
@@ -299,8 +459,8 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
                                               f"the let-go on SDA ({lines[dl].name}, ldelay {la.ldelay}): it "
                                               f"may release SDA with SCL high, a STOP to the others "
                                               f"(isa §4.3, §4.7)")
-                                st[int(q)][dl] = ("REL", need)
-                            else:
+                                st[int(q)][dl] = _LGU if v == _LGU else ("REL", need)
+                            elif v != _LGU:
                                 st[int(q)][dl] = 1
 
     def check(st, pc: int, ins: Instr, r: Role) -> None:
@@ -357,6 +517,209 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
                     state[s] = new
                     work.append(s)
 
+    def raw_in_hold_slots(r: Role) -> None:
+        """A HOLD's owner finishes it when it starts (isa §4.2), so its untimed instructions up to
+        its next timed step run in the HOLD's slot: a RAW there that changes the HOLD's line does so
+        before the followers sample it, and they read the wrong level. So does a HALT, which
+        releases OD and gated lines (isa §4.1), after a HOLD 0 on one."""
+        for pc, ins in enumerate(instrs):
+            if ins.op != Op.HOLD or r not in runs(pc) or not does(ins.owner, r):
+                continue
+            level, line = ins.operand & 1, ins.line
+            seen, work = set(), list(successors(instrs, pc, r))
+            while work:
+                q = work.pop()
+                if q in seen:
+                    continue
+                seen.add(q)
+                nxt = instrs[q]
+                if nxt.op in (Op.COND, Op.HOLD, Op.XFER):
+                    continue
+                if (nxt.op == Op.RAW and nxt.sub in (RawOp.SET, RawOp.REL) and nxt.ra == line and r in runs(q)
+                        and not (nxt.sub == RawOp.SET and nxt.operand & 1 == level)
+                        and not (nxt.sub == RawOp.REL and level == 1 and lines[line].kind == "od")):
+                    what = f"RAW SET {nxt.operand & 1}" if nxt.sub == RawOp.SET else "RAW REL"
+                    diags.add("R2-edge", q, f"{what} on {lines[line].name} by {r.name} comes in the slot of its "
+                                            f"HOLD {level} at pc {pc} (its owner finishes a HOLD when it starts), "
+                                            f"so it changes the line before the HOLD's followers sample it "
+                                            f"(isa §4.2)")
+                if (nxt.op == Op.HALT and r in runs(q) and level == 0
+                        and (lines[line].kind == "od" or lines[line].gated)):
+                    diags.add("R2-edge", q, f"HALT by {r.name} comes in the slot of its HOLD 0 on "
+                                            f"{lines[line].name} at pc {pc} (its owner finishes a HOLD when it "
+                                            f"starts), and releases the line before the HOLD's followers sample "
+                                            f"it (isa §4.1, §4.2)")
+                work += successors(instrs, q, r)
+
+    lead_pcs = {pc for sp in low.spans if sp.lead for pc in range(sp.start, sp.end)}
+
+    def lb(x: int) -> int:
+        """At least this many of the doer's cycles, for a nominal x (less drift and QUANT)."""
+        return max(0, x - drift(2 * ppm, x) - Q)
+
+    def scl_falls(q: int, r: Role, t: int, tb: int) -> str | None:
+        """What r's instruction at q is, if it may take SCL low before `need`, with r at t and its
+        anchor at tb: a RAW SET 0 at t; a HOLD 0 or an unclocked XFER on SCL at its start,
+        max(t, tb); a COND FALL at max(t, tb + nom); a clocked XFER at its first leading edge,
+        max(t, tb + H) (isa §4.2, §4.3)."""
+        ins = instrs[q]
+        if r not in runs(q):
+            return None
+        if ins.op == Op.RAW:
+            ok = ins.sub == RawOp.SET and not ins.operand & 1 and ins.ra == scl
+            return "RAW SET 0" if ok and t < need else None
+        if ins.op == Op.HOLD:
+            ok = ins.line == scl and not ins.operand & 1 and does(ins.owner, r)
+            return "HOLD 0" if ok and max(t, tb) < need else None
+        if ins.op == Op.COND:
+            ok = edge_line(ins) == (CondKind.FALL, scl) and does(ins.owner, r)
+            return "COND FALL" if ok and max(t, tb + lb(nom_of(ins))) < need else None
+        if ins.op == Op.XFER:
+            ln = lanes[ins.line]
+            if ln.clk == scl and int(lines[scl].owner) == int(r):
+                return "a clocked XFER" if max(t, tb + lb(nom_of(ins))) < need else None
+            if ln.clk is None and ln.data == scl and does(ins.owner, r) and unpack_xfer(ins.operand)[1] != Src.ONES:
+                return "an XFER" if max(t, tb) < need else None
+        return None
+
+    def after(q: int, t: int, tb: int) -> tuple[int, int]:
+        """r's time and anchor after its instruction at q, at the least: U untimed (RAW DELAY n:
+        n rounded up to U); a COND done at max(t, tb + nom); a HOLD starts at max(t, tb) and moves
+        tb by nom; a clocked XFER of n bits ends at tb + 2nH; an unclocked one moves tb by n bits
+        and its owner finishes it at its last bit's start, tb + (n - 1) nom (isa §4.3)."""
+        ins = instrs[q]
+        if ins.op == Op.COND:
+            act = max(t, tb + lb(nom_of(ins)))
+            return act, act
+        if ins.op == Op.HOLD:
+            return max(t, tb), tb + lb(nom_of(ins))
+        if ins.op == Op.XFER:
+            n, P = unpack_xfer(ins.operand)[0], nom_of(ins)
+            if lanes[ins.line].clk is not None:
+                end = tb + lb(2 * n * P)
+                return max(t, end), end
+            return max(t, tb + lb((n - 1) * P)), tb + lb(n * P)
+        if ins.op == Op.RAW and ins.sub == RawOp.DELAY:
+            return t + max(U, -(-ins.operand // U) * U), tb
+        return t + U, tb
+
+    need = img.bus.confirm_cycles + 1 + Q + drift(2 * ppm, img.bus.confirm_cycles + 1 + E)
+
+    def raw_in_bus_slots(r: Role) -> None:
+        """R1-bus on I2C: the followers confirm a START or STOP only if SCL stays high for the
+        confirm window (isa §4.7), and its doer finishes a COND START/STOP at the edge. So SCL may
+        not fall before `need` of the doer's cycles from the edge: by an untimed instruction before
+        its next followed timed step, a timed step in its lead block (nobody follows it), or a HOLD
+        or an unclocked XFER with SCL as data next, which drive at their start. Its time t and
+        anchor tb are walked at the least (`after`), keeping per pc every pair that no other beats
+        on both. A followed HOLD or unclocked XFER it owns doesn't end the walk: it finishes them at
+        their start (an XFER at its last bit), and its next instructions come at once. (Any other
+        followed step is T5-watch's: the followers start it before its event, so after their
+        confirm.)"""
+        for pc, ins in enumerate(instrs):
+            if (ins.op != Op.COND or r not in runs(pc) or not does(ins.owner, r)
+                    or edge_line(ins)[0] not in (CondKind.START, CondKind.STOP)):
+                continue
+            best: dict[int, list[tuple[int, int]]] = {}
+            work = [(q, 0, 0) for q in successors(instrs, pc, r)]
+            while work:
+                q, t, tb = work.pop()
+                if t >= need or any(bt <= t and btb <= tb for bt, btb in best.get(q, ())):
+                    continue
+                best[q] = [(bt, btb) for bt, btb in best.get(q, ()) if not (t <= bt and tb <= btb)] + [(t, tb)]
+                nxt = instrs[q]
+                timed = nxt.op in (Op.COND, Op.HOLD, Op.XFER)
+                falls = scl_falls(q, r, t, tb)
+                if falls and (not timed or q in lead_pcs or falls in ("HOLD 0", "an XFER")):
+                    where = " in a lead block (nobody follows it)" if timed and q in lead_pcs else ""
+                    diags.add("R1-bus", q, f"{falls} on SCL ({lines[scl].name}) by {r.name}{where} comes before "
+                                           f"the followers confirm its COND {edge_line(ins)[0].name} at pc {pc} (its "
+                                           f"doer finishes it at the edge): SCL falls in their confirm window, so "
+                                           f"they drop it and wait for it (isa §4.7)")
+                own_slot = nxt.op == Op.HOLD or nxt.op == Op.XFER and lanes[nxt.line].clk is None
+                if timed and q not in lead_pcs and not (own_slot and does(nxt.owner, r)):
+                    continue
+                t2, tb2 = after(q, t, tb)
+                work += [(s2, t2, tb2) for s2 in successors(instrs, q, r)]
+
+    def next_timed(pc: int, role: Role) -> set[int]:
+        """The timed steps `role` may reach first after pc, past lead blocks' steps: nobody
+        follows those, and their leader does them (or follows only a bus COND, R3-lead), so none
+        waits in them for another party's edge."""
+        out: set[int] = set()
+        seen, work = set(), list(successors(instrs, pc, role))
+        while work:
+            q = work.pop()
+            if q in seen:
+                continue
+            seen.add(q)
+            if instrs[q].op in (Op.COND, Op.HOLD, Op.XFER) and q not in lead_pcs:
+                out.add(q)
+            else:
+                work += successors(instrs, q, role)
+        return out
+
+    def waits_for(q: int, block: frozenset) -> bool:
+        """Whether the others need a party of `block` (the RAW's role block, which they finish
+        first) to complete the timed step at q: a COND it does, a clocked XFER it clocks. A HOLD,
+        an unclocked XFER or a step of a party outside the block completes without them."""
+        s2 = instrs[q]
+        if s2.op == Op.XFER and lanes[s2.line].clk is not None:
+            who = lines[lanes[s2.line].clk].owner
+        elif s2.op == Op.COND and s2.owner != Owner.SHARED:
+            who = s2.owner
+        else:
+            return False
+        return any(int(who) == int(q2) for q2 in block)
+
+    def waiting_in(pc: int, r: Role) -> set[int]:
+        """The timed steps the others may be in when r's RAW at pc acts. MON and any party not in
+        its block skip it, so they are in r's next timed step (past its lead blocks' steps, and at a
+        lead block's successor S for a RAW in it), or, where that completes without r, past it on
+        their own paths."""
+        others = [q for q in ROLES if q != r]
+        sp = next((sp for sp in low.spans if sp.start <= pc < sp.end), None)
+        block = frozenset(sp.roles) if sp is not None else frozenset({r})
+        out: set[int] = set()
+        work = sorted(next_timed(pc, r) | ({sp.end} if sp is not None and sp.lead and sp.end < len(instrs) else set()))
+        while work:
+            q = work.pop()
+            if q in out:
+                continue
+            out.add(q)
+            if not waits_for(q, block):
+                for o in others:
+                    work += sorted(next_timed(q, o))
+        return out
+
+    def raw_edges(pc: int, r: Role, was, now) -> None:
+        """R2-edge: a RAW SET/REL is in a role block, which MON (and any party not in it) skips, so
+        they already wait in a later timed step when it acts (`waiting_in`). An edge it may make
+        that such a step waits for is taken as the step's own (isa §4.2, §4.3), a pulse too, though
+        the level is back by then: a COND FALL/RISE's on its line, a clocked XFER's leading edge on
+        its clock, and any edge on an unclocked XFER's data line with CHK (its followers check every
+        edge from its start)."""
+        raw = instrs[pc]
+        for q in sorted(waiting_in(pc, r)):
+            nxt = instrs[q]
+            if nxt.op == Op.COND and edge_line(nxt)[0] in (CondKind.FALL, CondKind.RISE) and nxt.line == raw.ra:
+                to, step_is = (0 if edge_line(nxt)[0] == CondKind.FALL else 1), f"COND {edge_line(nxt)[0].name}"
+            elif nxt.op == Op.XFER and lanes[nxt.line].clk == raw.ra:
+                to, step_is = 1 - lanes[nxt.line].cpol, "clocked XFER"
+            elif (nxt.op == Op.XFER and lanes[nxt.line].clk is None and lanes[nxt.line].data == raw.ra
+                  and nxt.flags & F_CHK):
+                to, step_is = None, "XFER with CHK"
+            else:
+                continue
+            edge = (was != now or was is None) if to is None else (was != to and (now is None or now == to))
+            if edge:
+                what = f"RAW SET {raw.operand & 1}" if raw.sub == RawOp.SET else "RAW REL"
+                where = f"take it to {to}" if to is not None else "make an edge"
+                diags.add("R2-edge", pc, f"{what} on {lines[raw.ra].name} by {r.name} may {where} while "
+                                         f"the others already wait in the {step_is} at pc {q} (they skip its "
+                                         f"role block, MON every one), so they take it as that step's edge "
+                                         f"(isa §4.2)")
+
     def clock_before(st, line: int):
         """The clock owner's drive and the wire, if `line` clocks a lane (else None)."""
         if not any(la.clk == line for la in lanes):
@@ -381,12 +744,42 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
         """On I2C, SCL doesn't rise while a let-go may still release SDA: an SDA rise with SCL
         high is a STOP to the others."""
         vals = [st[int(q)][bus_a] for q in _PARTIES]
-        if wire(st, scl) != 1 and any(v in (_LG, _LGX) or _rel(v) for v in vals) and 0 not in vals:
+        if wire(st, scl) != 1 and any(_letgo(v) for v in vals) and 0 not in vals:
             diags.add("R2-edge", pc, f"SCL ({lines[scl].name}) rises while a let-go may still release SDA "
                                      f"({lines[bus_a].name}) after it: an SDA rise with SCL high is a STOP "
                                      f"to the others (isa §4.3, §4.7)")
 
-    def step(st, pc: int) -> None:
+    def halt_sda(st, pc: int) -> None:
+        """R1-bus on I2C: HALT releases the lines of every party that runs it (isa §4.1), in any
+        order, so where SCL may be high once they let go, their SDA must already be released, or
+        the others see a STOP."""
+        qs = runs(pc)
+        let_go = [list(row) for row in st]
+        for q in qs:
+            let_go[int(q)][bus_a] = let_go[int(q)][scl] = 1
+        sda_was = wire(st, bus_a)
+        if (any(st[int(q)][bus_a] != 1 for q in qs) and (sda_was is None or wire(let_go, bus_a) != sda_was)
+                and wire(let_go, scl) != 0):
+            diags.add("R1-bus", pc, f"HALT by {' and '.join(q.name for q in qs)} releases SDA "
+                                    f"({lines[bus_a].name}), which it may still drive, where SCL "
+                                    f"({lines[scl].name}) may be high: a STOP to the others that no COND STOP "
+                                    f"times (isa §4.1, §4.7)")
+        # SCL's owner's HALT releases SCL: from low, that is a rise, which another's let-go on SDA
+        # may still be due to release after (as scl_rises)
+        others = [let_go[int(q)][bus_a] for q in _PARTIES]
+        if (any(int(q) == int(lines[scl].owner) for q in qs) and wire(st, scl) != 1
+                and any(_letgo(v) for v in others) and 0 not in others):
+            diags.add("R2-edge", pc, f"HALT by {' and '.join(q.name for q in qs)} releases SCL "
+                                    f"({lines[scl].name}), which may be low, while a let-go may still release "
+                                    f"SDA ({lines[bus_a].name}) after it: an SDA rise with SCL high is a STOP "
+                                    f"to the others (isa §4.1, §4.3, §4.7)")
+
+    def gone(q: Role, pc: int, walker: Role) -> bool:
+        """q, a lead block's leader, may be away at pc in another party's walk (in its own, it is
+        there: that is its path through the block's fall-through)."""
+        return q != walker and q in away.get(pc, ())
+
+    def step(st, pc: int, walker: Role) -> None:
         ins, ex = instrs[pc], runs(pc)
         if ins.op in (Op.COND, Op.HOLD, Op.XFER):
             # a timed step opens the gate of every engine that runs it (isa §2): its gated lines
@@ -406,7 +799,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             before = clock_before(st, line)
             for q in ex:
                 if does(ins.owner, q):
-                    st[int(q)][line] = level
+                    st[int(q)][line] = _join(level, st[int(q)][line]) if gone(q, pc, walker) else level
             clock_after(st, line, before, pc)
             # the STOP shuts the gate it opened: for a follower that holds only because T5-watch
             # has it start the COND STOP by the confirm cycle (a later start would reopen it)
@@ -419,19 +812,26 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             if la.clk is not None:
                 edge_on(st, la.clk, "xfer", pc, nom_of(ins))
             const = {Src.ZERO: 0, Src.ONES: 1}.get(unpack_xfer(ins.operand)[1])
+            for x in {la.data, la.data2} - {None, la.clk}:
+                edge_on(st, x, "maybe", pc)     # nothing, unless x clocks a lane
             for q, dl in drives(pc):
                 if dl == la.clk:
-                    st[int(q)][dl] = la.cpol
+                    v = la.cpol
                 elif lines[dl].kind == "pp" or const == 1:
-                    st[int(q)][dl] = const
+                    v = const
                 elif la.clk is not None:  # the let-go holds the last bit until the next clock edge
-                    st[int(q)][dl] = _LG if const == 0 else _LGX
+                    v = _LG if const == 0 else _LGX
                 else:
-                    st[int(q)][dl] = None
+                    v = None
+                # a party that may be away (in its lead block's exit) may not drive it at all
+                st[int(q)][dl] = _join(v, st[int(q)][dl]) if gone(q, pc, walker) else v
         elif ins.op == Op.RAW and ins.sub in (RawOp.SET, RawOp.REL):
             od = lines[ins.ra].kind == "od"
             before = clock_before(st, ins.ra)
             for q in ex:
+                if gone(q, pc, walker):  # (in a block the walker runs too, as only(c, t))
+                    st[int(q)][ins.ra] = _join(None, st[int(q)][ins.ra])
+                    continue
                 cur = st[int(q)][ins.ra]
                 if cur == _SHUT:
                     continue  # a shut gate ignores RAW (isa §2)
@@ -456,47 +856,140 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             else:
                 row.append(ln.idle)
         init.append(tuple(row))
-    for r in _PARTIES:
+    # A lead block whose exits make their own bus COND (R3-lead): the others, waiting in its
+    # successor S, leave it by a bus exit for abort_pc. The leader's drives there are its exit's (its
+    # own walk carries them to abort_pc along the exit, so it goes first and keeps them); the others'
+    # are theirs in S, which may have driven some (a PP data bit at a cpha 0 start), and the bus
+    # exit releases their OD lines and shuts their gates (isa §4.1, §4.7).
+    apc = img.abort_pc if any(_aborts(ins) for ins in instrs) else None
+    own_exit = {sp.end: sp for sp in low.spans if sp.lead and apc is not None and sp.end < len(instrs)
+                and any(instrs[q].op == Op.COND
+                        and unpack_cond(instrs[q].operand)[0] in (CondKind.START, CondKind.STOP)
+                        and int(instrs[q].owner) in [int(x) for x in sp.roles] for q in range(sp.start, sp.end))}
+    exit_state: dict[int, tuple] = {}
+    # a followed exit's leader, back at abort_pc, meets its owner halted there, where it may be
+    owner_at_exit = {sp.role_if_pc: (sp, owner, owner_halt(owner, ends)) for sp, _, owner, _, ends in regions}
+    leaders_first = sorted(_PARTIES, key=lambda q: 0 if any(q in sp.roles for sp in own_exit.values()) else 1)
+    for r in leaders_first:
         state: dict[int, tuple] = {0: tuple(init)}
         work = [0]
         while work:
             pc = work.pop()
-            st = [list(row) for row in state[pc]]
+            entry = state[pc]
+            st = [list(row) for row in entry]
             ins = instrs[pc]
             mine = r in runs(pc) and does(ins.owner, r)
             if ins.op == Op.COND and r in runs(pc):
                 tick(st, nom_of(ins))      # a COND acts at least nom after the previous step
             if ins.op == Op.COND and mine:
                 check(st, pc, ins, r)
+            if (ins.op == Op.HOLD and mine and ins.operand & 1 and lines[ins.line].kind == "od"
+                    and not all(st[int(q)][ins.line] == 1 for q in _PARTIES if not does(ins.owner, q))):
+                # its followers check the line at its level (isa §4.2): released, but held low by another
+                diags.add("R2-edge", pc, f"HOLD 1 on {lines[ins.line].name} by {r.name}: another party may hold "
+                                         f"it low here, so the HOLD's followers read 0, not its level (isa §4.2)")
             if ins.op == Op.XFER and r in runs(pc):
                 la = lanes[ins.line]
                 if la.clk is not None and int(lines[la.clk].owner) == int(r) and st[int(r)][la.clk] != la.cpol:
                     diags.add("R2-edge", pc, f"a clocked XFER by {r.name}: its clock {lines[la.clk].name} may "
                                              f"not be at its idle level {la.cpol} here, so its first edge "
                                              f"may not come and the others wait for it (isa §4.3)")
+                # a sender's 1 bits release an OD data line (data, or a duplex lane's data2, which its
+                # line's owner sends), which reads 0 while another party holds it low. A let-go is the
+                # lane's (one clocked OD lane, R1-od-lane): a clocked XFER's first edge releases it
+                # before bit 0 is captured (T4-profile); an unclocked one makes no edge
+                ok = (1, _LG, _LGX) if la.clk is not None else (1,)
+                for dl, sender in ((la.data, ins.owner), (la.data2, None if la.data2 is None else lines[la.data2].owner)):
+                    if (dl is not None and lines[dl].kind == "od" and sender != Owner.SHARED and does(sender, r)
+                            and unpack_xfer(ins.operand)[1] != Src.ZERO
+                            and not all(st[int(q)][dl] in ok for q in _PARTIES if q != r)):
+                        diags.add("R2-edge", pc, f"XFER by {r.name} on {lines[dl].name}: another party may "
+                                                 f"hold it low here, so its 1 bits read 0 (an OD line is the wired "
+                                                 f"AND of every driver)")
             raw_up = (ins.op == Op.RAW and ins.ra == scl and r in runs(pc)
                       and (ins.sub == RawOp.REL or ins.sub == RawOp.SET and ins.operand & 1))
             if scl is not None and (raw_up or mine and (
                     (ins.op == Op.COND and ins.line == scl and CondKind(unpack_cond(ins.operand)[0]) == CondKind.RISE)
                     or (ins.op == Op.HOLD and ins.line == scl and ins.operand & 1))):
                 scl_rises(st, pc, ins, r)
-            step(st, pc)
+            # R1-bus on I2C: only COND START/STOP change SDA with SCL high (the others take any such
+            # edge as a START or STOP, isa §4.7), so a HOLD, COND FALL/RISE or RAW SET/REL on SDA
+            # comes with SCL low, or leaves SDA where it is
+            on_sda = scl is not None and r in runs(pc) and (
+                ins.op in (Op.HOLD, Op.COND) and ins.line == bus_a and does(ins.owner, r)
+                and not (ins.op == Op.COND and edge_line(ins)[0] in (CondKind.START, CondKind.STOP))
+                or ins.op == Op.RAW and ins.sub in (RawOp.SET, RawOp.REL) and ins.ra == bus_a)
+            if on_sda:
+                sda_was, scl_was = wire(st, bus_a), wire(st, scl)
+            if ins.op == Op.HALT and scl is not None and r in runs(pc):
+                halt_sda(st, pc)
+            raw_drive = ins.op == Op.RAW and ins.sub in (RawOp.SET, RawOp.REL) and r in runs(pc)
+            if raw_drive:
+                raw_was = wire(st, ins.ra)
+            step(st, pc, r)
+            if raw_drive:
+                raw_edges(pc, r, raw_was, wire(st, ins.ra))
+            if on_sda and scl_was != 0 and (sda_was is None or wire(st, bus_a) != sda_was):
+                if ins.op == Op.HOLD:
+                    what = f"HOLD {ins.operand & 1}"
+                elif ins.op == Op.COND:
+                    what = f"COND {edge_line(ins)[0].name}"
+                else:
+                    what = "RAW SET " + str(ins.operand & 1) if ins.sub == RawOp.SET else "RAW REL"
+                diags.add("R1-bus", pc, f"{what} on SDA ({lines[bus_a].name}) by {r.name}: SCL "
+                                        f"({lines[scl].name}) may be high here, and only COND START/STOP "
+                                        f"change SDA then, so SCL is low or SDA stays as it is: the others "
+                                        f"take any SDA edge with SCL high as a START or STOP (isa §4.7)")
             if ins.op in (Op.HOLD, Op.XFER) and r in runs(pc):
                 tick(st, nom_of(ins))      # the next step comes at least nom (or H) later
             sp = block_at.get(pc)
             if sp is not None and r not in sp.roles:  # r skips it: what its parties drive there is unknown
-                for q, ln in touched[pc]:
-                    st[int(q)][ln] = None
+                for (q, ln), v in touched[pc].items():
+                    st[int(q)][ln] = _join(st[int(q)][ln], v)
+                for q in halted[pc]:
+                    for i, ln in enumerate(lines):
+                        st[int(q)][i] = _join(st[int(q)][i], 1 if ln.kind == "od" else None)
             out = tuple(tuple(row) for row in st)
-            for s in successors(instrs, pc, r):
+            nexts = [(s, out) for s in successors(instrs, pc, r)]
+            ex = span_at.get(pc)
+            if ex is not None and own_exit.get(ex.end) is ex and r in ex.roles and apc in successors(instrs, pc, r):
+                kept = exit_state.get(ex.end)    # the leader's exit, on to abort_pc
+                exit_state[ex.end] = out if kept is None else tuple(
+                    tuple(_join(x, y) for x, y in zip(o, n)) for o, n in zip(kept, out))
+            fx = owner_at_exit.get(ex.role_if_pc) if ex is not None and ex.lead else None
+            if fx is not None and r in ex.roles and apc in successors(instrs, pc, r):
+                _, owner, vals = fx
+                rows = [list(row) for row in out]
+                for ln, v in vals.items():
+                    rows[int(owner)][ln] = _join(rows[int(owner)][ln], v)
+                nexts = [(s_, tuple(tuple(row) for row in rows) if s_ == apc else o_) for s_, o_ in nexts]
+            if pc in own_exit and r not in own_exit[pc].roles and pc in exit_state:
+                rows = []                            # r in S, left by a bus exit
+                for q in _PARTIES:
+                    if q in own_exit[pc].roles:
+                        rows.append(exit_state[pc][int(q)])
+                        continue
+                    row = [_join(a, b) for a, b in zip(entry[int(q)], out[int(q)])]
+                    for i, ln in enumerate(lines):
+                        if ln.kind == "od":
+                            row[i] = 1
+                        elif ln.gated and int(ln.owner) == int(q):
+                            row[i] = _SHUT
+                    rows.append(tuple(row))
+                nexts.append((apc, tuple(rows)))
+            for s, o_ in nexts:
                 old = state.get(s)
-                new = out if old is None else tuple(tuple(_join(x, y) for x, y in zip(o, n))
-                                                    for o, n in zip(old, out))
+                new = o_ if old is None else tuple(tuple(_join(x, y) for x, y in zip(o, n))
+                                                   for o, n in zip(old, o_))
                 if new != old:
                     state[s] = new
                     work.append(s)
     if kind == BusKind.SELECT:
         check_cs()
+    for r in _PARTIES:
+        raw_in_hold_slots(r)
+        if kind == BusKind.I2C:
+            raw_in_bus_slots(r)
     return diags.list()
 
 
@@ -811,6 +1304,10 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
     aborting = {r for s in steps.values() if s.abort for r in ROLES if not s.does(r)}
     apc = low.image.abort_pc
     bus_on = int(low.image.bus.kind) != 0
+    if bus_on:  # a bus exit takes any role but the master's out of a step with ABORT, its data owner too
+        master_ln = low.image.bus.b if low.image.bus.kind == BusKind.I2C else low.image.bus.a
+        aborting |= {r for s in steps.values() if s.abort for r in ROLES
+                     if r == Role.MON or int(r) != int(low.image.lines[master_ln].owner)}
     # FZ ops that cost more than U on the way to that step: the timing rules don't time the path
     # from an abort or a bus exit into abort_pc, so its 40-48 cycles could miss the re-sync
     no_fz = [Instr(Op.NOP) if ins.op == Op.FZ else ins for ins in instrs]
@@ -828,6 +1325,13 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                 diags.add("T5-abort", pc, f"{r.name} can abort and restart at pc {apc}; the first timed "
                                           f"step it reaches there must be an unbounded COND it follows, or "
                                           f"a COND START/STOP it does, so the two parties meet again")
+            elif s.bus_wait and not s.does(r) and s.prof.min > 0:
+                # it re-anchors at the abort or bus exit, so its EARLY check measures from there, not
+                # from the owner's timeline: an owner on time could log EARLY (another first step: open)
+                diags.add("T5-abort", pc, f"{r.name} can abort, or leave by a bus exit, for pc {apc}; the "
+                                          f"COND START/STOP it follows there re-anchors at that, so its EARLY "
+                                          f"check (min {s.prof.min}) measures from there, not from its owner's "
+                                          f"timeline: it needs min 0")
             elif bus_on and s.abort and not s.bus_wait:
                 # a bus exit leaves its flag set, so this step's ABORT would exit again at once
                 diags.add("T5-abort", pc, f"on a bus the first step at abort_pc may have ABORT only if "
@@ -859,8 +1363,24 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                     diags.add("T5-watch", nxt_pc, f"this bus edge comes {s.prof.nom} after the previous "
                                                   f"one: it needs nom - drift - QUANT >= bus_confirm "
                                                   f"{confirm}, or it replaces that one's candidate")
+            # anchor distance along this edge only (untimed instructions don't move it)
+            a_edge = 0 if prev is None else max(
+                (_advance(prev, t)[0] for t in states.get(prev.pc, set())), default=0)
             if s.owner_role is None:
-                continue  # SHARED steps: Phase 4 (ARB)
+                # a SHARED step: both parties do it. Each drives a HOLD when it starts, so each
+                # starts by ISSUE (T5-overrun); the rest of a SHARED step's checks wait for ARB (open)
+                if s.op == Op.HOLD:
+                    sample, dr = s.prof.nom // 2 + E, drift(ppm, a_edge + s.prof.nom)
+                    for r in ROLES:
+                        if nxt_pc not in per_role[r]:
+                            continue
+                        hi = _start(prev, r, *per_role[r][nxt_pc])[1]
+                        if r != Role.MON and hi > ISSUE:
+                            diags.add("T5-overrun", nxt_pc, f"{r.name}, an owner of this SHARED HOLD, starts "
+                                                            f"at {hi}, more than ISSUE after the step start")
+                        elif r == Role.MON and hi + dr > sample:   # MON follows it, as any HOLD's follower
+                            diags.add("T5-watch", nxt_pc, f"{r.name} starts at {hi}, after its first sample at {sample}")
+                continue
             st = {r: _start(prev, r, *per_role[r][nxt_pc]) for r in ROLES if nxt_pc in per_role[r]}
             if s.owner_role not in st:
                 continue
@@ -869,9 +1389,6 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                 sp, succ = _lead_clock(low, steps, s)
                 if succ is not None and (prev is None or not sp.start <= prev.pc < sp.end)                         and sp.end in per_role[s.clk_owner]:
                     clk = _start(prev, s.clk_owner, *per_role[s.clk_owner][sp.end])
-            # anchor distance along this edge only (untimed instructions don't move it)
-            a_edge = 0 if prev is None else max(
-                (_advance(prev, t)[0] for t in states.get(prev.pc, set())), default=0)
             _pair_checks(s, st, a_edge, ppm, diags, clk)
     return diags.list()
 

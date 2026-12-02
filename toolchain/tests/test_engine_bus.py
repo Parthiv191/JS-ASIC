@@ -18,7 +18,9 @@ CONFIRM = 15
 
 def i2c_desc(body, confirm=CONFIRM, abort_label=None):
     """`body(d, sda, scl, p)` builds the program. The master then waits before its HALT, because
-    HALT releases its OD lines: SDA rising while SCL is high would be a STOP."""
+    HALT releases its OD lines: SDA rising while SCL is high would be a STOP. These are the
+    detector's tests, so they compile with the level checks off: R1-bus rejects that HALT, as a
+    STOP no COND STOP times (the followers are done by then)."""
     d = Description("bus", parties=("a", "b"))
     sda = d.line("sda", "od", owner="shared", idle=1)
     scl = d.line("scl", "od", owner="a", idle=1)
@@ -33,7 +35,7 @@ def i2c_desc(body, confirm=CONFIRM, abort_label=None):
     return d
 
 
-def i2c(body, levels=True, **kw):
+def i2c(body, levels=False, **kw):
     return compile_desc(i2c_desc(body, **kw), check_timing=False, check_levels=levels)
 
 
@@ -67,7 +69,7 @@ def test_start_completion_matches_the_compiler():
     """isa §6: a followed START completes at E + bus_confirm + 1 after its tb."""
     d = i2c_desc(start_body)
     step = next(iter(_steps(lower(d)).values()))
-    t = run_sys(compile_desc(d, check_timing=False))
+    t = run_sys(compile_desc(d, check_timing=False, check_levels=False))
     for i, r in enumerate((Role.P0, Role.P1, Role.MON)):
         (rec,) = conds(t, i)
         assert rec.cycle - rec.tb == completion(step, r)[0], r
@@ -144,7 +146,7 @@ def exit_desc(abort):
         d.halt()
         d.label("top")
         d.cond("start", owner="a", prof=p)
-    return compile_desc(i2c_desc(body, abort_label="top"), check_timing=False)
+    return compile_desc(i2c_desc(body, abort_label="top"), check_timing=False, check_levels=False)
 
 
 def test_a_repeated_start_is_a_bus_exit_with_abort():
@@ -473,10 +475,10 @@ def test_i2c_needs_its_lane_and_a_party_owned_scl():
         d.cond("start", owner="a" if scl_owner == "a" else "shared", prof=d.profile("P", nom=NOM))
         d.halt()
         return d
-    compile_desc(desc("a", lane=True), check_timing=False)
+    compile_desc(desc("a", lane=True), check_timing=False, check_levels=False)   # (its HALT is a STOP: R1-bus)
     for scl_owner, lane in (("a", False), ("shared", True)):
-        with pytest.raises(CompileError, match="S-bus|R1"):
-            compile_desc(desc(scl_owner, lane), check_timing=False)
+        with pytest.raises(CompileError, match="S-bus|R1-owner|R1-bus.*owned"):
+            compile_desc(desc(scl_owner, lane), check_timing=False, check_levels=False)
 
 
 def test_unclocked_abort_without_check_is_allowed_on_a_bus():
@@ -502,9 +504,11 @@ def test_t5_abort_on_a_bus_needs_a_bus_cond_or_no_abort():
 
 
 # ---------------------------------------------------------------- gated lines (isa §2, §4.7)
-def select_desc(body, abort_label=None):
+def select_desc(body, abort_label=None, levels=True):
     """SELECT: CS (line 0) owned by a; MISO (line 1) a gated PP line owned by b; x (line 2) a
-    plain PP line owned by b. `body(d, cs, miso, x, p)` builds the program."""
+    plain PP line owned by b. `body(d, cs, miso, x, p)` builds the program. `levels=False` for a
+    model test whose b HOLDs MISO 0 and halts in its slot (R2-edge rejects that: the HALT releases
+    MISO before the followers sample it)."""
     d = Description("sel", parties=("a", "b"))
     cs = d.line("cs", owner="a", idle=1)
     miso = d.line("miso", owner="b", idle=1, gated=True)
@@ -514,7 +518,7 @@ def select_desc(body, abort_label=None):
         d.abort_to(abort_label)
     body(d, cs, miso, x, d.profile("P", nom=NOM, min=0, max=INF))
     d.halt()
-    return compile_desc(d, check_timing=False)
+    return compile_desc(d, check_timing=False, check_levels=levels)
 
 
 def stops(t, i):
@@ -610,6 +614,7 @@ def cs_after_abort(variant):
     x = d.line("x", owner="b", idle=1)
     d.bus("select", cs)
     cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    start = d.profile("CS0", nom=12, min=0, max=0xFFFF)   # min 0 at abort_pc (T5-abort)
     setup = d.profile("SU", nom=20, min=10, max=0xFFFF)
     hp = d.profile("H", nom=20, min=0, max=INF)
     d.abort_to("exit" if variant == "exit" else "top")
@@ -617,7 +622,7 @@ def cs_after_abort(variant):
     if variant == "top":
         with d.only("a"):
             d.raw_set(cs, 1)
-    d.cond("start", owner="a", prof=cnd)
+    d.cond("start", owner="a", prof=start)
     d.hold(cs, 0, owner="a", prof=setup)
     d.hold(x, 0, owner="b", prof=hp, abort=True)
     d.cond("stop", owner="a", prof=cnd)
@@ -645,7 +650,7 @@ def test_without_a_drive_on_cs_at_abort_pc_it_compiles():
 def test_the_rejected_abort_program_makes_a_stop_no_cond_stop_timed():
     """On the model: a aborts with CS low, its RAW SET at abort_pc raises CS, and b's detector
     takes that as the STOP before a's COND STOP, which b then follows EARLY."""
-    img = compile_desc(cs_after_abort("top"), check_levels=False)
+    img = compile_desc(cs_after_abort("top"), check_levels=False, check_timing=False)   # (T5-abort too)
     t = run_sys(img, roles=(Role.P0, Role.P1, Role.MON), glitches=[Glitch(1, 41, 3, 1)])
     assert "ABORT" in kinds(t, 0)
     assert "EARLY" in kinds(t, 1)
@@ -732,7 +737,7 @@ def test_a_stop_mid_step_keeps_the_gated_line_released_until_the_next_owned_step
         d.cond("start", owner="a", prof=p)
         d.xfer(8, miso, owner="b", prof=d.profile("U", nom=10), src="zero")
         d.hold(miso, 0, owner="b", prof=d.profile("H", nom=10))
-    t = run_sys(select_desc(body), roles=(Role.P0, Role.P1), glitches=[Glitch(0, 40, 400, 1)])
+    t = run_sys(select_desc(body, levels=False), roles=(Role.P0, Role.P1), glitches=[Glitch(0, 40, 400, 1)])
     (c,) = stops(t, 1)
     first = next(now for pc, now in t.engines[1].starts if pc == 1)
     xfer, hold = [r for r in t.engines[1].records if r.op in ('XFER', 'HOLD')]
@@ -796,7 +801,7 @@ def test_halt_releases_gated_lines():
     otherwise a target that halts mid-frame would hold MISO forever."""
     def body(d, cs, miso, x, p):
         d.hold(miso, 0, owner="b", prof=d.profile("H", nom=10))
-    t = run_sys(select_desc(body), roles=(Role.P0, Role.P1))
+    t = run_sys(select_desc(body, levels=False), roles=(Role.P0, Role.P1))
     halt = t.engines[1].starts[-1][1]
     assert t.wire_edges[1] == [3, halt + 1]
 
@@ -824,7 +829,7 @@ def test_the_gate_starts_shut_at_run():
             d.raw_set(miso, 0)
             d.raw_delay(20)
         d.hold(miso, 0, owner="b", prof=d.profile("H", nom=10))
-    t = run_sys(select_desc(body), roles=(Role.P0, Role.P1))
+    t = run_sys(select_desc(body, levels=False), roles=(Role.P0, Role.P1))
     (hold,) = [r for r in t.engines[1].records if r.op == "HOLD"]
     start = dict(t.engines[1].starts)[hold.pc]
     halt = t.engines[1].starts[-1][1]
@@ -839,7 +844,7 @@ def test_a_stop_confirmed_as_a_step_starts_cuts_that_step():
         h = d.profile("H", nom=10)
         for _ in range(4):
             d.hold(miso, 0, owner="b", prof=h)
-    img = select_desc(body)
+    img = select_desc(body, levels=False)
     plain = run_sys(img, roles=(Role.P0, Role.P1))
     s2 = dict(plain.engines[1].starts)[3]           # the third HOLD's start
     t = run_sys(img, roles=(Role.P0, Role.P1), glitches=[Glitch(0, s2 - 3, 2000, 1)])
@@ -894,9 +899,9 @@ def test_a_followed_start_may_start_until_its_confirm(delay, ok):
     d = i2c_desc(body)
     if not ok:
         with pytest.raises(CompileError, match="T5-watch"):
-            compile_desc(d)
+            compile_desc(d, check_levels=False)
         return
-    t = run_sys(compile_desc(d), roles=(Role.P0, Role.P1))
+    t = run_sys(compile_desc(d, check_levels=False), roles=(Role.P0, Role.P1))
     (f,) = conds(t, 1)
     start = dict(t.engines[1].starts)[2]            # ROLE_IF, RAW DELAY, COND START
     assert start > SEEN and (f.cycle, f.tb) == (CONFIRMED + 1, NOM)
@@ -955,8 +960,26 @@ def test_a_followed_start_that_starts_when_the_flag_is_already_set():
         d.cond("start", owner="a", prof=p)
     d = i2c_desc(body, confirm=14)
     d.tolerance_ppm = 0
-    t = run_sys(compile_desc(d), roles=(Role.P0, Role.P1))
+    t = run_sys(compile_desc(d, check_levels=False), roles=(Role.P0, Role.P1))
     start = dict(t.engines[1].starts)[2]
     (f,) = conds(t, 1)
     assert start == visible and t.engines[1].bus_events == [(visible - 1, "START")]
     assert (f.cycle, f.tb) == (visible, NOM)
+
+
+@pytest.mark.parametrize("stop_nom", range(CONFIRM, CONFIRM + 26))
+def test_an_engine_that_halts_while_confirming_a_bus_edge_lets_the_run_end(stop_nom):
+    """b follows the START and halts at once, in its own block; a's STOP comes `stop_nom` later
+    (after the START's confirm). Where b's detector has the STOP's candidate when it halts, it
+    never confirms it (a halted engine detects nothing), and the run must still end: before, that
+    candidate kept b from idling, and the run went on to its tick budget (at 15 to 19). Found by
+    the random I2C programs."""
+    from emu.model.system import EngineSpec, System
+
+    def body(d, sda, scl, p):
+        d.cond("start", owner="a", prof=p)
+        with d.only("b"):
+            d.halt()
+        d.cond("stop", owner="a", prof=d.profile("S", nom=stop_nom, min=0, max=INF))
+    t = System([EngineSpec(i2c(body), r) for r in (Role.P0, Role.P1, Role.MON)]).run(20_000)
+    assert all(et.halted for et in t.engines) and t.quiescent
