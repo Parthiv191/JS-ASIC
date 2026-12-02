@@ -21,6 +21,6 @@ jobs:
           submodules: recursive
 
       - name: FPGA bitstream for TT ASIC Sim (ICE40UP5K)
-        uses: TinyTapeout/tt-gds-action/fpga/ice40up5k@e7a50f8f46f9f8df4b2c9935bfeb1cbc6b6ae4f6  # ttihp27a
+        uses: TinyTapeout/tt-gds-action/fpga/ice40up5k@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
         with:
-          tools-ref: 9d13ff3e3e6202090740110438c6a10c1d62ca0f
+          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077
