@@ -43,8 +43,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.hw == 'true'
     runs-on: ubuntu-24.04
-    # post-GRT design repair is marked experimental ("may result in hangs"); a normal run takes ~35 min
-    timeout-minutes: 120
+    # post-GRT design repair is marked experimental ("may result in hangs"). One engine took 40-56 min;
+    # two engines take ~95 min of flow steps locally (detailed routing 72 min), so ~2.2 h here
+    timeout-minutes: 240
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
