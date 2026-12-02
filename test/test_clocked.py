@@ -11,7 +11,6 @@ test_timed's docstring). For the clocked lane, with H = nom:
 - tb := base + 2nH (the clock owner) or detect(last trailing edge) - EDGE_LAT (others)."""
 
 import os
-from dataclasses import replace
 import random
 import sys
 from pathlib import Path
@@ -273,7 +272,7 @@ if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import cosim
     from emu.compiler import compile_desc
-    from emu.cosim import Kind, replay
+    from emu.cosim import replay
     from emu.desc import Description
     from emu.isa import Role
     from emu.model.system import EngineSpec, Glitch
@@ -373,10 +372,7 @@ async def test_cosim_duplex(dut, case, role):
     r = Role[role]
     rep = model(duplex(**DUPLEX[case]), r)
     assert [et.regs[1] for et in rep.trace.engines] == [0x3CA4] * 3, "duplex packing"
-    if r == Role.MON:
-        miso = 2
-        rep = replace(rep, expected=[p for p in rep.expected if not (p.kind == Kind.SAMPLE and p.fields == (miso,))])
-    await cosim(dut, rep, r)
+    await cosim(dut, rep, r, sample2=True)
 
 
 def i2c(ld=3, H=12):
@@ -469,11 +465,9 @@ async def test_cosim_cond_rise_stretch(dut, role, hold_low):
     rep = model(cond_rise_stretch(), r, glitches=[Glitch(0, 214, hold_low, 0)] if hold_low else [])
     meas = rep.trace.engines[0].regs[4]
     assert meas == {0: 0xC, 30: 0x27, 100: 0xFFFF}[hold_low]
-    # architecture §5: a COND step's tr_value is its measurement; the model records 0 for every
-    # COND (reported to verification), so the expected pulse takes the model's own MEAS (r4)
-    exp = [replace(p, fields=(p.fields[0], p.fields[1], meas, p.fields[3]))
-           if p.kind == Kind.STEP and p.pc == 3 else p for p in rep.expected]
-    await cosim(dut, replace(rep, expected=exp), r)
+    await cosim(dut, rep, r)
+
+
 @cocotb.test()
 async def test_clock_owner_lane3(dut):
     """The clock owner on lane 3: its LANE bytes are at 0x0444-0x0446, so every LANE byte position

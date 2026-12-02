@@ -161,11 +161,6 @@ module engine #(
   wire [2:0]  lane_cl = lane[5:3];
   wire [2:0]  lane_d2 = lane[11:9];
   wire        lane_dx = lane[6] & lane[12];   // duplex: a clocked lane with data2
-  // COND on a line that is a stretch lane's clock (isa §4.3): RISE done there waits for the release
-  wire        cond_sc = (lane_cfg[6] & lane_cfg[13] & (lane_cfg[5:3] == t_line[2:0])) |
-                        (lane_cfg[30] & lane_cfg[37] & (lane_cfg[29:27] == t_line[2:0])) |
-                        (lane_cfg[54] & lane_cfg[61] & (lane_cfg[53:51] == t_line[2:0])) |
-                        (lane_cfg[78] & lane_cfg[85] & (lane_cfg[77:75] == t_line[2:0]));
   // the clock owner: the clk line's owner party; SHARED and MON own no clock (isa §4.3)
   wire        own_ck  = (role != 2'd2) && (line_cfg[{lane_cl, 3'd4} +: 2] == role);
   wire [3:0]  x_n1    = operand[3:0];   // n - 1
@@ -347,6 +342,13 @@ module engine #(
   wire        bus_i2c  = (bus_kind == 2'd1), bus_sel = (bus_kind == 2'd2);
   wire        cond_bus = (op == OP_COND) && operand[1];       // COND START (2) / STOP (3): on bus_a
   wire [2:0]  st_line = (op == OP_XFER) ? lane[2:0] : cond_bus ? bus_a : t_line[2:0];
+  // COND on a line that is a stretch lane's clock (isa §4.3): RISE done there waits for the release.
+  // START/STOP act on bus_a, whose number isn't in the instruction's line field
+  wire [2:0]  cond_ln = cond_bus ? bus_a : t_line[2:0];
+  wire        cond_sc = (lane_cfg[6] & lane_cfg[13] & (lane_cfg[5:3] == cond_ln)) |
+                        (lane_cfg[30] & lane_cfg[37] & (lane_cfg[29:27] == cond_ln)) |
+                        (lane_cfg[54] & lane_cfg[61] & (lane_cfg[53:51] == cond_ln)) |
+                        (lane_cfg[78] & lane_cfg[85] & (lane_cfg[77:75] == cond_ln));
   wire [15:0] st_v   = (x_src == 4'd0) ? 16'h0 : (x_src == 4'd1) ? 16'hFFFF :
                        (x_src == SRC_FIFO) ? (tx_ne ? tx_head : 16'hFFFF) : rb;   // empty: UNDERRUN sends ONES
 
@@ -1133,6 +1135,7 @@ module engine #(
         // preload: the engine sees idle levels at now 0-1 and the real wire from
         // now 2 (as of now 0), as the model does
         sync_s   <= preload;
+        sync_p   <= preload;
         drv_low  <= init_low;
         drv_high <= init_high;
       end else begin
@@ -1141,8 +1144,8 @@ module engine #(
         // a step's new value is never above 2^22, so only the plain increment saturates
         tb_age   <= tb_upd  ? tb_nx  : !tick ? tb_age  : (tb_age  >= AGE_MAX) ? AGE_MAX : tb_p1;
         anc_age  <= anc_upd ? anc_nx : !tick ? anc_age : (anc_age >= AGE_MAX) ? AGE_MAX : anc_p1;
-        slot_age <= slot_nx;
-        samp_age <= samp_nx;
+        slot_age <= sat(slot_nx);
+        samp_age <= sat(samp_nx);
         // every window update lands one cycle late; readers use thr_*_e, acc_inf_e
         acc_pend <= acc_add & ~acc_clr;
         acc_clrq <= acc_clr;
@@ -1157,7 +1160,7 @@ module engine #(
         if (pop_done) pop_wait <= 1'b0;
         if (st) stalled <= 1'b0;
         if (st) s_srcfifo <= (x_src == SRC_FIFO);
-        if (st && fwait) s_fwait <= 1'b1;
+        if (st) s_fwait <= fwait;
         if (take_late) begin s_fwait <= 1'b0; s_v <= tx_head; end
 
         // the step's own state

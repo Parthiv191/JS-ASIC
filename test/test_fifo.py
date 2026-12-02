@@ -273,3 +273,25 @@ async def test_pop_retries_on_own_cycles(dut):
         await mon
         w = seen["w"]
         assert seen["issue"] == w + (w & 1) + 2, f"word visible at {w}, HALT issued at {seen['issue']}"
+
+
+@cocotb.test()
+async def test_rxdata_read_during_push(dut):
+    """A host reads RXDATA from an empty FIFO while the engine PUSHes 0xABCD at some point during
+    the read: it gets the whole word and pops it, or 0 and pops nothing (architecture §4), never
+    a torn word or a lost one."""
+    from emu.isa import RawOp
+    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
+    bad = []
+    for n in range(188, 404, 8):   # the push lands before, during and after the 2-byte read
+        prog = [li(1, 0xABCD), Instr(Op.RAW, sub=int(RawOp.DELAY), operand=n), Instr(Op.PUSH, ra=1),
+                Instr(Op.HALT)]
+        await reset(dut)
+        host = Host(dut)
+        await run_program(host, [encode(i) for i in prog], 0, lines)
+        lo, hi = await host.read(ENG0 + E_RXDATA, 2)
+        await wait_halted(host)   # the push has happened
+        left = await eng_read(host, E_FIFO_COUNTS) >> 4
+        if (lo, hi, left) not in ((0, 0, 1), (0xCD, 0xAB, 0)):
+            bad.append((n, hex(lo), hex(hi), left))
+    assert not bad, f"RXDATA (delay, lo, hi, RX count after): {bad}"
