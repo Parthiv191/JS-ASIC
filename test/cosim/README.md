@@ -94,6 +94,14 @@ caught.
 - ACT (`uo_out[7]`) every cycle: 1 from `now = 2` through the model HALT's start cycle + 1
   (architecture §8). At gate level it is the only view of when the engine halts, so a follower
   test that drives no pin and writes no register still checks something there.
+**Status**, after the run, at gate level too: what the host reads, against `emu.cosim.status`
+(isa §7), with nothing cleared during the run.
+- **VIOL** has a bit per kind the model logged, except BUS.
+- **FIRST_VIOL** (pc, kind) is the first fatal or timing kind, the lowest code in its cycle.
+- **IRQ_ID** is the last MARK with IRQ's id.
+- **The ERR pin** (`uo_out[2]`, any VIOL bit) and **the IRQ pin** (`uo_out[1]`) are checked as
+  they stand at the end. When they rise isn't compared yet.
+
 - `COSIM_GATES` must match the build: the harness stops if it is 1 and the design has a trace
   port, or 0 and it has none. The Makefile sets it in both modes, so a stale shell value can't
   turn off the trace checks.
@@ -160,21 +168,24 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | od release | rx | HALT and an abort release the OD lines and keep the PP drives, with the lines on pins 5, 2 and 6. It found the unused-slot collision that #24 fixes. |
 | time clamp | tx | after a gap of about 4.2 M cycles, `tb` trails `now` by 2^22 (slow: `COSIM_SLOW=1`) |
 | illegal | P0 | a reserved code halts as ILLEGAL |
+| mark irq | P0 | two MARKs with IRQ, then one without: IRQ_ID is the second's id and the IRQ pin is up (raw words: a description can't ask for IRQ yet) |
 | role branches | P0 | `tr_br` pulses for ROLE_IF and RAW JPIN (both gaps in #13 were fixed in #14) |
 | uart protocol | tx, rx, mon | the library UART (`emu/protocols/uart.py`) from the FIFOs: tx POPs its host's 4 words (the RTL's from TXDATA), rx and mon push them into RX (the RTL's read over RXDATA); peers up to 2% slow |
 | spi protocol | ctl, per, mon | the library SPI (`emu/protocols/spi.py`), a 2-byte frame in all four modes against peers 2% slow: the SELECT bus, the gated MISO, duplex XFERs from TXDATA to RXDATA; MON's MISO samples on `tr_sample2` (`sample2=True`) |
 | i2c protocol | ctl, tgt, mon | the library I2C write (`emu/protocols/i2c.py`) with two data bytes, against peers up to 2% slow: COND START and STOP, the OD lane and its lets-go, the lead blocks. ack: the target and MON push the bytes. nack: the controller pushes 1, and MON's speculative data byte ends in a bus exit |
 | i2c short ldelay | ctl, tgt | `ldelay` 1 and 4: the let-go counts down from the owner's edge, or `ldelay` − 3 from a detected one, down to 0 |
-| random program | ctl, per, mon (k mod 3) | `COSIM_RANDOM` (24) random programs from `emu/gen`, each the first accepted recipe from its seed whose RTL party needs at most 4 host words, against peers at a tolerance corner. 60 pass; a model whose followers see edges a cycle early (EDGE_LAT − 1), which passes every oracle on the model, fails 10 of 12 |
+| random program | ctl, per, mon (k mod 3) | `COSIM_RANDOM` (24) random programs from `emu/gen`, each the first accepted recipe from its seed whose RTL party needs at most 4 host words, against peers at a tolerance corner. Every random program here (bus and lead ones too) declares its lines in an order and puts them on pins both drawn from its seed, so the RTL's line indices and LINE pin map vary: an RTL that puts line i on pin i, whatever the map, passes all 24 with the identity map and fails 22 of 24 so. 60 pass; a model whose followers see edges a cycle early (EDGE_LAT − 1), which passes every oracle on the model, fails 10 of 12 |
+| random bus program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_BUS` (12) random I2C programs from `emu/gen`'s bus family (plain drives on SDA and SCL by both parties, HALTs in role blocks), each the first accepted recipe from its seed. None has a lead block or an ABORT step: lead recipes compile about one in forty, so the first accepted one never is |
+| random lead program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_LEAD` (6) bus programs with lead blocks, each the first accepted recipe from seed 50000 + 1000 k whose run takes a bus exit to `abort_pc` (the RTL's role does; for ctl, which takes none, a peer). An RTL with no bus exits fails 4 of 6 (tgt and mon), and passes every random bus program |
 | rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Before devOps's RXDATA fix (#83), a push during a read of an empty RX tore the word or popped it unseen, and the host lost 4 of the 8 |
 
-Every test compares the pins and ACT, at gate level too. There, illegal and role branches check
+Every test compares the pins, ACT and the status, at gate level too. There, illegal and role branches check
 only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 
 **Later**, each its own PR:
 1. Engine 1: both engines on-chip with LOOPBACK, against a two-engine model.
-2. Random programs with aborts, the bus, duplex and more host words than TX holds (emu/gen's next slice).
-3. The other `uo_out` pins against the model: IRQ, and ERR (any VIOL bit).
+2. Random programs with aborts other than bus exits, duplex and more host words than TX holds (emu/gen's next slice).
+3. When ERR and IRQ rise, cycle by cycle (only their state after the run is compared).
 4. Host words during the run (more than 4 for the RTL's engine), timed as the model pushes them.
 
 ## 5. Running

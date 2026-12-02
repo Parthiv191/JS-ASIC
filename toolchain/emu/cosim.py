@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 
 from .image import Image
-from .isa import TX_DEPTH
+from .isa import F_IRQ, Op, TX_DEPTH
 from .model.bus import resolve
 from .model.system import EngineSpec, Glitch, System, Trace
 
@@ -144,6 +144,46 @@ def pins(trace: Trace, e: int, ticks: range) -> list[tuple[int, int]]:
 
 
 ACT_FROM = 2  # ACT first reads 1 in the cycle with now = 2 (architecture §8)
+
+# isa §7: the event kinds' codes, as VIOL bits, EVENT records and FIRST_VIOL kinds
+KIND_CODE = {"OVERRUN": 0, "EARLY": 1, "TIMEOUT": 2, "LEVEL": 3, "EDGE": 4, "CLK_PHASE": 5, "ABORT": 6,
+             "OVERFLOW": 7, "UNDERRUN": 8, "BUS": 9, "ILLEGAL": 10}
+FIRST_VIOL_KINDS = frozenset({0, 1, 2, 3, 4, 5, 6, 10})   # fatal or timing
+
+
+@dataclass(frozen=True)
+class Status:
+    """What the host reads of engine `e` after a run (isa §7, architecture §4), with no host clears."""
+    viol: int                         # VIOL: a sticky bit per kind logged, but BUS (a bus exit is normal)
+    first: tuple[int, int] | None     # FIRST_VIOL (pc, kind): the first fatal or timing kind; the lowest
+    #                                   code among those logged in its cycle
+    irq: bool                         # a MARK with IRQ ran
+    irq_id: int                       # the last one's id
+
+    @property
+    def err(self) -> bool:            # the ERR pin: any VIOL bit (ERR_MASK: all)
+        return self.viol != 0
+
+
+def status(trace: Trace, e: int, image: Image) -> Status:
+    events = trace.engines[e].events
+    viol = 0
+    for ev in events:
+        code = KIND_CODE.get(ev.kind)
+        if code is not None and code != KIND_CODE["BUS"]:
+            viol |= 1 << code
+    timing = [(ev.cycle, KIND_CODE[ev.kind], ev.pc) for ev in events
+              if KIND_CODE.get(ev.kind) in FIRST_VIOL_KINDS]
+    first = None
+    if timing:
+        c = min(t[0] for t in timing)
+        _, kind, pc = min(t for t in timing if t[0] == c)
+        first = (pc, kind)
+    instrs = image.instrs()
+    # a MARK with IRQ (isa §4.5 logs it as IRQ(id); the model logs MARK with the instruction's flag)
+    irqs = [ev.measured & 0xFFF for ev in events if ev.kind == "IRQ" or ev.kind == "MARK" and ev.pc < len(instrs)
+            and instrs[ev.pc].op == Op.MARK and instrs[ev.pc].flags & F_IRQ]
+    return Status(viol, first, bool(irqs), irqs[-1] if irqs else 0)
 
 
 def act(trace: Trace, e: int, ticks: range) -> list[int]:

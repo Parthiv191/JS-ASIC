@@ -92,6 +92,8 @@ class Recipe:
     loops: int = 1                 # the frames run this many times (a backward BR NZ on r0)
     bus: str | None = None         # "i2c": lane.data is SDA and lane.clk SCL (the bus family)
     abort: int | None = None       # abort_pc's frame (len(frames): the final HALT), with lead blocks
+    order: tuple[int, ...] | None = None  # the order the lines are declared in, so line k of the image
+    #                                       is lines[order[k]] (None: as listed); frames name lines by index
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -104,7 +106,7 @@ class Recipe:
                             "body": tuple(frame(g) for g in f.get("body", ()))})
         return Recipe(d["seed"], tuple(Line(**ln) for ln in d["lines"]), tuple(frame(f) for f in d["frames"]),
                       d["P"], d["H"], Lane(**d["lane"]) if d["lane"] else None, d["ppm"], d.get("loops", 1),
-                      d.get("bus"), d.get("abort"))
+                      d.get("bus"), d.get("abort"), tuple(d["order"]) if d.get("order") else None)
 
 
 def random_recipe(seed: int) -> Recipe:
@@ -442,8 +444,10 @@ def add_leads(rng, fr, out, x_owner, step, cond, drive, spare, random_drive, wai
 
 def build(r: Recipe) -> Description:
     d = Description(f"rand{r.seed}", parties=PARTIES, tolerance_ppm=r.ppm)
-    refs = [d.line(ln.name, ln.kind, owner=ln.owner, idle=(r.lane.cpol if r.lane and i == r.lane.clk else ln.idle))
-            for i, ln in enumerate(r.lines)]
+    declared = {i: d.line(r.lines[i].name, r.lines[i].kind, owner=r.lines[i].owner,
+                          idle=(r.lane.cpol if r.lane and i == r.lane.clk else r.lines[i].idle))
+                for i in (r.order or range(len(r.lines)))}
+    refs = [declared[i] for i in range(len(r.lines))]
     if r.bus is None:
         s = slack(r.P, r.ppm)
         bit = d.profile("BIT", nom=r.P, min=r.P - s, max=r.P + s)

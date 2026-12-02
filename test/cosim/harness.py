@@ -1,6 +1,7 @@
 """Runs one model replay against the chip and fails on the first difference (README.md).
 
-RTL: the trace-port pulses, the pins every cycle, then r0-r7 and the FIFOs. Gate level
+RTL: the trace-port pulses, the pins every cycle, then r0-r7, the FIFOs and the status the host
+reads (VIOL, FIRST_VIOL, IRQ_ID, and the ERR and IRQ pins). Gate level
 (COSIM_GATES=1, set by `make GATES=yes`): synthesis removes the trace port, so the pins, r0-r7 and
 the FIFOs."""
 import os
@@ -14,8 +15,9 @@ sys.path.insert(0, str(HERE.parents[1] / "toolchain"))
 import cocotb  # noqa: E402
 from cocotb.triggers import ClockCycles, RisingEdge  # noqa: E402
 
-from chip import E_FIFO_COUNTS, E_ROLE, E_RXDATA, E_TXDATA, ENG0, RUN, Host, eng_read, get_reg, reset  # noqa: E402
-from emu.cosim import ACT_FROM, Mismatch, PinMismatch, Replay, act, compare, compare_pins, pins  # noqa: E402
+from chip import (E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_IRQ_ID, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0,  # noqa: E402
+                  RUN, Host, eng_read, get_reg, reset)
+from emu.cosim import ACT_FROM, Mismatch, PinMismatch, Replay, act, compare, compare_pins, pins, status  # noqa: E402
 from emu.isa import NUM_REGS, Role  # noqa: E402
 
 from monitor import Monitor  # noqa: E402
@@ -100,6 +102,28 @@ def _check_polled(polled: list[int], pops: int, rx: list[int]) -> None:
                             f"and RX popped {pops} words; the model pushed {[hex(w) for w in rx]}")
 
 
+async def _check_status(dut, host, rep: Replay) -> None:
+    """What the host sees after the run (isa §7, architecture §4): VIOL, FIRST_VIOL and IRQ_ID over
+    the host port, and the ERR (uo_out[2]) and IRQ (uo_out[1]) pins. Nothing clears them in a run."""
+    want = status(rep.trace, rep.engine, rep.image)
+    got_viol = await eng_read(host, E_VIOL, 2)
+    got_irq_id = await eng_read(host, E_IRQ_ID, 2)
+    got_first = (await eng_read(host, E_FV_PC, 2), await eng_read(host, E_FV_KIND)) if got_viol else None
+    uo = int(dut.uo_out.value)
+    got_pins = ((uo >> 2) & 1, (uo >> 1) & 1)
+    errs = []
+    if got_viol != want.viol:
+        errs.append(f"VIOL {got_viol:#06x}, the model {want.viol:#06x}")
+    if want.first is not None and got_first != want.first:
+        errs.append(f"FIRST_VIOL (pc, kind) {got_first}, the model {want.first}")
+    if want.irq and got_irq_id != want.irq_id:
+        errs.append(f"IRQ_ID {got_irq_id:#05x}, the model {want.irq_id:#05x}")
+    if got_pins != (int(want.err), int(want.irq)):
+        errs.append(f"(ERR, IRQ) pins {got_pins}, the model {(int(want.err), int(want.irq))}")
+    if errs:
+        events = [(ev.kind, ev.pc, ev.cycle) for ev in rep.trace.engines[rep.engine].events]
+        raise CosimMismatch("status after the run differs:\n  " + "\n  ".join(errs) + f"\n  model events: {events}")
+
 async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = False,
                 poll_rx: bool = False) -> None:
     """`sample2` also compares a duplex MON's data2 samples (tr_sample2, architecture §5).
@@ -164,8 +188,9 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         if got != et.rx[pops:]:
             raise CosimMismatch(f"RX FIFO after the run: expected {[hex(w) for w in et.rx[pops:]]}, observed "
                                 f"{[hex(w) for w in got]}")
+    await _check_status(dut, host, rep)
     what = "pins, ACT" if GATES else f"{len(rep.expected)} pulses, pins, ACT"
     if poll_rx:
         what += f", RXDATA polled {len(polled)} times ({pops} words)"
-    dut._log.info(f"co-sim: {what}, r0-r7 and the FIFOs match ({len(et.rx)} RX words), {mon.clk} clk, "
+    dut._log.info(f"co-sim: {what}, r0-r7, the FIFOs and the status match ({len(et.rx)} RX words), {mon.clk} clk, "
                   f"model end at tick {rep.trace.ticks}")
