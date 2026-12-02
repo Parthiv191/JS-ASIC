@@ -25,6 +25,7 @@ module tt_um_prot_emu_SAP (
   localparam [7:0] VERSION = 8'h01;
   // 1A sizes: program / 64, profiles, lanes, engines
   localparam [31:0] SIZES  = {8'd2, 8'd4, 8'd8, 8'd8};
+  localparam CAPTURE = 1;   // the capture writer (capture.v); 0 cuts it
 
   // ---- Reset: async assert, sync release (2 flops) ----
   // Every other flop resets through its own RESET_B pin.
@@ -139,12 +140,21 @@ module tt_um_prot_emu_SAP (
   wire [11:0] e1_irq_id;
   wire [23:0] e1_now, e1_tb;
   wire        any_running = e0_running | e1_running;
+  // capture record sources (isa §7), one set per engine
+  wire        e0_cap_bus, e0_cap_stop, e0_cap_rec, e1_cap_bus, e1_cap_stop, e1_cap_rec;
+  wire [10:0] e0_cap_ev, e1_cap_ev;
+  wire [8:0]  e0_cap_pc, e1_cap_pc;
+  wire [3:0]  e0_cap_type, e1_cap_type;
+  wire [15:0] e0_cap_val, e1_cap_val;
+  wire        mem2_busy;   // STATUS.mem2_busy: column 2 belongs to the capture writer
 
   // ---- Global registers and the shared tables ----
   reg  [7:0]  scratch, pin_out, pin_oe_set;
   reg  [1:0]  run, run_eff;   // run_eff: RUN, taking effect on the next ph = 0 cycle
   reg  [1:0]  dbg_halt;       // DBG_HALT, one bit per engine (architecture §5)
   reg         host_err;
+  reg         mem2_mode;      // MEM2_MODE: 0 the fuzz unit, 1 the capture writer (architecture §3)
+  reg  [5:0]  cap_ctrl;       // CAP_CTRL: {Δt shift[3:0], engine, enable}
   reg  [63:0] line_cfg;       // LINE[0..7]
   reg  [383:0] prof_all;      // PROF[0..7], 6 bytes each (min, nom, max LE); PROF0 is ignored
   reg  [127:0] lane_all;      // LANE[0..3], 4 bytes each
@@ -187,7 +197,9 @@ module tt_um_prot_emu_SAP (
 
   // Illegal accesses (architecture §4); the rest need later blocks
   wire mem_wr = hwr & (in_col1 | in_col2);
+  wire mode_lock = mem2_busy & (hwdata[0] ^ mem2_mode);   // changing MEM2_MODE while busy
   wire refuse = (any_running & ((hwr & in_table) | (hwr & in_col1))) |
+                (mem2_busy & hwr & in_col2) | (gwr & (off == 8'h0A) & mode_lock) |
                 (ewr & off == 8'h15 & e0_running) | (ewr1 & off == 8'h15 & e1_running) |
                 (e0_tx_push & (e0_tx_count == 3'd4)) |   // TX full: the word is dropped
                 (e1_tx_push & (e1_tx_count == 3'd4));
@@ -210,6 +222,8 @@ module tt_um_prot_emu_SAP (
       run_eff       <= 2'b00;
       dbg_halt      <= 2'b00;
       host_err      <= 1'b0;
+      mem2_mode     <= 1'b0;
+      cap_ctrl      <= 6'h0;
       e0_role       <= 2'd0;
       e0_reg_sel    <= 3'd0;
       e0_reg_lo     <= 8'h00;
@@ -234,6 +248,8 @@ module tt_um_prot_emu_SAP (
           8'h04: run <= hwdata[1:0];
           8'h08: dbg_halt <= hwdata[1:0];
           8'h07: if (hwdata[0]) host_err <= 1'b0;
+          8'h0A: if (!mode_lock) mem2_mode <= hwdata[0];
+          8'h10: cap_ctrl <= hwdata[5:0];
           8'h0B: {loopback, gpio_override} <= hwdata[1:0];
           8'h0E: pin_out    <= hwdata;
           8'h0F: pin_oe_set <= hwdata;
@@ -319,7 +335,9 @@ module tt_um_prot_emu_SAP (
       .irq(e0_irq), .irq_id(e0_irq_id), .xpc(e0_pc), .fv_pc(e0_fv_pc), .fv_kind(e0_fv_kind),
       .now_o(e0_now), .tb_o(e0_tb),
       .tx_push(e0_tx_push), .tx_wdata({hwdata, e0_tx_lo}), .tx_count(e0_tx_count),
-      .rx_pop(e0_rx_pop), .rx_count(e0_rx_count), .rx_head(e0_rx_head), .rx_next(e0_rx_next)
+      .rx_pop(e0_rx_pop), .rx_count(e0_rx_count), .rx_head(e0_rx_head), .rx_next(e0_rx_next),
+      .cap_bus(e0_cap_bus), .cap_stop(e0_cap_stop), .cap_ev(e0_cap_ev), .cap_pc(e0_cap_pc),
+      .cap_rec(e0_cap_rec), .cap_type(e0_cap_type), .cap_val(e0_cap_val)
   );
 
   engine #(.E(1)) u_eng1 (
@@ -335,18 +353,48 @@ module tt_um_prot_emu_SAP (
       .irq(e1_irq), .irq_id(e1_irq_id), .xpc(e1_pc), .fv_pc(e1_fv_pc), .fv_kind(e1_fv_kind),
       .now_o(e1_now), .tb_o(e1_tb),
       .tx_push(e1_tx_push), .tx_wdata({hwdata, e1_tx_lo}), .tx_count(e1_tx_count),
-      .rx_pop(e1_rx_pop), .rx_count(e1_rx_count), .rx_head(e1_rx_head), .rx_next(e1_rx_next)
+      .rx_pop(e1_rx_pop), .rx_count(e1_rx_count), .rx_head(e1_rx_head), .rx_next(e1_rx_next),
+      .cap_bus(e1_cap_bus), .cap_stop(e1_cap_stop), .cap_ev(e1_cap_ev), .cap_pc(e1_cap_pc),
+      .cap_rec(e1_cap_rec), .cap_type(e1_cap_type), .cap_val(e1_cap_val)
   );
 
+  // ---- Capture (isa §7, architecture §7): while CAP_CTRL.enable and MEM2_MODE = 1, the writer
+  // appends the records of the engine CAP_CTRL.engine names to column 2. A CAP_CTRL write with
+  // enable restarts it from word 0. Column 2's host access is refused (writes) or reads 0 while
+  // it is busy.
+  wire        cap_we;
+  wire [31:0] cap_wdata;
+  wire [9:0]  cap_count;
+  wire [15:0] cap_lost;
+  generate if (CAPTURE) begin : g_cap
+    wire e = cap_ctrl[1];
+    capture u_cap (
+        .clk(clk), .rst_n(rst_n_sync),
+        .start(gwr & (off == 8'h10) & hwdata[0]), .on(cap_ctrl[0] & mem2_mode), .shift(cap_ctrl[5:2]),
+        .bus(e ? e1_cap_bus : e0_cap_bus), .stop(e ? e1_cap_stop : e0_cap_stop),
+        .ev(e ? e1_cap_ev : e0_cap_ev), .pc(e ? e1_cap_pc : e0_cap_pc),
+        .rec(e ? e1_cap_rec : e0_cap_rec), .rtype(e ? e1_cap_type : e0_cap_type),
+        .rval(e ? e1_cap_val : e0_cap_val),
+        .we(cap_we), .wdata(cap_wdata), .count(cap_count), .lost(cap_lost), .busy(mem2_busy)
+    );
+  end else begin : g_nocap
+    assign cap_we    = 1'b0;
+    assign cap_wdata = 32'h0;
+    assign cap_count = 10'd0;
+    assign cap_lost  = 16'h0;
+    assign mem2_busy = 1'b0;
+  end endgenerate
+
   // No boot controller yet (Plus), so boot is always done and never fails.
-  wire [7:0] status = {2'b00, loopback, testmode, 1'b0 /* mem2_busy */,
+  wire [7:0] status = {2'b00, loopback, testmode, mem2_busy,
                        host_err, 1'b0 /* boot_err */, 1'b1 /* boot_done */};
 
   // ---- SRAM host port: bytes collect into a word, which commits on its 4th byte ----
   reg  [23:0] wbuf;
   reg  [2:0]  wmask;   // lanes 0-2 held in wbuf
   wire [1:0]  lane = haddr[1:0];
-  wire        commit = mem_wr & (lane == 2'd3) & (&wmask) & ~(in_col1 & any_running);
+  wire        commit = mem_wr & (lane == 2'd3) & (&wmask) & ~(in_col1 & any_running) &
+                       ~(in_col2 & mem2_busy);
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) begin
       wbuf  <= 24'h0;
@@ -373,10 +421,12 @@ module tt_um_prot_emu_SAP (
       .f_en(e0_fetch | e1_fetch), .f_addr(e1_fetch ? e1_fetch_addr : e0_fetch_addr), .dout(col1_dout)
   );
 
+  // A capture write takes column 2 ahead of the host, whose writes are refused while it is busy
   mem_port u_col2 (
       .clk(clk), .rst_n(rst_n_sync),
-      .en((commit | hrd) & in_col2), .we(commit), .addr(haddr[10:2]),
-      .wdata(mem_wdata), .rdata_q(col2_q),
+      .en(cap_we | ((commit | hrd) & in_col2)), .we(cap_we | commit),
+      .addr(cap_we ? cap_count[8:0] : haddr[10:2]),
+      .wdata(cap_we ? cap_wdata : mem_wdata), .rdata_q(col2_q),
       .f_en(1'b0), .f_addr(9'd0), .dout()
   );
 
@@ -455,6 +505,8 @@ module tt_um_prot_emu_SAP (
         rx_snapped <= in_eng && off == 8'h32;
         rx_snap_es <= es;
         if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16];
+        if (in_glob && (off == 8'h12 || off == 8'h14))
+          snap <= {8'h0, off[2] ? cap_lost : {6'h0, cap_count}};
         if (in_glob)
           case (off)
             8'h00:   hrdata <= ID;
@@ -464,7 +516,12 @@ module tt_um_prot_emu_SAP (
             8'h04:   hrdata <= {6'b0, run};
             8'h08:   hrdata <= {6'b0, dbg_halt};
             8'h06:   hrdata <= {6'b0, e1_irq, e0_irq};
+            8'h0A:   hrdata <= {7'b0, mem2_mode};
             8'h0B:   hrdata <= {6'b0, loopback, gpio_override};
+            8'h10:   hrdata <= CAPTURE ? {2'b0, cap_ctrl} : 8'h00;
+            8'h12:   hrdata <= cap_count[7:0];   // CAP_COUNT and CAP_LOST: the low byte
+            8'h14:   hrdata <= cap_lost[7:0];    // snapshots, the high byte reads snap
+            8'h13, 8'h15: hrdata <= snap[15:8];
             8'h0C:   hrdata <= uio_s;    // PINS: the synchronized pins
             8'h0D:   hrdata <= drv_oe;   // PIN_OE: what the chip drives, before LOOPBACK
             8'h1A:   hrdata <= SIZES[7:0];
@@ -480,7 +537,7 @@ module tt_um_prot_emu_SAP (
           if (e_multi && e_byte == 2'd0) snap <= e_val;
         end
         else if (in_col1) hrdata <= col1_q[{lane, 3'b000} +: 8];
-        else if (in_col2) hrdata <= col2_q[{lane, 3'b000} +: 8];
+        else if (in_col2) hrdata <= mem2_busy ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
       end
     end
