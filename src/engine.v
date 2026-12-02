@@ -35,6 +35,7 @@ module engine #(
     input  wire         ph,           // free-running phase bit
     input  wire         run,          // RUN, already aligned to a ph = 0 cycle
     input  wire         soft_reset,   // pulse: back to the reset state
+    input  wire         dbg_halt,     // DBG_HALT: stop at the next instruction boundary
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
     input  wire [63:0]  line_cfg,     // LINE[0..7]: pin[2:0] od[3] owner[5:4] idle[6] gated[7]
     input  wire [95:0]  lane_cfg,     // LANE[0..3], bytes b0-b2 (architecture §4)
@@ -63,7 +64,7 @@ module engine #(
     input  wire [15:0]  viol_clr,     // W1C
     input  wire         irq_clr,
     output wire         running,
-    output reg          halted,
+    output wire         halted,       // HALT, ILLEGAL or DBG_HALT
     output reg  [15:0]  viol,
     output reg  [5:0]   evt,
     output reg          irq,
@@ -121,6 +122,13 @@ module engine #(
   wire s0  = run & ~started & own;  // first own cycle after RUN rises
   assign running = run & started & ~halted;
 
+  // DBG_HALT (architecture §5): no instruction starts while it is set; the engine stops at the
+  // next instruction boundary and reads halted. When it clears, the engine refetches the word at
+  // fpc (the host may have changed it) and goes on from there. Time freezes as at a HALT.
+  reg  halt_r;                      // HALT or ILLEGAL
+  reg  dbg_h;                       // stopped by DBG_HALT
+  assign halted = halt_r | dbg_h;
+
   // ---- fetch and the prefetch register ----
   reg  [31:0] pf;
   (* keep *) reg [3:0] pf_pi;      // a copy of pf[20:17] that only drives the profile mux
@@ -134,7 +142,9 @@ module engine #(
   reg  [2:0]  pop_rd;
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
-  wire start = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
+  wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
+  wire start = bound & ~dbg_halt;
+  wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
 
   // ---- decode (from pf, in the start cycle) ----
   wire [4:0]  op      = pf[31:27];
@@ -274,8 +284,15 @@ module engine #(
   end
 
   wire abort_fetch = abort_pend & own & running;
-  assign fetch      = s0 | (start & ~stop_op) | abort_fetch;
-  assign fetch_addr = s0 ? 9'd0 : abort_fetch ? abort_pc : next_pc;
+  assign fetch      = s0 | (start & ~stop_op) | abort_fetch | dbg_rs;
+  assign fetch_addr = s0 ? 9'd0 : abort_fetch ? abort_pc : dbg_rs ? fpc : next_pc;
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n)                        dbg_h <= 1'b0;
+    else if (soft_reset || !run || s0) dbg_h <= 1'b0;
+    else if (bound && dbg_halt)        dbg_h <= 1'b1;
+    else if (dbg_rs)                   dbg_h <= 1'b0;
+  end
 
   // ---- time ----
   reg  [23:0]        now_r;
@@ -988,7 +1005,7 @@ module engine #(
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       started  <= 1'b0;
-      halted   <= 1'b0;
+      halt_r   <= 1'b0;
       pf       <= 32'h0;   // NOP
       pf_pi    <= 4'h0;
       pf_li    <= 2'd0;
@@ -1039,7 +1056,7 @@ module engine #(
       for (ri = 0; ri < 8; ri = ri + 1) r[ri] <= 16'h0;
     end else if (soft_reset) begin
       started  <= 1'b0;
-      halted   <= 1'b0;
+      halt_r   <= 1'b0;
       pf       <= 32'h0;
       pf_pi    <= 4'h0;
       pf_li    <= 2'd0;
@@ -1116,7 +1133,7 @@ module engine #(
         stalled  <= 1'b0;
         s_fwait  <= 1'b0;
         started  <= 1'b1;
-        halted   <= 1'b0;
+        halt_r   <= 1'b0;
         pf_valid <= 1'b0;
         skip     <= 11'd0;
         busy     <= 1'b0;
@@ -1232,6 +1249,7 @@ module engine #(
           lg_v2      <= 1'b0;
         end
         if (abort_fetch) abort_pend <= 1'b0;
+        if (dbg_rs) pf_valid <= 1'b0;
 
         if (start) begin
           pf_valid <= 1'b0;
@@ -1259,7 +1277,7 @@ module engine #(
           endcase
           if (stop_op) begin
             // HALT and ILLEGAL: PP lines keep their level, OD lines are released (isa §4.1)
-            halted   <= 1'b1;
+            halt_r   <= 1'b1;
             drv_low  <= drv_low & ~od_pins;
             drv_high <= drv_high & ~od_pins;
             lg_v1    <= 1'b0;

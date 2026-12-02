@@ -143,6 +143,7 @@ module tt_um_prot_emu_SAP (
   // ---- Global registers and the shared tables ----
   reg  [7:0]  scratch, pin_out, pin_oe_set;
   reg  [1:0]  run, run_eff;   // run_eff: RUN, taking effect on the next ph = 0 cycle
+  reg  [1:0]  dbg_halt;       // DBG_HALT, one bit per engine (architecture §5)
   reg         host_err;
   reg  [63:0] line_cfg;       // LINE[0..7]
   reg  [383:0] prof_all;      // PROF[0..7], 6 bytes each (min, nom, max LE); PROF0 is ignored
@@ -207,6 +208,7 @@ module tt_um_prot_emu_SAP (
       pin_oe_set    <= 8'h00;
       run           <= 2'b00;
       run_eff       <= 2'b00;
+      dbg_halt      <= 2'b00;
       host_err      <= 1'b0;
       e0_role       <= 2'd0;
       e0_reg_sel    <= 3'd0;
@@ -230,6 +232,7 @@ module tt_um_prot_emu_SAP (
         case (off)
           8'h02: scratch <= hwdata;
           8'h04: run <= hwdata[1:0];
+          8'h08: dbg_halt <= hwdata[1:0];
           8'h07: if (hwdata[0]) host_err <= 1'b0;
           8'h0B: {loopback, gpio_override} <= hwdata[1:0];
           8'h0E: pin_out    <= hwdata;
@@ -304,7 +307,7 @@ module tt_um_prot_emu_SAP (
   end
 
   engine #(.E(0)) u_eng0 (
-      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0),
+      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
@@ -320,7 +323,7 @@ module tt_um_prot_emu_SAP (
   );
 
   engine #(.E(1)) u_eng1 (
-      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1),
+      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
@@ -459,6 +462,7 @@ module tt_um_prot_emu_SAP (
             8'h02:   hrdata <= scratch;
             8'h03:   hrdata <= status;
             8'h04:   hrdata <= {6'b0, run};
+            8'h08:   hrdata <= {6'b0, dbg_halt};
             8'h06:   hrdata <= {6'b0, e1_irq, e0_irq};
             8'h0B:   hrdata <= {6'b0, loopback, gpio_override};
             8'h0C:   hrdata <= uio_s;    // PINS: the synchronized pins
