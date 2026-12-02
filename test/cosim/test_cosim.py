@@ -4,6 +4,7 @@ Each test checks, on the model and before it simulates, that its scenario does w
 names (an event happens, a value changes, a flag changes what is compared), so no case can pass
 without testing it."""
 import os
+import random
 from dataclasses import replace
 
 import cocotb
@@ -472,7 +473,9 @@ RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 def random_case(k: int, family: str = "lines", lead: bool = False):
     """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
-    before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). `lead`:
+    before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
+    are declared in an order and put on pins both drawn from the seed, so the RTL's line indices and
+    line-to-pin map vary (the model's don't matter: `test_gen.py` checks it). `lead`:
     only recipes with lead blocks, from seed 50000 + 1000 k (about one in forty compiles, so the
     first accepted recipe is almost never one), and only runs where a bus exit to abort_pc is taken:
     by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven)."""
@@ -493,6 +496,12 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
         if not lead or r.abort is not None:
             img, rejected = compile_recipe(r)
             if rejected is None and words_needed(r) <= 4:
+                rng = random.Random(seed)
+                r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+                img, rejected = compile_recipe(r)
+                assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+                img = replace(img, lines=[replace(ln, pin=p)
+                                          for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
                 lo = 1000 - r.ppm // 1000
                 peer = (lo, 1000) if k % 2 else (1, 1)
                 words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
