@@ -35,40 +35,12 @@ def model(img, role, glitches=()):
     return replay(specs, 0, glitches=glitches)
 
 
-def meas_values(rep):
-    """architecture §5: a COND step's tr_value is its measurement, but the model records 0 for
-    every COND (reported to verification): expect each MEAS COND's value from its register (each
-    is written once here)."""
-    from dataclasses import replace
-    from emu.cosim import Kind
-    from emu.isa import unpack_cond
-    regs = rep.trace.engines[rep.engine].regs
-    meas = {}
-    for pc, w in enumerate(rep.image.words):
-        ins = decode_or_none(w)
-        if ins is not None and ins.op == Op.COND:
-            _, m, rd = unpack_cond(ins.operand)
-            if m:
-                meas[pc] = regs[rd]
-    exp = [replace(p, fields=(p.fields[0], p.fields[1], meas[p.pc], p.fields[3]))
-           if p.kind == Kind.STEP and p.pc in meas else p for p in rep.expected]
-    return replace(rep, expected=exp)
-
-
-def decode_or_none(w):
-    from emu.isa import decode
-    try:
-        return decode(w)
-    except ValueError:
-        return None
-
-
-async def cosim_pins(dut, rep, role):
+async def cosim_pins(dut, rep, role, sample2=False):
     """Co-sim (trace and registers), then every pin of every line against the model's drives:
     released <-> oe 0; a level <-> oe 1 and that level (an OD line drives only 0)."""
     await reset(dut)            # the bench samples from here: no X
     bench = Bench(dut)
-    await cosim(dut, meas_values(rep), role)
+    await cosim(dut, rep, role, sample2=sample2)
     drives = rep.trace.engines[rep.engine].drives
     end = (rep.trace.engines[rep.engine].halt_cycle or len(drives)) - 1
     for t in range(1, min(end, len(drives))):
@@ -175,15 +147,11 @@ async def test_select_gated(dut, role):
     r = Role[role]
     rep = model(spi_select(), r)
     assert rep.trace.engines[0].regs[1] == 0x3CA4
-    if r == Role.MON:   # MON's MISO samples go on tr_sample2 (proposed in #50), not monitored yet
-        from dataclasses import replace
-        from emu.cosim import Kind
-        rep = replace(rep, expected=[p for p in rep.expected if not (p.kind == Kind.SAMPLE and p.fields == (3,))])
     if r == Role.P1:
         miso = [d[3] for d in rep.trace.engines[0].drives]
         assert 1 in miso or 0 in miso, "the target never drives MISO"
         assert miso[-1] is None, "MISO is not released after CS rises"
-    await cosim_pins(dut, rep, r)
+    await cosim_pins(dut, rep, r, sample2=True)
 
 
 @cocotb.test(skip=GL)
@@ -226,3 +194,85 @@ async def test_raw_evt_same_cycle(dut):
         last = await get_reg(host, 5) & 1
         assert sum(reads) + last == 1, f"w {w}: START read {reads} then {last}: lost or read twice"
         assert sum(reads) == 1, f"w {w}: the START (confirmed by 24) was read by none of r1-r4"
+
+
+def i2c_scl_first(stretch):
+    """An I2C write with SCL declared first, so SCL is line 0: a COND START/STOP's line field
+    (0) then names SCL, while the step acts on bus_a (SDA)."""
+    d = Description("i2cs", parties=("m", "t"))
+    scl = d.line("scl", kind="od", owner="m", idle=1)
+    sda = d.line("sda", kind="od", owner="shared", idle=1)
+    d.bus("i2c", sda, scl)
+    lane = d.lane("ln", sda, clk=scl, cpol=1, cpha=1, ldelay=3, stretch=stretch)
+    bit = d.profile("H", nom=12, min=12, max=0xFFFF)
+    cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    setup = d.profile("SU", nom=40, min=30, max=0xFFFF)
+    d.li("r0", 0xA4)
+    d.cond("start", owner="m", prof=cnd, meas="r5")
+    d.hold(sda, 0, owner="m", prof=setup)
+    d.xfer(8, lane, owner="m", prof=bit, src="r0", dst="r1", msb_first=True, abort=True)
+    d.xfer(1, lane, owner="t", prof=bit, src="zero", dst="r2", abort=True)
+    d.cond("fall", scl, owner="m", prof=cnd)
+    d.hold(sda, 0, owner="m", prof=bit)
+    d.cond("rise", scl, owner="m", prof=cnd)
+    d.cond("stop", owner="m", prof=cnd, meas="r6")
+    d.mark(1)
+    d.halt()
+    d.label("exit")
+    d.mark(2)
+    d.halt()
+    d.abort_to("exit")
+    return compile_desc(d)
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(stretch=[False, True])
+async def test_stop_with_scl_on_line0(dut, stretch):
+    """A COND STOP the engine does releases bus_a (SDA). With SCL as line 0 and a stretch lane on
+    it, the STOP must not wait for SCL's release as if it were a RISE on the clock (isa §4.3)."""
+    await cosim_pins(dut, model(i2c_scl_first(stretch), Role.P0), Role.P0)
+
+
+@cocotb.test(skip=GL)
+async def test_select_confirm0(dut):
+    """bus_confirm 0 on SELECT: a 1-cycle CS pulse sets the START and STOP flags as the model
+    does, read by RAW EVT (verification's A14 item)."""
+    d = Description("c0", parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=0)
+    with d.only("b"):
+        d.raw_delay(60)
+        d.raw_evt("r1", 0)
+    d.halt()
+    await cosim_pins(dut, model(compile_desc(d), Role.P1, glitches=[Glitch(0, 10, 1, 0)]), Role.P1)
+
+
+@cocotb.test(skip=GL)
+async def test_raw_rel_ends_letgo(dut):
+    """A RAW REL of a PP clock releases the clocked OD byte's let-go with it (A14)."""
+    d = Description("rr", parties=("a", "b"))
+    clk = d.line("c", owner="a", idle=0)
+    dat = d.line("d", "od", owner="a", idle=1)
+    lane = d.lane("L", dat, clk=clk, cpol=0, cpha=1)
+    d.xfer(2, lane, owner="a", prof=d.profile("H", nom=4, min=3, max=5), src="zero", dst="r1")
+    with d.only("a"):
+        d.raw_rel(clk)
+        d.raw_delay(40)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False, check_levels=False), Role.P0)
+    await cosim_pins(dut, rep, Role.P0)
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(role=["P0", "P1"])
+async def test_late_bits_one_per_cycle(dut, role):
+    """A 4-bit unclocked XFER that starts late: its owner drives, and its follower samples, one
+    bit per cycle, never two at once (isa §4.3, A14)."""
+    d = Description("t", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    d.li("r1", 0b0101)
+    d.raw_delay(20)
+    d.xfer(4, ln, owner="a", prof=d.profile("B", nom=2), src="r1", dst="r0")
+    d.halt()
+    r = Role[role]
+    await cosim_pins(dut, model(compile_desc(d, check_timing=False), r), r)
