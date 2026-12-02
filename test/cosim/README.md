@@ -29,7 +29,7 @@ reset ─► load over host SPI ─► ROLE, RUN ─► drive uio_in by clk coun
 | per-tick drives | `toolchain/emu/model/system.py` | `System.run` records each engine's drives per tick, and the drive after the run, so the wire can be rebuilt without engine `e` |
 | monitor | `test/cosim/monitor.py` | every clk: records the pins and ACT, drives `uio_in`, and on RTL samples `tb.user_project.u_eng0.tr_*` into the same pulses |
 | `replay(specs, e, glitches)` | `toolchain/emu/cosim.py` | runs the model and checks the rules below; returns the expected pulses and the stimulus |
-| harness | `test/cosim/harness.py` | `cosim(dut, rep, role)`: reset, load, run, check the alignment, compare the pulses, the pins and ACT, then read back r0–r7 |
+| harness | `test/cosim/harness.py` | `cosim(dut, rep, role)`: reset, load, run, check the alignment, compare the pulses, the pins and ACT, then read back r0–r7 and the FIFOs. With `poll_rx=True` the host reads RXDATA throughout the run |
 | tests | `test/cosim/test_cosim.py` | §4 |
 
 The model side is plain Python, so pytest checks it without a simulator. The cocotb side imports
@@ -166,6 +166,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | i2c protocol | ctl, tgt, mon | the library I2C write (`emu/protocols/i2c.py`) with two data bytes, against peers up to 2% slow: COND START and STOP, the OD lane and its lets-go, the lead blocks. ack: the target and MON push the bytes. nack: the controller pushes 1, and MON's speculative data byte ends in a bus exit |
 | i2c short ldelay | ctl, tgt | `ldelay` 1 and 4: the let-go counts down from the owner's edge, or `ldelay` − 3 from a detected one, down to 0 |
 | random program | ctl, per, mon (k mod 3) | `COSIM_RANDOM` (24) random programs from `emu/gen`, each the first accepted recipe from its seed whose RTL party needs at most 4 host words, against peers at a tolerance corner. 60 pass; a model whose followers see edges a cycle early (EDGE_LAT − 1), which passes every oracle on the model, fails 10 of 12 |
+| rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Expected to fail until the RTL's RXDATA fix: on `main`'s RTL a push during a read of an empty RX tears the word or pops it unseen, and the host loses 4 of the 8 |
 
 Every test compares the pins and ACT, at gate level too. There, illegal and role branches check
 only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
