@@ -466,12 +466,16 @@ async def test_role_branches(dut):
 # ---------------------------------------------------------------- random programs (emu/gen)
 RANDOM_RUNS = int(os.environ.get("COSIM_RANDOM", "24"))
 RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
+RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 
 
-def random_case(k: int, family: str = "lines"):
+def random_case(k: int, family: str = "lines", lead: bool = False):
     """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
-    before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k)."""
+    before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). `lead`:
+    only recipes with lead blocks, from seed 50000 + 1000 k (about one in forty compiles, so the
+    first accepted recipe is almost never one), and only runs where a bus exit to abort_pc is taken:
+    by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven)."""
     from emu.gen.check import FAMILIES, compile_recipe
     random_recipe = FAMILIES[family]
     role = (Role.P0, Role.P1, Role.MON)[k % 3]
@@ -480,17 +484,23 @@ def random_case(k: int, family: str = "lines"):
     def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
         return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == party)
-    seed = 1000 + 100 * k
+    def bus_exit(rep) -> bool:
+        ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
+        return any(ev.kind == "BUS" for et in ets for ev in et.events)
+    seed = 50000 + 1000 * k if lead else 1000 + 100 * k
     while True:
         r = random_recipe(seed)
-        img, rejected = compile_recipe(r)
-        if rejected is None and words_needed(r) <= 4:
-            break
+        if not lead or r.abort is not None:
+            img, rejected = compile_recipe(r)
+            if rejected is None and words_needed(r) <= 4:
+                lo = 1000 - r.ppm // 1000
+                peer = (lo, 1000) if k % 2 else (1, 1)
+                words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
+                         for p in (Role.P0, Role.P1)}
+                rep = model(img, role, peer, host=words, max_ticks=400_000)
+                if not lead or bus_exit(rep):
+                    return r, rep, role
         seed += 1
-    lo = 1000 - r.ppm // 1000
-    peer = (lo, 1000) if k % 2 else (1, 1)
-    words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)] for p in (Role.P0, Role.P1)}
-    return r, model(img, role, peer, host=words, max_ticks=400_000), role
 
 
 @cocotb.test()
@@ -512,6 +522,20 @@ async def test_random_bus_program(dut, k):
     HALTs in role blocks) in one role: the RTL's detector and OD drives against the model's.
     COSIM_RANDOM_BUS sets the count."""
     r, rep, role = random_case(k, "i2c")
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_LEAD_RUNS)))
+async def test_random_lead_program(dut, k):
+    """A random I2C program with lead blocks (the library's pairing, or either party's blocks, with
+    exits back to abort_pc) in one role, where a bus exit is taken: the RTL's role blocks, bus exits
+    and abort_pc against the model's. The bus programs above draw none (their first accepted recipe
+    per seed never has lead blocks). COSIM_RANDOM_LEAD sets the count."""
+    r, rep, role = random_case(k, "i2c", lead=True)
+    assert r.abort is not None and any(ev.kind == "BUS" for et in rep.trace.engines for ev in et.events)
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)
