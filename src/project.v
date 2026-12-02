@@ -198,7 +198,8 @@ module tt_um_prot_emu_SAP (
   // Illegal accesses (architecture §4); the rest need later blocks
   wire mem_wr = hwr & (in_col1 | in_col2);
   wire mode_lock = mem2_busy & (hwdata[0] ^ mem2_mode);   // changing MEM2_MODE while busy
-  wire refuse = (any_running & ((hwr & in_table) | (hwr & in_col1))) |
+  // column 1 belongs to the fetch while an engine runs: host writes and reads are refused
+  wire refuse = (any_running & ((hwr & in_table) | ((hwr | hrd) & in_col1))) |
                 (mem2_busy & hwr & in_col2) | (gwr & (off == 8'h0A) & mode_lock) |
                 (ewr & off == 8'h15 & e0_running) | (ewr1 & off == 8'h15 & e1_running) |
                 (e0_tx_push & (e0_tx_count == 3'd4)) |   // TX full: the word is dropped

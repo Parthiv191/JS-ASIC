@@ -269,7 +269,8 @@ async def test_illegal(dut):
 
 @cocotb.test()
 async def test_host_err(dut):
-    """While an engine runs, column 1, LINE and REG_DATA writes are refused and set host_err."""
+    """While an engine runs, column 1, LINE and REG_DATA writes and column 1 reads are refused
+    and set host_err."""
     host = await start(dut, [li(1, 0x4242), br(BrCond.ALWAYS, 1)])  # runs forever
     await ClockCycles(dut.clk, 20)
     assert await eng_read(host, E_STATUS) == E_RUNNING | FIFOS_EMPTY
@@ -282,6 +283,9 @@ async def test_host_err(dut):
     await host.write(ERR_CLR, [1])
     await host.write(LINE, [0x00])
     assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    await host.write(ERR_CLR, [1])
+    await host.read_words(COL1, 1)   # a column 1 read while running: unspecified data (architecture §4)
+    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR, "column 1 read while running"
     await host.write(RUN, [0])
     await ClockCycles(dut.clk, 4)
     assert await get_reg(host, 1) == 0x4242, "REG_DATA write landed while running"
