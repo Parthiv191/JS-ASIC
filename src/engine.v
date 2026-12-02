@@ -82,7 +82,16 @@ module engine #(
     input  wire         rx_pop,       // host: pop the head (ignored when empty)
     output wire [3:0]   rx_count,
     output wire [15:0]  rx_head,
-    output wire [15:0]  rx_next       // the entry after the head (the host port's read-ahead)
+    output wire [15:0]  rx_next,      // the entry after the head (the host port's read-ahead)
+
+    // capture record sources (isa §7), all one cycle after their event and from flops
+    output reg          cap_bus,      // a confirmed bus event
+    output reg          cap_stop,     // ... a STOP (else a START)
+    output wire [10:0]  cap_ev,       // the event kinds logged
+    output wire [8:0]   cap_pc,       // their pc
+    output wire         cap_rec,      // a DATA, MEAS or MARK record
+    output wire [3:0]   cap_type,
+    output wire [15:0]  cap_val
 );
 
   // ---- constants (isa §1, §3, §7) ----
@@ -1002,6 +1011,20 @@ module engine #(
   reg     fv_valid;
   integer ri;
 
+  // ---- capture record sources (isa §7) ----
+  // DATA: a completed XFER with a value whose data lines the engine doesn't all drive (as for
+  // dst = FIFO); MEAS: a COND with MEAS; MARK. A MARK starts with no step running, so at most one
+  // a cycle. The values come from flops that still hold them in the cycle after: s_rx (the bits
+  // received), wq_val (MEAS's register write) and pf (the MARK word; its successor lands a cycle
+  // later).
+  wire step_end = c_on & done & ~abort_now;
+  reg  cq_data, cq_meas, cq_mark;
+  assign cap_ev   = ev_q;
+  assign cap_pc   = evpc_q;
+  assign cap_rec  = cq_data | cq_meas | cq_mark;
+  assign cap_type = {1'b0, cq_meas, cq_mark, cq_mark};   // DATA 0, MARK 3, MEAS 4
+  assign cap_val  = cq_mark ? {4'h0, pf[16:5]} : cq_meas ? wq_val : s_rx;
+
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       started  <= 1'b0;
@@ -1038,6 +1061,7 @@ module engine #(
       fv_valid <= 1'b0;
       acc_pend <= 1'b0; acc_clrq <= 1'b0; wq_v <= 1'b0; wq_rd <= 3'd0; wq_val <= 16'h0;
       ev_q <= 11'h0; evpc_q <= 9'd0; evq_st <= 1'b0;
+      cq_data <= 1'b0; cq_meas <= 1'b0; cq_mark <= 1'b0; cap_bus <= 1'b0; cap_stop <= 1'b0;
       pop_wait <= 1'b0; pop_rd <= 3'd0; stalled <= 1'b0; s_srcfifo <= 1'b0; s_fwait <= 1'b0;
       s_kind <= 2'd0; s_do <= 1'b0; s_od <= 1'b0; s_abort <= 1'b0; s_chk <= 1'b0;
       s_resync <= 1'b0; s_msb <= 1'b0; s_level <= 1'b0; s_meas <= 1'b0; s_profz <= 1'b0;
@@ -1085,6 +1109,7 @@ module engine #(
       fv_kind  <= 4'd0;
       fv_valid <= 1'b0;
       acc_pend <= 1'b0; acc_clrq <= 1'b0; wq_v <= 1'b0; ev_q <= 11'h0; evq_st <= 1'b0;
+      cq_data <= 1'b0; cq_meas <= 1'b0; cq_mark <= 1'b0; cap_bus <= 1'b0;
       pop_wait <= 1'b0; stalled <= 1'b0; s_fwait <= 1'b0; s_wt <= 1'b0;
       lg_v1 <= 1'b0; lg_v2 <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0;
       start_age <= 24'sd0; stop_age <= 24'sd0; lg_rq <= 1'b0;
@@ -1309,6 +1334,11 @@ module engine #(
       ev_q   <= evs;
       evq_st <= ~busy;
       evpc_q <= start ? fpc : xpc;
+      cq_data  <= step_end & (c_kind == K_XFER) & ~nodst & (~c_do | (c_dx & ~c_mine2));
+      cq_meas  <= step_end & (c_kind == K_COND) & c_meas;
+      cq_mark  <= mark;
+      cap_bus  <= conf;
+      cap_stop <= conf_stp;
       viol <= (viol & ~viol_clr) | {5'h0, ev_q & ~(11'd1 << BUS)};   // a bus exit is normal
       if (fv_any && !fv_valid) begin
         fv_pc    <= evpc_q;
@@ -1350,7 +1380,7 @@ module engine #(
 
   // ---- RTL trace port (architecture §5) ----
   wire        tr_issue  = start;
-  wire        tr_step   = c_on & done & ~abort_now;
+  wire        tr_step   = step_end;
   wire [8:0]  tr_pc     = start ? fpc : xpc;
   wire [1:0]  tr_op     = c_kind;
   wire        tr_do     = c_do;
