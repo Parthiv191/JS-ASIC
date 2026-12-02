@@ -1,5 +1,5 @@
 # ===========================================================================
-# JS-ASIC: custom PDN for the SRAM program memory (two RM_IHPSG13_1P_256x16).
+# JS-ASIC: custom PDN for the SRAM program memory (two RM_IHPSG13_1P_512x32).
 #
 # Everything below the second ruler is copied unchanged from
 # 2AMLogic/sg13cmos5l-protocol-emulator, src/pdn_cfg.tcl at commit
@@ -10,8 +10,8 @@
 #   1. Every macro's x is 91.2 um + k * 44.96 um, so the core strap lattice
 #      (FP_PDN_VPITCH 44.96 = 4 x the macro's 11.24 um stripe pitch,
 #      FP_PDN_VOFFSET 93.985) crosses each macro on a same-net stripe or in
-#      clear space. Here: u_mem.u_lo at 495.84 (k = 9), u_mem.u_hi at
-#      765.60 (k = 15).
+#      clear space. Here: u_col1.u_pm.u_sram at 810.56 (k = 16), u_col2.u_pm.u_sram
+#      at 1260.16 (k = 26).
 #   2. pdn_pins_create puts the VPWR/VGND block pins on lattice strap 6
 #      (x = 366.625 / 370.725 um), which must run die edge to die edge, so
 #      no macro may cover that x.
