@@ -351,3 +351,35 @@ def test_planted_detector_bugs_fail_lead_programs(monkeypatch, plant):
     failed = [res.rules for _, res in lead_cases(seed=1, iters=3000) if res.verdict == "fail"]
     assert len(failed) >= 3
 
+
+@pytest.mark.parametrize("family", ["lines", "i2c"])
+def test_the_line_order_changes_neither_the_verdict_nor_the_run(family):
+    """Co-sim declares each random program's lines in a drawn order (test/cosim random_case), so
+    the RTL sees other line indices; the compiler and the model must not care: a program compiles
+    in any order iff it does as listed, and every engine runs the same steps, values and cycles."""
+    import random
+    from dataclasses import replace
+
+    from emu.gen.check import FAMILIES
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+
+    def run(img):
+        s = System([EngineSpec(img, q) for q in (Role.P0, Role.P1, Role.MON)])
+        for i in (0, 1):
+            s.host_push(i, [(31 * j + 7) & 0xFFFF for j in range(24)])
+        t = s.run(400_000)
+        return [([(r.pc, r.op, r.cycle, r.value) for r in et.records], et.halted) for et in t.engines]
+    rng, accepted, moved = random.Random(5), 0, 0
+    for seed in range(3000, 3120 if family == "lines" else 3500):
+        r = FAMILIES[family](seed)
+        order = tuple(rng.sample(range(len(r.lines)), len(r.lines)))
+        img, rej = compile_recipe(r)
+        img2, rej2 = compile_recipe(replace(r, order=order))
+        assert (rej is None) == (rej2 is None), (seed, order, rej, rej2)
+        if rej is None:
+            accepted += 1
+            moved += [ln.name for ln in img.lines] != [ln.name for ln in img2.lines]
+            assert run(img) == run(img2), (seed, order)
+    assert accepted >= 10 and moved >= accepted // 2
+
