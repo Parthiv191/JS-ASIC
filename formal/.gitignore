@@ -1,0 +1,4 @@
+# SymbiYosys work folders (<sby name>_<task>/)
+*_prove/
+*_reach_*/
+status.sqlite
