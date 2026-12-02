@@ -29,10 +29,10 @@ module host_spi_formal (
       .tx_valid(tx_valid), .sent(sent), .sent_addr(sent_addr));
 
   // ---------------------------------------------------------------- the host
-  reg       sck_q = 1'b0, cs_q = 1'b0, cs_q2 = 1'b0, mosi_q = 1'b0, miso_q = 1'b0, miso_q2 = 1'b0;
+  reg       sck_q = 1'b0, cs_q = 1'b0, cs_q2 = 1'b0, miso_q = 1'b0, miso_q2 = 1'b0;
   reg [2:0] held = 3'd4;    // cycles sck_q's level has lasted, saturating at 4
   always @(posedge clk) begin
-    sck_q <= sck; cs_q <= cs; cs_q2 <= cs_q; mosi_q <= mosi; miso_q <= miso; miso_q2 <= miso_q;
+    sck_q <= sck; cs_q <= cs; cs_q2 <= cs_q; miso_q <= miso; miso_q2 <= miso_q;
     held  <= (sck != sck_q) ? 3'd1 : (held == 3'd4 ? 3'd4 : held + 3'd1);
   end
   wire s_rise = cs && sck && !sck_q;
@@ -42,7 +42,6 @@ module host_spi_formal (
     assume (sck == sck_q || held == 3'd4);          // each SCK level lasts >= 4 clk: SCK <= clk/8
     if (!cs) assume (!sck);                         // mode 0: SCK idles low
     if (cs != cs_q) assume (!sck && !sck_q);        // CS moves only with SCK low
-    if (sck) assume (mosi == mosi_q);               // MOSI moves only with SCK low
   end
 
   // ---------------------------------------------------------------- the bus: a symbolic memory
