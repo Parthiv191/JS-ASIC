@@ -7,6 +7,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -43,10 +44,19 @@ jobs:
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
 
+      # verification's co-sim (test/cosim/README.md): the model against the RTL's trace, pins and registers
+      - name: Co-sim
+        run: |
+          cd test/cosim
+          make
+          python -m cocotb_tools.check_results results.xml
+
       - name: Test Summary
         uses: test-summary/action@v2.4
         with:
-          paths: "test/results.xml"
+          paths: |
+            test/results.xml
+            test/cosim/results.xml
         if: always()
 
       - name: upload waveform and test results
@@ -58,3 +68,4 @@ jobs:
             test/tb.fst
             test/results.xml
             test/output/*
+            test/cosim/results.xml
