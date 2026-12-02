@@ -334,7 +334,9 @@ def test_r1_od_lane_allows_one_clocked_lane_with_od_data():
 
 def test_a_mark_asks_for_irq_and_logs_as_a_mark_either_way():
     """isa §4.5: `mark(id, irq=True)` sets MARK's IRQ flag (a plain mark doesn't), the word
-    round-trips, and the model logs both as MARK(id): the IRQ shows only in IRQ_ID and the pin."""
+    round-trips, and the model logs both as MARK(id). The model keeps no IRQ state: IRQ_ID and the
+    pin are the RTL's, derived from the flag by emu.cosim.status and compared in co-sim
+    (test_mark_irq, a later IRQ's id replacing an earlier one)."""
     from emu.isa import F_IRQ, Op, Role, decode, encode
     from emu.model.system import EngineSpec, System
     d = Description("m", parties=("a", "b"))
