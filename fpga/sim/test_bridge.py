@@ -133,6 +133,21 @@ async def test_program_sram_reads_back_what_was_written(dut):
 
 
 @cocotb.test()
+async def test_a_long_back_to_back_frame_loses_no_bytes(dut):
+    """Layer 4 as bringup.py runs it on the board: 2048 bytes written in one frame and read back in
+    another, the PC sending back to back. Each answer byte must leave as fast as the bytes arrive
+    (400 clk), or the bridge falls behind and drops one about every 170 bytes (seen on the board
+    with a 2051-byte frame: 12 lost; the 32-byte test above never got far enough)."""
+    import random
+    await start(dut)
+    await write(dut, RUN, [0])
+    rng = random.Random(1)
+    data = [rng.randrange(256) for _ in range(2048)]
+    await write(dut, 0x1000, data)
+    assert await read(dut, 0x1000, len(data)) == data
+
+
+@cocotb.test()
 async def test_one_engine_runs_a_tiny_program(dut):
     """Layer 5: load an image, RUN engine 0 as P0, read r0-r2 back through REG_SEL/REG_DATA."""
     import sys

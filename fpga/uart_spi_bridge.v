@@ -9,7 +9,9 @@
 // and a length of 0 does nothing. SPI timing copies test/chip.py's Host.frame: CS low, then per
 // bit MOSI set, HALF clk, MISO sampled, SCK high for HALF clk; HALF clk after the last bit CS
 // rises, and stays high for at least GAP clk. HALF = 5 gives SCK = clk/10 (the port needs
-// SCK <= clk/8).
+// SCK <= clk/8). The answers queue in a FIFO and leave back to back, 10 * CLKS_PER_BIT clk apart,
+// as fast as the PC's bytes arrive: the shifter never waits for the UART, and there is no RX
+// buffer, so a bridge whose answers lagged even 2 clk a byte dropped one about every 170 bytes.
 module uart_spi_bridge #(
     parameter CLKS_PER_BIT = 40,  // 1 Mbaud at 40 MHz
     parameter HALF = 5,
@@ -63,29 +65,44 @@ module uart_spi_bridge #(
     end
   end
 
-  // ---- UART transmit ----
+  // ---- UART transmit: a FIFO of answers, sent back to back ----
+  // The next byte loads in the last cycle of a stop bit, so a byte leaves every
+  // 10 * CLKS_PER_BIT clk. The FIFO holds the drift between the PC's clock and this one: a few
+  // bytes over a 65535-byte frame at 100 ppm.
+  localparam TXQ = 32;
+  reg [7:0]  txq [0:TXQ-1];
+  reg [5:0]  txq_w, txq_r;                 // one bit more than the index: full vs empty
+  wire [5:0] txq_n = txq_w - txq_r;
+  wire       txq_full = txq_n == TXQ;
   reg [15:0] tx_cnt;
   reg [3:0]  tx_bit;
   reg [9:0]  tx_sh;
   reg        tx_busy;
-  reg        tx_start;
+  reg        tx_start;                     // from the FSM: push tx_byte
   reg [7:0]  tx_byte;
   assign tx = tx_busy ? tx_sh[0] : 1'b1;
+  wire tx_load = txq_n != 0 && (!tx_busy || (tx_cnt == 0 && tx_bit == 9));
+
+  always @(posedge clk) if (tx_start) txq[txq_w[4:0]] <= tx_byte;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      tx_busy <= 0; tx_cnt <= 0; tx_bit <= 0; tx_sh <= 10'h3FF;
-    end else if (!tx_busy) begin
-      if (tx_start) begin
-        tx_busy <= 1; tx_sh <= {1'b1, tx_byte, 1'b0}; tx_cnt <= CLKS_PER_BIT - 1; tx_bit <= 0;
-      end
-    end else if (tx_cnt != 0) begin
-      tx_cnt <= tx_cnt - 1;
+      tx_busy <= 0; tx_cnt <= 0; tx_bit <= 0; tx_sh <= 10'h3FF; txq_w <= 0; txq_r <= 0;
     end else begin
-      tx_cnt <= CLKS_PER_BIT - 1;
-      tx_sh <= {1'b1, tx_sh[9:1]};
-      if (tx_bit == 9) tx_busy <= 0;
-      else tx_bit <= tx_bit + 1;
+      if (tx_start) txq_w <= txq_w + 1;
+      if (tx_load) begin
+        tx_busy <= 1; tx_sh <= {1'b1, txq[txq_r[4:0]], 1'b0}; tx_cnt <= CLKS_PER_BIT - 1; tx_bit <= 0;
+        txq_r <= txq_r + 1;
+      end else if (tx_busy) begin
+        if (tx_cnt != 0) begin
+          tx_cnt <= tx_cnt - 1;
+        end else begin
+          tx_cnt <= CLKS_PER_BIT - 1;
+          tx_sh <= {1'b1, tx_sh[9:1]};
+          if (tx_bit == 9) tx_busy <= 0;
+          else tx_bit <= tx_bit + 1;
+        end
+      end
     end
   end
 
@@ -124,7 +141,7 @@ module uart_spi_bridge #(
                    if (nbit == 0) st <= S_BYTE;
                    else begin nbit <= nbit - 1; st <= S_SET; end
                  end else wait_cnt <= wait_cnt - 1;
-        S_BYTE:  if (!tx_busy) begin            // one byte in, one byte out: TX keeps up
+        S_BYTE:  if (!txq_full) begin           // the answer to the FIFO; the UART sends it
                    tx_byte <= rsh; tx_start <= 1; len <= len - 1;
                    if (len == 1) begin wait_cnt <= HALF - 1; st <= S_END; end
                    else st <= S_WAITB;
