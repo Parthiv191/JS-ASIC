@@ -330,3 +330,23 @@ def test_r1_od_lane_allows_one_clocked_lane_with_od_data():
     assert rules(od_lanes()) == {"R1-od-lane"}
     compile_desc(od_lanes(kind_b="pp"), check_timing=False)        # B's data is push-pull
     compile_desc(od_lanes(clk_b=False), check_timing=False)        # B is unclocked: no let-go
+
+
+def test_a_mark_asks_for_irq_and_logs_as_a_mark_either_way():
+    """isa §4.5: `mark(id, irq=True)` sets MARK's IRQ flag (a plain mark doesn't), the word
+    round-trips, and the model logs both as MARK(id). The model keeps no IRQ state: IRQ_ID and the
+    pin are the RTL's, derived from the flag by emu.cosim.status and compared in co-sim
+    (test_mark_irq, a later IRQ's id replacing an earlier one)."""
+    from emu.isa import F_IRQ, Op, Role, decode, encode
+    from emu.model.system import EngineSpec, System
+    d = Description("m", parties=("a", "b"))
+    d.line("l", owner="a", idle=1)
+    d.mark(5)
+    d.mark(0x123, irq=True)
+    d.halt()
+    img = compile_desc(d)
+    marks = [i for i in img.instrs() if i.op == Op.MARK]
+    assert [(m.operand, bool(m.flags & F_IRQ)) for m in marks] == [(5, False), (0x123, True)]
+    assert all(decode(encode(m)) == m for m in marks)
+    t = System([EngineSpec(img, Role.P0)]).run(1000)
+    assert [(e.kind, e.measured) for e in t.engines[0].events] == [("MARK", 5), ("MARK", 0x123)]

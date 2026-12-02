@@ -247,8 +247,9 @@ class Description:
     def fz_end(self, rd: str) -> None:
         self._add("fz_end", None, rd=self._reg(rd))
 
-    def mark(self, id: int) -> None:
-        self._add("mark", None, id=id)
+    def mark(self, id: int, irq: bool = False) -> None:
+        """MARK id (isa §4.5); `irq` also latches it in IRQ_ID and raises the host's IRQ."""
+        self._add("mark", None, id=id, irq=irq)
 
     def halt(self) -> None:
         self._add("halt", None)
