@@ -85,3 +85,24 @@ A name in a test shows that a test expects the rule, not that the test is strong
   - 11-09: the compiler accepted a program that overran on the model (an owner's HOLD completes
     up to ISSUE late). The rule cross-check should catch this, so every timing-rule change now gets
     a test that runs both sides of its boundary on the compiler and the model.
+
+## 4. Core on the FPGA: the pass list (M2, Dec 13; the gate is Dec 15)
+
+M2 is met when every row passes on the Basys 3 (`fpga/`) with a bitstream built from `main` at the
+40 MHz sign-off clock. A row passes when the host reads the expected bytes, `VIOL` stays 0 and the
+ERR LED stays off, 100 times in a row. Devices are 3.3 V; I2C has 2.2–4.7 kΩ pull-ups (architecture
+§8). Speeds are the library's checked ones (`emu/protocols`, each `SPEC.space`).
+
+| # | What | Roles | Speeds | Needs | Status (12-02) |
+|---|---|---|---|---|---|
+| F1 | Bring-up layers 1–5 (architecture §5): TESTMODE, host port, GPIO override, program SRAM, one engine | — | — | the board | 2–5 pass, 100 in a row; 1 is by hand |
+| F2 | LOOPBACK: engines 0 and 1 in opposite roles, both ways, on the library's UART, SPI (modes 0–3), I2C write and I2C register read (ACK and NACK) | P0 and P1 | UART 115200 and 2.1 Mbaud; SPI 0.8 and 2 MHz; I2C 100 kHz, 385 kHz and 1 MHz | the board | waits for engine 1 (D7) |
+| F3 | UART to and from a microcontroller (`bringup.py uart-tx`, `uart-rx`) | P0, P1 | 115200, 1 Mbaud | a microcontroller | not run |
+| F4 | I2C controller: a register read with a repeated START (`i2c-read`), a write, and a NACK from an absent address | P0 | 100, 400 kHz | an EEPROM or sensor | not run |
+| F5 | I2C target: a microcontroller writes and reads the chip as a device; the chip stretches SCL | P1 | 100, 400 kHz | a microcontroller | not run |
+| F6 | SPI controller with CS: a flash's JEDEC ID (`spi-jedec`) in modes 0 and 3 | P0 | 1, 2 MHz | an SPI flash | not run |
+| F7 | SPI target with CS: a microcontroller as the controller | P1 | 1 MHz | a microcontroller | not run |
+| F8 | Monitor: the chip follows F3–F7's links without driving, and reads the same bytes | MON | as the link | F3–F7's setups | not run |
+| F9 | MEASURE L1: COND MEAS of a microcontroller's pulse width and response latency, within the profile's tolerance | P1, MON | 1 µs to 1 ms | a microcontroller | not run |
+| F10 | Capture log, DBG_HALT and readback on an F3–F8 run | any | — | as that row | waits for D8 |
+

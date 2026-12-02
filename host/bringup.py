@@ -10,7 +10,9 @@
     python bringup.py --port COM5 spi-jedec                               # demo step 10
 
 Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
-first mismatch. Layer 6 (LOOPBACK, two engines) waits for engine 1 in the RTL.
+first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
+printing only the first run's checks and any failure. Layer 6 (LOOPBACK, two engines) waits
+for engine 1 in the RTL.
 """
 from __future__ import annotations
 
@@ -28,9 +30,13 @@ PIN_CTRL, PINS, PIN_OE, PIN_OUT, PIN_OE_SET = 0x0B, 0x0C, 0x0D, 0x0E, 0x0F
 PROGRAM = 0x1000
 
 
+QUIET = False   # set after the first of --repeat's runs: print failures only
+
+
 def check(what: str, got, want) -> None:
     ok = got == want
-    print(f"{'ok  ' if ok else 'FAIL'} {what}: {got!r}" + ("" if ok else f" (want {want!r})"))
+    if not ok or not QUIET:
+        print(f"{'ok  ' if ok else 'FAIL'} {what}: {got!r}" + ("" if ok else f" (want {want!r})"))
     if not ok:
         sys.exit(1)
 
@@ -200,15 +206,22 @@ def main() -> None:
     ap.add_argument("--addr", type=num, default=0x50, help="i2c-read: the 7-bit device address")
     ap.add_argument("--reg", type=num, default=0x00, help="i2c-read: the register")
     ap.add_argument("--n", type=int, default=1, choices=range(1, 5), help="i2c-read: bytes to read")
+    ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
     args = ap.parse_args()
     chip = Chip.open(args.port)
-    for name in (["id", "gpio", "sram", "engine"] if args.layer == "all" else [args.layer]):
-        print(f"--- {name}")
-        if name == "i2c-read":
-            LAYERS[name](chip, args.addr, args.reg, args.n)
-        else:
-            LAYERS[name](chip)
-    print("all checks passed")
+    global QUIET
+    for run in range(args.repeat):
+        QUIET = run > 0
+        if QUIET:
+            print(f"\r--- run {run + 1} of {args.repeat}", end="", flush=True)
+        for name in (["id", "gpio", "sram", "engine"] if args.layer == "all" else [args.layer]):
+            if not QUIET:
+                print(f"--- {name}")
+            if name == "i2c-read":
+                LAYERS[name](chip, args.addr, args.reg, args.n)
+            else:
+                LAYERS[name](chip)
+    print(("\n" if args.repeat > 1 else "") + f"all checks passed ({args.repeat} run{'s' * (args.repeat > 1)})")
 
 
 if __name__ == "__main__":
