@@ -88,7 +88,7 @@ class TableDevice:
         rdy = d.line("rdy", owner="dev", idle=0)
         half = d.profile("HALF", nom=H, min=max(1, H - slack(H, ppm)), max=INF)
         su = d.profile("CS_SU", nom=2 * H)
-        go = d.profile("GO", nom=H, min=1, max=INF)
+        go = d.profile("GO", nom=H, min=0, max=INF)   # min 0: abort_pc's first step re-anchors (T5-abort)
         if self.delay:   # a slow device: RDY leaves when the compute is done (the owner is late)
             rp = d.profile("RDY", nom=H, min=1, max=LEAK_RDY_MAX)
         else:
@@ -103,6 +103,7 @@ class TableDevice:
         d.cond("rise", rdy, owner="dev", prof=go)          # the device is ready: the reset prefix
         with d.only("ctrl"):
             d.mark(ARM_MARK)                                # where fz.next goes: capture is armed
+            d.raw_set(cs, 1)                                # after an abort CS is still low
         d.cond("fall", cs, owner="ctrl")
         d.hold(cs, 0, owner="ctrl", prof=su)
         for i in range(self.length):
