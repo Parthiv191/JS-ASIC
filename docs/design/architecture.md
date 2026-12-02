@@ -76,8 +76,12 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   `ADDR[15:8]`, `ADDR[7:0]`, then data.
   - The address auto-increments, except in pair mode. A read returns 1 dummy byte first.
   - Reading the low byte of a multi-byte register snapshots it.
+- An engine **runs** while its RUN bit is 1 and it isn't halted (HALT, ILLEGAL or DBG_HALT). So
+  with no engine running the host may write the tables and column 1 even with a RUN bit still 1,
+  and a resume or a RUN 0 → 1 uses what it wrote.
 - Illegal accesses set the sticky `STATUS.host_err`:
-  - writing the tables or column 1 while an engine runs;
+  - writing the tables or column 1 while an engine runs, or reading column 1 then (the read
+    returns unspecified data: the engines own the port);
   - writing column 2 while it's busy;
   - any write during boot;
   - a TXDATA write while that engine's TX FIFO is full (the word is dropped);
