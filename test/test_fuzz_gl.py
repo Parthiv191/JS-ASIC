@@ -7,7 +7,11 @@ co-sim's replay (pure Python):
   the unit is off, timed by an fz.next on engine 0;
 - test_fuzz_gl_campaign: a campaign in one RUN, then the bytes on the wire, every pin and ACT,
   engine 0's registers, the readable configuration and LFSR, FINDINGS_COUNT and FINDING,
-  STAGE_DATA, the corpus and the bitmap.
+  STAGE_DATA, the corpus and the bitmap;
+- test_fuzz_gl_reset: what FZ_CTRL bit 1 clears and keeps, then a campaign against the model;
+- test_fuzz_gl_slot_meta_mode1: a SLOT_META write while column 2 is the capture writer's;
+- test_fuzz_gl_reset_finding and test_fuzz_gl_stage_read_busy: known departures (expect_fail),
+  FINDING after the reset and a STAGE_DATA read while the unit holds column 2.
 Expected values come from the model and fuzz-area.md. Only the clear test's offsets
 (CLEAR_END, BUSY_AT) were found on the RTL: they also hold the SPI and RUN timing."""
 
@@ -19,7 +23,7 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from chip import ACT, COL1, COL2, ENG0, E_ROLE, RUN, Bench, Host, get_reg, reset, set_reg, wait_halted
+from chip import ACT, COL1, COL2, ENG0, E_ROLE, IRQ, RUN, Bench, Host, get_reg, reset, set_reg, wait_halted
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
 from emu.desc import Description
@@ -27,11 +31,14 @@ from emu.fuzz.unit import FuzzConfig, FuzzUnit
 from emu.isa import FzOp, Instr, Op, RawOp, Role, encode
 from emu.model.system import EngineSpec
 from emu.protocols import slack
-from test_fuzz import (BM_BASE, FZ, FZ_CTRL, FZ_LEN, FZ_MODE, FZ_STATUS, K_BASE, LP_BASE, ST_BUSY, ST_READY, fz_read,
-                       fz_setup, model_corpus, model_findings, rtl_corpus, rtl_findings, wait_idle)
+from test_fuzz import (BM_BASE, FINDING, FINDINGS_COUNT, FZ, FZ_CTRL, FZ_LEN, FZ_MODE, FZ_STATUS, K_BASE, LFSR_SEED,
+                       LP_BASE, SLOT_META, SLOT_SEL, ST_BUSY, ST_READY, fz_read, fz_setup, model_corpus,
+                       model_findings, rtl_corpus, rtl_findings, u16, wait_idle)
 
 ST_ARMED = 8
 STAGE_SEL, STAGE_DATA = 0x14, 0x15
+MEM2_MODE = 0x000A   # global: 0 the fuzz unit, 1 the capture writer (architecture §3)
+FZ_IRQ = 1 << 2      # the fuzz unit's bit of the global IRQ register (bus-fuzzer §7.2 #12)
 
 # ---------------------------------------------------------------- FZ_CTRL.clear
 # The probe: RAW DELAY, fz.next r0, HALT. fz.next's rd is FZ_LEN while the unit is on and 0 while
@@ -271,3 +278,235 @@ async def test_fuzz_gl_campaign(dut):
     bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
     assert bm == bytes(unit.bitmap), f"the bitmap: chip {bm.hex()}, model {bytes(unit.bitmap).hex()}"
     dut._log.info(f"{s}; {len(sent)} bytes on the wire; r6 {regs[6]:#06x}; coverage {unit.coverage}")
+
+
+# ---------------------------------------------------------------- runs with no device
+ECHO = 2   # FZ_LEN in the runs below
+
+
+def fz_echo(iters, head=False, tail=False):
+    """ctl alone: `iters` times fz.next r0, then ECHO 8-bit XFERs on tx from src = FZ, each sent
+    byte's low 2 bits queued with fz.tok (16 fingerprints, so some messages are not new), then
+    fz.end r1, shifted into r6. Every step is ctl's own, so the RTL needs no stimulus. `head`:
+    fz.end r5 first; `tail`: fz.next r0 last, which leaves the unit armed."""
+    d = Description("fz_echo", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    if head:
+        with d.only("ctl"):
+            d.fz_end("r5")
+    if iters:
+        d.li("r7", iters)
+        d.label("top")
+        with d.only("ctl"):
+            d.fz_next("r0")
+        for _ in range(ECHO):
+            d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r3")
+            with d.only("ctl"):
+                d.alu("and", "r4", "r3", 3)
+                d.fz_tok("r4")
+        with d.only("ctl"):
+            d.fz_end("r1")
+            d.alu("shl", "r6", "r6", 1)
+            d.alu("or", "r6", "r6", "r1")
+        d.alu("sub", "r7", "r7", 1)
+        d.br("top", "nz", "r7")
+    if tail:
+        with d.only("ctl"):
+            d.fz_next("r0")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+async def echo_setup(dut, cfg, seeds):
+    """Reset, FZ_CTRL.clear and the seeds; then word 0 of every other buffer (slots and staging's
+    spare) is written 0, so a copy from an empty slot reads no X at gate level."""
+    await reset(dut)
+    host = Host(dut)
+    await fz_setup(host, cfg, seeds)
+    for k in range(33):
+        if k not in seeds:
+            await host.write_words(COL2 + 4 * 8 * k, [0])
+    unit = FuzzUnit(cfg)
+    for slot, (data, energy, pinned) in seeds.items():
+        unit.load(slot, bytes(data), energy, pinned)
+    return host, unit
+
+
+async def run_owned(host, img, unit):
+    """Replay `img` with `unit` on engine 0 (P0), RUN it on the chip, and compare r0-r7."""
+    rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
+    await host.write(RUN, [0])
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    for i in range(8):
+        await set_reg(host, i, 0)
+    await host.write(RUN, [1])
+    await wait_halted(host)
+    await wait_idle(host)
+    regs = [await get_reg(host, i) for i in range(8)]
+    assert regs == rep.trace.engines[0].regs, f"r0-r7 {regs}, model {rep.trace.engines[0].regs}"
+    return rep
+
+
+async def check_unit(host, unit):
+    """FZ_STATUS, FINDINGS_COUNT and FINDING, the LFSR's top half, STAGE_DATA for the last staged
+    message, every slot and the bitmap, against the model."""
+    st = (await fz_read(host, FZ_STATUS))[0]
+    assert st == ST_READY | (ST_ARMED if unit.armed else 0), f"FZ_STATUS {st:#x}, model armed {unit.armed}"
+    f = await rtl_findings(host)
+    assert f == model_findings(unit), f"findings {f}, model {model_findings(unit)}"
+    lf = await u16(host, LFSR_SEED)
+    assert lf == unit.lfsr >> 16, f"LFSR top half {lf:#06x}, model {unit.lfsr >> 16:#06x}"
+    staged = []
+    for i in range(unit.msg_len):
+        await host.write(FZ + STAGE_SEL, [i])
+        staged += await fz_read(host, STAGE_DATA)
+    assert bytes(staged) == unit.staged(), f"STAGE_DATA {bytes(staged).hex()}, model {unit.staged().hex()}"
+    for k, (g, w) in enumerate(zip(await rtl_corpus(host), model_corpus(unit))):
+        assert g == w, f"slot {k}: chip {g}, model {w}"
+    bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
+    assert bm == bytes(unit.bitmap), f"the bitmap: chip {bm.hex()}, model {bytes(unit.bitmap).hex()}"
+
+
+# ---------------------------------------------------------------- FZ_CTRL bit 1
+@cocotb.test()
+async def test_fuzz_gl_reset(dut):
+    """FZ_CTRL bit 1 (bus-fuzzer §7.2 #15). A run logs findings, raises the IRQ and halts after an
+    fz.next, so the unit is left armed. The reset clears armed, FINDINGS_COUNT, the iteration
+    count and the IRQ; it keeps ready, the LFSR, the configuration, the corpus and the bitmap.
+    An fz.end after it does nothing (rd 0, no bitmap bit, no finding). A further campaign then
+    matches a model whose LFSR ran on and whose iteration and findings counts restart at 0."""
+    cfg = FuzzConfig(seed=0x1234, length=ECHO, bitmap_bits=1024)
+    host, unit = await echo_setup(dut, cfg, {0: (bytes(ECHO), 15, False)})
+    await run_owned(host, fz_echo(6, tail=True), unit)
+    assert unit.armed and unit.findings_count >= 2, (unit.armed, unit.findings_count)
+    await check_unit(host, unit)
+    assert (await host.read(IRQ, 1))[0] & FZ_IRQ, "no IRQ after the findings"
+    config = await fz_read(host, FZ_LEN, 4) + await fz_read(host, 0x08, 4)   # FZ_LEN to LFSR_SEED, MASK
+
+    await host.write(FZ + FZ_CTRL, [2])
+    unit.armed, unit.findings_count, unit.log = False, 0, []   # the reset, on the model
+    unit.stats.iterations = 0
+    assert (await fz_read(host, FZ_STATUS))[0] == ST_READY, "FZ_STATUS after the reset"
+    assert await u16(host, FINDINGS_COUNT) == 0, "FINDINGS_COUNT after the reset"
+    assert not (await host.read(IRQ, 1))[0] & FZ_IRQ, "the IRQ after the reset"
+    assert await fz_read(host, FZ_LEN, 4) + await fz_read(host, 0x08, 4) == config, "the configuration or LFSR"
+    await check_unit(host, unit)
+
+    rep = await run_owned(host, fz_echo(0, head=True), unit)
+    assert rep.trace.engines[0].regs[5] == 0
+    await check_unit(host, unit)
+    await run_owned(host, fz_echo(8), unit)
+    await check_unit(host, unit)
+    assert unit.findings_count >= 1 and unit.log[-1].iteration <= 8, unit.log
+
+
+@cocotb.test(expect_fail=True)
+async def test_fuzz_gl_reset_finding(dut):
+    """After FZ_CTRL bit 1, FINDING[0..1] read 0 as well: the reset clears the findings (§7.2
+    #15), as the model's log is empty and SRAM_STORE 0's flops are zeroed. Fails today: with
+    SRAM_STORE 1 the entries stay in column 2 and still read back; only FINDINGS_COUNT says 0."""
+    cfg = FuzzConfig(seed=0x1234, length=ECHO, bitmap_bits=1024)
+    host, unit = await echo_setup(dut, cfg, {0: (bytes(ECHO), 15, False)})
+    await run_owned(host, fz_echo(3), unit)
+    assert unit.findings_count >= 2
+    before = await fz_read(host, FINDING, 8)
+    assert any(before), "no finding logged before the reset"
+    await host.write(FZ + FZ_CTRL, [2])
+    after = await fz_read(host, FINDING, 8)
+    assert after == [0] * 8, f"FINDING after the reset: {bytes(after).hex()} (before {bytes(before).hex()})"
+
+
+# ---------------------------------------------------------------- SLOT_META in MEM2_MODE 1
+PRIME = 0x130            # two unused column 2 words (fuzz.v's regions): a read of the first
+                         # also reads the second ahead, so A_DOUT ends on the second
+GHOST_K = 0x2F2F2F20     # as K: slots 4j nonempty, unpinned, energy 0; the rest energy 15
+
+
+@cocotb.test()
+async def test_fuzz_gl_slot_meta_mode1(dut):
+    """A SLOT_META write while MEM2_MODE = 1 (column 2 is the capture writer's) changes nothing:
+    not column 2, and not the slot the unit saves into once back in MEM2_MODE 0. Slot 0 holds a
+    pinned hang input, slot 1 a seed, the rest are empty, so the next new message goes to slot 2.
+    The host's last column 2 read before the write returned GHOST_K, so A_DOUT holds it: a scan
+    that took it for K would pick slot 0 and evict the pinned input. (Without the priming, A_DOUT
+    holds whatever word the host's read-ahead fetched last.)"""
+    cfg = FuzzConfig(seed=0x2468, length=ECHO, bitmap_bits=1024)
+    seeds = {0: (b"\x5a\xa5", 1, True), 1: (bytes(ECHO), 15, False)}
+    host, unit = await echo_setup(dut, cfg, seeds)
+    await host.write(MEM2_MODE, [1])
+    meta = await host.read_words(COL2 + 4 * K_BASE, 10) + await host.read_words(COL2 + 4 * LP_BASE, 16)
+    await host.write_words(COL2 + 4 * PRIME, [GHOST_K, GHOST_K])
+    assert await host.read_words(COL2 + 4 * PRIME, 1) == [GHOST_K]
+    await host.write(FZ + SLOT_SEL, [3])
+    await host.write(FZ + SLOT_META, [ECHO, 15])
+    await wait_idle(host)
+    await host.write(MEM2_MODE, [0])
+    assert (await host.read(MEM2_MODE, 1))[0] == 0, "MEM2_MODE back to 0 was refused"
+    got = await host.read_words(COL2 + 4 * K_BASE, 10) + await host.read_words(COL2 + 4 * LP_BASE, 16)
+    assert got == meta, "the SLOT_META write in MEM2_MODE 1 reached column 2"
+    await run_owned(host, fz_echo(1), unit)
+    assert unit.log[-1].slot == 2, unit.log
+    await check_unit(host, unit)
+
+
+# ---------------------------------------------------------------- STAGE_DATA during an fz.next
+SENTINEL = 0xEEEEEEEE   # a column 2 word the host reads before each probe
+
+
+@cocotb.test(expect_fail=True)
+async def test_fuzz_gl_stage_read_busy(dut):
+    """STAGE_DATA read while the unit runs an fz.next, its read swept across the op's cycles.
+    The byte must be the old message's or the new one's, never a word the host read earlier
+    (SENTINEL, read before every probe). Fails today: STAGE_DATA (and FINDING) read column 2
+    through the host path, and mem_port drops a host read in a cycle the unit holds the port,
+    so the host gets its last column 2 word back, with no host_err (offset 238 on the RTL)."""
+    msg = 8
+    cfg = FuzzConfig(seed=0x0DD5, length=msg, bitmap_bits=1024)
+    seeds = {k: (bytes((29 * k + 7 * i + 3) & 0xFF for i in range(msg)), 1 + k % 15, False) for k in range(4)}
+    await reset(dut)
+    host = Host(dut)
+    await fz_setup(host, cfg, seeds)
+    for k in range(4, 33):
+        await host.write_words(COL2 + 4 * 8 * k, [0, 0])
+    await host.write_words(COL2 + 4 * PRIME, [SENTINEL, SENTINEL])
+    unit = FuzzUnit(cfg)
+    for slot, (data, energy, pinned) in seeds.items():
+        unit.load(slot, data, energy, pinned)
+    prog = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=PROBE_DELAY), Instr(Op.FZ, rd=0, sub=int(FzOp.NEXT)),
+            Instr(Op.HALT)]
+    await host.write_words(COL1, [encode(i) for i in prog])
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    probe_img = compile_desc(probe_desc(), check_timing=False)
+    seen = {}
+    for x in range(BUSY_AT - 40, BUSY_AT + 40):
+        sel = x % msg
+        old = unit.staged()
+        replay([EngineSpec(probe_img, Role.P0, fuzz=unit), EngineSpec(probe_img, Role.P1)], 0)
+        new = unit.staged()
+        await host.write(FZ + STAGE_SEL, [sel])
+        assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL]
+
+        async def frame():
+            return (await fz_read(host, STAGE_DATA))[0]
+        r0, got = await probe(dut, host, x, frame)
+        assert r0 == msg
+        which = "old" if got == old[sel] else "new" if got == new[sel] else f"{got:#04x}"
+        seen.setdefault(which, []).append(x)
+        assert got in (old[sel], new[sel]), \
+            f"offset {x}: STAGE_DATA[{sel}] {got:#04x}, old {old[sel]:#04x}, new {new[sel]:#04x}"
+    dut._log.info(f"STAGE_DATA by offset: { {k: (v[0], v[-1], len(v)) for k, v in seen.items()} }")
+    assert "old" in seen and "new" in seen, f"the sweep never crossed the fz.next: {seen}"
+
+
+def probe_desc():
+    """The probe program above as a description, for the model: RAW DELAY, fz.next r0, HALT."""
+    d = Description("probe", parties=("ctl", "dev"))
+    d.line("tx", owner="ctl", idle=1)
+    d.raw_delay(PROBE_DELAY)
+    with d.only("ctl"):
+        d.fz_next("r0")
+    d.halt()
+    return d
