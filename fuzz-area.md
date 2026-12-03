@@ -14,7 +14,7 @@ The RTL is `src/fuzz.v` behind `localparam FUZZ`, `SRAM_STORE` and `SLOTS` in `s
 - Nothing is pruned: every unit output reaches a pin or a host register.
   - Engine 0: the src = FZ byte, the rd result, the hang delay.
   - The host read mux, the IRQ pin, and the column 2 port.
-  - Check: the synthesised flop count in `fuzz` matches a hand count of its declared registers (~386 at SRAM_STORE 1, 32 slots). Synthesis removed none.
+  - Check: at SRAM_STORE 1 with 32 slots, `fuzz` declares 390 register bits and synthesises 386 flops. The 4 missing bits are constant. No logic was pruned.
 - "Unit, hier" is the `fuzz` module alone. Engine 0's share is the hierarchical engine 0 − engine 1 difference: its token, command and hang registers. The top gains a little: column 2's unit port mux and the 0x4000 read path.
 
 ## Results
@@ -63,6 +63,10 @@ Config names: `s<SRAM_STORE>_<SLOTS>` with FUZZ = 1; `fz0` is FUZZ = 0 on this b
 | 11 | No multipliers (architecture §9) | `pos(d)` is an 8 × 6 multiply, flop to flop |
 | 12 | "raises the IRQ" | bit 2 of the global IRQ register (W1C), ORed onto the IRQ pin |
 | 13 | Column 2 host access when idle | also refused while the unit is on and engine 0 runs (the prefetch may take the port); FZ_STATUS bit 3 shows `armed` |
+| 14 | Setup through SLOT_META | raw column 2 writes to K or LP don't rescan the victim: metadata goes through SLOT_META |
+| 15 | FZ_CTRL bit 1 resets the unit | it clears the findings, the iteration count, `token_lost` and `armed`; it doesn't reload the LFSR (write LFSR_SEED) |
+| 16 | §3.1 stage budgets (fz.next 29, fz.end 22) | the stages run serially on one port: fz.next takes up to 47 of its 48 cycles, fz.end up to ~23 of 40 |
+| 17 | FZ ops take fixed cycles | still true for the program. An fz.next or fz.end that arrives while the unit is busy waits inside the unit; that happens only right after a hang's rescan (by analysis 0–2 cycles of margin, untested) |
 
 Measured cycles, from an op's start cycle (the budget is when its successor starts):
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
