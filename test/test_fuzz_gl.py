@@ -10,8 +10,8 @@ co-sim's replay (pure Python):
   STAGE_DATA, the corpus and the bitmap;
 - test_fuzz_gl_reset: what FZ_CTRL bit 1 clears and keeps, then a campaign against the model;
 - test_fuzz_gl_slot_meta_mode1: a SLOT_META write while column 2 is the capture writer's;
-- test_fuzz_gl_reset_finding and test_fuzz_gl_stage_read_busy: known departures (expect_fail),
-  FINDING after the reset and a STAGE_DATA read while the unit holds column 2.
+- test_fuzz_gl_reset_finding and test_fuzz_gl_read_busy: known departures (expect_fail),
+  FINDING after the reset, and STAGE_DATA or FINDING read while the unit holds column 2.
 Expected values come from the model and fuzz-area.md. Only the clear test's offsets
 (CLEAR_END, BUSY_AT) were found on the RTL: they also hold the SPI and RUN timing."""
 
@@ -452,17 +452,20 @@ async def test_fuzz_gl_slot_meta_mode1(dut):
     await check_unit(host, unit)
 
 
-# ---------------------------------------------------------------- STAGE_DATA during an fz.next
+# ---------------------------------------------------------------- STAGE_DATA and FINDING while busy
 SENTINEL = 0xEEEEEEEE   # a column 2 word the host reads before each probe
 
 
 @cocotb.test(expect_fail=True)
-async def test_fuzz_gl_stage_read_busy(dut):
-    """STAGE_DATA read while the unit runs an fz.next, its read swept across the op's cycles.
-    The byte must be the old message's or the new one's, never a word the host read earlier
-    (SENTINEL, read before every probe). Fails today: STAGE_DATA (and FINDING) read column 2
-    through the host path, and mem_port drops a host read in a cycle the unit holds the port,
-    so the host gets its last column 2 word back, with no host_err (offset 238 on the RTL)."""
+@cocotb.parametrize(reg=["stage", "finding"])
+async def test_fuzz_gl_read_busy(dut, reg):
+    """STAGE_DATA (byte x % 8) or FINDING[0] (byte x % 4) read while the unit runs an fz.next and an
+    fz.end, the read's start swept over 140 cycles across both ops. Each read must return what
+    the register held before the probe or after it (both read while the unit is idle), never a
+    word the host read earlier (SENTINEL, read just before every probe). Fails today:
+    STAGE_DATA and FINDING read column 2 through the host path, and mem_port drops a host read
+    in a cycle the unit holds the port, so the host gets its last column 2 word back with no
+    host_err. The log lists every offset that lost its read."""
     msg = 8
     cfg = FuzzConfig(seed=0x0DD5, length=msg, bitmap_bits=1024)
     seeds = {k: (bytes((29 * k + 7 * i + 3) & 0xFF for i in range(msg)), 1 + k % 15, False) for k in range(4)}
@@ -472,41 +475,28 @@ async def test_fuzz_gl_stage_read_busy(dut):
     for k in range(4, 33):
         await host.write_words(COL2 + 4 * 8 * k, [0, 0])
     await host.write_words(COL2 + 4 * PRIME, [SENTINEL, SENTINEL])
-    unit = FuzzUnit(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, data, energy, pinned)
     prog = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=PROBE_DELAY), Instr(Op.FZ, rd=0, sub=int(FzOp.NEXT)),
-            Instr(Op.HALT)]
+            Instr(Op.FZ, rd=1, sub=int(FzOp.END)), Instr(Op.HALT)]
     await host.write_words(COL1, [encode(i) for i in prog])
     await host.write(ENG0 + E_ROLE, [int(Role.P0)])
-    probe_img = compile_desc(probe_desc(), check_timing=False)
-    seen = {}
-    for x in range(BUSY_AT - 40, BUSY_AT + 40):
-        sel = x % msg
-        old = unit.staged()
-        replay([EngineSpec(probe_img, Role.P0, fuzz=unit), EngineSpec(probe_img, Role.P1)], 0)
-        new = unit.staged()
-        await host.write(FZ + STAGE_SEL, [sel])
-        assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL]
 
-        async def frame():
+    async def read(x):
+        if reg == "stage":
             return (await fz_read(host, STAGE_DATA))[0]
-        r0, got = await probe(dut, host, x, frame)
+        return (await fz_read(host, FINDING + x % 4))[0]
+
+    lost, changed = [], 0
+    for x in range(BUSY_AT - 40, BUSY_AT + 100):
+        if reg == "stage":
+            await host.write(FZ + STAGE_SEL, [x % msg])
+        before = await read(x)
+        assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL]
+        r0, got = await probe(dut, host, x, lambda: read(x))
         assert r0 == msg
-        which = "old" if got == old[sel] else "new" if got == new[sel] else f"{got:#04x}"
-        seen.setdefault(which, []).append(x)
-        assert got in (old[sel], new[sel]), \
-            f"offset {x}: STAGE_DATA[{sel}] {got:#04x}, old {old[sel]:#04x}, new {new[sel]:#04x}"
-    dut._log.info(f"STAGE_DATA by offset: { {k: (v[0], v[-1], len(v)) for k, v in seen.items()} }")
-    assert "old" in seen and "new" in seen, f"the sweep never crossed the fz.next: {seen}"
-
-
-def probe_desc():
-    """The probe program above as a description, for the model: RAW DELAY, fz.next r0, HALT."""
-    d = Description("probe", parties=("ctl", "dev"))
-    d.line("tx", owner="ctl", idle=1)
-    d.raw_delay(PROBE_DELAY)
-    with d.only("ctl"):
-        d.fz_next("r0")
-    d.halt()
-    return d
+        after = await read(x)
+        changed += before != after
+        if got not in (before, after):
+            lost.append((x, got, before, after))
+    dut._log.info(f"{reg}: {len(lost)} of 140 offsets lost the read: {lost}; the value changed in {changed} probes")
+    assert changed, "the probes never changed the register"
+    assert not lost, f"{len(lost)} reads returned another word: (offset, got, before, after) {lost[:4]}"

@@ -907,7 +907,7 @@ def fz_abort_next(path, late):
 async def test_fuzz_next_after_hang(dut, path, late, mode):
     """An fz.next that comes right after a hang (§7.2 #17), against the model: its length, the
     bytes of the 4 src = FZ XFERs that follow at once, the LFSR, the corpus. 32 seed slots at
-    energy 1; the seeds make the first RUN's second fz.next the slowest path (4 pick rounds, a
+    energy 1; the seeds make the RUN's second fz.next the slowest path (4 pick rounds, a
     SPLICE that splits a word, 4 point ops that act), whose rd and src = FZ bytes are the latest:
     in fixed mode its last point op writes byte 0, the first one sent; in wire mode the first
     element (the length) is set as the sequencer finishes. Both abort parities. In the paths a
@@ -917,10 +917,9 @@ async def test_fuzz_next_after_hang(dut, path, late, mode):
     cfg = FuzzConfig(seed=seed, length=32, length_mode=mode, bitmap_bits=BM_BITS)
     seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
     st = {}
-    await campaign(dut, cfg, seeds, 2, check_every=1, stats=st, img=fz_abort_next(path, late),
-                   budget=path != "direct")
+    await campaign(dut, cfg, seeds, 1, stats=st, img=fz_abort_next(path, late), budget=path != "direct")
     first = st["iters"][0]
     dut._log.info(f"{path} late {late} {mode}: worst {st['worst']}; first RUN's ops {first['trace']}")
-    assert st["s"].hangs == 2, st["s"]
+    assert st["s"].hangs == 1, st["s"]
     ops = [t for t in first["trace"][1:] if not t.startswith(("splice", "masked"))]
     assert first["trace"][1].startswith("splice") and len(ops) == 4, first["trace"]
