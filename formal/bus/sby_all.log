@@ -1,0 +1,405 @@
+SBY 13:57:33 [bus_prove] Removing directory '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_prove'.
+SBY 13:57:33 [bus_prove] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/../../src/engine.v' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_prove/src/engine.v'.
+SBY 13:57:33 [bus_prove] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_formal.sv' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_prove/src/bus_formal.sv'.
+SBY 13:57:33 [bus_prove] engine_0: smtbmc yices
+SBY 13:57:33 [bus_reach_start] Removing directory '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_start'.
+SBY 13:57:33 [bus_reach_start] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/../../src/engine.v' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_start/src/engine.v'.
+SBY 13:57:33 [bus_reach_start] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_formal.sv' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_start/src/bus_formal.sv'.
+SBY 13:57:33 [bus_reach_start] engine_0: abc pdr
+SBY 13:57:33 [bus_reach_stop] Removing directory '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_stop'.
+SBY 13:57:33 [bus_reach_stop] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/../../src/engine.v' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_stop/src/engine.v'.
+SBY 13:57:33 [bus_reach_stop] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_formal.sv' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_stop/src/bus_formal.sv'.
+SBY 13:57:33 [bus_reach_stop] engine_0: abc pdr
+SBY 13:57:33 [bus_reach_window] Removing directory '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_window'.
+SBY 13:57:33 [bus_reach_window] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/../../src/engine.v' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_window/src/engine.v'.
+SBY 13:57:33 [bus_reach_window] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_formal.sv' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_window/src/bus_formal.sv'.
+SBY 13:57:33 [bus_reach_window] engine_0: abc pdr
+SBY 13:57:33 [bus_reach_both] Removing directory '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_both'.
+SBY 13:57:33 [bus_reach_both] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/../../src/engine.v' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_both/src/engine.v'.
+SBY 13:57:33 [bus_reach_both] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_formal.sv' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_both/src/bus_formal.sv'.
+SBY 13:57:33 [bus_reach_both] engine_0: abc pdr
+SBY 13:57:33 [bus_reach_drop] Removing directory '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_drop'.
+SBY 13:57:33 [bus_reach_drop] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/../../src/engine.v' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_drop/src/engine.v'.
+SBY 13:57:33 [bus_reach_drop] Copy '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_formal.sv' to '/home/ubuntu/Documents/JS-ASIC-eng1/formal/bus/bus_reach_drop/src/bus_formal.sv'.
+SBY 13:57:33 [bus_reach_drop] engine_0: abc pdr
+SBY 13:57:33 [bus_prove] base: starting process "cd bus_prove/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 13:57:33 [bus_reach_start] base: starting process "cd bus_reach_start/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 13:57:33 [bus_reach_stop] base: starting process "cd bus_reach_stop/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 13:57:33 [bus_reach_window] base: starting process "cd bus_reach_window/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 13:57:34 [bus_reach_both] base: starting process "cd bus_reach_both/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 13:57:34 [bus_reach_drop] base: starting process "cd bus_reach_drop/src; yosys -ql ../model/design.log ../model/design.ys"
+SBY 13:57:34 [bus_prove] base: engine.v:1006: Warning: asynchronous load value missing for variable '\dut.sat.x'
+SBY 13:57:34 [bus_reach_start] base: engine.v:1006: Warning: asynchronous load value missing for variable '\dut.sat.x'
+SBY 13:57:34 [bus_reach_stop] base: engine.v:1006: Warning: asynchronous load value missing for variable '\dut.sat.x'
+SBY 13:57:34 [bus_reach_drop] base: engine.v:1006: Warning: asynchronous load value missing for variable '\dut.sat.x'
+SBY 13:57:34 [bus_reach_both] base: engine.v:1006: Warning: asynchronous load value missing for variable '\dut.sat.x'
+SBY 13:57:34 [bus_reach_window] base: engine.v:1006: Warning: asynchronous load value missing for variable '\dut.sat.x'
+SBY 13:57:56 [bus_reach_stop] base: finished (returncode=0)
+SBY 13:57:57 [bus_reach_both] base: finished (returncode=0)
+SBY 13:57:57 [bus_reach_stop] prep: starting process "cd bus_reach_stop/model; yosys -ql design_prep.log design_prep.ys"
+SBY 13:57:57 [bus_reach_both] prep: starting process "cd bus_reach_both/model; yosys -ql design_prep.log design_prep.ys"
+SBY 13:57:58 [bus_reach_drop] base: finished (returncode=0)
+SBY 13:57:59 [bus_reach_start] base: finished (returncode=0)
+SBY 13:58:00 [bus_reach_drop] prep: starting process "cd bus_reach_drop/model; yosys -ql design_prep.log design_prep.ys"
+SBY 13:58:00 [bus_reach_start] prep: starting process "cd bus_reach_start/model; yosys -ql design_prep.log design_prep.ys"
+SBY 13:58:01 [bus_reach_window] base: finished (returncode=0)
+SBY 13:58:02 [bus_prove] base: finished (returncode=0)
+SBY 13:58:03 [bus_reach_window] prep: starting process "cd bus_reach_window/model; yosys -ql design_prep.log design_prep.ys"
+SBY 13:58:03 [bus_prove] prep: starting process "cd bus_prove/model; yosys -ql design_prep.log design_prep.ys"
+SBY 13:58:12 [bus_reach_stop] prep: finished (returncode=0)
+SBY 13:58:12 [bus_reach_stop] aig: starting process "cd bus_reach_stop/model; yosys -ql design_aiger.log design_aiger.ys"
+SBY 13:58:13 [bus_reach_both] prep: finished (returncode=0)
+SBY 13:58:13 [bus_reach_both] aig: starting process "cd bus_reach_both/model; yosys -ql design_aiger.log design_aiger.ys"
+SBY 13:58:15 [bus_reach_drop] prep: finished (returncode=0)
+SBY 13:58:15 [bus_reach_drop] aig: starting process "cd bus_reach_drop/model; yosys -ql design_aiger.log design_aiger.ys"
+SBY 13:58:15 [bus_reach_start] prep: finished (returncode=0)
+SBY 13:58:15 [bus_reach_start] aig: starting process "cd bus_reach_start/model; yosys -ql design_aiger.log design_aiger.ys"
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\clk like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [0] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [1] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [2] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [3] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [4] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [5] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [6] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\pin_in [7] like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating undriven bit bus_formal.\soft_reset like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: Warning: Treating a total of 10 undriven bits in bus_formal like $anyseq.
+SBY 13:58:16 [bus_reach_stop] aig: finished (returncode=0)
+SBY 13:58:16 [bus_reach_stop] engine_0: starting process "cd bus_reach_stop; yosys-abc -c 'read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw'"
+SBY 13:58:16 [bus_reach_stop] engine_0: ======== ABC command line "read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw"
+SBY 13:58:16 [bus_reach_stop] engine_0: Warning: The last output is interpreted as a constraint.
+SBY 13:58:16 [bus_reach_stop] engine_0: VarMax = 300. FrameMax = 10000. QueMax = 0. TimeMax = 119. MonoCNF = no. SkipGen = no. SolveAll = no.
+SBY 13:58:16 [bus_reach_stop] engine_0: Frame Clauses                                                     Max Queue Flops Time
+SBY 13:58:16 [bus_reach_stop] engine_0: 1 : 0 10                                                                1    11      0.02 sec  T/O =  0  PRV =  0
+SBY 13:58:16 [bus_reach_stop] engine_0: 2 : 0 10 3 ~1                                                            4    15      0.04 sec  T/O =  0  PRV =  0
+SBY 13:58:16 [bus_reach_stop] engine_0: Block =   14  Oblig =    21  Clause =    14  Call =    56 (sat=62.5%)  Cex =   0  Start =   0
+SBY 13:58:16 [bus_reach_stop] engine_0: SAT solving =     0.01 sec ( 14.60 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: unsat     =     0.00 sec (  0.19 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: sat       =     0.01 sec ( 14.41 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: Generalize  =     0.02 sec ( 27.77 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: Push clause =     0.00 sec (  0.69 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: Ternary sim =     0.00 sec (  2.27 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: Containment =     0.00 sec (  0.00 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: CNF compute =     0.01 sec ( 14.86 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: Refinement  =     0.00 sec (  0.14 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: TOTAL       =     0.07 sec (100.00 %)
+SBY 13:58:16 [bus_reach_stop] engine_0: Output 0 of miter "model/design_aiger" was asserted in frame 3.  Time =     0.07 sec
+SBY 13:58:17 [bus_reach_stop] engine_0: finished (returncode=0)
+SBY 13:58:17 [bus_reach_stop] engine_0: Status returned by engine: FAIL
+SBY 13:58:17 [bus_reach_stop] smt2: starting process "cd bus_reach_stop/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 13:58:17 [bus_prove] prep: finished (returncode=0)
+SBY 13:58:17 [bus_reach_stop] engine_0: starting process "cd bus_reach_stop; yosys-witness aiw2yw engine_0/trace.aiw model/design_aiger.ywa engine_0/trace_aiw.yw"
+SBY 13:58:18 [bus_reach_window] prep: finished (returncode=0)
+SBY 13:58:18 [bus_prove] smt2: starting process "cd bus_prove/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 13:58:18 [bus_reach_stop] engine_0: Converting AIGER witness trace 'engine_0/trace.aiw' to Yosys witness trace 'engine_0/trace_aiw.yw'...
+SBY 13:58:18 [bus_reach_stop] engine_0: Using Yosys witness AIGER map file 'model/design_aiger.ywa'
+SBY 13:58:18 [bus_reach_stop] engine_0: Converted 4 time steps.
+SBY 13:58:18 [bus_reach_stop] engine_0: finished (returncode=0)
+SBY 13:58:18 [bus_reach_window] aig: starting process "cd bus_reach_window/model; yosys -ql design_aiger.log design_aiger.ys"
+SBY 13:58:18 [bus_reach_stop] smt2: finished (returncode=0)
+SBY 13:58:18 [bus_reach_stop] engine_0: starting process "cd bus_reach_stop; yosys-smtbmc -s yices --noprogress --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc --yw engine_0/trace_aiw.yw model/design_smt2.smt2"
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\clk like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [0] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [1] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [2] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [3] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [4] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [5] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [6] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\pin_in [7] like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating undriven bit bus_formal.\soft_reset like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: Warning: Treating a total of 10 undriven bits in bus_formal like $anyseq.
+SBY 13:58:19 [bus_reach_both] aig: finished (returncode=0)
+SBY 13:58:19 [bus_reach_both] engine_0: starting process "cd bus_reach_both; yosys-abc -c 'read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw'"
+SBY 13:58:19 [bus_reach_stop] engine_0: ##   0:00:00  Solver: yices
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\clk like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [0] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [1] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [2] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [3] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [4] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [5] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [6] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\pin_in [7] like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating undriven bit bus_formal.\soft_reset like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: Warning: Treating a total of 10 undriven bits in bus_formal like $anyseq.
+SBY 13:58:20 [bus_reach_drop] aig: finished (returncode=0)
+SBY 13:58:20 [bus_reach_both] engine_0: ======== ABC command line "read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw"
+SBY 13:58:20 [bus_reach_both] engine_0: Warning: The last output is interpreted as a constraint.
+SBY 13:58:20 [bus_reach_drop] engine_0: starting process "cd bus_reach_drop; yosys-abc -c 'read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw'"
+SBY 13:58:20 [bus_reach_both] engine_0: VarMax = 300. FrameMax = 10000. QueMax = 0. TimeMax = 119. MonoCNF = no. SkipGen = no. SolveAll = no.
+SBY 13:58:20 [bus_reach_both] engine_0: Frame Clauses                                                     Max Queue Flops Time
+SBY 13:58:20 [bus_reach_both] engine_0: 1 : 0 1                                                                 1     1      0.01 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_both] engine_0: 2 : 0 4 9                                                               4    23      0.03 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_both] engine_0: 3 : 0 2 3 1 ~1                                                           0    23      0.04 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_both] engine_0: 4 : 0 3 5 2 8 ~1                                                         7    40      0.06 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_both] engine_0: Block =   17  Oblig =    42  Clause =    25  Call =   176 (sat=80.7%)  Cex =   0  Start =   0
+SBY 13:58:20 [bus_reach_both] engine_0: SAT solving =     0.03 sec ( 31.51 %)
+SBY 13:58:20 [bus_reach_both] engine_0: unsat     =     0.01 sec ( 11.56 %)
+SBY 13:58:20 [bus_reach_both] engine_0: sat       =     0.02 sec ( 19.94 %)
+SBY 13:58:20 [bus_reach_both] engine_0: Generalize  =     0.03 sec ( 30.86 %)
+SBY 13:58:20 [bus_reach_both] engine_0: Push clause =     0.00 sec (  0.62 %)
+SBY 13:58:20 [bus_reach_both] engine_0: Ternary sim =     0.00 sec (  2.34 %)
+SBY 13:58:20 [bus_reach_both] engine_0: Containment =     0.00 sec (  0.01 %)
+SBY 13:58:20 [bus_reach_both] engine_0: CNF compute =     0.00 sec (  0.62 %)
+SBY 13:58:20 [bus_reach_both] engine_0: Refinement  =     0.00 sec (  0.07 %)
+SBY 13:58:20 [bus_reach_both] engine_0: TOTAL       =     0.09 sec (100.00 %)
+SBY 13:58:20 [bus_reach_both] engine_0: Output 0 of miter "model/design_aiger" was asserted in frame 6.  Time =     0.10 sec
+SBY 13:58:20 [bus_reach_both] engine_0: finished (returncode=0)
+SBY 13:58:20 [bus_reach_both] engine_0: Status returned by engine: FAIL
+SBY 13:58:20 [bus_reach_both] smt2: starting process "cd bus_reach_both/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 13:58:20 [bus_reach_drop] engine_0: ======== ABC command line "read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw"
+SBY 13:58:20 [bus_reach_drop] engine_0: Warning: The last output is interpreted as a constraint.
+SBY 13:58:20 [bus_reach_drop] engine_0: VarMax = 300. FrameMax = 10000. QueMax = 0. TimeMax = 119. MonoCNF = no. SkipGen = no. SolveAll = no.
+SBY 13:58:20 [bus_reach_drop] engine_0: Frame Clauses                                                     Max Queue Flops Time
+SBY 13:58:20 [bus_reach_drop] engine_0: 1 : 0 1                                                                 1     1      0.02 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_drop] engine_0: 2 : 0 5 5                                                               4     7      0.03 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_drop] engine_0: 3 : 0 2 3 1 ~1                                                           0     7      0.05 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\clk like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [0] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [1] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [2] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [3] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [4] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [5] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [6] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\pin_in [7] like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating undriven bit bus_formal.\soft_reset like $anyseq.
+SBY 13:58:20 [bus_reach_start] aig: Warning: Treating a total of 10 undriven bits in bus_formal like $anyseq.
+SBY 13:58:20 [bus_reach_drop] engine_0: 4 : 0 3 5 2 0 ~1                                                         7     8      0.07 sec  T/O =  0  PRV =  0
+SBY 13:58:20 [bus_reach_drop] engine_0: Block =    4  Oblig =    32  Clause =    14  Call =    67 (sat=64.2%)  Cex =   0  Start =   0
+SBY 13:58:20 [bus_reach_drop] engine_0: SAT solving =     0.00 sec (  1.22 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: unsat     =     0.00 sec (  0.05 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: sat       =     0.00 sec (  1.17 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: Generalize  =     0.00 sec (  0.87 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: Push clause =     0.00 sec (  0.53 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: Ternary sim =     0.00 sec (  0.53 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: Containment =     0.00 sec (  0.00 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: CNF compute =     0.00 sec (  0.27 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: Refinement  =     0.00 sec (  0.05 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: TOTAL       =     0.13 sec (100.00 %)
+SBY 13:58:20 [bus_reach_drop] engine_0: Output 0 of miter "model/design_aiger" was asserted in frame 6.  Time =     0.14 sec
+SBY 13:58:20 [bus_reach_drop] engine_0: finished (returncode=0)
+SBY 13:58:20 [bus_reach_drop] engine_0: Status returned by engine: FAIL
+SBY 13:58:20 [bus_reach_start] aig: finished (returncode=0)
+SBY 13:58:20 [bus_reach_both] engine_0: starting process "cd bus_reach_both; yosys-witness aiw2yw engine_0/trace.aiw model/design_aiger.ywa engine_0/trace_aiw.yw"
+SBY 13:58:20 [bus_reach_drop] smt2: starting process "cd bus_reach_drop/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 13:58:21 [bus_prove] smt2: finished (returncode=0)
+SBY 13:58:21 [bus_reach_drop] engine_0: starting process "cd bus_reach_drop; yosys-witness aiw2yw engine_0/trace.aiw model/design_aiger.ywa engine_0/trace_aiw.yw"
+SBY 13:58:21 [bus_reach_both] engine_0: Converting AIGER witness trace 'engine_0/trace.aiw' to Yosys witness trace 'engine_0/trace_aiw.yw'...
+SBY 13:58:21 [bus_reach_both] engine_0: Using Yosys witness AIGER map file 'model/design_aiger.ywa'
+SBY 13:58:21 [bus_reach_both] engine_0: Converted 7 time steps.
+SBY 13:58:21 [bus_reach_both] engine_0: finished (returncode=0)
+SBY 13:58:21 [bus_reach_start] engine_0: starting process "cd bus_reach_start; yosys-abc -c 'read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw'"
+SBY 13:58:22 [bus_reach_drop] engine_0: Converting AIGER witness trace 'engine_0/trace.aiw' to Yosys witness trace 'engine_0/trace_aiw.yw'...
+SBY 13:58:22 [bus_reach_drop] engine_0: Using Yosys witness AIGER map file 'model/design_aiger.ywa'
+SBY 13:58:22 [bus_reach_drop] engine_0: Converted 7 time steps.
+SBY 13:58:22 [bus_reach_drop] engine_0: finished (returncode=0)
+SBY 13:58:22 [bus_prove] engine_0.basecase: starting process "cd bus_prove; yosys-smtbmc -s yices --presat --unroll --noprogress -t 4  --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc model/design_smt2.smt2"
+SBY 13:58:22 [bus_reach_both] smt2: finished (returncode=0)
+SBY 13:58:22 [bus_prove] engine_0.induction: starting process "cd bus_prove; yosys-smtbmc -s yices --presat --unroll -i --noprogress -t 4  --append 0 --dump-vcd engine_0/trace_induct.vcd --dump-yw engine_0/trace_induct.yw --dump-vlogtb engine_0/trace_induct_tb.v --dump-smtc engine_0/trace_induct.smtc model/design_smt2.smt2"
+SBY 13:58:22 [bus_reach_drop] smt2: finished (returncode=0)
+SBY 13:58:22 [bus_reach_both] engine_0: starting process "cd bus_reach_both; yosys-smtbmc -s yices --noprogress --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc --yw engine_0/trace_aiw.yw model/design_smt2.smt2"
+SBY 13:58:22 [bus_reach_start] engine_0: ======== ABC command line "read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw"
+SBY 13:58:22 [bus_reach_start] engine_0: Warning: The last output is interpreted as a constraint.
+SBY 13:58:22 [bus_reach_start] engine_0: VarMax = 300. FrameMax = 10000. QueMax = 0. TimeMax = 119. MonoCNF = no. SkipGen = no. SolveAll = no.
+SBY 13:58:22 [bus_reach_start] engine_0: Frame Clauses                                                     Max Queue Flops Time
+SBY 13:58:22 [bus_reach_start] engine_0: 1 : 0 12                                                                1    13      0.04 sec  T/O =  0  PRV =  0
+SBY 13:58:22 [bus_reach_start] engine_0: 2 : 0 13 11 ~1                                                           5    22      0.08 sec  T/O =  0  PRV =  0
+SBY 13:58:22 [bus_reach_start] engine_0: Block =   24  Oblig =    34  Clause =    25  Call =   111 (sat=63.1%)  Cex =   0  Start =   0
+SBY 13:58:22 [bus_reach_start] engine_0: SAT solving =     0.04 sec ( 27.09 %)
+SBY 13:58:22 [bus_reach_start] engine_0: unsat     =     0.02 sec ( 13.72 %)
+SBY 13:58:22 [bus_reach_start] engine_0: sat       =     0.02 sec ( 13.36 %)
+SBY 13:58:22 [bus_reach_start] engine_0: Generalize  =     0.02 sec ( 15.06 %)
+SBY 13:58:22 [bus_reach_start] engine_0: Push clause =     0.00 sec (  0.28 %)
+SBY 13:58:22 [bus_reach_start] engine_0: Ternary sim =     0.02 sec ( 14.24 %)
+SBY 13:58:22 [bus_reach_start] engine_0: Containment =     0.00 sec (  0.00 %)
+SBY 13:58:22 [bus_reach_start] engine_0: CNF compute =     0.00 sec (  0.32 %)
+SBY 13:58:22 [bus_reach_start] engine_0: Refinement  =     0.00 sec (  0.03 %)
+SBY 13:58:22 [bus_reach_start] engine_0: TOTAL       =     0.16 sec (100.00 %)
+SBY 13:58:22 [bus_reach_start] engine_0: Output 0 of miter "model/design_aiger" was asserted in frame 4.  Time =     0.16 sec
+SBY 13:58:22 [bus_reach_start] engine_0: finished (returncode=0)
+SBY 13:58:22 [bus_reach_start] engine_0: Status returned by engine: FAIL
+SBY 13:58:22 [bus_reach_drop] engine_0: starting process "cd bus_reach_drop; yosys-smtbmc -s yices --noprogress --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc --yw engine_0/trace_aiw.yw model/design_smt2.smt2"
+SBY 13:58:22 [bus_prove] engine_0.basecase: ##   0:00:00  Solver: yices
+SBY 13:58:23 [bus_prove] engine_0.induction: ##   0:00:00  Solver: yices
+SBY 13:58:23 [bus_reach_both] engine_0: ##   0:00:00  Solver: yices
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\clk like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [0] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [1] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [2] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [3] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [4] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [5] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [6] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\pin_in [7] like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating undriven bit bus_formal.\soft_reset like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: Warning: Treating a total of 10 undriven bits in bus_formal like $anyseq.
+SBY 13:58:24 [bus_reach_window] aig: finished (returncode=0)
+SBY 13:58:24 [bus_reach_start] smt2: starting process "cd bus_reach_start/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 13:58:24 [bus_reach_drop] engine_0: ##   0:00:00  Solver: yices
+SBY 13:58:26 [bus_reach_start] smt2: finished (returncode=0)
+SBY 13:58:26 [bus_reach_start] engine_0: starting process "cd bus_reach_start; yosys-witness aiw2yw engine_0/trace.aiw model/design_aiger.ywa engine_0/trace_aiw.yw"
+SBY 13:58:27 [bus_prove] engine_0.basecase: ##   0:00:04  Checking assumptions in step 0..
+SBY 13:58:27 [bus_prove] engine_0.basecase: ##   0:00:04  Checking assertions in step 0..
+SBY 13:58:27 [bus_reach_start] engine_0: Converting AIGER witness trace 'engine_0/trace.aiw' to Yosys witness trace 'engine_0/trace_aiw.yw'...
+SBY 13:58:27 [bus_reach_start] engine_0: Using Yosys witness AIGER map file 'model/design_aiger.ywa'
+SBY 13:58:27 [bus_reach_start] engine_0: Converted 5 time steps.
+SBY 13:58:27 [bus_reach_start] engine_0: finished (returncode=0)
+SBY 13:58:27 [bus_reach_window] engine_0: starting process "cd bus_reach_window; yosys-abc -c 'read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw'"
+SBY 13:58:27 [bus_reach_window] engine_0: ======== ABC command line "read_aiger model/design_aiger.aig; fold; strash; pdr -v -l; write_cex -a engine_0/trace.aiw"
+SBY 13:58:27 [bus_reach_window] engine_0: Warning: The last output is interpreted as a constraint.
+SBY 13:58:27 [bus_reach_window] engine_0: VarMax = 300. FrameMax = 10000. QueMax = 0. TimeMax = 119. MonoCNF = no. SkipGen = no. SolveAll = no.
+SBY 13:58:27 [bus_reach_window] engine_0: Frame Clauses                                                     Max Queue Flops Time
+SBY 13:58:27 [bus_reach_window] engine_0: 1 : 0 1                                                                 1     1      0.02 sec  T/O =  0  PRV =  0
+SBY 13:58:27 [bus_reach_window] engine_0: 2 : 0 1 9                                                               1    11      0.04 sec  T/O =  0  PRV =  0
+SBY 13:58:27 [bus_reach_window] engine_0: 3 : 0 5 6 10 ~1                                                          6    25      0.07 sec  T/O =  0  PRV =  0
+SBY 13:58:27 [bus_reach_window] engine_0: Block =   12  Oblig =    40  Clause =    22  Call =   109 (sat=67.9%)  Cex =   0  Start =   0
+SBY 13:58:27 [bus_reach_window] engine_0: SAT solving =     0.02 sec ( 16.01 %)
+SBY 13:58:27 [bus_reach_window] engine_0: unsat     =     0.00 sec (  0.26 %)
+SBY 13:58:27 [bus_reach_window] engine_0: sat       =     0.02 sec ( 15.76 %)
+SBY 13:58:27 [bus_reach_window] engine_0: Generalize  =     0.02 sec ( 24.35 %)
+SBY 13:58:27 [bus_reach_window] engine_0: Push clause =     0.00 sec (  0.28 %)
+SBY 13:58:27 [bus_reach_window] engine_0: Ternary sim =     0.01 sec (  6.62 %)
+SBY 13:58:27 [bus_reach_window] engine_0: Containment =     0.00 sec (  0.01 %)
+SBY 13:58:27 [bus_reach_window] engine_0: CNF compute =     0.01 sec (  6.92 %)
+SBY 13:58:27 [bus_reach_window] engine_0: Refinement  =     0.00 sec (  0.06 %)
+SBY 13:58:27 [bus_reach_window] engine_0: TOTAL       =     0.10 sec (100.00 %)
+SBY 13:58:27 [bus_reach_window] engine_0: Output 0 of miter "model/design_aiger" was asserted in frame 7.  Time =     0.11 sec
+SBY 13:58:27 [bus_reach_window] engine_0: finished (returncode=0)
+SBY 13:58:27 [bus_reach_window] engine_0: Status returned by engine: FAIL
+SBY 13:58:27 [bus_reach_start] engine_0: starting process "cd bus_reach_start; yosys-smtbmc -s yices --noprogress --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc --yw engine_0/trace_aiw.yw model/design_smt2.smt2"
+SBY 13:58:28 [bus_prove] engine_0.induction: ##   0:00:04  Trying induction in step 4..
+SBY 13:58:28 [bus_reach_start] engine_0: ##   0:00:00  Solver: yices
+SBY 13:58:28 [bus_prove] engine_0.basecase: ##   0:00:05  Checking assumptions in step 1..
+SBY 13:58:28 [bus_prove] engine_0.basecase: ##   0:00:05  Checking assertions in step 1..
+SBY 13:58:29 [bus_prove] engine_0.basecase: ##   0:00:06  Checking assumptions in step 2..
+SBY 13:58:29 [bus_prove] engine_0.basecase: ##   0:00:06  Checking assertions in step 2..
+SBY 13:58:30 [bus_prove] engine_0.basecase: ##   0:00:07  Checking assumptions in step 3..
+SBY 13:58:30 [bus_prove] engine_0.basecase: ##   0:00:07  Checking assertions in step 3..
+SBY 13:58:30 [bus_prove] engine_0.basecase: ##   0:00:07  Status: passed
+SBY 13:58:31 [bus_prove] engine_0.induction: ##   0:00:07  Trying induction in step 3..
+SBY 13:58:31 [bus_prove] engine_0.induction: ##   0:00:08  Temporal induction successful.
+SBY 13:58:32 [bus_prove] engine_0.induction: ##   0:00:08  Status: passed
+SBY 13:58:32 [bus_prove] engine_0.basecase: finished (returncode=0)
+SBY 13:58:32 [bus_prove] engine_0.basecase: Status returned by engine for basecase: pass
+SBY 13:58:32 [bus_reach_window] smt2: starting process "cd bus_reach_window/model; yosys -ql design_smt2.log design_smt2.ys"
+SBY 13:58:32 [bus_prove] engine_0.induction: finished (returncode=0)
+SBY 13:58:32 [bus_prove] engine_0.induction: Status returned by engine for induction: pass
+SBY 13:58:32 [bus_prove] summary: Elapsed clock time [H:MM:SS (secs)]: 0:00:59 (59)
+SBY 13:58:32 [bus_prove] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:38 (38)
+SBY 13:58:32 [bus_prove] summary: engine_0 (smtbmc yices) returned pass for basecase
+SBY 13:58:32 [bus_prove] summary: engine_0 (smtbmc yices) returned pass for induction
+SBY 13:58:32 [bus_prove] summary: engine_0 did not produce any traces
+SBY 13:58:32 [bus_prove] summary: successful proof by k-induction.
+SBY 13:58:32 [bus_prove] DONE (PASS, rc=0)
+SBY 13:58:32 [bus_reach_window] engine_0: starting process "cd bus_reach_window; yosys-witness aiw2yw engine_0/trace.aiw model/design_aiger.ywa engine_0/trace_aiw.yw"
+SBY 13:58:33 [bus_reach_window] engine_0: Converting AIGER witness trace 'engine_0/trace.aiw' to Yosys witness trace 'engine_0/trace_aiw.yw'...
+SBY 13:58:33 [bus_reach_window] engine_0: Using Yosys witness AIGER map file 'model/design_aiger.ywa'
+SBY 13:58:33 [bus_reach_window] engine_0: Converted 8 time steps.
+SBY 13:58:33 [bus_reach_window] engine_0: finished (returncode=0)
+SBY 13:58:35 [bus_reach_window] smt2: finished (returncode=0)
+SBY 13:58:35 [bus_reach_window] engine_0: starting process "cd bus_reach_window; yosys-smtbmc -s yices --noprogress --append 0 --dump-vcd engine_0/trace.vcd --dump-yw engine_0/trace.yw --dump-vlogtb engine_0/trace_tb.v --dump-smtc engine_0/trace.smtc --yw engine_0/trace_aiw.yw model/design_smt2.smt2"
+SBY 13:58:36 [bus_reach_window] engine_0: ##   0:00:00  Solver: yices
+SBY 13:58:57 [bus_reach_stop] engine_0: ##   0:00:37  Skipping step 0..
+SBY 13:58:57 [bus_reach_stop] engine_0: ##   0:00:37  Skipping step 1..
+SBY 13:58:57 [bus_reach_stop] engine_0: ##   0:00:37  Skipping step 2..
+SBY 13:58:57 [bus_reach_stop] engine_0: ##   0:00:37  Checking assertions in step 3..
+SBY 13:59:00 [bus_reach_stop] engine_0: ##   0:00:40  BMC failed!
+SBY 13:59:00 [bus_reach_stop] engine_0: ##   0:00:40  Assert failed in bus_formal: bus_formal.sv:134.7-134.39 (_witness_.assert_3127)
+SBY 13:59:00 [bus_reach_stop] engine_0: ##   0:00:40  Writing trace to VCD file: engine_0/trace.vcd
+SBY 13:59:01 [bus_reach_stop] engine_0: ##   0:00:41  Writing trace to Verilog testbench: engine_0/trace_tb.v
+SBY 13:59:01 [bus_reach_stop] engine_0: ##   0:00:41  Writing trace to constraints file: engine_0/trace.smtc
+SBY 13:59:01 [bus_reach_stop] engine_0: ##   0:00:41  Writing trace to Yosys witness file: engine_0/trace.yw
+SBY 13:59:03 [bus_reach_stop] engine_0: ##   0:00:44  Status: FAILED
+SBY 13:59:04 [bus_reach_stop] engine_0: finished (returncode=1)
+SBY 13:59:04 [bus_reach_stop] summary: Elapsed clock time [H:MM:SS (secs)]: 0:01:30 (90)
+SBY 13:59:04 [bus_reach_stop] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:45 (45)
+SBY 13:59:04 [bus_reach_stop] summary: engine_0 (abc pdr) returned FAIL
+SBY 13:59:04 [bus_reach_stop] summary: counterexample trace: bus_reach_stop/engine_0/trace.vcd
+SBY 13:59:04 [bus_reach_stop] summary:   failed assertion bus_formal._witness_.assert_3127 at bus_formal.sv:134.7-134.39 step 3
+SBY 13:59:04 [bus_reach_stop] DONE (FAIL, rc=0)
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Skipping step 0..
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Skipping step 1..
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Skipping step 2..
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Skipping step 3..
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Skipping step 4..
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Skipping step 5..
+SBY 13:59:04 [bus_reach_both] engine_0: ##   0:00:41  Checking assertions in step 6..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Skipping step 0..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Skipping step 1..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Skipping step 2..
+SBY 13:59:05 [bus_reach_start] engine_0: ##   0:00:37  Skipping step 0..
+SBY 13:59:05 [bus_reach_start] engine_0: ##   0:00:37  Skipping step 1..
+SBY 13:59:05 [bus_reach_start] engine_0: ##   0:00:37  Skipping step 2..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Skipping step 3..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Skipping step 4..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Skipping step 5..
+SBY 13:59:05 [bus_reach_drop] engine_0: ##   0:00:41  Checking assertions in step 6..
+SBY 13:59:06 [bus_reach_start] engine_0: ##   0:00:37  Skipping step 3..
+SBY 13:59:06 [bus_reach_start] engine_0: ##   0:00:37  Checking assertions in step 4..
+SBY 13:59:06 [bus_reach_both] engine_0: ##   0:00:42  BMC failed!
+SBY 13:59:06 [bus_reach_both] engine_0: ##   0:00:43  Assert failed in bus_formal: bus_formal.sv:140.7-140.34 (_witness_.assert_3127)
+SBY 13:59:06 [bus_reach_both] engine_0: ##   0:00:43  Writing trace to VCD file: engine_0/trace.vcd
+SBY 13:59:07 [bus_reach_drop] engine_0: ##   0:00:42  BMC failed!
+SBY 13:59:07 [bus_reach_drop] engine_0: ##   0:00:43  Assert failed in bus_formal: bus_formal.sv:143.7-143.57 (_witness_.assert_3127)
+SBY 13:59:07 [bus_reach_drop] engine_0: ##   0:00:43  Writing trace to VCD file: engine_0/trace.vcd
+SBY 13:59:07 [bus_reach_start] engine_0: ##   0:00:39  BMC failed!
+SBY 13:59:07 [bus_reach_start] engine_0: ##   0:00:39  Assert failed in bus_formal: bus_formal.sv:131.7-131.40 (_witness_.assert_3127)
+SBY 13:59:07 [bus_reach_start] engine_0: ##   0:00:39  Writing trace to VCD file: engine_0/trace.vcd
+SBY 13:59:08 [bus_reach_drop] engine_0: ##   0:00:44  Writing trace to Verilog testbench: engine_0/trace_tb.v
+SBY 13:59:08 [bus_reach_start] engine_0: ##   0:00:40  Writing trace to Verilog testbench: engine_0/trace_tb.v
+SBY 13:59:08 [bus_reach_both] engine_0: ##   0:00:44  Writing trace to Verilog testbench: engine_0/trace_tb.v
+SBY 13:59:08 [bus_reach_drop] engine_0: ##   0:00:44  Writing trace to constraints file: engine_0/trace.smtc
+SBY 13:59:08 [bus_reach_start] engine_0: ##   0:00:40  Writing trace to constraints file: engine_0/trace.smtc
+SBY 13:59:08 [bus_reach_both] engine_0: ##   0:00:44  Writing trace to constraints file: engine_0/trace.smtc
+SBY 13:59:08 [bus_reach_drop] engine_0: ##   0:00:44  Writing trace to Yosys witness file: engine_0/trace.yw
+SBY 13:59:08 [bus_reach_both] engine_0: ##   0:00:44  Writing trace to Yosys witness file: engine_0/trace.yw
+SBY 13:59:08 [bus_reach_start] engine_0: ##   0:00:40  Writing trace to Yosys witness file: engine_0/trace.yw
+SBY 13:59:09 [bus_reach_both] engine_0: ##   0:00:45  Status: FAILED
+SBY 13:59:09 [bus_reach_both] engine_0: finished (returncode=1)
+SBY 13:59:09 [bus_reach_both] summary: Elapsed clock time [H:MM:SS (secs)]: 0:01:36 (96)
+SBY 13:59:09 [bus_reach_both] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:51 (51)
+SBY 13:59:09 [bus_reach_both] summary: engine_0 (abc pdr) returned FAIL
+SBY 13:59:09 [bus_reach_both] summary: counterexample trace: bus_reach_both/engine_0/trace.vcd
+SBY 13:59:09 [bus_reach_both] summary:   failed assertion bus_formal._witness_.assert_3127 at bus_formal.sv:140.7-140.34 step 6
+SBY 13:59:09 [bus_reach_both] DONE (FAIL, rc=0)
+SBY 13:59:09 [bus_reach_start] engine_0: ##   0:00:41  Status: FAILED
+SBY 13:59:10 [bus_reach_start] engine_0: finished (returncode=1)
+SBY 13:59:10 [bus_reach_start] summary: Elapsed clock time [H:MM:SS (secs)]: 0:01:36 (96)
+SBY 13:59:10 [bus_reach_start] summary: Elapsed process time [H:MM:SS (secs)]: 0:00:57 (57)
+SBY 13:59:10 [bus_reach_start] summary: engine_0 (abc pdr) returned FAIL
+SBY 13:59:10 [bus_reach_start] summary: counterexample trace: bus_reach_start/engine_0/trace.vcd
+SBY 13:59:10 [bus_reach_start] summary:   failed assertion bus_formal._witness_.assert_3127 at bus_formal.sv:131.7-131.40 step 4
+SBY 13:59:10 [bus_reach_start] DONE (FAIL, rc=0)
+SBY 13:59:10 [bus_reach_drop] engine_0: ##   0:00:46  Status: FAILED
+SBY 13:59:10 [bus_reach_drop] engine_0: finished (returncode=1)
+SBY 13:59:10 [bus_reach_drop] summary: Elapsed clock time [H:MM:SS (secs)]: 0:01:36 (96)
+SBY 13:59:10 [bus_reach_drop] summary: Elapsed process time [H:MM:SS (secs)]: 0:01:04 (64)
+SBY 13:59:10 [bus_reach_drop] summary: engine_0 (abc pdr) returned FAIL
+SBY 13:59:10 [bus_reach_drop] summary: counterexample trace: bus_reach_drop/engine_0/trace.vcd
+SBY 13:59:10 [bus_reach_drop] summary:   failed assertion bus_formal._witness_.assert_3127 at bus_formal.sv:143.7-143.57 step 6
+SBY 13:59:10 [bus_reach_drop] DONE (FAIL, rc=0)
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 0..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 1..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 2..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 3..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 4..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 5..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Skipping step 6..
+SBY 13:59:10 [bus_reach_window] engine_0: ##   0:00:34  Checking assertions in step 7..
+SBY 13:59:11 [bus_reach_window] engine_0: ##   0:00:35  BMC failed!
+SBY 13:59:11 [bus_reach_window] engine_0: ##   0:00:35  Assert failed in bus_formal: bus_formal.sv:137.7-137.40 (_witness_.assert_3127)
+SBY 13:59:11 [bus_reach_window] engine_0: ##   0:00:35  Writing trace to VCD file: engine_0/trace.vcd
+SBY 13:59:12 [bus_reach_window] engine_0: ##   0:00:36  Writing trace to Verilog testbench: engine_0/trace_tb.v
+SBY 13:59:12 [bus_reach_window] engine_0: ##   0:00:36  Writing trace to constraints file: engine_0/trace.smtc
+SBY 13:59:12 [bus_reach_window] engine_0: ##   0:00:36  Writing trace to Yosys witness file: engine_0/trace.yw
+SBY 13:59:14 [bus_reach_window] engine_0: ##   0:00:38  Status: FAILED
+SBY 13:59:14 [bus_reach_window] engine_0: finished (returncode=1)
+SBY 13:59:14 [bus_reach_window] summary: Elapsed clock time [H:MM:SS (secs)]: 0:01:41 (101)
+SBY 13:59:14 [bus_reach_window] summary: Elapsed process time [H:MM:SS (secs)]: 0:01:10 (70)
+SBY 13:59:14 [bus_reach_window] summary: engine_0 (abc pdr) returned FAIL
+SBY 13:59:14 [bus_reach_window] summary: counterexample trace: bus_reach_window/engine_0/trace.vcd
+SBY 13:59:14 [bus_reach_window] summary:   failed assertion bus_formal._witness_.assert_3127 at bus_formal.sv:137.7-137.40 step 7
+SBY 13:59:14 [bus_reach_window] DONE (FAIL, rc=0)

@@ -45,8 +45,8 @@ One protocol runs at a time.
 
 | Tier | Contents | Rule |
 |---|---|---|
-| **Core (never cut)** | 2 engines + the ISA core; UART; SPI with CS (SELECT bus); I2C (START/STOP, let-go, readback, owner-side stretching, lead blocks, `BR ROLE`); MEASURE L1; capture log; host SPI; DBG_HALT + readback, SCRATCH, TESTMODE, LOOPBACK, GPIO override; verification (model co-sim, GL test, formal on small blocks) | must pass on the FPGA before Plus or Novel RTL starts |
-| **Novel** | on-chip fuzz unit | **gate: Core passes on the FPGA by Dec 15**, and the model shows learning beats the baseline. Otherwise ship the host-driven fuzzer (same algorithm). |
+| **Core (never cut)** | 2 engines + the ISA core; UART; SPI with CS (SELECT bus); I2C (START/STOP, let-go, readback, owner-side stretching, lead blocks, `BR ROLE`); MEASURE L1; capture log; host SPI; DBG_HALT + readback, SCRATCH, TESTMODE, LOOPBACK, GPIO override; verification (model co-sim, GL test, formal on small blocks) | must pass on the FPGA before Plus RTL starts. The fuzz unit's RTL (Novel) may start before (12-02) |
+| **Novel** | on-chip fuzz unit | **A priority (12-02).** Its RTL starts now, behind its Verilog parameter, and Plus gives way to it for area (the cut order below). **The gate decides whether the submitted build enables it:** Core passes on the FPGA by Dec 15, and the model shows learning beats the baseline. Otherwise the parameter is off and the host-driven fuzzer ships (same algorithm). |
 | **Plus** | CRC unit; DBG_STEP, DBG_EXEC, BREAK_PC; standalone boot + REPORT; MEASURE L2 (`PROF`, autobaud) | after Core is verified, in that order |
 | **Stretch** | low-speed USB, sniffer first. It needs a CODEC lane (a line encoder/decoder) and the SE0 bus kind (USB's end-of-packet: both lines low); isa §4.7, §4.10 | only if everything above is done and area allows |
 | **Later (no v1 hardware)** | clock divider (signals > 1.3 ms per profile), SWITCHED push-pull (PP) lines (full-speed SWD, USB device), WAIT_ANY/CHOICE, ARB, a 3-line TAP lane | reserved in the encoding |
@@ -60,7 +60,7 @@ One protocol runs at a time.
 |---|---|---|
 | M1: first end-to-end chip | Nov 29 | one engine, host SPI and the program SRAM run a UART program; hardened, precheck and GL clean; co-sim passes on UART (so the model's UART path must be on ISA v1 first) |
 | M2: Core complete | Dec 13 | the Core tier passes on the FPGA. That meets the Dec 15 gate with two days to spare. |
-| Improvement rounds | from M2 to Jan 10 | Novel first if the gate is met (Core on the FPGA by Dec 15, and the model shows learning beats the baseline), then Plus in the order above, then Stretch. Each round ends submittable. |
+| Improvement rounds | from M2 to Jan 10 | the fuzz unit (its RTL started before M2) is finished and enabled if the gate is met (Core on the FPGA by Dec 15, and the model shows learning beats the baseline), then Plus in the order above, then Stretch. Each round ends submittable. |
 | Freeze and submit | Jan 11–17 | final harden, full GL regression, final docs; submit by Jan 17 |
 
 - Every merge keeps gds, precheck and the GL test green (and co-sim, once it exists). The
