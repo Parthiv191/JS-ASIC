@@ -227,12 +227,19 @@ module engine #(
 
   // ---- registers ----
   reg  [15:0] r [0:7];
+  // One write port: the host's (only while not running) or a pending write landing (only while RUN,
+  // past s0). Both at once needs a stale write left by a RUN clear landing in engine 1's first RUN
+  // cycle as a host REG_DATA write commits there, which the SPI host can't do; the host would win.
   reg         wq_v;      // a register write in flight: r[wq_rd] <= wq_val next cycle
   reg  [2:0]  wq_rd;
   reg  [15:0] wq_val;
   // Every register write lands one cycle late through wq_*; the read ports bypass it, so an
   // instruction that starts the cycle after a step completes still sees the new value.
   wire [15:0] a = (wq_v && wq_rd == ra) ? wq_val : r[ra];
+  wire        r_hw = reg_we & ~running;
+  wire        r_we = r_hw | (wq_v & run & ~s0);
+  wire [2:0]  r_wa = r_hw ? reg_sel : wq_rd;
+  wire [15:0] r_wd = r_hw ? reg_wdata : wq_val;
   // one read port serves the ALU's rb and XFER's src (their index fields differ)
   wire [2:0]  rb_i = (op == OP_XFER) ? operand[6:4] : operand[2:0];
   wire [15:0] rb   = (wq_v && wq_rd == rb_i) ? wq_val : r[rb_i];
@@ -1325,7 +1332,6 @@ module engine #(
         else if (pop_done) begin wq_rd <= pop_rd; wq_val <= tx_head; end
         else if (wr_en) begin wq_rd <= (c_kind == K_XFER) ? c_dst[2:0] : c_rd; wq_val <= value; end
         else if (fz_wr) begin wq_rd <= fz_rd; wq_val <= {10'h0, fz_res}; end
-        if (wq_v) r[wq_rd] <= wq_val;
         // one assignment, so a flag set this cycle survives a RAW EVT that clears it (it wasn't read)
         evt <= (evt & ~evt_clr) | evt_set;
 
@@ -1392,7 +1398,7 @@ module engine #(
       end
 
       // host: registers while not running, W1C of VIOL and IRQ
-      if (reg_we && !running) r[reg_sel] <= reg_wdata;
+      if (r_we) r[r_wa] <= r_wd;
       if (irq_clr && !(mark && flags[4])) irq <= 1'b0;
       ev_q   <= evs;
       evq_st <= ~busy;
