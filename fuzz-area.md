@@ -18,7 +18,30 @@ The RTL is `src/fuzz.v` behind `localparam FUZZ`, `SRAM_STORE` and `SLOTS` in `s
 - "Unit, hier" is the `fuzz` module alone. Engine 0's share is the hierarchical engine 0 − engine 1 difference: its token, command and hang registers. The top gains a little: column 2's unit port mux and the 0x4000 read path.
 
 ## Results
-RESULTS_TABLE
+| Config | Chip, flat (µm²) | Δ flat vs fz0 | Flops | Δ flops | Unit, hier (µm²) | Unit flops | Engine 0 − engine 1, hier |
+|---|---|---|---|---|---|---|---|
+| fz0 | 397,868 | +0 | 2,959 | +0 | 0 | 0 | +123 |
+| s1_32 | 454,090 | +56,222 | 3,382 | +423 | 51,251 | 386 | +3,994 |
+| s1_16 | 453,886 | +56,018 | 3,373 | +414 | 49,814 | 377 | +3,599 |
+| s0_32 | 513,868 | +116,000 | 4,033 | +1,074 | 110,125 | 1037 | +3,551 |
+| s0_16 | 500,610 | +102,742 | 3,847 | +888 | 95,546 | 851 | +3,699 |
+
+Config names: `s<SRAM_STORE>_<SLOTS>` with FUZZ = 1; `fz0` is FUZZ = 0 on this branch.
+
+- **FUZZ = 0 is today's chip.** Against the pre-unit branch head (397,317 µm², 2,959 flops), FUZZ = 0 is +551 µm² (0.14%, abc noise) with the same flop count.
+- **SRAM_STORE 1 adds 56K at synthesis, about 75K routed.** That is about 25K over the 31K headroom.
+  - The unit is 51K: 386 flops (~19K) and ~32K of logic.
+  - Engine 0 adds 4K for its tokens, commands and hang counter.
+- **16 slots save 0.2K.** With metadata in column 2 the slot count barely matters.
+- **SRAM_STORE 0 (the spec's flops) adds 116K**, twice SRAM_STORE 1, even without the comparator tree.
+
+**Recommendation:** SRAM_STORE 1 with 32 slots.
+- It is the only variant tested draw for draw against the model, and the stage 1 learning results were measured with 32 slots.
+- Cutting to 16 slots buys nothing.
+- It still does not fit the 60% target: about 25K at synthesis must come from somewhere. These are guesses, not measured:
+  - raise the target to ~63%, where Metal3, at 69% today, is the risk;
+  - or cut the unit's scope (wire mode, SPLICE, a 2-entry token queue, 8-bit counters), each a few K;
+  - or use the stage 2 host-driven loop.
 
 ## Not built in this measurement
 - SRAM_STORE 0 uses the same word-serial sequencer as SRAM_STORE 1, with staging, K and LP as flop arrays. So it has no spec comparator tree (a scan finds the victim). Its area is therefore a lower bound for the spec unit. Only SRAM_STORE 1 with 32 slots is tested against the model.
