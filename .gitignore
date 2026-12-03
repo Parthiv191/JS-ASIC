@@ -32,3 +32,4 @@ CLAUDE.local.md
 tt/
 gds_render.png
 test/output/
+test/**/*.log

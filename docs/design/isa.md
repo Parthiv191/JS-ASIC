@@ -555,7 +555,7 @@ per-iteration event mask:
 
 | Type | Value |
 |---|---|
-| 0 DATA | the followed XFER's wire value (duplex: packed) |
+| 0 DATA | the wire value (duplex: packed) of each completed XFER whose data lines the engine doesn't all drive: the rule of `dst = FIFO` (§4.3), so a duplex controller logs what it reads on data2 |
 | 1 BUS | 0 START, 1 STOP (I2C, SELECT), 2 end of packet (SE0) |
 | 2 EVENT | `[3:0]` kind, `[15:4]` pc |
 | 3 MARK | id |
