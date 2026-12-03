@@ -346,7 +346,11 @@ module engine #(
   reg  [3:0]  rx_n;
   wire [15:0] tx_head = txq[tx_rp];
   wire        tx_ne   = (tx_n != 3'd0);
-  wire        rx_full = (rx_n == 4'd8);
+  // RX writes land one clk after the push (rxs_*), off the start-cycle path; a staged word counts
+  // as full here so a push in the next clk still sees the right level
+  reg         rxs_v;
+  reg  [15:0] rxs_val;
+  wire        rx_full = (rx_n == 4'd8) | (rxs_v & (rx_n == 4'd7));
   assign tx_count = tx_n;
   assign rx_count = rx_n;
   assign rx_head  = rxq[rx_rp];
@@ -1396,18 +1400,22 @@ module engine #(
     if (!rst_n) begin
       tx_rp <= 2'd0; tx_wp <= 2'd0; tx_n <= 3'd0;
       rx_rp <= 3'd0; rx_wp <= 3'd0; rx_n <= 4'd0;
+      rxs_v <= 1'b0; rxs_val <= 16'h0;
       for (fq = 0; fq < 4; fq = fq + 1) txq[fq] <= 16'h0;
       for (fq = 0; fq < 8; fq = fq + 1) rxq[fq] <= 16'h0;
     end else if (soft_reset) begin
       tx_rp <= 2'd0; tx_wp <= 2'd0; tx_n <= 3'd0;
       rx_rp <= 3'd0; rx_wp <= 3'd0; rx_n <= 4'd0;
+      rxs_v <= 1'b0;
     end else begin
       if (tx_in) begin txq[tx_wp] <= tx_wdata; tx_wp <= tx_wp + 2'd1; end
       if (tx_pop) tx_rp <= tx_rp + 2'd1;
       tx_n <= tx_n + {2'd0, tx_in} - {2'd0, tx_pop};
-      if (rx_in) begin rxq[rx_wp] <= rx_wval; rx_wp <= rx_wp + 3'd1; end
+      rxs_v <= rx_in;
+      if (rx_in) rxs_val <= rx_wval;
+      if (rxs_v) begin rxq[rx_wp] <= rxs_val; rx_wp <= rx_wp + 3'd1; end
       if (rx_out) rx_rp <= rx_rp + 3'd1;
-      rx_n <= rx_n + {3'd0, rx_in} - {3'd0, rx_out};
+      rx_n <= rx_n + {3'd0, rxs_v} - {3'd0, rx_out};
     end
   end
 
