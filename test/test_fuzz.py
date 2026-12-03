@@ -264,11 +264,12 @@ async def budget_probe(dut, worst):
             op = None
 
 
-async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None):
-    """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model; compare after
-    each. `between(it, host, unit)` runs after iteration `it`'s checks."""
+async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None,
+                   unit_cls=None):
+    """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model (a `unit_cls`,
+    default FuzzUnit); compare after each. `between(it, host, unit)` runs after iteration `it`'s checks."""
     img = img or fz_device(nbytes)
-    unit = FuzzUnit(cfg)
+    unit = (unit_cls or FuzzUnit)(cfg)
     for slot, (data, energy, pinned) in seeds.items():
         unit.load(slot, bytes(data), energy, pinned)
     await reset(dut)
@@ -560,3 +561,60 @@ async def test_fuzz_port_steal(dut, at):
         dut._log.info(f"forced pops per state: {hits}")
     want = set(states) - {31}   # S_FW: a hang with every slot pinned
     assert want <= set(hits), f"no pop forced in states {sorted(want - set(hits))}"
+
+
+def fz_tok_only():
+    """ctl: fz.next, fz.tok of a constant, fz.end. ctl follows no step, so fz.tok's is the
+    iteration's only token."""
+    d = Description("fz_tok_only", parties=("ctl", "dev"))
+    d.line("tx", owner="ctl", idle=1)
+    with d.only("ctl"):
+        d.fz_next("r0")
+        d.li("r3", 0x5A)
+        d.fz_tok("r3")
+        d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_tok_with_step(dut):
+    """An fz.tok in the cycle a step's 2 auto-tokens reach the unit (forced: the engine starts no
+    instruction while a step runs, so no program does it). All 3 tokens reach the fingerprint, the
+    step's first: the step completed before fz.tok started, which is the model's order. The model
+    gets the same 2 tokens just before fz.tok's."""
+    u = dut.user_project.g_fz.u_fz
+
+    def pair(it):   # the forced auto-tokens of iteration `it`
+        return (0x30 + 7 * it) & 0xFF, (0xC3 ^ it) & 0xFF
+
+    class StepThenTok(FuzzUnit):
+        def tok(self, b):   # called only by fz.tok here: the step's pair comes first
+            if self.armed:
+                for t in pair(self.stats.iterations):
+                    super().tok(t)
+            super().tok(b)
+
+    forced = []
+
+    async def step_tokens():
+        it = 0
+        while True:
+            await FallingEdge(dut.clk)
+            if int(u.cmd_v.value) and int(u.cmd.value) == 0:
+                it += 1
+            if int(u.cmd_v.value) and int(u.cmd.value) == 1:
+                a, b = pair(it)
+                u.tk_n.value, u.tk0.value, u.tk1.value = Force(2), Force(a), Force(b)
+                forced.append(it)
+                await FallingEdge(dut.clk)
+                u.tk_n.value, u.tk0.value, u.tk1.value = Release(), Release(), Release()
+
+    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=4096)
+    inj = cocotb.start_soon(step_tokens())
+    st = {}
+    await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
+                   img=fz_tok_only(), unit_cls=StepThenTok)
+    inj.cancel()
+    assert forced == list(range(1, 7)), forced
+    assert all(len(it["tokens"]) == 3 for it in st["iters"]), [it["tokens"] for it in st["iters"]]
