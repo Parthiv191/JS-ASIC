@@ -21,6 +21,8 @@ from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
+from emu.protocols.lin import expect as lin_expect
+from emu.protocols.uart import wire_word
 
 ALU_OPS = ("add", "sub", "and", "or", "xor", "shl", "shr", "eq", "ne", "lt")
 P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
@@ -418,6 +420,56 @@ async def test_onewire_no_device(dut):
     rep = onewire(Role.P0, peers=False)
     assert rep.trace.engines[0].rx == [NOPRES] + [0xFF] * 7 and not rep.trace.engines[0].events
     await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON], fmt=[("even", 1), ("odd", 2)])
+async def test_uart_parity_protocol(dut, role, fmt):
+    """The library UART with parity (8E1, 8O2), as tx, rx and mon against peers 2% slow: the
+    transmitter's parity fold in its role block, a 9-bit XFER, a two-bit stop HOLD. The receivers
+    push each word with its parity bit above it."""
+    parity, stop = fmt
+    img = compile_desc(get("uart").build(bit_cycles=P, parity=parity, stop_bits=stop))
+    rep = model(img, role, (49, 50), host={Role.P0: UART_WORDS})
+    et = rep.trace.engines[0]
+    want = [wire_word(w, parity=parity) for w in UART_WORDS]
+    assert any(w >> 8 for w in want) and any(not w >> 8 for w in want), "both parity bits occur"
+    assert et.rx == ([] if role == Role.P0 else want) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+DMX_WIN = dict(slots=4, first=2, count=2)
+DMX_VALUES = [0x11, 0xA4, 0x3C, 0xFF]   # 4: the TX FIFO's depth, one packet
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_dmx512_protocol(dut, role):
+    """The library DMX512 (emu/protocols/dmx512.py) at 40-cycle bits, one 4-slot packet, as
+    console, fixture and mon against peers 2% slow: BREAK and MARK AFTER BREAK as CONDs, the
+    start-code check and the channel window (2-3) in role blocks, the slot loop."""
+    img = compile_desc(get("dmx512").build(bit_cycles=40, **DMX_WIN))
+    rep = model(img, role, (49, 50), host={Role.P0: DMX_VALUES})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else [0xA4, 0x3C]) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+LIN_IDS, LIN_DATA = [0x3C, 0x01], [0xA4, 0x00, 0xFF, 0x3C]   # two frames of 2 bytes; 4: TX's depth
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_lin_protocol(dut, role):
+    """The library LIN (emu/protocols/lin.py) at 64-cycle bits, two frames, as commander, responder
+    and mon against peers 2% slow: one shared OD line both parties drive in turn, the BREAK as
+    CONDs, the PID's parity bits and the enhanced checksum computed and checked in role blocks."""
+    img = compile_desc(get("lin").build(bit_cycles=64))
+    rep = model(img, role, (49, 50), host={Role.P0: LIN_IDS, Role.P1: LIN_DATA})
+    et = rep.trace.engines[0]
+    cmd, resp = lin_expect(LIN_IDS, LIN_DATA)
+    assert et.rx == (resp if role == Role.P1 else cmd) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
 
 
 @cocotb.test()
