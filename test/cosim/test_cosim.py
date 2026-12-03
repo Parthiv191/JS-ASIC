@@ -19,6 +19,7 @@ from emu.desc import Description
 from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
+from emu.protocols.hd44780 import RS as HD_RS
 from emu.protocols.jtag import DEFAULT_IDCODE
 from emu.protocols.mdio import read_header, write_header
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
@@ -422,6 +423,40 @@ async def test_onewire_no_device(dut):
     rep = onewire(Role.P0, peers=False)
     assert rep.trace.engines[0].rx == [NOPRES] + [0xFF] * 7 and not rep.trace.engines[0].events
     await cosim(dut, rep, Role.P0)
+
+
+WS2812_CTL = [0xA5, 0x00, 0xFF]   # one LED's green, red and blue: mixed, no ones, all ones
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_ws2812_protocol(dut, role):
+    """The library WS2812 (emu/protocols/ws2812.py), one LED's three bytes at the shortest
+    sub-bit the compiler accepts at 2% (13 cycles), as ctl, led and mon, against peers 2% slow:
+    a COND RISE starting every bit, an XFER of two sub-bits from a register and one from ZERO,
+    the byte's longer first low, and the reset HOLD that starts the next frame."""
+    img = compile_desc(get("ws2812").build(cycles=13, leds=1, reset=200))
+    rep = model(img, role, (49, 50), host={Role.P0: WS2812_CTL})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else WS2812_CTL) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+HD44780_CTL = [0x28, 0x0C, HD_RS | 0x48, HD_RS | 0x69]   # function set, display on, "Hi"
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_hd44780_protocol(dut, role):
+    """The library HD44780 (emu/protocols/hd44780.py), two commands and two characters at the
+    shortest E pulse the compiler accepts at 2% (15 cycles), as ctl, lcd and mon, against peers
+    2% slow: six push-pull lines, RAW SETs behind branches in the controller's role block, E's
+    edges as COND RISE and FALL, and RAW GETs while E is high."""
+    img = compile_desc(get("hd44780").build(pulse=15, gap=200))
+    rep = model(img, role, (49, 50), host={Role.P0: HD44780_CTL})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else HD44780_CTL) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
 
 
 JTAG_TDI = [0xFFFF, 0xFFFF, 0x1234, 0xABCD]   # two reads: all 1s (as real tools send), then a pattern
