@@ -28,7 +28,8 @@
 // The tr_* signals are the RTL trace port (architecture §5): simulation only,
 // nothing loads them, so synthesis removes them.
 module engine #(
-    parameter E = 0                   // engine index: own cycles are ph == E
+    parameter E  = 0,                 // engine index: own cycles are ph == E
+    parameter FZ = 0                  // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
 ) (
     input  wire         clk,
     input  wire         rst_n,
@@ -91,7 +92,21 @@ module engine #(
     output wire [8:0]   cap_pc,       // their pc
     output wire         cap_rec,      // a DATA, MEAS or MARK record
     output wire [3:0]   cap_type,
-    output wire [15:0]  cap_val
+    output wire [15:0]  cap_val,
+
+    // the fuzz unit (FZ = 1; isa §4.6, bus-fuzzer.md §3): every output from a flop, one cycle
+    // after its event. With FZ = 0 the outputs are 0 and the inputs unused.
+    output wire         fz_cmd_v,     // an FZ op started last cycle
+    output wire [1:0]   fz_cmd,       // its sub
+    output wire [7:0]   fz_tok,       // fz.tok's ra[7:0]
+    output wire         fz_pop,       // an XFER took src = FZ last cycle
+    output wire [1:0]   fz_tk_n,      // the auto-tokens of the step that completed last cycle
+    output wire [7:0]   fz_tk0,
+    output wire [7:0]   fz_tk1,
+    input  wire         fz_armed,     // the unit is armed: a fatal abort is a hang (+12 cycles)
+    input  wire [7:0]   fz_byte,      // the src = FZ byte
+    input  wire         fz_res_v,     // the FZ op's result for its rd
+    input  wire [5:0]   fz_res
 );
 
   // ---- constants (isa §1, §3, §7) ----
@@ -297,7 +312,10 @@ module engine #(
     endcase
   end
 
-  wire abort_fetch = abort_pend & own & running;
+  reg  [2:0] hang_n;   // own cycles still to wait before fetching abort_pc (FZ_HANG_CYCLES / U)
+  wire       fz_wr;    // the fuzz unit's result for the FZ op's rd (g_fz)
+  wire [2:0] fz_rd;
+  wire abort_fetch = abort_pend & own & running & (hang_n == 3'd0);
   assign fetch      = s0 | (start & ~stop_op) | abort_fetch | dbg_rs;
   assign fetch_addr = s0 ? 9'd0 : abort_fetch ? abort_pc : dbg_rs ? fpc : next_pc;
 
@@ -380,8 +398,9 @@ module engine #(
                         (lane_cfg[30] & lane_cfg[37] & (lane_cfg[29:27] == cond_ln)) |
                         (lane_cfg[54] & lane_cfg[61] & (lane_cfg[53:51] == cond_ln)) |
                         (lane_cfg[78] & lane_cfg[85] & (lane_cfg[77:75] == cond_ln));
-  // src = FZ reads 0 with no fuzz unit, on both engines (isa §4.6)
-  wire [15:0] st_v   = (x_src == 4'd0 || x_src == SRC_FZ) ? 16'h0 : (x_src == 4'd1) ? 16'hFFFF :
+  // src = FZ: the unit's next staged byte, zero-extended; 0 with no fuzz unit (isa §4.6)
+  wire [15:0] st_v   = (x_src == 4'd0) ? 16'h0 : (x_src == SRC_FZ) ? {8'h0, (FZ != 0) ? fz_byte : 8'h0} :
+                       (x_src == 4'd1) ? 16'hFFFF :
                        (x_src == SRC_FIFO) ? (tx_ne ? tx_head : 16'hFFFF) : rb;   // empty: UNDERRUN sends ONES
 
   // In the start cycle the fields come from pf; after it, from the latched s_*. Selecting on
@@ -1082,7 +1101,7 @@ module engine #(
       lg_p1 <= 3'd0; lg_p2 <= 3'd0; lg_cp <= 3'd0; lg_ld <= 4'd0; lg_cnt <= 4'd0;
       s_bus <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0; cand_stop <= 1'b0; cand_lvl <= 1'b0;
       cand_n <= 8'd0; start_age <= 24'sd0; stop_age <= 24'sd0;
-      lg_rq <= 1'b0; lg_cmq <= 1'b0; lg_a3q <= 1'b0;
+      lg_rq <= 1'b0; lg_cmq <= 1'b0; lg_a3q <= 1'b0; hang_n <= 3'd0;
       for (ri = 0; ri < 8; ri = ri + 1) r[ri] <= 16'h0;
     end else if (soft_reset) begin
       started  <= 1'b0;
@@ -1118,7 +1137,7 @@ module engine #(
       cq_data <= 1'b0; cq_meas <= 1'b0; cq_mark <= 1'b0; cap_bus <= 1'b0;
       pop_wait <= 1'b0; stalled <= 1'b0; s_fwait <= 1'b0; s_wt <= 1'b0;
       lg_v1 <= 1'b0; lg_v2 <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0;
-      start_age <= 24'sd0; stop_age <= 24'sd0; lg_rq <= 1'b0;
+      start_age <= 24'sd0; stop_age <= 24'sd0; lg_rq <= 1'b0; hang_n <= 3'd0;
       for (ri = 0; ri < 8; ri = ri + 1) r[ri] <= 16'h0;
     end else begin
       sync_m <= pin_in;
@@ -1150,6 +1169,7 @@ module engine #(
         gate_on  <= 1'b0;
         cand_v   <= 1'b0;
         lg_rq    <= 1'b0;
+        hang_n   <= 3'd0;
         drv_low  <= 8'h00;
         drv_high <= 8'h00;
       end else if (s0) begin
@@ -1262,10 +1282,11 @@ module engine #(
           drv_high[c_cpin] <= ck_v & ~c_cod;
         end
         // register writes (untimed and step results) go through wq_* and land next cycle
-        wq_v <= wr_en | u_wr | pop_done;
+        wq_v <= wr_en | u_wr | pop_done | fz_wr;
         if (u_wr) begin wq_rd <= rd; wq_val <= u_val; end
         else if (pop_done) begin wq_rd <= pop_rd; wq_val <= tx_head; end
         else if (wr_en) begin wq_rd <= wr_rd; wq_val <= wr_val; end
+        else if (fz_wr) begin wq_rd <= fz_rd; wq_val <= {10'h0, fz_res}; end
         if (wq_v) r[wq_rd] <= wq_val;
         // one assignment, so a flag set this cycle survives a RAW EVT that clears it (it wasn't read)
         evt <= (evt & ~evt_clr) | evt_set;
@@ -1280,6 +1301,9 @@ module engine #(
           lg_v2      <= 1'b0;
         end
         if (abort_fetch) abort_pend <= 1'b0;
+        // a hang (a fatal abort while the fuzz unit is armed) waits FZ_HANG_CYCLES more (isa §4.0)
+        if (FZ != 0 && abort_now && ev[ABORT] && fz_armed) hang_n <= 3'd6;
+        else if (abort_pend && own && running && hang_n != 3'd0) hang_n <= hang_n - 3'd1;
         if (dbg_rs) pf_valid <= 1'b0;
 
         if (start) begin
@@ -1386,6 +1410,63 @@ module engine #(
     end
   end
 
+
+  // ---- the fuzz unit's port (isa §4.6) ----
+  // fz.next / fz.end write rd := 0 in their start cycle (u_wr), as with no unit; the unit's result
+  // lands later through fz_res_v, before the op's last cycle. A followed step's tokens come from
+  // flops that still hold its value in the cycle after it completes: s_rx (an XFER's bits) and
+  // tk_m (a COND's latency).
+  generate if (FZ != 0) begin : g_fz
+    reg        cmd_v_q, pop_q, tk_x, tk_c;
+    reg  [1:0] cmd_q;
+    reg  [7:0] tok_q;
+    reg  [2:0] rd_q;
+    reg  [15:0] tk_m;
+    always @(posedge clk or negedge rst_n) begin
+      if (!rst_n) begin
+        cmd_v_q <= 1'b0; cmd_q <= 2'd0; tok_q <= 8'h0; rd_q <= 3'd0; pop_q <= 1'b0;
+        tk_x <= 1'b0; tk_c <= 1'b0; tk_m <= 16'h0;
+      end else begin
+        cmd_v_q <= start & fz & running;
+        if (start & fz) begin cmd_q <= sub[1:0]; tok_q <= a[7:0]; rd_q <= rd; end
+        // an XFER that sends takes src = FZ in its start cycle (as its owner or data2's)
+        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv;
+        tk_x  <= step_end & (c_kind == K_XFER) & ~nodst;
+        tk_c  <= step_end & (c_kind == K_COND) & ~c_do;
+        if (step_end) tk_m <= to_set ? 16'hFFFF : clamp16(m);
+      end
+    end
+    // bucket(m) = min(15, floor(log2(m + 1)))
+    reg [3:0]  bkt;
+    wire [16:0] m1 = {1'b0, tk_m} + 17'd1;
+    integer bi;
+    always @* begin
+      bkt = 4'd0;
+      for (bi = 1; bi < 17; bi = bi + 1)
+        if (m1 >> bi != 17'd0) bkt = (bi > 15) ? 4'd15 : bi[3:0];
+    end
+    // an XFER's tokens: the bits of each data line it followed (s_*, still this step's)
+    wire        f1 = ~s_do;
+    wire        f2 = s_dx & ~s_mine2;
+    wire [15:0] dmask = ~(16'hFFFF << {1'b0, s_n1} << 1);
+    wire [7:0]  v1 = s_rx[7:0] & dmask[7:0];
+    wire [15:0] v2w = s_rx >> ({1'b0, s_n1} + 5'd1);
+    wire [7:0]  v2 = v2w[7:0] & dmask[7:0];
+    assign fz_tk_n = tk_c ? 2'd1 : !tk_x ? 2'd0 :
+                     !s_dx ? (f1 ? ((s_n1 >= 4'd8) ? 2'd2 : 2'd1) : 2'd0) : {1'b0, f1} + {1'b0, f2};
+    assign fz_tk0  = tk_c ? 8'h40 + {4'h0, bkt} : !s_dx ? s_rx[7:0] : f1 ? v1 : v2;
+    assign fz_tk1  = !s_dx ? s_rx[15:8] : v2;
+    assign fz_cmd_v = cmd_v_q;
+    assign fz_cmd   = cmd_q;
+    assign fz_tok   = tok_q;
+    assign fz_pop   = pop_q;
+    assign fz_wr    = fz_res_v;
+    assign fz_rd    = rd_q;
+  end else begin : g_nofz
+    assign fz_tk_n = 2'd0; assign fz_tk0 = 8'h0; assign fz_tk1 = 8'h0;
+    assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;
+    assign fz_wr = 1'b0; assign fz_rd = 3'd0;
+  end endgenerate
 
   // ---- RTL trace port (architecture §5) ----
   wire        tr_issue  = start;
