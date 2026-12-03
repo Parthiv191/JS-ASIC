@@ -66,7 +66,7 @@ module engine #(
     input  wire         irq_clr,
     output wire         running,
     output wire         halted,       // HALT, ILLEGAL or DBG_HALT
-    output reg  [15:0]  viol,
+    output wire [15:0]  viol,
     output reg  [5:0]   evt,
     output reg          irq,
     output reg  [11:0]  irq_id,
@@ -372,7 +372,7 @@ module engine #(
   assign rx_next  = rxq[1];
 
   // ---- the timed step: fields latched at its start (s_*), or straight from pf in the start cycle ----
-  reg  [1:0]  s_kind;
+  (* fsm_encoding = "none" *) reg [1:0] s_kind;
   reg         s_do, s_od, s_abort, s_chk, s_resync, s_msb, s_level, s_meas;
   reg  [2:0]  s_pin, s_rd, s_line;
   reg  [3:0]  s_n1, s_dst;
@@ -1076,6 +1076,9 @@ module engine #(
   end
 
   reg     fv_valid;
+  // VIOL (isa §7): flops only for the kinds that set it, 0-8 and 10 (a bus exit, 9, is normal)
+  reg  [10:0] viol_k;
+  assign viol = {5'h0, viol_k & ~(11'd1 << BUS)};
   integer ri;
 
   // ---- capture record sources (isa §7) ----
@@ -1119,7 +1122,7 @@ module engine #(
       sync_p   <= 8'h00;
       drv_low  <= 8'h00;
       drv_high <= 8'h00;
-      viol     <= 16'h0;
+      viol_k   <= 11'h0;
       evt      <= 6'h0;
       irq      <= 1'b0;
       irq_id   <= 12'h0;
@@ -1161,7 +1164,7 @@ module engine #(
       to_flag  <= 1'b0;
       drv_low  <= 8'h00;
       drv_high <= 8'h00;
-      viol     <= 16'h0;
+      viol_k   <= 11'h0;
       evt      <= 6'h0;
       irq      <= 1'b0;
       irq_id   <= 12'h0;
@@ -1407,7 +1410,7 @@ module engine #(
       cq_mark  <= mark;
       cap_bus  <= conf;
       cap_stop <= conf_stp;
-      viol <= (viol & ~viol_clr) | {5'h0, ev_q & ~(11'd1 << BUS)};   // a bus exit is normal
+      viol_k <= (viol_k & ~viol_clr[10:0]) | ev_q;
       if (fv_any && !fv_valid) begin
         fv_pc    <= xpc;
         fv_kind  <= fv_new;
