@@ -1,16 +1,47 @@
 # Fuzz unit area (unverified RTL)
 
-Status: unverified RTL, measured with local Yosys (2026-12-03). Not a gds result.
+Status: unverified RTL, measured with local Yosys (2026-12-03). These are synthesis numbers, not a gds result.
+The RTL is `src/fuzz.v` behind `localparam FUZZ`, `SRAM_STORE` and `SLOTS` in `src/project.v`.
 
 ## Method
-- Yosys (yowasp) with LibreLane's AREA 0 abc script and the typ 1.20 V liberty: the `~/synarea` setup, which comes within 1.1% of LibreLane's synthesis area.
-- `~/synarea/run.sh <name> <FUZZ> <SRAM_STORE> <SLOTS>` copies this branch's `src/*.v`, sets the three localparams in `project.v`, and synthesises it twice:
-  - hierarchical, for the per-module areas;
+- Tool: Yosys (yowasp) with LibreLane's AREA 0 abc script and the typ 1.20 V liberty. This is the `~/synarea` setup, which comes within 1.1% of LibreLane's synthesis area.
+- Script: `~/synarea/run.sh <name> <FUZZ> <SRAM_STORE> <SLOTS>` copies this branch's `src/*.v`, sets the three localparams in `project.v` with `sed`, and synthesises twice:
+  - hierarchical, for the unit's own area;
   - flat, for the whole chip.
-- One `sg13cmos5l_dfrbpq_1` flop is ~49 µm². Routed area is ~1.33× synthesis.
+- Table: `~/synarea/table.py` builds it from the two reports.
+- Conversions: one `sg13cmos5l_dfrbpq_1` flop is ~49 µm². Routed area is ~1.33× synthesis.
 - Headroom to the 60% utilisation target is ~31K µm² at synthesis.
+- Nothing is pruned: every unit output reaches a pin or a host register.
+  - Engine 0: the src = FZ byte, the rd result, the hang delay.
+  - The host read mux, the IRQ pin, and the column 2 port.
+  - Check: the synthesised flop count in `fuzz` matches a hand count of its declared registers (~386 at SRAM_STORE 1, 32 slots). Synthesis removed none.
+- "Unit, hier" is the `fuzz` module alone. Engine 0's share is the hierarchical engine 0 − engine 1 difference: its token, command and hang registers. The top gains a little: column 2's unit port mux and the 0x4000 read path.
 
 ## Results
-| Config | Chip, flat (µm²) | Chip, hier (µm²) | Flops, flat | Δ chip vs FUZZ=0, flat |
-|---|---|---|---|---|
-| FUZZ=0 (base, before this branch's unit) | 397,317 | 408,256 | 2,959 | – |
+RESULTS_TABLE
+
+## Not built in this measurement
+- SRAM_STORE 0 uses the same word-serial sequencer as SRAM_STORE 1, with staging, K and LP as flop arrays. So it has no spec comparator tree (a scan finds the victim). Its area is therefore a lower bound for the spec unit. Only SRAM_STORE 1 with 32 slots is tested against the model.
+- SLOTS 16 is not model-checked: `unit.py` hardcodes 32 slots, and with 16 a slot draw is `d & 15`.
+
+## Spec departures (SRAM_STORE 1, the tested variant)
+| # | Spec | This RTL |
+|---|---|---|
+| 1 | Bitmap 8192 bits, host-set 1K–8K (bus-fuzzer §2) | at most 4096 with 32 slots (FZ_MODE size 3 reads as 4K). 16 slots keep 8K |
+| 2 | Corpus 32 × 32 B; staging in flops, copied into a slot on a save | 33 column 2 buffers. A slot's data is in buffer `phys[k]` (LP map), and a save swaps the slot's buffer with staging's: no copy. After FZ_CTRL.clear, slot k is buffer k; after saves the host must follow the map |
+| 3 | Slot metadata in flops; lowest-energy pick by a comparator tree (§3.1) | metadata in column 2: K, one byte per slot `{nonempty, pinned, energy}`, and LP, a half-word `{phys, length}`. The victim is a scan of the 8 K words, rerun after every metadata change and held in flops |
+| 4 | `src = FZ` reads staging | staging is in column 2; a 2-byte prefetch (F, B) refilled from column 2 serves one byte every 2 cycles (`test_fuzz_burst`) |
+| 5 | Findings log: the 2 newest entries | a 2-entry ring in column 2: FINDING[k] holds the entries numbered k mod 2, and FINDINGS_COUNT says which is newer. Entry: kind [25:24] (1 new, 2 hang, 3 not saved), slot [21:16] (0x3F none), iteration [15:0] (16 bits) |
+| 6 | FZ_CTRL.clear wipes the bitmap, 256 cycles | it also sets K and FL to 0 and LP to the identity map: 154 cycles. SLOT_META writes come after it |
+| 7 | SLOT_META RW while stopped | write-only (reads 0); metadata reads go to column 2 raw. A write while the unit is busy is dropped |
+| 8 | LFSR_SEED is a 16-bit register | each byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half |
+| 9 | Copying reads 0x00 past a slot's length | yes; the bytes past it in column 2 are not zeroed |
+| 10 | A hang save fits FZ_HANG_CYCLES | the unit is idle 18 cycles after the abort, while abort_pc's first instruction starts at 15–16. Nothing can observe the 2–3 cycles: `T5-abort` puts a timed step before any FZ op, and a refill takes the port first |
+| 11 | No multipliers (architecture §9) | `pos(d)` is an 8 × 6 multiply, flop to flop |
+| 12 | "raises the IRQ" | bit 2 of the global IRQ register (W1C), ORed onto the IRQ pin |
+| 13 | Column 2 host access when idle | also refused while the unit is on and engine 0 runs (the prefetch may take the port); FZ_STATUS bit 3 shows `armed` |
+
+Measured cycles, from an op's start cycle (the budget is when its successor starts):
+- **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
+- **fz.end:** the unit is idle by s+23. Budget 40.
+- **Hang:** idle at abort+18.
