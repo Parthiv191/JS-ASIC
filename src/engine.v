@@ -500,17 +500,11 @@ module engine #(
   // the age the step sees this cycle: re-based means tb := max(tb, now), i.e. age := min(age, 0)
   wire signed [23:0] tbx    = (rebase && tb_age > 24'sd0) ? 24'sd0 : tb_age;
   wire signed [23:0] tbx_p1 = tbx + 24'sd1;
-  wire signed [23:0] tbx_mn = tbx - nom;              // tbx_mn + 1 is tbx_p1 - nom
   wire               fresh  = sel | take_late;      // the owner's bit timers start from tb now
   wire signed [23:0] c_slot = fresh ? tbx : slot_age;
   wire signed [23:0] c_samp = fresh ? tbx - h3 : samp_age;
-  wire signed [23:0] c_slot_p1 = c_slot + 24'sd1;
-  // c_slot_p1 - nom, from tbx_mn when fresh and from the clock owner's slot_age + 1 - nom otherwise
-  wire signed [23:0] slot_mn_p1 = slot_age + 24'sd1 - nom;
-  wire signed [23:0] c_slot_mn  = fresh ? tbx_mn + 24'sd1 : slot_mn_p1;
-  wire signed [23:0] c_samp_p1 = c_samp + 24'sd1;
-  // (a clock owner's edge timer and a clocked follower's edge reference count from slot_age and
-  // samp_age directly, keeping the lane and the src = FIFO take (tbx) off their paths)
+  wire signed [23:0] c_slot_p1 = fresh ? tbx_p1 : slot_age + 24'sd1;
+  wire signed [23:0] c_samp_p1 = fresh ? tbx_p1 - h3 : samp_age + 24'sd1;
   wire signed [23:0] start_p1  = start_age + 24'sd1, stop_p1 = stop_age + 24'sd1;
 
   wire       inp  = sync_s[c_pin];
@@ -657,7 +651,7 @@ module engine #(
                 wt_nx = 1'b0; done = 1'b1;
               end
             end else if (tbx >= nom) begin   // at max(now, tb + nom)
-              if (bounded && tbx_mn > ((c_nom == 16'h0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
+              if (bounded && tbx - nom > ((c_nom == 16'h0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
               drv_en = 1'b1; drv_v = c_level;
               if (c_strc && c_level) begin   // released a stretch clock: wait until it reads 1
                 wt_nx = 1'b1; samp_nx = 24'sd1;
@@ -700,7 +694,7 @@ module engine #(
               if (c_abort) abort_now = 1'b1;
               else begin
                 to_set = 1'b1;
-                tb_upd = 1'b1; tb_nx = tbx_mn + 24'sd1; anc_upd = 1'b1;
+                tb_upd = 1'b1; tb_nx = tbx_p1 - nom; anc_upd = 1'b1;
                 acc_clr = 1'b1;
                 value  = c_meas ? 16'hFFFF : 16'h0;
                 if (c_meas) wr_en = 1'b1;
@@ -716,7 +710,7 @@ module engine #(
               if (!c_profz && tbx > ISSUE) ev[OVERRUN] = 1'b1;
               drv_en = 1'b1; drv_v = c_level;
               value  = {15'h0, c_level};
-              tb_upd = 1'b1; tb_nx = tbx_mn + 24'sd1; acc_add = 1'b1;
+              tb_upd = 1'b1; tb_nx = tbx_p1 - nom; acc_add = 1'b1;
               done = 1'b1;
             end
           end else begin
@@ -728,7 +722,7 @@ module engine #(
                 ev[LEVEL] = 1'b1;
                 if (c_abort) abort_now = 1'b1;
               end
-              if (!abort_now) begin tb_upd = 1'b1; tb_nx = tbx_mn + 24'sd1; acc_add = 1'b1; end
+              if (!abort_now) begin tb_upd = 1'b1; tb_nx = tbx_p1 - nom; acc_add = 1'b1; end
               done = 1'b1;
             end
           end
@@ -783,7 +777,7 @@ module engine #(
                   slot_nx = slot_age + 24'sd1;
                   if (c_e != {c_n1, 1'b1} + 6'd1 && slot_age >= 24'sd0) begin
                     ck_ev = 1'b1;
-                    slot_nx = slot_mn_p1;
+                    slot_nx = slot_age + 24'sd1 - nom;
                   end
                 end
                 ck_en = ck_ev;
@@ -879,9 +873,9 @@ module engine #(
               if (c_k <= c_n1 && c_slot >= 24'sd0) begin
                 if (c_slot > ((c_k == 4'd0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
                 drv_en = 1'b1; drv_v = c_v[pos_k];
-                k_inc = 1'b1; slot_nx = c_slot_mn; acc_add = 1'b1;
+                k_inc = 1'b1; slot_nx = c_slot_p1 - nom; acc_add = 1'b1;
                 if (!c_od && c_k == c_n1) begin   // a PP owner completes on its last bit
-                  tb_upd = 1'b1; tb_nx = c_slot_mn;
+                  tb_upd = 1'b1; tb_nx = c_slot_p1 - nom;
                   value  = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
                   done   = 1'b1;
                 end
