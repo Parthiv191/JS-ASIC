@@ -910,8 +910,8 @@ async def test_fuzz_next_after_hang(dut, path, late, mode):
     energy 1; the seeds make the RUN's second fz.next the slowest path (4 pick rounds, a
     SPLICE that splits a word, 4 point ops that act), whose rd and src = FZ bytes are the latest:
     in fixed mode its last point op writes byte 0, the first one sent; in wire mode the first
-    element (the length) is set as the sequencer finishes. Both abort parities. In the paths a
-    compiled program can take ("legal", "role_if") the op also keeps its budget (idle by s + 48);
+    element (the length) is set as the sequencer finishes. Both abort parities. With a timed step
+    or a ROLE_IF first ("legal", "role_if") the op also keeps its budget (idle by s + 48);
     "direct" waits up to 2 cycles inside the unit, so only the bytes and results must match."""
     seed = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}[NSLOTS, mode]
     cfg = FuzzConfig(seed=seed, length=32, length_mode=mode, bitmap_bits=BM_BITS)
