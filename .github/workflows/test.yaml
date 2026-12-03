@@ -14,6 +14,13 @@ jobs:
         with:
           submodules: recursive
 
+      # simulator and prover output must never be committed (#91 and #100 each carried some)
+      - name: No logs or results in the tree
+        run: |
+          if git ls-files | grep -E '(\.log|results\.xml|\.fst|\.vcd)$'; then
+            echo "::error::tracked log or results files (above): git rm --cached them"; exit 1
+          fi
+
       # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
       # then wait out a short outage before anything installs
       - name: Make apt retry
