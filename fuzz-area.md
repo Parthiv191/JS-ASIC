@@ -43,6 +43,20 @@ Config names: `s<SRAM_STORE>_<SLOTS>` with FUZZ = 1; `fz0` is FUZZ = 0 on this b
   - or cut the unit's scope (wire mode, SPLICE, a 2-entry token queue, 8-bit counters), each a few K;
   - or use the stage 2 host-driven loop.
 
+## Shrink, behaviour kept (2026-12-03)
+Unit: the unit alone, mean of the RTL and two declaration reorderings (abc moves the area by up to ~500 µm² with statement order). Top: the top module alone, one run (±50 µm²).
+
+| Commit | Change | Unit (µm²) | Elsewhere (µm²) | Flops | Port nets |
+|---|---|---|---|---|---|
+| 1629e12 | `pos()` as shifts and adds (departure 11 met) | −197 | | 0 | |
+| 9ca07cc | byte enables on the column 2 port (departure 18) | −442 | mem_port −254 | 0 | −28 |
+| 012779f | the pick register is the parent; no clear of dead token-queue entries | −1,015 | | −5 | |
+| (this section's commit) | table writes with one constant byte position per address | | top −694 | 0 | |
+
+- Chip, flat, on this branch (it includes the staged RX FIFO write): 456,811 → 454,857 µm², 3,416 → 3,411 flops. FUZZ = 0: 399,802. The unit now costs 55,055.
+- Checks: `test_fuzz` and the RTL and co-sim suites at each step. `pos()` is equal on all inputs. The table writes are proven equivalent with Yosys `equiv_simple`. The `fuzz.v` steps also ran against the old unit in a random two-copy differential test.
+- Tried without gain: a ring token queue (+0.7K), an explicit shift queue (+0.4K), mutability as one AND-reduce (+0.6K), and the keep draw read from the LFSR.
+
 ## Not built in this measurement
 - SRAM_STORE 0 uses the same word-serial sequencer as SRAM_STORE 1, with staging, K and LP as flop arrays. So it has no spec comparator tree (a scan finds the victim). Its area is therefore a lower bound for the spec unit. Only SRAM_STORE 1 with 32 slots is tested against the model.
 - SLOTS 16 is not model-checked: `unit.py` hardcodes 32 slots, and with 16 a slot draw is `d & 15`.

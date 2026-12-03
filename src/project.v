@@ -223,7 +223,8 @@ module tt_um_prot_emu_SAP (
                 (e1_tx_push & (e1_tx_count == 3'd4)) |
                 (gwr & (off == 8'h04) & fz_clearing);    // RUN during FZ_CTRL.clear (architecture §3)
 
-  // LANE writes use one constant byte position per address: the gds flow's synthesis built the
+  // Table writes use one constant byte position per address (smaller than a variable part-select).
+  // LANE writes needed it first: the gds flow's synthesis built the
   // variable byte index (lane_all[{off[3:0] - 4'h8, 3'd0} +: 8]) as a bit index, so LANE byte k
   // landed k bits into the table (gate-level run 43101189092; reproduced with the flow's
   // synthesis script, which a sized index wire didn't fix)
@@ -277,8 +278,14 @@ module tt_um_prot_emu_SAP (
       end
       // the shared tables (0x0400), written only while no engine runs
       if (hwr && in_table && !any_running) begin
-        if (off < 8'h30)                    prof_all[{off[5:0], 3'd0} +: 8] <= hwdata;
-        else if (off < 8'h38)               line_cfg[{off[2:0], 3'd0} +: 8] <= hwdata;
+        if (off < 8'h30) begin
+          for (lb = 0; lb < 48; lb = lb + 1)
+            if (off[5:0] == lb[5:0]) prof_all[8*lb +: 8] <= hwdata;
+        end
+        else if (off < 8'h38) begin
+          for (lb = 0; lb < 8; lb = lb + 1)
+            if (off[2:0] == lb[2:0]) line_cfg[8*lb +: 8] <= hwdata;
+        end
         else if (off < 8'h48) begin
           for (lb = 0; lb < 16; lb = lb + 1)
             if (off[3:0] == lb[3:0] + 4'h8) lane_all[8*lb +: 8] <= hwdata;   // 0x38 + lb
