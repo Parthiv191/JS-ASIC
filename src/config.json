@@ -159,7 +159,9 @@
   "//": "0.3 -> 78 overflows, 0.2 -> 0. Detailed routing still has to come out clean.",
   "//": "0.15 with two engines: at 0.2 global routing left 15 Metal3 overflows (Metal3 68% used,",
   "//": "the only horizontal layer); at 0.15 it routes with 0 DRC (local, 12-02).",
-  "GRT_ADJUSTMENT": 0.15,
+  "//": "0.10 with the capture writer: at 0.15 Metal3 overflowed by 17; at 0.10 and 0.12 it routes, and with",
+  "//": "the RX FIFO write staged one clk after the push the slow corner closes (+0.14 ns, local, 12-03).",
+  "GRT_ADJUSTMENT": 0.10,
 
   "FP_IO_HLENGTH": 2,
   "FP_IO_VLENGTH": 2,
