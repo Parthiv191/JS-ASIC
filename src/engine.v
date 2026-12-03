@@ -505,6 +505,9 @@ module engine #(
   wire signed [23:0] c_slot = fresh ? tbx : slot_age;
   wire signed [23:0] c_samp = fresh ? tbx - h3 : samp_age;
   wire signed [23:0] c_slot_p1 = c_slot + 24'sd1;
+  // c_slot_p1 - nom, from tbx_mn when fresh and from the clock owner's slot_age + 1 - nom otherwise
+  wire signed [23:0] slot_mn_p1 = slot_age + 24'sd1 - nom;
+  wire signed [23:0] c_slot_mn  = fresh ? tbx_mn + 24'sd1 : slot_mn_p1;
   wire signed [23:0] c_samp_p1 = c_samp + 24'sd1;
   // (a clock owner's edge timer and a clocked follower's edge reference count from slot_age and
   // samp_age directly, keeping the lane and the src = FIFO take (tbx) off their paths)
@@ -780,7 +783,7 @@ module engine #(
                   slot_nx = slot_age + 24'sd1;
                   if (c_e != {c_n1, 1'b1} + 6'd1 && slot_age >= 24'sd0) begin
                     ck_ev = 1'b1;
-                    slot_nx = slot_age + 24'sd1 - nom;
+                    slot_nx = slot_mn_p1;
                   end
                 end
                 ck_en = ck_ev;
@@ -876,9 +879,9 @@ module engine #(
               if (c_k <= c_n1 && c_slot >= 24'sd0) begin
                 if (c_slot > ((c_k == 4'd0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
                 drv_en = 1'b1; drv_v = c_v[pos_k];
-                k_inc = 1'b1; slot_nx = c_slot_p1 - nom; acc_add = 1'b1;
+                k_inc = 1'b1; slot_nx = c_slot_mn; acc_add = 1'b1;
                 if (!c_od && c_k == c_n1) begin   // a PP owner completes on its last bit
-                  tb_upd = 1'b1; tb_nx = c_slot_p1 - nom;
+                  tb_upd = 1'b1; tb_nx = c_slot_mn;
                   value  = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
                   done   = 1'b1;
                 end
