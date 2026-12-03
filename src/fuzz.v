@@ -109,12 +109,15 @@ module fuzz #(
         crc8 = crc8[15] ? ((crc8 << 1) ^ 16'h1021) : (crc8 << 1);
     end
   endfunction
-  function [4:0] posf;      // pos(d) = ((d & 0xFF) * len) >> 8
+  function [4:0] posf;      // pos(d) = ((d & 0xFF) * len) >> 8, as shifts and adds
     input [7:0] d;
     input [5:0] n;
-    reg [13:0] p;
+    reg [12:0] p;
+    integer i;
     begin
-      p = d * n;
+      p = 13'd0;
+      for (i = 0; i < 6; i = i + 1)
+        if (n[i]) p = p + ({5'd0, d} << i);
       posf = p[12:8];
     end
   endfunction

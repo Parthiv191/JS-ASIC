@@ -60,7 +60,7 @@ Config names: `s<SRAM_STORE>_<SLOTS>` with FUZZ = 1; `fz0` is FUZZ = 0 on this b
 | 8 | LFSR_SEED is a 16-bit register | each byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half |
 | 9 | Copying reads 0x00 past a slot's length | yes; the bytes past it in column 2 are not zeroed |
 | 10 | A hang save fits FZ_HANG_CYCLES | the unit is idle 18 cycles after the abort, while abort_pc's first instruction starts at 15–16. Nothing can observe the 2–3 cycles: `T5-abort` puts a timed step before any FZ op, and a refill takes the port first |
-| 11 | No multipliers (architecture §9) | `pos(d)` is an 8 × 6 multiply, flop to flop |
+| 11 | No multipliers (architecture §9) | met: `pos(d)` is six conditional shifted adds, equal to the 8 × 6 multiply on all 256 × 64 inputs |
 | 12 | "raises the IRQ" | bit 2 of the global IRQ register (W1C), ORed onto the IRQ pin |
 | 13 | Column 2 host access when idle | also refused while the unit is on and engine 0 runs (the prefetch may take the port); FZ_STATUS bit 3 shows `armed` |
 | 14 | Setup through SLOT_META | raw column 2 writes to K or LP don't rescan the victim: metadata goes through SLOT_META |
