@@ -156,6 +156,7 @@ module tt_um_prot_emu_SAP (
   // the fuzz unit and engine 0
   wire        fz_cmd_v, fz_pop, fz_armed, fz_res_v, fz_irq, fz_busy, fz_clearing, fz_on;
   wire [1:0]  fz_cmd, fz_tk_n, fz_lane;
+  wire        fz_hc;
   wire [7:0]  fz_tok, fz_tk0, fz_tk1, fz_byte, fz_hrd;
   wire [5:0]  fz_res;
   wire        fz_en, fz_we;
@@ -417,13 +418,13 @@ module tt_um_prot_emu_SAP (
         .tk_n(fz_tk_n), .tk0(fz_tk0), .tk1(fz_tk1), .ev(e0_cap_ev),
         .armed_o(fz_armed), .byte_o(fz_byte), .res_v(fz_res_v), .res(fz_res),
         .hwr(hwr & in_fz), .off(off), .hwdata(hwdata), .hrd_b(fz_hrd),
-        .stage_addr(fz_stage), .stage_lane(fz_lane),
+        .hc(fz_hc), .hc_addr(fz_stage), .hc_lane(fz_lane),
         .irq_clr(irq_clr2), .irq(fz_irq), .busy(fz_busy), .clearing(fz_clearing), .on(fz_on),
         .m_en(fz_en), .m_we(fz_we), .m_addr(fz_addr), .m_wd(fz_wd), .m_bm(fz_bm), .m_dout(col2_dout)
     );
   end else begin : g_nofz
     assign fz_armed = 1'b0; assign fz_byte = 8'h00; assign fz_res_v = 1'b0; assign fz_res = 6'd0;
-    assign fz_hrd = 8'h00; assign fz_stage = 9'd0; assign fz_lane = 2'd0;
+    assign fz_hrd = 8'h00; assign fz_stage = 9'd0; assign fz_lane = 2'd0; assign fz_hc = 1'b0;
     assign fz_irq = 1'b0; assign fz_busy = 1'b0; assign fz_clearing = 1'b0; assign fz_on = 1'b0;
     assign fz_en = 1'b0; assign fz_we = 1'b0; assign fz_addr = 9'd0; assign fz_wd = 32'h0; assign fz_bm = 32'h0;
   end endgenerate
@@ -467,8 +468,8 @@ module tt_um_prot_emu_SAP (
   );
 
   // A capture write takes column 2 ahead of the host, whose writes are refused while it is busy
-  // STAGE_DATA (0x4015) reads column 2 through the host path when staging lives there
-  wire stage_rd = (SRAM_STORE != 0) & hrd & in_fz & (off == 8'h15);
+  // STAGE_DATA and FINDING[0..1] read column 2 through the host path when they live there
+  wire stage_rd = hrd & in_fz & fz_hc;
   mem_port u_col2 (
       .clk(clk), .rst_n(rst_n_sync),
       .en(cap_we | ((commit | hrd) & in_col2) | stage_rd), .we(cap_we | commit),
@@ -584,7 +585,7 @@ module tt_um_prot_emu_SAP (
           else                           hrdata <= e_val[7:0];
           if (e_multi && e_byte == 2'd0) snap <= e_val;
         end
-        else if (in_fz) hrdata <= (SRAM_STORE != 0 && off == 8'h15) ? col2_q[{fz_lane, 3'b000} +: 8] : fz_hrd;
+        else if (in_fz) hrdata <= fz_hc ? col2_q[{fz_lane, 3'b000} +: 8] : fz_hrd;
         else if (in_col1) hrdata <= col1_q[{lane, 3'b000} +: 8];
         else if (in_col2) hrdata <= mem2_busy ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;

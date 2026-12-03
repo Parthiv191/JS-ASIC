@@ -7,12 +7,14 @@
 // rdq only. Regions (word addresses, SRAM_STORE 1, 32 slots):
 //   BUF  0x000-0x107  33 buffers x 8 words: 32 slots and the spare that holds staging
 //   K    0x110-0x117  scan keys, one byte per slot: {nonempty, pinned, energy[3:0]}
+//   FL   0x118-0x119  the findings log, a 2-entry ring: entry n at word n & 1
 //   LP   0x120-0x12F  one half-word per slot: {phys[5:0] (byte 1), length[5:0] (byte 0)}
 //   BM   0x180-0x1FF  the coverage bitmap, 4096 bits
 // A slot's data lives in buffer phys; a save swaps the slot's buffer with the staging buffer,
-// so it writes no data. 16 slots: BUF 0x000-0x087, K 0x090, LP 0x098, BM 0x100 (8192 bits).
-// SRAM_STORE 0 (the spec): staging, K and LP are flop arrays behind the same word port, slot k
-// is buffer k (BUF 0x000-0x0FF), the bitmap is 8192 bits at 0x100, and a save copies staging.
+// so it writes no data. 16 slots: BUF 0x000-0x087, K 0x090, FL 0x094, LP 0x098, BM 0x100 (8192 bits).
+// SRAM_STORE 0 (the spec): staging, K, LP and the findings are flops (K, LP and staging behind
+// the same word port), slot k is buffer k (BUF 0x000-0x0FF), the bitmap is 8192 bits at 0x100,
+// and a save copies staging.
 //
 // Engine inputs come from engine 0's flops, one cycle after their event.
 module fuzz #(
@@ -40,8 +42,9 @@ module fuzz #(
     input  wire [7:0]  off,
     input  wire [7:0]  hwdata,
     output reg  [7:0]  hrd_b,      // the register at off (read through a multicycle path)
-    output wire [8:0]  stage_addr, // STAGE_DATA's column 2 word and byte (SRAM_STORE 1)
-    output wire [1:0]  stage_lane,
+    output wire        hc,         // SRAM_STORE 1: the register at off is in column 2 (STAGE_DATA, FINDING)
+    output wire [8:0]  hc_addr,    // ... its word
+    output wire [1:0]  hc_lane,    // ... and byte
     input  wire        irq_clr,
     output reg         irq,
     output wire        busy,       // the unit's sequencer runs: host column 2 access is refused
@@ -62,12 +65,14 @@ module fuzz #(
   localparam LW  = SLOTS / 2;                   // LP words
   localparam [8:0] K_BASE  = (SLOTS == 16) ? 9'h090 : 9'h110;
   localparam [8:0] LP_BASE = (SLOTS == 16) ? 9'h098 : 9'h120;
+  localparam [8:0] FL_BASE = K_BASE | KW;
+  localparam BMWORDS = ((SRAM_STORE == 0) || (SLOTS == 16)) ? 256 : 128;
   localparam BIG = (SRAM_STORE == 0) || (SLOTS == 16);   // room for the 8192-bit bitmap
   localparam [8:0] BM_BASE = BIG ? 9'h100 : 9'h180;
   localparam [1:0] BSZ_MAX = BIG ? 2'd3 : 2'd2;           // FZ_MODE bitmap size: 1K << bsz
   localparam [PB-1:0] SPARE = SLOTS;                      // staging's buffer after a clear
 
-  localparam [1:0] RG_BUF = 2'd0, RG_K = 2'd1, RG_LP = 2'd2, RG_BM = 2'd3;
+  localparam [1:0] RG_BUF = 2'd0, RG_K = 2'd1, RG_LP = 2'd2, RG_BM = 2'd3;   // RG_K also holds FL
   localparam [1:0] T_SEQ = 2'd1, T_PF = 2'd2, T_SC = 2'd3;   // who issued a read
   localparam [1:0] C_NEXT = 2'd0, C_TOK = 2'd1, C_END = 2'd2;
   localparam [1:0] NONE = 2'd0, DELETE = 2'd1, DUP = 2'd2, SPLICE = 2'd3;
@@ -76,13 +81,13 @@ module fuzz #(
   localparam ABORT = 6;
 
   // ---- sequencer states ----
-  localparam [4:0] S_IDLE = 5'd0, S_CLR = 5'd1, S_SCAN = 5'd2, S_MW1 = 5'd3, S_MW2 = 5'd4,
+  localparam [4:0] S_IDLE = 5'd0, S_CLR = 5'd1, S_SCAN = 5'd2,
                    S_PK = 5'd5, S_PD = 5'd6, S_P4 = 5'd7, S_PAR = 5'd8, S_ST2 = 5'd9,
                    S_ST3 = 5'd10, S_ST4 = 5'd11, S_CP = 5'd12, S_OT = 5'd13, S_OP = 5'd14,
                    S_OO = 5'd15, S_FIN = 5'd16, S_EDR = 5'd17, S_EF0 = 5'd18, S_EF1 = 5'd19,
                    S_EBR = 5'd20, S_EBC = 5'd21, S_EBT = 5'd22, S_DR = 5'd23, S_DC = 5'd24,
                    S_DW = 5'd25, S_SR = 5'd26, S_SC = 5'd27, S_SW = 5'd28, S_SK = 5'd29,
-                   S_SCP = 5'd30;
+                   S_SCP = 5'd30, S_FW = 5'd31;
 
   // ---- functions ----
   function [31:0] draw16;   // 16 steps of the 32-bit Galois LFSR, poly 0x80200003
@@ -126,7 +131,7 @@ module fuzz #(
   reg  [1:0]  bsz;
   reg  [31:0] mask;
   reg  [15:0] iter, fcount;
-  reg  [23:0] fl0, fl1;          // findings: {kind, slot (0x3F none), iteration}
+  reg  [23:0] fl0, fl1;          // SRAM_STORE 0's findings: {kind, slot (0x3F none), iteration}
   reg  [4:0]  st;
   reg  [8:0]  ci;                // clear index; scan issue index; copy job index
   reg  [1:0]  rnd;               // pick round
@@ -156,9 +161,8 @@ module fuzz #(
   // host
   reg  [SB-1:0] slot_sel;
   reg  [4:0]  stage_sel;
-  reg  [7:0]  seed_lo, meta_lo;
-  reg  [4:0]  meta_hi;
-  reg         cmd_pend, hang_pend, mw_pend, clr_pend;
+  reg         meta_ne;           // SLOT_META's length was nonzero
+  reg         cmd_pend, hang_pend, clr_pend;
   reg  [1:0]  cmd_pq;
   // the read pipeline
   reg  [1:0]  rtag, rdq_tag;
@@ -169,7 +173,7 @@ module fuzz #(
   assign on       = en_u;
   assign byte_o   = en_u ? pf_f : 8'h00;
   assign clearing = (st == S_CLR) | clr_pend;
-  assign busy     = (st != S_IDLE) | cmd_pend | hang_pend | mw_pend | clr_pend;
+  assign busy     = (st != S_IDLE) | cmd_pend | hang_pend | clr_pend;
 
   // ---- the draw: d is the next draw's value, taken when `drw` ----
   wire [31:0] nx = draw16(lfsr);
@@ -212,10 +216,12 @@ module fuzz #(
   reg  [31:0] mbw;            // the masked source word
   reg  [31:0] cw_out;
   reg  [7:0]  cw_cy;          // the next carry
+  wire [5:0]  cw_lim = (cw_len < lim) ? cw_len : lim;       // bytes below it are real
+  wire [6:0]  cw_rem = {1'b0, cw_lim} - {2'b00, cw_w, 2'b00};   // ... of this word (bit 6: none)
   integer bj;
   always @* begin
     for (bj = 0; bj < 4; bj = bj + 1)
-      mbw[8*bj +: 8] = ({cw_w, bj[1:0]} < cw_len && {cw_w, bj[1:0]} < lim) ? rdq[8*bj +: 8] : 8'h00;
+      mbw[8*bj +: 8] = (!cw_rem[6] && cw_rem > bj[6:0]) ? rdq[8*bj +: 8] : 8'h00;
     cw_out = mbw;
     cw_cy  = 8'h00;
     if (sop == DELETE) begin      // byte i >= p takes byte i + 1; words high to low
@@ -248,18 +254,16 @@ module fuzz #(
   end
 
   // ---- the structural op: DELETE/DUP/SPLICE act only if every byte from p to the end may change ----
-  wire [5:0]  sp_end  = wire_m ? 6'd32 : n_q;
-  wire [31:0] span_hi = (sp_end == 6'd32) ? 32'hFFFFFFFF : ((32'h1 << sp_end[4:0]) - 32'h1);
-  function mutable;
-    input [31:0] m;
-    input [4:0]  p;
-    input [31:0] hi;
-    reg   [31:0] sp;
-    begin
-      sp = hi & ~((32'h1 << p) - 32'h1);
-      mutable = ((m & sp) == sp);
-    end
-  endfunction
+  // mutable(p): no masked byte in p .. end-1, i.e. p is above the highest masked byte below the end
+  reg  [4:0]  mk_hi;   // the highest masked byte below the end
+  reg         mk_any;
+  integer     mi;
+  always @* begin
+    mk_hi = 5'd0; mk_any = 1'b0;
+    for (mi = 0; mi < 32; mi = mi + 1)
+      if (!mask[mi] && (wire_m || mi < n_q)) begin mk_hi = mi[4:0]; mk_any = 1'b1; end
+  end
+  wire mut_ok = ~mk_any | (d_pos > mk_hi);   // for this cycle's draw
 
   // ---- the bitmap index ----
   wire [12:0] bm_idx  = fp[12:0] & ~(13'h1FFF << ({1'b0, (bsz > BSZ_MAX) ? BSZ_MAX : bsz} + 4'd10));
@@ -302,8 +306,10 @@ module fuzz #(
   assign m_addr = q_addr;
   assign m_wd   = s_wd;
   assign m_bm   = s_bm;
-  assign stage_addr = {{(9 - PB - 3){1'b0}}, rd_phys, stage_sel[4:2]};
-  assign stage_lane = stage_sel[1:0];
+  // the host's column 2 registers: STAGE_DATA (0x15), FINDING[0..1] (0x0C-0x13)
+  assign hc      = (SRAM_STORE != 0) && (off == 8'h15 || (off >= 8'h0C && off <= 8'h13));
+  assign hc_addr = (off == 8'h15) ? {{(9 - PB - 3){1'b0}}, rd_phys, stage_sel[4:2]} : (FL_BASE | {8'd0, off[4]});
+  assign hc_lane = (off == 8'h15) ? stage_sel[1:0] : off[1:0];
 
   // ---- SRAM_STORE 0: staging, K and LP as flop arrays behind the same port ----
   wire [31:0] fl_rd;     // the flop word read last cycle
@@ -356,6 +362,7 @@ module fuzz #(
     assign stg_sv = 32'h0;
   end endgenerate
 
+  wire [1:0] f_kind = !sv_hang ? K_NEW : v_none ? K_LOST : K_HANG;
   wire cmd_go   = cmd_v & en_u & ((cmd == C_NEXT) | ((cmd == C_END) & armed));
   wire nx_go    = cmd_pend | cmd_go;
   wire [1:0] nx_cmd = cmd_pend ? cmd_pq : cmd;
@@ -368,15 +375,18 @@ module fuzz #(
     s_en = 1'b0; s_we = 1'b0; s_rg = RG_BUF; s_ix = 9'd0; s_wd = 32'h0; s_bm = 32'h0; s_tag = T_SEQ;
     st_n = st; drw = 1'b0;
     case (st)
-      S_CLR: begin   // bitmap words, then K words, then LP words {phys identity, length 0}
+      S_CLR: begin   // bitmap words; then (j = ci - BMWORDS) LP {phys identity, length 0}, K, FL
         s_en = 1'b1; s_we = 1'b1; s_bm = 32'hFFFFFFFF;
-        if (ci < (9'd1 << (BIG ? 8 : 7))) begin s_rg = RG_BM; s_ix = ci; end
-        else if (ci < (9'd1 << (BIG ? 8 : 7)) + KW) begin s_rg = RG_K; s_ix = ci - (9'd1 << (BIG ? 8 : 7)); end
-        else begin
-          s_rg = RG_LP; s_ix = ci - (9'd1 << (BIG ? 8 : 7)) - KW;
+        if (ci < BMWORDS) begin s_rg = RG_BM; s_ix = ci; end
+        else if (ci[4:0] < LW) begin
+          s_rg = RG_LP; s_ix = {5'd0, ci[3:0]} & (LW - 1);
           s_wd = {2'b00, {(5 - SB + 1){1'b0}}, s_ix[SB-2:0], 1'b1, 8'h00,
                   2'b00, {(5 - SB + 1){1'b0}}, s_ix[SB-2:0], 1'b0, 8'h00};
-          if (ci == (9'd1 << (BIG ? 8 : 7)) + KW + LW - 1) st_n = S_SCAN;
+        end else if (ci[4:0] < LW + KW) begin s_rg = RG_K; s_ix = {6'd0, ci[2:0]} & (KW - 1); end
+        else begin
+          s_rg = RG_K; s_ix = KW | {8'd0, ci[0]};   // FL: the words after K
+          s_en = (SRAM_STORE != 0);
+          if (ci[4:0] == LW + KW + 1) st_n = S_SCAN;
         end
       end
       S_IDLE:
@@ -384,23 +394,20 @@ module fuzz #(
           drw = 1'b1; s_en = 1'b1; s_rg = RG_K; s_ix = d_slot >> 2;
           st_n = S_PK;
         end else if (nx_go) st_n = S_EDR;
-        else if (hang_pend) st_n = v_none ? S_IDLE : (SRAM_STORE ? S_SR : S_SCP);
+        else if (hang_pend) st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         else if (clr_pend) st_n = S_CLR;
-        else if (mw_pend) st_n = S_MW1;
+        else if (hwr && off == 8'h18) begin   // SLOT_META (stopped): the length byte, then the key byte
+          s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = slot_sel >> 1;
+          s_wd = {2{8'h00, 2'b00, hwdata[5:0]}}; s_bm = slot_sel[0] ? 32'h00FF_0000 : 32'h0000_00FF;
+        end else if (hwr && off == 8'h19) begin
+          s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_sel >> 2;
+          s_wd = {4{2'b00, meta_ne, hwdata[4:0]}};
+          s_bm = 32'h3F << {slot_sel[1:0], 3'b000};
+          st_n = S_SCAN;
+        end
       S_SCAN: begin
         if (ci < KW) begin s_en = grant; s_rg = RG_K; s_ix = ci; s_tag = T_SC; end
         if (sc_p == KW) st_n = S_IDLE;
-      end
-      S_MW1: begin   // SLOT_META: the length byte, then the key byte
-        s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = slot_sel >> 1;
-        s_wd = {2{8'h00, 2'b00, meta_lo[5:0]}}; s_bm = slot_sel[0] ? 32'h00FF_0000 : 32'h0000_00FF;
-        st_n = S_MW2;
-      end
-      S_MW2: begin
-        s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_sel >> 2;
-        s_wd = {4{2'b00, meta_lo[5:0] != 6'd0, meta_hi}};
-        s_bm = 32'h3F << {slot_sel[1:0], 3'b000};
-        st_n = S_SCAN;
       end
       // ---- fz.next ----
       // pick: a round draws its slot (and reads its key), then its keep draw (and reads its LP
@@ -441,7 +448,8 @@ module fuzz #(
           s_wd = cw_out;
           s_bm = {{8{cw_bm[3]}}, {8{cw_bm[2]}}, {8{cw_bm[1]}}, {8{cw_bm[0]}}};
         end
-        if (cph == 2'd3 && ci + 9'd2 >= {5'd0, njobs}) st_n = S_OT;
+        // done after the last job's write (an odd count skips the empty last phase)
+        if ((cph == 2'd3 && ci + 9'd2 >= {5'd0, njobs}) || (cph == 2'd2 && ci + 9'd1 >= {5'd0, njobs})) st_n = S_OT;
       end
       S_OT: begin drw = 1'b1; st_n = S_OP; end
       S_OP: begin drw = 1'b1; st_n = S_OO; end
@@ -461,7 +469,7 @@ module fuzz #(
         if (!rdq[bm_idx[4:0]]) begin
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_BM; s_ix = {1'b0, bm_word};
           s_wd = 32'hFFFFFFFF; s_bm = 32'h1 << bm_idx[4:0];
-          st_n = v_none ? S_IDLE : (SRAM_STORE ? S_SR : S_SCP);
+          st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         end else st_n = S_DR;
       end
       S_DR: begin s_en = 1'b1; s_rg = RG_K; s_ix = parent >> 2; st_n = S_DC; end
@@ -481,7 +489,11 @@ module fuzz #(
         if (ci[2:0] == 3'd7) st_n = S_SW;
       end
       S_SR: begin s_en = 1'b1; s_rg = RG_LP; s_ix = v_slot >> 1; st_n = S_SC; end
-      S_SC: st_n = S_SW;
+      S_SC, S_FW: begin   // the finding into FL (the port is free while the LP read lands)
+        s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = KW | {8'd0, ~fcount[0]};   // FL: the words after K
+        s_wd = {6'd0, f_kind, 2'b00, v_none ? 6'h3F : {{(6 - SB){1'b0}}, v_slot}, iter}; s_bm = 32'hFFFFFFFF;
+        st_n = (st == S_FW) ? S_IDLE : S_SW;
+      end
       S_SW: begin   // the LP half: {staging's buffer, length}; rdq holds the old one (SRAM_STORE 1)
         s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = v_slot >> 1;
         s_wd = {2{2'b00, {(6 - PB){1'b0}}, stg_phys, 2'b00, n_q}};
@@ -508,6 +520,7 @@ module fuzz #(
   wire [1:0] tpush   = armed ? (tok_cmd ? 2'd1 : tk_n) : 2'd0;
   wire [7:0] tp0     = tok_cmd ? tok_b : tk0;
   wire       tpop    = (tqn != 3'd0) & (armed | (st == S_EDR));
+  wire [7:0] crc_in  = (st == S_EF0) ? emask[7:0] : (st == S_EF1) ? {5'd0, emask[10:8]} : tq0;
   reg  [31:0] tqa;          // the queue after this cycle, entry 0 in [7:0]
   reg  [2:0]  tqn_n;
   reg         tlost;
@@ -571,8 +584,8 @@ module fuzz #(
       sv_hang <= 1'b0;
       sc_s <= {SB{1'b0}}; sc_ei <= {SB{1'b0}}; sc_e <= 4'h0; sc_m <= 1'b0; sc_eh <= 1'b0; sc_p <= 4'd0;
       pf_f <= 8'h0; pf_b <= 8'h0; pf_bv <= 1'b0; qf <= 6'd0;
-      slot_sel <= {SB{1'b0}}; stage_sel <= 5'd0; seed_lo <= 8'h0; meta_lo <= 8'h0; meta_hi <= 5'h0;
-      cmd_pend <= 1'b0; hang_pend <= 1'b0; mw_pend <= 1'b0; clr_pend <= 1'b0;
+      slot_sel <= {SB{1'b0}}; stage_sel <= 5'd0; meta_ne <= 1'b0;
+      cmd_pend <= 1'b0; hang_pend <= 1'b0; clr_pend <= 1'b0;
       cmd_pq <= 2'd0;
       rtag <= 2'd0; rdq_tag <= 2'd0; rdq <= 32'h0;
       frg_q <= 2'd0; fix_q <= 9'd0; fl_q <= 1'b0;
@@ -593,10 +606,8 @@ module fuzz #(
       // ---- tokens, events, the fingerprint ----
       {tq3, tq2, tq1, tq0} <= tqa; tqn <= tqn_n;
       if (tlost) token_lost <= 1'b1;
-      if (tpop) fp <= crc8(fp, tq0);
+      if (tpop || st == S_EF0 || st == S_EF1) fp <= crc8(fp, crc_in);
       if (armed) emask <= emask | ev;
-      if (st == S_EF0) fp <= crc8(fp, emask[7:0]);
-      if (st == S_EF1) fp <= crc8(fp, {5'd0, emask[10:8]});
 
       // ---- commands ----
       if (cmd_go && cmd == C_NEXT) begin
@@ -617,11 +628,10 @@ module fuzz #(
           if (st_n == S_PK) begin rnd <= 2'd0; slot_q <= d_slot; end
           else if (!nx_go && hang_pend) begin
             hang_pend <= 1'b0;
-            fl0 <= fl1; fl1 <= finding(v_none ? K_LOST : K_HANG, v_none, v_slot, iter);
+            if (SRAM_STORE == 0) begin fl0 <= fl1; fl1 <= finding(v_none ? K_LOST : K_HANG, v_none, v_slot, iter); end
             fcount <= fcount + 16'd1; irq <= 1'b1; sv_hang <= 1'b1;
           end
           else if (st_n == S_CLR) clr_pend <= 1'b0;
-          else if (st_n == S_MW1) mw_pend <= 1'b0;
         end
         S_CLR: begin
           ci <= ci + 9'd1;
@@ -647,7 +657,7 @@ module fuzz #(
           else if (sop == NONE) cnt <= d[1:0];
           else begin   // DELETE / DUP: the position; the op acts only if the mask allows
             sp_q <= d_pos;
-            if (!mutable(mask, d_pos, span_hi) || (wire_m && sop == DELETE && n_q == 6'd1)) sop <= NONE;
+            if (!mut_ok || (wire_m && sop == DELETE && n_q == 6'd1)) sop <= NONE;
             else if (wire_m && sop == DELETE) n_q <= n_q - 6'd1;
             else if (wire_m && sop == DUP && n_q != 6'd32) n_q <= n_q + 6'd1;
           end
@@ -655,7 +665,7 @@ module fuzz #(
         S_ST3: begin
           if (sop == SPLICE) begin
             sp_q <= d_pos;
-            if (!mutable(mask, d_pos, span_hi)) sop <= NONE;
+            if (!mut_ok) sop <= NONE;
           end else cnt <= d[1:0];
         end
         S_ST4: begin   // rdq: the donor's LP
@@ -679,7 +689,7 @@ module fuzz #(
               end
             end
           end
-          if (st_n == S_OT) ci <= 9'd0;
+          if (st_n == S_OT) begin ci <= 9'd0; res_v <= 1'b1; res <= n_q; end   // rd := the final length
         end
         S_OT: ot_q <= d[1:0];
         S_OP: begin pos_q <= d_pos; msk_q <= mask[d_pos]; end
@@ -688,12 +698,11 @@ module fuzz #(
           if (wire_m) pf_f <= {2'b00, n_q};
           else if (n_q < 6'd2) pf_b <= 8'h00;
           pf_bv <= 1'b1; qf <= 6'd0; rd_phys <= stg_phys;
-          res_v <= 1'b1; res <= n_q;
         end
         S_EBT: begin   // the bitmap's verdict: rd := new
           res_v <= 1'b1; res <= {5'd0, ~rdq[bm_idx[4:0]]};
           if (!rdq[bm_idx[4:0]]) begin
-            fl0 <= fl1; fl1 <= finding(K_NEW, v_none, v_slot, iter);
+            if (SRAM_STORE == 0) begin fl0 <= fl1; fl1 <= finding(K_NEW, v_none, v_slot, iter); end
             fcount <= fcount + 16'd1; irq <= 1'b1; sv_hang <= 1'b0;
           end
         end
@@ -731,16 +740,15 @@ module fuzz #(
         case (off)
           8'h02: fz_len <= hwdata[5:0];
           8'h03: begin wire_m <= hwdata[0]; bsz <= hwdata[2:1]; end
-          8'h04: seed_lo <= hwdata;
-          8'h05: lfsr <= {hwdata, seed_lo, ~hwdata, ~seed_lo};
+          8'h04: begin lfsr[23:16] <= hwdata; lfsr[7:0]  <= ~hwdata; end   // {seed, ~seed}
+          8'h05: begin lfsr[31:24] <= hwdata; lfsr[15:8] <= ~hwdata; end
           8'h08: mask[7:0]   <= hwdata;
           8'h09: mask[15:8]  <= hwdata;
           8'h0A: mask[23:16] <= hwdata;
           8'h0B: mask[31:24] <= hwdata;
           8'h14: stage_sel <= hwdata[4:0];
           8'h16: slot_sel <= hwdata[SB-1:0];
-          8'h18: meta_lo <= hwdata;
-          8'h19: begin meta_hi <= hwdata[4:0]; mw_pend <= 1'b1; end
+          8'h18: meta_ne <= hwdata[5:0] != 6'd0;
           default: ;
         endcase
       end
@@ -758,8 +766,8 @@ module fuzz #(
       8'h01: hrd_b = {4'h0, armed, token_lost, ready, busy};
       8'h02: hrd_b = {2'b00, fz_len};
       8'h03: hrd_b = {5'd0, bsz, wire_m};
-      8'h04: hrd_b = lfsr[7:0];
-      8'h05: hrd_b = lfsr[15:8];
+      8'h04: hrd_b = lfsr[23:16];
+      8'h05: hrd_b = lfsr[31:24];
       8'h06: hrd_b = fcount[7:0];
       8'h07: hrd_b = fcount[15:8];
       8'h08: hrd_b = mask[7:0];
@@ -775,10 +783,6 @@ module fuzz #(
       8'h12: hrd_b = {2'b00, fl1[21:16]};
       8'h13: hrd_b = {6'd0, fl1[23:22]};
       8'h15: hrd_b = stg_rd[{stage_sel[1:0], 3'b000} +: 8];
-      8'h1A: hrd_b = {{(8 - PB){1'b0}}, stg_phys};
-      8'h1B: hrd_b = {{(8 - PB){1'b0}}, rd_phys};
-      8'h1C: hrd_b = {{(8 - SB){1'b0}}, v_slot};
-      8'h1D: hrd_b = {7'd0, v_none};
       default: hrd_b = 8'h00;
     endcase
   end

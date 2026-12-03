@@ -149,13 +149,15 @@ def model_corpus(unit):
 
 
 async def rtl_findings(host):
+    """FINDINGS_COUNT and the log, oldest first: FINDING[k] holds the entries numbered k mod 2."""
     n = await u16(host, FINDINGS_COUNT)
     b = await fz_read(host, FINDING, 8)
     log = []
     for i in range(2):
         w = int.from_bytes(bytes(b[4 * i:4 * i + 4]), "little")
         log.append((w >> 24 & 3, w >> 16 & 0x3F, w & 0xFFFF))
-    return n, log
+    log = log if n % 2 == 0 else log[::-1]
+    return n, [e if k >= 2 - min(n, 2) else (0, 0, 0) for k, e in enumerate(log)]
 
 
 def model_findings(unit):
@@ -229,10 +231,33 @@ async def run_iteration(dut, host, rep, margin=64):
     return True
 
 
-async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None):
-    """Run `iters` iterations on the RTL and the model; compare after each."""
-    from chip import get_reg
-    img = fz_device(nbytes)
+async def budget_probe(dut, worst):
+    """The cycles each FZ op's work takes in the unit, from the op's start cycle s (the unit sees
+    it at s + 1): to its rd result and to the sequencer's idle; and a hang's save, from the abort
+    to idle. isa §4.6: the successor of fz.next starts at s + 48, of fz.end at s + 40; abort_pc
+    after a hang at the abort + 3 or 4 + 12."""
+    u = dut.user_project.g_fz.u_fz
+    op, t0, res = None, 0, None
+    clk = 0
+    while True:
+        await RisingEdge(dut.clk)
+        clk += 1
+        if int(u.cmd_v.value) and int(u.cmd.value) != 1:
+            op, t0, res = ("next", "end")[int(u.cmd.value) == 2], clk - 1, None
+        elif int(u.hang.value):
+            op, t0, res = "hang", clk - 1, None
+        if op and int(u.res_v.value) and res is None:
+            res = clk - t0
+            worst[op + " rd"] = max(worst.get(op + " rd", 0), res)
+        if op and int(u.st.value) == 0 and not int(u.busy.value) and clk - t0 > 1:
+            worst[op + " idle"] = max(worst.get(op + " idle", 0), clk - t0)
+            op = None
+
+
+async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None):
+    """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model; compare after
+    each. `between(it, host, unit)` runs after iteration `it`'s checks."""
+    img = img or fz_device(nbytes)
     unit = FuzzUnit(cfg)
     for slot, (data, energy, pinned) in seeds.items():
         unit.load(slot, bytes(data), energy, pinned)
@@ -244,6 +269,8 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None):
     await host.write(ENG0 + E_ROLE, [int(Role.P0)])
     u = dut.user_project.g_fz.u_fz
     assert int(u.lfsr.value) == unit.lfsr, "LFSR after the seed write"
+    worst = {}
+    probe = cocotb.start_soon(budget_probe(dut, worst))
     ops = set()
     for it in range(1, iters + 1):
         before = (unit.stats.hangs, unit.stats.evictions, unit.stats.empty_picks, unit.stats.not_saved)
@@ -268,10 +295,19 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None):
                 assert g == w, f"iteration {it}: slot {k}: RTL {g}, model {w}"
             dut._log.info(f"iteration {it}: corpus matches ({sum(1 for c in want_c if c[0])} slots), "
                           f"{unit.findings_count} findings, {unit.stats.hangs} hangs, coverage {unit.coverage}")
+        if between is not None:
+            await between(it, host, unit)
+    probe.cancel()
     bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
     assert bm == bytes(unit.bitmap), "the bitmap differs"
+    dut._log.info(f"worst cycles from the op's start (or the abort): {worst}")
+    # res_v in cycle s + k reaches rd through the engine's write stage by s + k + 1: in time for
+    # the successor at s + 48 / s + 40 when k <= 47 / 39. After fz.end the sequencer must be idle
+    # by s + 41, where the next op's command could arrive.
+    assert worst.get("next rd", 0) <= 47 and worst.get("next idle", 0) <= 48, worst
+    assert worst.get("end rd", 0) <= 39 and worst.get("end idle", 0) <= 41, worst
     if stats is not None:
-        stats.update(ops=ops, s=unit.stats, log=unit.history)
+        stats.update(ops=ops, s=unit.stats, log=unit.history, worst=worst)
     return unit
 
 
@@ -288,3 +324,72 @@ async def test_fuzz_campaign(dut):
     for op in ("delete", "dup", "splice", "masked", "flip", "interesting", "add", "random"):
         assert op in ops, f"the model never ran a {op}"
     assert s.new > 10 and s.hangs >= 2 and s.empty_picks >= 1, s
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_pinned(dut):
+    """Every slot pinned: a new fingerprint is logged as new with no slot, a hang as "hang not
+    saved", and the corpus keeps its data (only energies decay). After iteration 6 the host unpins
+    slot 7 through SLOT_META (engine 0 stopped): the next save must land there, so the victim is
+    rescanned after a host write."""
+    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=4096)
+    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, True) for k in range(32)}
+
+    async def unpin(it, host, unit):
+        if it == 6:
+            await host.write(FZ + SLOT_SEL, [7])
+            await host.write(FZ + SLOT_META, [unit.length[7], unit.energy[7]])
+            await wait_idle(host)
+            unit.pinned[7] = False
+
+    st = {}
+    await campaign(dut, cfg, seeds, 14, nbytes=3, check_every=2, stats=st, between=unpin)
+    kinds = [(f.kind, f.slot, f.iteration) for f in st["log"]]
+    dut._log.info(f"findings {kinds}")
+    assert any(k == "new" and sl is None and i <= 6 for k, sl, i in kinds), "no new-with-no-slot"
+    assert any(k == "hang not saved" for k, _, _ in kinds), "no hang not saved"
+    assert any(sl == 7 and i > 6 for _, sl, i in kinds), "nothing saved into the unpinned slot"
+
+
+def fz_burst():
+    """ctl: fz.next, 20 one-bit src = FZ XFERs back to back (one every 2 cycles, the fastest the
+    engine issues them), then a COND that dev drives far too late: a timeout with ABORT, a hang
+    mid-message. At abort_pc 14 more src = FZ XFERs (4 one-bit, then 10 eight-bit) read on from
+    the same staging (disarmed), two of them past its 32 bytes, which read 0."""
+    d = Description("fz_burst", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    rx = d.line("rx", owner="dev", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    lat = d.profile("LAT", nom=4, min=0, max=8)
+    d.abort_to("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    for _ in range(20):   # dev follows them; only ctl's side is on the RTL
+        d.xfer(1, tx, owner="ctl", prof=b, src="fz", dst="r2")
+    with d.only("dev"):
+        d.raw_delay(80)   # dev answers far too late: ctl's COND times out
+    d.cond("fall", rx, owner="dev", prof=lat, abort=True)
+    with d.only("ctl"):
+        d.fz_end("r1")
+    d.halt()
+    d.label("out")
+    for _ in range(4):
+        d.xfer(1, tx, owner="ctl", prof=b, src="fz", dst="r3")
+    for _ in range(10):
+        d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r3")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_burst(dut):
+    """The src = FZ prefetch at full rate, across a hang and past the message, in three
+    consecutive hang iterations (32-byte messages, so every byte comes from column 2). Seed 39
+    with every slot at energy 1 makes the first fz.next the slowest path: 4 pick rounds, a SPLICE
+    whose cut splits a word (9 copy jobs), and 4 point ops that all act."""
+    cfg = FuzzConfig(seed=39, length=32, bitmap_bits=4096)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(32)}
+    st = {}
+    await campaign(dut, cfg, seeds, 3, check_every=1, stats=st, img=fz_burst())
+    assert st["s"].hangs == 3, st["s"]
+    dut._log.info(f"worst: {st['worst']}")
