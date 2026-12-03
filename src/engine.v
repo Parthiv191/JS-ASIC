@@ -74,7 +74,7 @@ module engine #(
     output reg  [8:0]   fv_pc,
     output reg  [3:0]   fv_kind,
     output wire [23:0]  now_o,
-    output wire [23:0]  tb_o,
+    output wire [23:0]  tb_age_o,     // now - tb: the top reads TB as NOW minus this, one subtractor for both
 
     // FIFOs (isa §1, §4.9): TX 4 x 16 from the host, RX 8 x 16 to the host
     input  wire         tx_push,      // host: push tx_wdata (ignored when full; the top flags it)
@@ -1416,7 +1416,7 @@ module engine #(
     end
   end
 
-  assign tb_o = now_o - (s0 ? 24'd0 : tb_age);
+  assign tb_age_o = s0 ? 24'd0 : tb_age;
 
   // ---- FIFO pointers and counts: the host pushes TX and pops RX; the engine the reverse.
   // SOFT_RESET empties both; RUN does not, so the host can fill TX before starting the engine.

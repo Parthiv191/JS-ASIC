@@ -135,7 +135,7 @@ module tt_um_prot_emu_SAP (
   wire [15:0] e0_viol, e0_reg;
   wire [5:0]  e0_evt;
   wire [11:0] e0_irq_id;
-  wire [23:0] e0_now, e0_tb;
+  wire [23:0] e0_now, e0_tb_age;
   wire [31:0] col1_dout;
   wire        e1_running, e1_halted, e1_irq, e1_fetch;
   wire [8:0]  e1_fetch_addr, e1_pc, e1_fv_pc;
@@ -143,7 +143,7 @@ module tt_um_prot_emu_SAP (
   wire [15:0] e1_viol, e1_reg;
   wire [5:0]  e1_evt;
   wire [11:0] e1_irq_id;
-  wire [23:0] e1_now, e1_tb;
+  wire [23:0] e1_now, e1_tb_age;
   wire        any_running = e0_running | e1_running;
   // capture record sources (isa §7), one set per engine
   wire        e0_cap_bus, e0_cap_stop, e0_cap_rec, e1_cap_bus, e1_cap_stop, e1_cap_rec;
@@ -351,7 +351,7 @@ module tt_um_prot_emu_SAP (
       .reg_rdata(e0_reg), .viol_clr(e0_viol_clr), .irq_clr(irq_clr0),
       .running(e0_running), .halted(e0_halted), .viol(e0_viol), .evt(e0_evt),
       .irq(e0_irq), .irq_id(e0_irq_id), .xpc(e0_pc), .fv_pc(e0_fv_pc), .fv_kind(e0_fv_kind),
-      .now_o(e0_now), .tb_o(e0_tb),
+      .now_o(e0_now), .tb_age_o(e0_tb_age),
       .tx_push(e0_tx_push), .tx_wdata({hwdata, e0_tx_lo}), .tx_count(e0_tx_count),
       .rx_pop(e0_rx_pop), .rx_count(e0_rx_count), .rx_head(e0_rx_head), .rx_next(e0_rx_next),
       .cap_bus(e0_cap_bus), .cap_stop(e0_cap_stop), .cap_ev(e0_cap_ev), .cap_pc(e0_cap_pc),
@@ -372,7 +372,7 @@ module tt_um_prot_emu_SAP (
       .reg_rdata(e1_reg), .viol_clr(e1_viol_clr), .irq_clr(irq_clr1),
       .running(e1_running), .halted(e1_halted), .viol(e1_viol), .evt(e1_evt),
       .irq(e1_irq), .irq_id(e1_irq_id), .xpc(e1_pc), .fv_pc(e1_fv_pc), .fv_kind(e1_fv_kind),
-      .now_o(e1_now), .tb_o(e1_tb),
+      .now_o(e1_now), .tb_age_o(e1_tb_age),
       .tx_push(e1_tx_push), .tx_wdata({hwdata, e1_tx_lo}), .tx_count(e1_tx_count),
       .rx_pop(e1_rx_pop), .rx_count(e1_rx_count), .rx_head(e1_rx_head), .rx_next(e1_rx_next),
       .cap_bus(e1_cap_bus), .cap_stop(e1_cap_stop), .cap_ev(e1_cap_ev), .cap_pc(e1_cap_pc),
@@ -501,7 +501,7 @@ module tt_um_prot_emu_SAP (
   wire [3:0] x_rx_count = es ? e1_rx_count : e0_rx_count;
   wire [15:0] x_rx_head = es ? e1_rx_head : e0_rx_head;
   wire [15:0] x_rx_next = es ? e1_rx_next : e0_rx_next;
-  wire [23:0] x_tb = es ? e1_tb : e0_tb;
+  wire [23:0] x_tb = x_now - (es ? e1_tb_age : e0_tb_age);   // TB = NOW - tb's age
   wire [2:0] x_tx_count = es ? e1_tx_count : e0_tx_count;
   wire [15:0] x_viol = es ? e1_viol : e0_viol;
 
