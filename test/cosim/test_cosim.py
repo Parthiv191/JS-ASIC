@@ -242,6 +242,32 @@ async def test_uart_protocol(dut, role, peer_clock):
     await cosim(dut, rep, role)
 
 
+POLL_PUSHES = [0x1111 * (i + 1) for i in range(8)]  # 8: the RX FIFO's depth, so none overflows
+POLL_EVERY = 1500                                     # clk between pushes: DELAY 1495 (1496), LI, PUSH
+
+
+@cocotb.test()
+async def test_rxdata_polled(dut):
+    """PUSH 8 words, 1500 clk apart, while the host reads RXDATA throughout the run, as a host
+    streaming RX would. Each read takes about 400 clk and the gaps between them vary, so the
+    pushes land all through a read: each word must arrive once and whole, and a read that finds RX
+    empty returns 0 and pops nothing, even when the engine pushes during it (architecture §4)."""
+    d = Description("rx_polled", parties=("a", "b"))
+    d.line("l", owner="a", idle=1)
+    for v in POLL_PUSHES:
+        d.raw_delay(1495)
+        d.li("r1", v)
+        d.push("r1")
+    d.halt()
+    img = compile_desc(d)
+    rep = model(img, Role.P0, peers=False)
+    et = rep.trace.engines[0]
+    assert et.rx == POLL_PUSHES and not et.events
+    at = [now for pc, now in et.starts if decode(img.words[pc]).op == Op.PUSH]
+    assert {b - a for a, b in zip(at, at[1:])} == {POLL_EVERY}
+    await cosim(dut, rep, Role.P0, poll_rx=True)
+
+
 SPI_CTL = [0, 0xA4, 0x3C]  # the frame token, then the frame's two bytes
 SPI_PER = [0x5A, 0xC3]
 

@@ -12,7 +12,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))                  # devOps's chip.py (imported, not edited)
 sys.path.insert(0, str(HERE.parents[1] / "toolchain"))
 
-from cocotb.triggers import RisingEdge  # noqa: E402
+import cocotb  # noqa: E402
+from cocotb.triggers import ClockCycles, RisingEdge  # noqa: E402
 
 from chip import (E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_IRQ_ID, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0,  # noqa: E402
                   RUN, Host, eng_read, get_reg, reset)
@@ -27,6 +28,10 @@ GATES = os.environ.get("COSIM_GATES") == "1"
 # cycle with now = 0). It depends on chip.py's SPI timing and the RTL's RUN path; every RTL run
 # checks it against the engine's `run` input and tr_now, every run against ACT (README §1).
 RUN_S0 = 263
+
+# The gaps (clk) between the RXDATA reads of a polling host, in turn, so its reads meet the
+# engine's pushes at many phases. A read is one pair-mode word: about 400 clk with chip.py's host.
+POLL_GAPS = (0, 37, 101, 13, 211, 59)
 
 
 class CosimMismatch(AssertionError):
@@ -77,6 +82,25 @@ def _check_build(dut) -> None:
                            "trace port: run make, or make GATES=yes for the netlist")
 
 
+async def _poll(dut, host: Host, got: list[int], stop: list[bool]) -> None:
+    """Read RXDATA a word at a time until `stop`, whether or not RX holds a word."""
+    k = 0
+    while not stop:
+        b = await host.read(ENG0 + E_RXDATA, 2, pair=True)
+        got.append(b[0] | b[1] << 8)
+        await ClockCycles(dut.clk, 1 + POLL_GAPS[k % len(POLL_GAPS)])
+        k += 1
+
+
+def _check_polled(polled: list[int], pops: int, rx: list[int]) -> None:
+    """architecture §4: each RXDATA read returns the head word and pops it, or 0 and pops nothing
+    (RX empty when its low byte was read). So the host's reads, less the empty ones, are the first
+    `pops` words the model pushed, in order. A real 0 word reads like an empty one; programs that
+    poll push few."""
+    if not 0 <= pops <= len(rx) or [w for w in polled if w] != [w for w in rx[:pops] if w]:
+        raise CosimMismatch(f"RXDATA read while the engine ran: the host got {[hex(w) for w in polled]} "
+                            f"and RX popped {pops} words; the model pushed {[hex(w) for w in rx]}")
+
 
 async def _check_status(dut, host, rep: Replay) -> None:
     """What the host sees after the run (isa §7, architecture §4): VIOL, FIRST_VIOL and IRQ_ID over
@@ -100,8 +124,10 @@ async def _check_status(dut, host, rep: Replay) -> None:
         events = [(ev.kind, ev.pc, ev.cycle) for ev in rep.trace.engines[rep.engine].events]
         raise CosimMismatch("status after the run differs:\n  " + "\n  ".join(errs) + f"\n  model events: {events}")
 
-async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = False) -> None:
-    """`sample2` also compares a duplex MON's data2 samples (tr_sample2, architecture §5)."""
+async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = False,
+                poll_rx: bool = False) -> None:
+    """`sample2` also compares a duplex MON's data2 samples (tr_sample2, architecture §5).
+    `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would."""
     _check_build(dut)
     await reset(dut)
     dut.uio_in.value = rep.stimulus[0]
@@ -111,10 +137,19 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     await host.write(ENG0 + E_ROLE, [int(role)])
     if rep.tx:  # the model pushes them at tick 0; RUN keeps the TX FIFO (architecture §4)
         await host.write(ENG0 + E_TXDATA, [b for w in rep.tx for b in (w & 0xFF, w >> 8)], pair=True)
+    et = rep.trace.engines[rep.engine]
+    if poll_rx and any(e.kind == "OVERFLOW" for e in et.events):
+        raise ValueError("poll_rx: the model's RX overflows, which a polling host would prevent")
     mon = Monitor(dut, rep.stimulus, RUN_S0, GATES, sample2=sample2)
     await host.write(RUN, [1])
+    polled: list[int] = []
+    stop: list[bool] = []
+    poller = cocotb.start_soon(_poll(dut, host, polled, stop)) if poll_rx else None
     while mon.tick <= rep.trace.ticks + margin:
         await RisingEdge(dut.clk)
+    if poller is not None:
+        stop.append(True)
+        await poller
     _check_alignment(mon)
     if not GATES:
         m = compare(rep.expected, mon.pulses)
@@ -137,20 +172,25 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if got != want:
         diff = [f"  r{i}: expected {w:#06x}, observed {g:#06x}" for i, (w, g) in enumerate(zip(want, got)) if w != g]
         raise CosimMismatch("registers after the run differ:\n" + "\n".join(diff))
-    # the FIFOs: the words left in TX, and RX read out over RXDATA (architecture §4)
-    et = rep.trace.engines[rep.engine]
+    # the FIFOs: the words left in TX, and RX read out over RXDATA (architecture §4); a polling
+    # host has taken the first ones already
     counts = await eng_read(host, E_FIFO_COUNTS)
     tx_left, rx_n = counts & 0x7, counts >> 4
-    if (tx_left, rx_n) != (et.tx_left, len(et.rx)):
+    pops = len(et.rx) - rx_n if poll_rx else 0
+    if poll_rx:
+        _check_polled(polled, pops, et.rx)
+    if (tx_left, rx_n) != (et.tx_left, len(et.rx) - pops):
         raise CosimMismatch(f"FIFO counts after the run: TX {tx_left}, RX {rx_n}; the model has TX "
-                            f"{et.tx_left}, RX {len(et.rx)}")
+                            f"{et.tx_left}, RX {len(et.rx)}" + (f", less {pops} polled" if poll_rx else ""))
     if rx_n:
         b = await host.read(ENG0 + E_RXDATA, 2 * rx_n, pair=True)
         got = [b[2 * i] | b[2 * i + 1] << 8 for i in range(rx_n)]
-        if got != et.rx:
-            raise CosimMismatch(f"RX FIFO after the run: expected {[hex(w) for w in et.rx]}, observed "
+        if got != et.rx[pops:]:
+            raise CosimMismatch(f"RX FIFO after the run: expected {[hex(w) for w in et.rx[pops:]]}, observed "
                                 f"{[hex(w) for w in got]}")
     await _check_status(dut, host, rep)
     what = "pins, ACT" if GATES else f"{len(rep.expected)} pulses, pins, ACT"
+    if poll_rx:
+        what += f", RXDATA polled {len(polled)} times ({pops} words)"
     dut._log.info(f"co-sim: {what}, r0-r7, the FIFOs and the status match ({len(et.rx)} RX words), {mon.clk} clk, "
                   f"model end at tick {rep.trace.ticks}")
