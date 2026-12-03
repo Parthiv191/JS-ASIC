@@ -227,15 +227,15 @@ module engine #(
 
   // ---- registers ----
   reg  [15:0] r [0:7];
-  // One write port: the host's (only while not running) or a pending write landing (only while RUN,
-  // past s0). Both at once needs a stale write left by a RUN clear landing in engine 1's first RUN
-  // cycle as a host REG_DATA write commits there, which the SPI host can't do; the host would win.
   reg         wq_v;      // a register write in flight: r[wq_rd] <= wq_val next cycle
   reg  [2:0]  wq_rd;
   reg  [15:0] wq_val;
   // Every register write lands one cycle late through wq_*; the read ports bypass it, so an
   // instruction that starts the cycle after a step completes still sees the new value.
   wire [15:0] a = (wq_v && wq_rd == ra) ? wq_val : r[ra];
+  // One write port: the host's (only while not running) or a pending write landing (only while RUN,
+  // past s0). Both at once needs a stale write left by a RUN clear landing in engine 1's first RUN
+  // cycle as a host REG_DATA write commits there, which the SPI host can't do; the host would win.
   wire        r_hw = reg_we & ~running;
   wire        r_we = r_hw | (wq_v & run & ~s0);
   wire [2:0]  r_wa = r_hw ? reg_sel : wq_rd;
