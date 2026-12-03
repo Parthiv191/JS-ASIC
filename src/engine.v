@@ -259,7 +259,6 @@ module engine #(
   // ---- lines: config and the engine's own synchronizer ----
   reg  [7:0] sync_m, sync_s, sync_p;   // 2 sync flops per pin, and the previous cycle's value
   wire [2:0] l_pin  = line_cfg[{ra, 3'd0} +: 3];   // RAW: the line in the ra field
-  wire       l_od   = line_cfg[{ra, 3'd3}];
   wire       l_in   = sync_s[l_pin];
 
   // Per pin, from the LINE table: the synchronizer preload (each line's idle
@@ -968,7 +967,6 @@ module engine #(
   wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;   // a shut this cycle releases after the drives
   wire        gok_c2 = ~gated_pins[c_pin2] | gate_on | st;   // a shut this cycle releases after the drives
   wire        gok_ck = ~gated_pins[c_cpin] | gate_on | st;   // a shut this cycle releases after the drives
-  wire        gok_l  = ~gated_pins[l_pin]  | gate_on | st;   // a shut this cycle releases after the drives
   wire [5:0]  evt_clr = ((start && op == OP_RAW && sub == RAW_EVT) ? operand[5:0] : 6'h0) |
                         {4'h0, {2{c_on & bus_clr}}};
 
@@ -998,13 +996,18 @@ module engine #(
   wire [3:0]  t_ld  = lg_rq ? s_ld : lg_ld;
   wire        raw_set = start & (op == OP_RAW) & (sub == RAW_SET);
   wire        raw_rel = start & (op == OP_RAW) & (sub == RAW_REL);
+  // The data-line drive port also serves RAW SET/REL: a RAW starts with no step running, and then
+  // c_pin is its line's pin (st_line is the ra field). REL drives 1 as OD, and skips the gate check.
+  wire        pd_en = drv_en | raw_set | raw_rel;
+  wire        pd_v  = (raw_set | raw_rel) ? (raw_rel | operand[0]) : drv_v;
+  wire        pd_od = raw_rel | c_od;
+  wire        pd_ok = gok_c | raw_rel;
   reg         lg_lvl, lg_evt, lg_rel, lg_wait_n;
   reg  [3:0]  lg_cnt_n, lg_d;
   always @* begin
     // the clock's drive level after this cycle (released reads 1), and its level now
     lg_lvl = ~drv_low[t_cp];
-    if ((raw_set || raw_rel) && l_pin == t_cp) lg_lvl = raw_rel | operand[0];
-    if (drv_en && c_pin == t_cp)               lg_lvl = drv_v;
+    if (pd_en && c_pin == t_cp)                lg_lvl = pd_v;
     if (drv2_en && c_pin2 == t_cp)             lg_lvl = drv_v;
     if (ck_en && c_cpin == t_cp)               lg_lvl = ck_v;
     lg_evt = t_own ? (lg_lvl == t_L && drv_low[t_cp] == t_L)    // ~drv_low = level now != t_L
@@ -1023,15 +1026,20 @@ module engine #(
     else lg_cnt_n = lg_cnt - 4'd1;
   end
   // a drive of a held line this cycle cancels its release
-  wire lg_x1 = (drv_en && c_pin == lg_p1) || (drv2_en && c_pin2 == lg_p1) || ((raw_set || raw_rel) && l_pin == lg_p1);
-  wire lg_x2 = (drv_en && c_pin == lg_p2) || (drv2_en && c_pin2 == lg_p2) || ((raw_set || raw_rel) && l_pin == lg_p2);
+  wire lg_x1 = (pd_en && c_pin == lg_p1) || (drv2_en && c_pin2 == lg_p1);
+  wire lg_x2 = (pd_en && c_pin == lg_p2) || (drv2_en && c_pin2 == lg_p2);
   // a new let-go (lg_reg) holds data and/or data2; the old lines it doesn't hold go at once
   wire        lg_n1 = lg_rq & s_do & s_od, lg_n2 = lg_rq & s_dx & s_mine2 & s_od2;
   wire        lg_new = lg_rq;
-  wire        lg_xn1 = (drv_en && c_pin == s_pin) || (drv2_en && c_pin2 == s_pin) || ((raw_set || raw_rel) && l_pin == s_pin);
-  wire        lg_xn2 = (drv_en && c_pin == s_pin2) || (drv2_en && c_pin2 == s_pin2) || ((raw_set || raw_rel) && l_pin == s_pin2);
+  wire        lg_xn1 = (pd_en && c_pin == s_pin) || (drv2_en && c_pin2 == s_pin);
+  wire        lg_xn2 = (pd_en && c_pin == s_pin2) || (drv2_en && c_pin2 == s_pin2);
+  wire [7:0] lg_relp;
   wire lg_go1 = lg_v1 & ~lg_x1 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p1) & ~(lg_n2 && s_pin2 == lg_p1)));
   wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));
+  // the pins the tracker releases this cycle (before the drives, which win)
+  assign lg_relp = ({7'h0, lg_go1} << lg_p1) | ({7'h0, lg_go2} << lg_p2) |
+                   ({7'h0, lg_new & lg_rel & lg_n1 & ~lg_xn1} << s_pin) |
+                   ({7'h0, lg_new & lg_rel & lg_n2 & ~lg_xn2} << s_pin2);
 
   // FIRST_VIOL: the lowest fatal or timing kind (0-6, 10) logged this cycle
   reg [3:0] fv_new;
@@ -1262,8 +1270,8 @@ module engine #(
         end
         if (to_set) to_flag <= 1'b1;
         // the let-go tracker: release, step, cancel, or take a new one
-        if (lg_go1) begin drv_low[lg_p1] <= 1'b0; drv_high[lg_p1] <= 1'b0; end
-        if (lg_go2) begin drv_low[lg_p2] <= 1'b0; drv_high[lg_p2] <= 1'b0; end
+        drv_low  <= drv_low & ~lg_relp;
+        drv_high <= drv_high & ~lg_relp;
         if (lg_rel || lg_x1) lg_v1 <= 1'b0;
         if (lg_rel || lg_x2) lg_v2 <= 1'b0;
         lg_wait <= lg_wait_n; lg_cnt <= lg_cnt_n;
@@ -1271,8 +1279,6 @@ module engine #(
         if (lg_new) begin
           if (lg_rel) begin
             // released now (an edge this cycle with no delay, or cpha 0 past ldelay); a drive wins
-            if (lg_n1 && !lg_xn1) begin drv_low[s_pin]  <= 1'b0; drv_high[s_pin]  <= 1'b0; end
-            if (lg_n2 && !lg_xn2) begin drv_low[s_pin2] <= 1'b0; drv_high[s_pin2] <= 1'b0; end
             lg_v1 <= 1'b0; lg_v2 <= 1'b0;
           end else begin
             lg_v1 <= lg_n1 & ~lg_xn1; lg_v2 <= lg_n2 & ~lg_xn2;
@@ -1284,9 +1290,9 @@ module engine #(
           drv_low[c_pin2]  <= ~drv_v;
           drv_high[c_pin2] <= drv_v & ~c_od2;
         end
-        if (drv_en && gok_c) begin
-          drv_low[c_pin]  <= ~drv_v;
-          drv_high[c_pin] <= drv_v & ~c_od;
+        if (pd_en && pd_ok) begin
+          drv_low[c_pin]  <= ~pd_v;
+          drv_high[c_pin] <= pd_v & ~pd_od;
         end
         if (ck_en && gok_ck) begin
           drv_low[c_cpin]  <= ~ck_v;
@@ -1323,14 +1329,6 @@ module engine #(
           case (op)
             OP_RAW:
               case (sub)
-                RAW_SET: if (gok_l) begin
-                  drv_low[l_pin]  <= ~operand[0];
-                  drv_high[l_pin] <= operand[0] & ~l_od;
-                end
-                RAW_REL: begin
-                  drv_low[l_pin]  <= 1'b0;
-                  drv_high[l_pin] <= 1'b0;
-                end
                 RAW_DELAY: skip  <= dly[11:1];
                 default: ;
               endcase
