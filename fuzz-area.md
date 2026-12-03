@@ -43,6 +43,20 @@ Config names: `s<SRAM_STORE>_<SLOTS>` with FUZZ = 1; `fz0` is FUZZ = 0 on this b
   - or cut the unit's scope (wire mode, SPLICE, a 2-entry token queue, 8-bit counters), each a few K;
   - or use the stage 2 host-driven loop.
 
+## Shrink, behaviour kept (2026-12-03)
+Unit: the unit alone, mean of the RTL and two declaration reorderings (abc moves the area by up to ~500 µm² with statement order). Top: the top module alone, one run (±50 µm²).
+
+| Commit | Change | Unit (µm²) | Elsewhere (µm²) | Flops | Port nets |
+|---|---|---|---|---|---|
+| 1629e12 | `pos()` as shifts and adds (departure 11 met) | −197 | | 0 | |
+| 9ca07cc | byte enables on the column 2 port (departure 18) | −442 | mem_port −254 | 0 | −28 |
+| 012779f | the pick register is the parent; no clear of dead token-queue entries | −1,015 | | −5 | |
+| (this section's commit) | table writes with one constant byte position per address | | top −694 | 0 | |
+
+- Chip, flat, on this branch (it includes the staged RX FIFO write): 456,811 → 454,857 µm², 3,416 → 3,411 flops. FUZZ = 0: 399,802. The unit now costs 55,055.
+- Checks: `test_fuzz` and the RTL and co-sim suites at each step. `pos()` is equal on all inputs. The table writes are proven equivalent with Yosys `equiv_simple`. The `fuzz.v` steps also ran against the old unit in a random two-copy differential test.
+- Tried without gain: a ring token queue (+0.7K), an explicit shift queue (+0.4K), mutability as one AND-reduce (+0.6K), and the keep draw read from the LFSR.
+
 ## Not built in this measurement
 - SRAM_STORE 0 uses the same word-serial sequencer as SRAM_STORE 1, with staging, K and LP as flop arrays. So it has no spec comparator tree (a scan finds the victim). Its area is therefore a lower bound for the spec unit. Only SRAM_STORE 1 with 32 slots is tested against the model.
 - SLOTS 16 is not model-checked: `unit.py` hardcodes 32 slots, and with 16 a slot draw is `d & 15`.
@@ -60,13 +74,14 @@ Config names: `s<SRAM_STORE>_<SLOTS>` with FUZZ = 1; `fz0` is FUZZ = 0 on this b
 | 8 | LFSR_SEED is a 16-bit register | each byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half |
 | 9 | Copying reads 0x00 past a slot's length | yes; the bytes past it in column 2 are not zeroed |
 | 10 | A hang save fits FZ_HANG_CYCLES | the unit is idle 18 cycles after the abort, while abort_pc's first instruction starts at 15–16. Nothing can observe the 2–3 cycles: `T5-abort` puts a timed step before any FZ op, and a refill takes the port first |
-| 11 | No multipliers (architecture §9) | `pos(d)` is an 8 × 6 multiply, flop to flop |
+| 11 | No multipliers (architecture §9) | met: `pos(d)` is six conditional shifted adds, equal to the 8 × 6 multiply on all 256 × 64 inputs |
 | 12 | "raises the IRQ" | bit 2 of the global IRQ register (W1C), ORed onto the IRQ pin |
 | 13 | Column 2 host access when idle | also refused while the unit is on and engine 0 runs (the prefetch may take the port); FZ_STATUS bit 3 shows `armed` |
 | 14 | Setup through SLOT_META | raw column 2 writes to K or LP don't rescan the victim: metadata goes through SLOT_META |
 | 15 | FZ_CTRL bit 1 resets the unit | it clears the findings, the iteration count, `token_lost` and `armed`; it doesn't reload the LFSR (write LFSR_SEED) |
 | 16 | §3.1 stage budgets (fz.next 29, fz.end 22) | the stages run serially on one port: fz.next takes up to 47 of its 48 cycles, fz.end up to ~23 of 40 |
 | 17 | FZ ops take fixed cycles | still true for the program. An fz.next or fz.end that arrives while the unit is busy waits inside the unit; that happens only right after a hang's rescan (by analysis 0–2 cycles of margin, untested) |
+| 18 | Bit-masked column 2 writes | byte enables (4 wires, not a 32-bit mask). A bitmap set and an energy decay rewrite their byte from the word just read; a K or LP byte write sets its spare bits [7:6] to 0, which the unit never reads |
 
 Measured cycles, from an op's start cycle (the budget is when its successor starts):
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.

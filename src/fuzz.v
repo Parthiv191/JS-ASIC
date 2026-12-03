@@ -55,7 +55,7 @@ module fuzz #(
     output wire        m_we,
     output wire [8:0]  m_addr,
     output wire [31:0] m_wd,
-    output wire [31:0] m_bm,
+    output wire [3:0]  m_be,       // byte write enables
     input  wire [31:0] m_dout
 );
 
@@ -109,12 +109,15 @@ module fuzz #(
         crc8 = crc8[15] ? ((crc8 << 1) ^ 16'h1021) : (crc8 << 1);
     end
   endfunction
-  function [4:0] posf;      // pos(d) = ((d & 0xFF) * len) >> 8
+  function [4:0] posf;      // pos(d) = ((d & 0xFF) * len) >> 8, as shifts and adds
     input [7:0] d;
     input [5:0] n;
-    reg [13:0] p;
+    reg [12:0] p;
+    integer i;
     begin
-      p = d * n;
+      p = 13'd0;
+      for (i = 0; i < 6; i = i + 1)
+        if (n[i]) p = p + ({5'd0, d} << i);
       posf = p[12:8];
     end
   endfunction
@@ -135,7 +138,7 @@ module fuzz #(
   reg  [4:0]  st;
   reg  [8:0]  ci;                // clear index; scan issue index; copy job index
   reg  [1:0]  rnd;               // pick round
-  reg  [SB-1:0] slot_q, parent, donor;
+  reg  [SB-1:0] slot_q, donor;   // slot_q: the pick, then the parent until the next fz.next
   reg  [3:0]  keep_q;
   reg  [5:0]  plen, dlen, n_q;   // parent length, donor length, message length
   reg  [PB-1:0] pphys, dphys, stg_phys, rd_phys;
@@ -268,6 +271,8 @@ module fuzz #(
   // ---- the bitmap index ----
   wire [12:0] bm_idx  = fp[12:0] & ~(13'h1FFF << ({1'b0, (bsz > BSZ_MAX) ? BSZ_MAX : bsz} + 4'd10));
   wire [7:0]  bm_word = bm_idx[12:5];
+  wire [7:0]  bm_byte = rdq[{bm_idx[4:3], 3'b000} +: 8];   // S_EBT: the bitmap word's byte
+  wire        bm_bit  = bm_byte[bm_idx[2:0]];
 
   // ---- src = FZ: elements, and the refill of B ----
   function [5:0] ebyte;   // element q's byte index
@@ -290,7 +295,8 @@ module fuzz #(
   reg         s_en, s_we;
   reg  [1:0]  s_rg, s_tag;
   reg  [8:0]  s_ix;
-  reg  [31:0] s_wd, s_bm;
+  reg  [31:0] s_wd;
+  reg  [3:0]  s_be;
   wire        grant = ~pf_req;
   wire        q_en  = pf_req | s_en;
   wire        q_we  = ~pf_req & s_we;
@@ -305,7 +311,7 @@ module fuzz #(
   assign m_we   = q_we;
   assign m_addr = q_addr;
   assign m_wd   = s_wd;
-  assign m_bm   = s_bm;
+  assign m_be   = s_be;
   // the host's column 2 registers: STAGE_DATA (0x15), FINDING[0..1] (0x0C-0x13)
   assign hc      = (SRAM_STORE != 0) && (off == 8'h15 || (off >= 8'h0C && off <= 8'h13));
   assign hc_addr = (off == 8'h15) ? {{(9 - PB - 3){1'b0}}, rd_phys, stage_sel[4:2]} : (FL_BASE | {8'd0, off[4]});
@@ -319,6 +325,7 @@ module fuzz #(
   wire [31:0] stg_rd;
   wire [31:0] stg_sv;    // staging word ci, for the save copy
   generate if (SRAM_STORE == 0) begin : g_flops
+    wire [31:0] s_bm = {{8{s_be[3]}}, {8{s_be[2]}}, {8{s_be[1]}}, {8{s_be[0]}}};
     reg  [31:0] stg [0:7];
     reg  [4:0]  kf [0:SLOTS-1];   // {pinned, energy}
     reg  [5:0]  lf [0:SLOTS-1];   // length
@@ -372,11 +379,11 @@ module fuzz #(
   reg [4:0] st_n;
   reg       drw;
   always @* begin
-    s_en = 1'b0; s_we = 1'b0; s_rg = RG_BUF; s_ix = 9'd0; s_wd = 32'h0; s_bm = 32'h0; s_tag = T_SEQ;
+    s_en = 1'b0; s_we = 1'b0; s_rg = RG_BUF; s_ix = 9'd0; s_wd = 32'h0; s_be = 4'h0; s_tag = T_SEQ;
     st_n = st; drw = 1'b0;
     case (st)
       S_CLR: begin   // bitmap words; then (j = ci - BMWORDS) LP {phys identity, length 0}, K, FL
-        s_en = 1'b1; s_we = 1'b1; s_bm = 32'hFFFFFFFF;
+        s_en = 1'b1; s_we = 1'b1; s_be = 4'hF;
         if (ci < BMWORDS) begin s_rg = RG_BM; s_ix = ci; end
         else if (ci[4:0] < LW) begin
           s_rg = RG_LP; s_ix = {5'd0, ci[3:0]} & (LW - 1);
@@ -398,11 +405,11 @@ module fuzz #(
         else if (clr_pend) st_n = S_CLR;
         else if (hwr && off == 8'h18) begin   // SLOT_META (stopped): the length byte, then the key byte
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = slot_sel >> 1;
-          s_wd = {2{8'h00, 2'b00, hwdata[5:0]}}; s_bm = slot_sel[0] ? 32'h00FF_0000 : 32'h0000_00FF;
+          s_wd = {2{8'h00, 2'b00, hwdata[5:0]}}; s_be = slot_sel[0] ? 4'b0100 : 4'b0001;
         end else if (hwr && off == 8'h19) begin
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_sel >> 2;
           s_wd = {4{2'b00, meta_ne, hwdata[4:0]}};
-          s_bm = 32'h3F << {slot_sel[1:0], 3'b000};
+          s_be = 4'b0001 << slot_sel[1:0];
           st_n = S_SCAN;
         end
       S_SCAN: begin
@@ -446,7 +453,7 @@ module fuzz #(
         if (jx < njobs) begin
           s_en = 1'b1; s_we = cph[1];
           s_wd = cw_out;
-          s_bm = {{8{cw_bm[3]}}, {8{cw_bm[2]}}, {8{cw_bm[1]}}, {8{cw_bm[0]}}};
+          s_be = cw_bm;
         end
         // done after the last job's write (an odd count skips the empty last phase)
         if ((cph == 2'd3 && ci + 9'd2 >= {5'd0, njobs}) || (cph == 2'd2 && ci + 9'd1 >= {5'd0, njobs})) st_n = S_OT;
@@ -466,44 +473,44 @@ module fuzz #(
       S_EBR: begin s_en = 1'b1; s_rg = RG_BM; s_ix = {1'b0, bm_word}; st_n = S_EBC; end
       S_EBC: st_n = S_EBT;
       S_EBT: begin   // rdq: the bitmap word
-        if (!rdq[bm_idx[4:0]]) begin
+        if (!bm_bit) begin   // set the bit: its byte, read-modify-write
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_BM; s_ix = {1'b0, bm_word};
-          s_wd = 32'hFFFFFFFF; s_bm = 32'h1 << bm_idx[4:0];
+          s_wd = {4{bm_byte | (8'h01 << bm_idx[2:0])}}; s_be = 4'b0001 << bm_idx[4:3];
           st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         end else st_n = S_DR;
       end
-      S_DR: begin s_en = 1'b1; s_rg = RG_K; s_ix = parent >> 2; st_n = S_DC; end
+      S_DR: begin s_en = 1'b1; s_rg = RG_K; s_ix = slot_q >> 2; st_n = S_DC; end
       S_DC: st_n = S_DW;
-      S_DW: begin   // rdq: the parent's key word; only energy > 1 decays
-        if (rdq[{parent[1:0], 3'b000} +: 4] > 4'd1) begin
-          s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = parent >> 2;
-          s_wd = {4{4'h0, rdq[{parent[1:0], 3'b000} +: 4] - 4'd1}};
-          s_bm = 32'hF << {parent[1:0], 3'b000};
+      S_DW: begin   // rdq: the parent's key word; only energy > 1 decays (the byte's other bits kept)
+        if (rdq[{slot_q[1:0], 3'b000} +: 4] > 4'd1) begin
+          s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_q >> 2;
+          s_wd = {4{rdq[{slot_q[1:0], 3'b100} +: 4], rdq[{slot_q[1:0], 3'b000} +: 4] - 4'd1}};
+          s_be = 4'b0001 << slot_q[1:0];
           st_n = S_SCAN;
         end else st_n = S_IDLE;
       end
       // ---- save staging into v_slot: swap buffers (SRAM_STORE 1) or copy (0) ----
       S_SCP: begin   // SRAM_STORE 0: staging's 8 words into v_slot's buffer
         s_en = 1'b1; s_we = 1'b1; s_ix = {{(9 - PB - 3){1'b0}}, 1'b0, v_slot, ci[2:0]};
-        s_wd = stg_sv; s_bm = 32'hFFFFFFFF;
+        s_wd = stg_sv; s_be = 4'hF;
         if (ci[2:0] == 3'd7) st_n = S_SW;
       end
       S_SR: begin s_en = 1'b1; s_rg = RG_LP; s_ix = v_slot >> 1; st_n = S_SC; end
       S_SC, S_FW: begin   // the finding into FL (the port is free while the LP read lands)
         s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = KW | {8'd0, ~fcount[0]};   // FL: the words after K
-        s_wd = {6'd0, f_kind, 2'b00, v_none ? 6'h3F : {{(6 - SB){1'b0}}, v_slot}, iter}; s_bm = 32'hFFFFFFFF;
+        s_wd = {6'd0, f_kind, 2'b00, v_none ? 6'h3F : {{(6 - SB){1'b0}}, v_slot}, iter}; s_be = 4'hF;
         st_n = (st == S_FW) ? S_IDLE : S_SW;
       end
       S_SW: begin   // the LP half: {staging's buffer, length}; rdq holds the old one (SRAM_STORE 1)
         s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = v_slot >> 1;
         s_wd = {2{2'b00, {(6 - PB){1'b0}}, stg_phys, 2'b00, n_q}};
-        s_bm = v_slot[0] ? 32'h3F3F_0000 : 32'h0000_3F3F;
+        s_be = v_slot[0] ? 4'b1100 : 4'b0011;
         st_n = S_SK;
       end
       S_SK: begin
         s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = v_slot >> 2;
         s_wd = {4{2'b00, 1'b1, sv_hang, sv_hang ? 4'd1 : 4'd15}};
-        s_bm = 32'h3F << {v_slot[1:0], 3'b000};
+        s_be = 4'b0001 << v_slot[1:0];
         st_n = S_SCAN;
       end
       default: ;
@@ -511,7 +518,7 @@ module fuzz #(
     if (ow2) begin   // the point op's write, two cycles after its read: S_OT, S_OP, S_FIN leave the port free
       s_en = 1'b1; s_we = 1'b1; s_rg = RG_BUF; s_tag = T_SEQ;
       s_ix = {{(9 - PB - 3){1'b0}}, stg_phys, pos_q[4:2]};
-      s_wd = {4{op_new}}; s_bm = 32'hFF << {pos_q[1:0], 3'b000};
+      s_wd = {4{op_new}}; s_be = 4'b0001 << pos_q[1:0];
     end
   end
 
@@ -576,7 +583,7 @@ module fuzz #(
       fz_len <= 6'd8; wire_m <= 1'b0; bsz <= BSZ_MAX; mask <= 32'hFFFFFFFF;
       iter <= 16'h0; fcount <= 16'h0; fl0 <= 24'h0; fl1 <= 24'h0;
       st <= S_IDLE; ci <= 9'd0; rnd <= 2'd0;
-      slot_q <= {SB{1'b0}}; parent <= {SB{1'b0}}; donor <= {SB{1'b0}}; keep_q <= 4'h0;
+      slot_q <= {SB{1'b0}}; donor <= {SB{1'b0}}; keep_q <= 4'h0;
       plen <= 6'd0; dlen <= 6'd0; n_q <= 6'd8;
       pphys <= {PB{1'b0}}; dphys <= {PB{1'b0}}; stg_phys <= SPARE; rd_phys <= SPARE;
       sop <= NONE; sp_q <= 5'd0; cnt <= 2'd0; cph <= 2'd0; carry <= 8'h0;
@@ -612,7 +619,7 @@ module fuzz #(
       // ---- commands ----
       if (cmd_go && cmd == C_NEXT) begin
         armed <= 1'b1; fp <= 16'hFFFF; emask <= 11'h0;
-        tq0 <= 8'h0; tq1 <= 8'h0; tq2 <= 8'h0; tq3 <= 8'h0; tqn <= 3'd0;
+        tqn <= 3'd0;   // the entries are dead until pushed
         iter <= iter + 16'd1;
       end
       if (cmd_go && cmd == C_END) armed <= 1'b0;
@@ -646,7 +653,7 @@ module fuzz #(
         S_PK: keep_q <= d[3:0];
         S_PD: if (st_n == S_PK || st_n == S_P4) begin rnd <= rnd + 2'd1; slot_q <= d_slot; end
         S_PAR: begin   // the parent's length and buffer; the struct op draw
-          parent <= slot_q; carry <= 8'h00;
+          carry <= 8'h00;
           plen  <= rdq[{slot_q[0], 4'b0000} +: 6];
           pphys <= rdq[{slot_q[0], 4'b1000} +: PB];
           n_q   <= (wire_m && rdq[{slot_q[0], 4'b0000} +: 6] != 6'd0) ? rdq[{slot_q[0], 4'b0000} +: 6] : fz_len;
@@ -700,8 +707,8 @@ module fuzz #(
           pf_bv <= 1'b1; qf <= 6'd0; rd_phys <= stg_phys;
         end
         S_EBT: begin   // the bitmap's verdict: rd := new
-          res_v <= 1'b1; res <= {5'd0, ~rdq[bm_idx[4:0]]};
-          if (!rdq[bm_idx[4:0]]) begin
+          res_v <= 1'b1; res <= {5'd0, ~bm_bit};
+          if (!bm_bit) begin
             if (SRAM_STORE == 0) begin fl0 <= fl1; fl1 <= finding(K_NEW, v_none, v_slot, iter); end
             fcount <= fcount + 16'd1; irq <= 1'b1; sv_hang <= 1'b0;
           end
