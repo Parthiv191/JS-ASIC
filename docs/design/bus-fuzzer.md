@@ -127,7 +127,7 @@ XFER bytes first, then COND latency.
 
 | Step | Tokens |
 |---|---|
-| Followed XFER | `value[7:0]`, then `value[15:8]` if `n > 8` or the lane is duplex (packed value) |
+| Followed XFER | per followed data line (isa §4.6): `value[7:0]`, then `value[15:8]` if `n > 8`; on a duplex lane, the `n` bits of the line it follows (data's, data2's, or both for MON) |
 | Followed COND (response latency) | `0x40 + bucket(m)` |
 
 **Draw sequence (normative; the model and RTL match it draw for draw).** A *draw* steps the LFSR
@@ -248,8 +248,8 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 | gds, full chip with the unit (two engines, capture) | passes: slow corner +2.75 ns, fast hold +0.082 ns, 60.2% utilisation, 0 DRC/LVS (GitHub run 47084970940) |
 | What made room | the engines slimmed by 22.1K µm² with no observable change (8 steps proven equivalent); the unit shrunk by ~2K; `take_late` taken from the latched step fields (a false path off the start cycle) |
 | Unit area | ~49K µm² at synthesis (386 flops); storage in flops instead (`SRAM_STORE = 0`) is ~110K |
-| Against the model | `test_fuzz.py`: draw for draw against `emu/fuzz/unit.py` (campaign with every mutation op and hangs, pinned, burst, wire, send) |
-| Gate level | `test_fuzz_gl.py`: clear, status and a 16-iteration campaign, host port and pins only, against the model |
+| Against the model | `test_fuzz.py`: draw for draw against `emu/fuzz/unit.py` (campaign with every mutation op and hangs, pinned, burst, wire, send; duplex tokens both ways and bus exits; a forced `token_lost`; fz.next right after a hang); `make FZ_SLOTS=16` runs it at 16 slots |
+| Gate level | `test_fuzz_gl.py`: clear, status and a 16-iteration campaign, FZ_CTRL bit 1, SLOT_META in MEM2_MODE 1, STAGE_DATA; host port and pins only, against the model |
 | Learning at fewer slots (model, 5 seeds, 30K iterations) | unlock found 5/5 at 32 slots, 4/5 at 16 and 8; the baseline 0/5 at every size |
 
 ### 7.2 Departures from §2–§3 (for verification to confirm or change)
@@ -269,10 +269,11 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 | 12 | "raises the IRQ" | bit 2 of the global IRQ register (W1C), ORed onto the IRQ pin |
 | 13 | Column 2 host access when idle | also refused while the unit is on and engine 0 runs (the prefetch may take the port); FZ_STATUS bit 3 shows `armed` |
 | 14 | Setup through SLOT_META | raw column 2 writes to K or LP don't rescan the victim: metadata goes through SLOT_META |
-| 15 | FZ_CTRL bit 1 resets the unit | it clears the findings, the iteration count, `token_lost` and `armed`; it doesn't reload the LFSR (write LFSR_SEED) |
+| 15 | FZ_CTRL bit 1 resets the unit | it clears FINDINGS_COUNT, the iteration count, `token_lost`, `armed` and the IRQ; it doesn't reload the LFSR (write LFSR_SEED). FINDING[0..1] keep their old entries in column 2 (`test_fuzz_gl_reset_finding`, open) |
 | 16 | §3.1 stage budgets (fz.next 29, fz.end 22) | the stages run serially on one port: fz.next takes up to 47 of its 48 cycles, fz.end up to ~23 of 40 |
-| 17 | FZ ops take fixed cycles | still true for the program. An fz.next or fz.end that arrives while the unit is busy waits inside the unit; that happens only right after a hang's rescan (by analysis 0–2 cycles of margin, untested) |
+| 17 | FZ ops take fixed cycles | still true for the program. An fz.next or fz.end that arrives while the unit is busy waits inside the unit; that happens only right after a hang. A compiled program puts a ROLE_IF or a timed step first at abort_pc and finds the unit idle; an fz.next at abort_pc itself (a hand-written image, T5-abort) waits up to 2 cycles and ends at s + 49, its rd and src = FZ elements still in time (`test_fuzz_next_after_hang`) |
 | 18 | Bit-masked column 2 writes | byte enables (4 wires, not a 32-bit mask). A bitmap set and an energy decay rewrite their byte from the word just read; a K or LP byte write sets its spare bits [7:6] to 0, which the unit never reads |
+| 19 | FINDING and STAGE_DATA are registers | they read column 2 through the host path, which loses a read in a cycle the unit holds the port: the host gets its previous column 2 word back, with no host_err. Read them with engine 0 stopped and FZ_STATUS.busy 0 (`test_fuzz_gl_stage_read_busy`, open) |
 
 Measured cycles, from an op's start cycle (the budget is when its successor starts):
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
