@@ -1134,25 +1134,18 @@ module engine #(
       lg_rq <= 1'b0; lg_cmq <= 1'b0; lg_a3q <= 1'b0; hang_n <= 3'd0;
       for (ri = 0; ri < 8; ri = ri + 1) r[ri] <= 16'h0;
     end else if (soft_reset) begin
+      // what the host reads, and what runs while stopped; the rest is set while RUN is low (which
+      // SOFT_RESET also clears) or, for pf and fpc, by the first fetch after RUN
       started  <= 1'b0;
       halt_r   <= 1'b0;
-      pf       <= 32'h0;
-      pf_pi    <= 4'h0;
-      pf_li    <= 2'd0;
       pf_valid <= 1'b0;
       fetch_d  <= 1'b0;
       drop_d   <= 1'b0;
-      fpc      <= 9'd0;
       xpc      <= 9'd0;
-      skip     <= 11'd0;
       busy     <= 1'b0;
       abort_pend <= 1'b0;
       now_r    <= 24'd0;
       tb_age   <= 24'sd0;
-      anc_age  <= 24'sd0;
-      thr_lo   <= THR_LO0;
-      thr_hi   <= THR_HI0;
-      acc_inf  <= 1'b0;
       to_flag  <= 1'b0;
       drv_low  <= 8'h00;
       drv_high <= 8'h00;
@@ -1163,11 +1156,11 @@ module engine #(
       fv_pc    <= 9'd0;
       fv_kind  <= 4'd0;
       fv_valid <= 1'b0;
-      acc_pend <= 1'b0; acc_clrq <= 1'b0; wq_v <= 1'b0; ev_q <= 11'h0; evq_st <= 1'b0;
+      wq_v <= 1'b0; ev_q <= 11'h0; evq_st <= 1'b0;
       cq_data <= 1'b0; cq_meas <= 1'b0; cq_mark <= 1'b0; cap_bus <= 1'b0;
       pop_wait <= 1'b0; stalled <= 1'b0; s_fwait <= 1'b0; s_wt <= 1'b0;
       lg_v1 <= 1'b0; lg_v2 <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0;
-      start_age <= 24'sd0; stop_age <= 24'sd0; lg_rq <= 1'b0; hang_n <= 3'd0;
+      lg_rq <= 1'b0; hang_n <= 3'd0;
       for (ri = 0; ri < 8; ri = ri + 1) r[ri] <= 16'h0;
     end else begin
       sync_m <= pin_in;
@@ -1202,6 +1195,18 @@ module engine #(
         hang_n   <= 3'd0;
         drv_low  <= 8'h00;
         drv_high <= 8'h00;
+        // the step state no host register shows, at its s0 values (s0 sets them again)
+        skip     <= 11'd0;
+        stalled  <= 1'b0;
+        to_flag  <= 1'b0;
+        anc_age  <= 24'sd1;
+        thr_lo   <= THR_LO0;
+        thr_hi   <= THR_HI0;
+        acc_inf  <= 1'b0;
+        acc_pend <= 1'b0;
+        acc_clrq <= 1'b0;
+        start_age <= 24'sd1;
+        stop_age  <= 24'sd1;
       end else if (s0) begin
         lg_v1    <= 1'b0;
         lg_v2    <= 1'b0;
