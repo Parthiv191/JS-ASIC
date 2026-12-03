@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 import cocotb
-from cocotb.triggers import RisingEdge
+from cocotb.handle import Force, Release
+from cocotb.triggers import FallingEdge, RisingEdge
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
@@ -263,11 +264,12 @@ async def budget_probe(dut, worst):
             op = None
 
 
-async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None):
-    """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model; compare after
-    each. `between(it, host, unit)` runs after iteration `it`'s checks."""
+async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None,
+                   unit_cls=None):
+    """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model (a `unit_cls`,
+    default FuzzUnit); compare after each. `between(it, host, unit)` runs after iteration `it`'s checks."""
     img = img or fz_device(nbytes)
-    unit = FuzzUnit(cfg)
+    unit = (unit_cls or FuzzUnit)(cfg)
     for slot, (data, energy, pinned) in seeds.items():
         unit.load(slot, bytes(data), energy, pinned)
     await reset(dut)
@@ -500,3 +502,119 @@ async def test_fuzz_send(dut):
     assert acted == {"delete", "dup"}, acted
     assert all(it["events"] for it in st["iters"]), [it["events"] for it in st["iters"]]
     assert all(it["tokens"][-2:] == [0xA5, 0x5A] for it in st["iters"]), [it["tokens"] for it in st["iters"]]
+
+
+# ---------------------------------------------------------------- forced collisions on column 2
+# fuzz.v's sequencer states that use column 2 (S_SCAN yields to the src = FZ refill already):
+# S_IDLE (fz.next's first key read), the pick, the copy, the point ops and their writes (in S_OP
+# and S_FIN), the bitmap, the decay and the save
+S_PK, S_EBR, S_DR = 5, 20, 23
+PORT_STATES = (0, S_PK, 6, 9, 12, 14, 15, 16, S_EBR, 22, S_DR, 25, 26, 27, 28, 29, 31)
+
+
+async def steal(dut, states, hits):
+    """Force a src = FZ pop into the cycles where the sequencer uses column 2 in one of `states`.
+    For several states, only every other cycle counted from the sequencer's start, odd cycles in
+    odd iterations and even ones in even, so that both cycles of back-to-back accesses get hit and
+    pops stay >= 2 cycles apart (as an engine's are). No program makes this collision (the engine
+    waits out an FZ op's fixed cost, and a hang's 12 cycles), so the unit must still match the
+    model. `hits` counts the forced pops per state."""
+    u = dut.user_project.g_fz.u_fz
+    nexts, n, prev, forced = 0, 0, 0, False
+    while True:
+        await FallingEdge(dut.clk)
+        if forced:
+            u.pop.value = Release()
+        st = int(u.st.value)
+        n = 0 if prev == 0 and st != 0 else n + 1   # cycles since the sequencer left S_IDLE
+        prev = st
+        nexts += int(u.cmd_v.value) and int(u.cmd.value) == 0
+        # from the 2nd fz.next on: until the 1st copies into it, the staging buffer is unwritten
+        if (forced or nexts < 2 or st not in states or not int(u.s_en.value)
+                or (st == 0 and not int(u.nx_go.value)) or (len(states) > 1 and (n + nexts) % 2)):
+            forced = False
+            continue
+        u.pop.value = Force(1)
+        forced = True
+        hits[st] = hits.get(st, 0) + 1
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(at=["pick", "bitmap", "decay", "all"])
+async def test_fuzz_port_steal(dut, at):
+    """src = FZ pops forced while the sequencer uses column 2: in the pick's LP read (S_PK), the
+    bitmap read (S_EBR), the decay's key read (S_DR), or every state that uses the port. Each
+    sequencer access must keep the port (or wait for it): the picks, copies, verdicts, energies,
+    saves and bitmap still match the model. 32-byte messages of which ctl sends 2, so the refill
+    of a pop always reads staging from column 2."""
+    states = {"pick": (S_PK,), "bitmap": (S_EBR,), "decay": (S_DR,), "all": PORT_STATES}[at]
+    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=4096)
+    # 3 first-byte pairs (the 2 bytes sent), so fingerprints repeat and S_DR runs
+    seeds = {k: (bytes([0x12 + 0x11 * (k % 3), 0x40 + k % 3]) + bytes((37 * k + 11 * i + 5) & 0xFF for i in range(2, 32)),
+                 1 + (7 * k) % 15, False) for k in range(32)}
+    hits = {}
+    thief = cocotb.start_soon(steal(dut, states, hits))
+    try:
+        await campaign(dut, cfg, seeds, 16 if at == "all" else 10, check_every=2)
+    finally:
+        thief.cancel()
+        dut._log.info(f"forced pops per state: {hits}")
+    want = set(states) - {31}   # S_FW: a hang with every slot pinned
+    assert want <= set(hits), f"no pop forced in states {sorted(want - set(hits))}"
+
+
+def fz_tok_only():
+    """ctl: fz.next, fz.tok of a constant, fz.end. ctl follows no step, so fz.tok's is the
+    iteration's only token."""
+    d = Description("fz_tok_only", parties=("ctl", "dev"))
+    d.line("tx", owner="ctl", idle=1)
+    with d.only("ctl"):
+        d.fz_next("r0")
+        d.li("r3", 0x5A)
+        d.fz_tok("r3")
+        d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_tok_with_step(dut):
+    """An fz.tok in the cycle a step's 2 auto-tokens reach the unit (forced: the engine starts no
+    instruction while a step runs, so no program does it). All 3 tokens reach the fingerprint, the
+    step's first: the step completed before fz.tok started, which is the model's order. The model
+    gets the same 2 tokens just before fz.tok's."""
+    u = dut.user_project.g_fz.u_fz
+
+    def pair(it):   # the forced auto-tokens of iteration `it`
+        return (0x30 + 7 * it) & 0xFF, (0xC3 ^ it) & 0xFF
+
+    class StepThenTok(FuzzUnit):
+        def tok(self, b):   # called only by fz.tok here: the step's pair comes first
+            if self.armed:
+                for t in pair(self.stats.iterations):
+                    super().tok(t)
+            super().tok(b)
+
+    forced = []
+
+    async def step_tokens():
+        it = 0
+        while True:
+            await FallingEdge(dut.clk)
+            if int(u.cmd_v.value) and int(u.cmd.value) == 0:
+                it += 1
+            if int(u.cmd_v.value) and int(u.cmd.value) == 1:
+                a, b = pair(it)
+                u.tk_n.value, u.tk0.value, u.tk1.value = Force(2), Force(a), Force(b)
+                forced.append(it)
+                await FallingEdge(dut.clk)
+                u.tk_n.value, u.tk0.value, u.tk1.value = Release(), Release(), Release()
+
+    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=4096)
+    inj = cocotb.start_soon(step_tokens())
+    st = {}
+    await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
+                   img=fz_tok_only(), unit_cls=StepThenTok)
+    inj.cancel()
+    assert forced == list(range(1, 7)), forced
+    assert all(len(it["tokens"]) == 3 for it in st["iters"]), [it["tokens"] for it in st["iters"]]

@@ -286,7 +286,12 @@ module fuzz #(
   wire [5:0] in2 = ebyte(qn, wire_m);
   wire       pf_cap = (rdq_tag == T_PF);
   wire [7:0] b_now  = pf_bv ? pf_b : rdq[{ib[1:0], 3'b000} +: 8];
-  wire       popu   = pop & en_u;
+  // The refill takes column 2 first in S_IDLE and S_SCAN, where fz.next's start and the scan wait
+  // for it (SLOT_META is written only while engine 0 is stopped). In every other state the
+  // sequencer keeps the port: no program pops then (the engine waits out an FZ op's fixed cost
+  // and a hang's 12 cycles), and a pop there is ignored.
+  wire       seq_port = (st != S_IDLE) & (st != S_SCAN);
+  wire       popu   = pop & en_u & ~seq_port;
   // element qn: immediate (the length, or past the message) or a read of the last staging
   wire       qn_imm = (in2 >= n_q);
   wire       pf_req = popu & ~qn_imm;
@@ -373,6 +378,7 @@ module fuzz #(
   wire cmd_go   = cmd_v & en_u & ((cmd == C_NEXT) | ((cmd == C_END) & armed));
   wire nx_go    = cmd_pend | cmd_go;
   wire [1:0] nx_cmd = cmd_pend ? cmd_pq : cmd;
+  wire nx_wait  = nx_go & (nx_cmd == C_NEXT) & ~grant;   // fz.next waits for the refill
   wire hang     = en_u & armed & ev[ABORT];
 
   // ---- the sequencer's port request and next state (combinational) ----
@@ -397,9 +403,9 @@ module fuzz #(
         end
       end
       S_IDLE:
-        if (nx_go && nx_cmd == C_NEXT) begin   // round 1's slot draw, and its key read
-          drw = 1'b1; s_en = 1'b1; s_rg = RG_K; s_ix = d_slot >> 2;
-          st_n = S_PK;
+        if (nx_go && nx_cmd == C_NEXT) begin   // round 1's slot draw, and its key read, once granted
+          drw = grant; s_en = grant; s_rg = RG_K; s_ix = d_slot >> 2;
+          if (grant) st_n = S_PK;
         end else if (nx_go) st_n = S_EDR;
         else if (hang_pend) st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         else if (clr_pend) st_n = S_CLR;
@@ -523,25 +529,27 @@ module fuzz #(
   end
 
   // ---- the token queue (bus-fuzzer §3): 4 entries, one into the fingerprint a cycle ----
+  // Pushes in program order: the step that completed last cycle, then an fz.tok that started then
+  // (no program does both: the engine starts no instruction while a step runs)
   wire       tok_cmd = cmd_v & en_u & (cmd == C_TOK);
-  wire [1:0] tpush   = armed ? (tok_cmd ? 2'd1 : tk_n) : 2'd0;
-  wire [7:0] tp0     = tok_cmd ? tok_b : tk0;
+  wire [2:0]  tpv    = armed ? {tok_cmd, tk_n == 2'd2, tk_n != 2'd0} : 3'b000;
+  wire [23:0] tpd    = {tok_b, tk1, tk0};
   wire       tpop    = (tqn != 3'd0) & (armed | (st == S_EDR));
   wire [7:0] crc_in  = (st == S_EF0) ? emask[7:0] : (st == S_EF1) ? {5'd0, emask[10:8]} : tq0;
   reg  [31:0] tqa;          // the queue after this cycle, entry 0 in [7:0]
   reg  [2:0]  tqn_n;
   reg         tlost;
+  integer     tj;
   always @* begin
     tqa = {tq3, tq2, tq1, tq0};
     if (tpop) tqa = {8'h00, tq3, tq2, tq1};
     tqn_n = tqn - {2'd0, tpop};
     tlost = 1'b0;
-    if (tpush != 2'd0) begin
-      if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tp0; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
-    end
-    if (tpush == 2'd2) begin
-      if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tk1; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
-    end
+    for (tj = 0; tj < 3; tj = tj + 1)
+      if (tpv[tj]) begin
+        if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tpd[8*tj +: 8]; tqn_n = tqn_n + 3'd1; end
+        else tlost = 1'b1;
+      end
   end
 
   // ---- the scan of K: per word, the first empty slot and the lowest-energy unpinned one ----
@@ -631,7 +639,7 @@ module fuzz #(
       case (st)
         S_IDLE: begin
           ci <= 9'd0; cph <= 2'd0;
-          if (nx_go) cmd_pend <= 1'b0;
+          if (nx_go) begin cmd_pend <= nx_wait; cmd_pq <= nx_cmd; end
           if (st_n == S_PK) begin rnd <= 2'd0; slot_q <= d_slot; end
           else if (!nx_go && hang_pend) begin
             hang_pend <= 1'b0;
