@@ -357,8 +357,7 @@ module engine #(
   reg  [15:0] txq [0:3];
   reg  [1:0]  tx_rp, tx_wp;
   reg  [2:0]  tx_n;
-  reg  [15:0] rxq [0:7];
-  reg  [2:0]  rx_rp, rx_wp;
+  reg  [15:0] rxq [0:7];               // head first: a pop shifts the words down one
   reg  [3:0]  rx_n;
   wire [15:0] tx_head = txq[tx_rp];
   wire        tx_ne   = (tx_n != 3'd0);
@@ -369,9 +368,8 @@ module engine #(
   wire        rx_full = (rx_n == 4'd8) | (rxs_v & (rx_n == 4'd7));
   assign tx_count = tx_n;
   assign rx_count = rx_n;
-  assign rx_head  = rxq[rx_rp];
-  wire [2:0]  rx_rp1 = rx_rp + 3'd1;   // a sized wire, not inline index arithmetic (see project.v)
-  assign rx_next  = rxq[rx_rp1];
+  assign rx_head  = rxq[0];
+  assign rx_next  = rxq[1];
 
   // ---- the timed step: fields latched at its start (s_*), or straight from pf in the start cycle ----
   reg  [1:0]  s_kind;
@@ -1425,17 +1423,18 @@ module engine #(
   wire    tx_in  = tx_push && tx_n != 3'd4;
   wire    rx_in  = rx_push && !rx_full;
   wire    rx_out = rx_pop && rx_n != 4'd0;
+  wire [3:0] rx_wi = rx_n - {3'd0, rx_out};   // where the staged word lands, behind the last left
   integer fq;
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       tx_rp <= 2'd0; tx_wp <= 2'd0; tx_n <= 3'd0;
-      rx_rp <= 3'd0; rx_wp <= 3'd0; rx_n <= 4'd0;
+      rx_n <= 4'd0;
       rxs_v <= 1'b0; rxs_val <= 16'h0;
       for (fq = 0; fq < 4; fq = fq + 1) txq[fq] <= 16'h0;
       for (fq = 0; fq < 8; fq = fq + 1) rxq[fq] <= 16'h0;
     end else if (soft_reset) begin
       tx_rp <= 2'd0; tx_wp <= 2'd0; tx_n <= 3'd0;
-      rx_rp <= 3'd0; rx_wp <= 3'd0; rx_n <= 4'd0;
+      rx_n <= 4'd0;
       rxs_v <= 1'b0;
     end else begin
       if (tx_in) begin txq[tx_wp] <= tx_wdata; tx_wp <= tx_wp + 2'd1; end
@@ -1443,8 +1442,10 @@ module engine #(
       tx_n <= tx_n + {2'd0, tx_in} - {2'd0, tx_pop};
       rxs_v <= rx_in;
       if (rx_in) rxs_val <= rx_wval;
-      if (rxs_v) begin rxq[rx_wp] <= rxs_val; rx_wp <= rx_wp + 3'd1; end
-      if (rx_out) rx_rp <= rx_rp + 3'd1;
+      if (rx_out)
+        for (fq = 0; fq < 7; fq = fq + 1) rxq[fq] <= rxq[fq + 1];
+      for (fq = 0; fq < 8; fq = fq + 1)
+        if (rxs_v && rx_wi == fq) rxq[fq] <= rxs_val;
       rx_n <= rx_n + {3'd0, rxs_v} - {3'd0, rx_out};
     end
   end
