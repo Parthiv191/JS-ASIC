@@ -269,7 +269,8 @@ async def test_illegal(dut):
 
 @cocotb.test()
 async def test_host_err(dut):
-    """While an engine runs, column 1, LINE and REG_DATA writes are refused and set host_err."""
+    """While an engine runs, column 1, LINE and REG_DATA writes and column 1 reads are refused
+    and set host_err."""
     host = await start(dut, [li(1, 0x4242), br(BrCond.ALWAYS, 1)])  # runs forever
     await ClockCycles(dut.clk, 20)
     assert await eng_read(host, E_STATUS) == E_RUNNING | FIFOS_EMPTY
@@ -282,6 +283,9 @@ async def test_host_err(dut):
     await host.write(ERR_CLR, [1])
     await host.write(LINE, [0x00])
     assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    await host.write(ERR_CLR, [1])
+    await host.read_words(COL1, 1)   # a column 1 read while running: unspecified data (architecture §4)
+    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR, "column 1 read while running"
     await host.write(RUN, [0])
     await ClockCycles(dut.clk, 4)
     assert await get_reg(host, 1) == 0x4242, "REG_DATA write landed while running"
@@ -444,3 +448,33 @@ async def test_soft_reset_releases_pins(dut):
         await w
         first = oe.index(0)
         assert 1 not in oe[first:], f"alignment {pre}: pin 0 driven again after SOFT_RESET"
+
+
+@cocotb.test()
+async def test_dbg_halt(dut):
+    """DBG_HALT (0x0008, architecture §5) stops engine 0 at an instruction boundary: it reads
+    halted and not running, its registers stay put, and the host may rewrite the program. When
+    the bit clears, the engine refetches the word it stopped at, so the rewritten program runs:
+    here every word becomes HALT, and the increment the engine had prefetched must not run."""
+    DBG_HALT = 0x0008
+    inc = alu(AluOp.ADD, 1, 1, 1)
+    prog = [inc] * 400 + [Instr(Op.HALT)]   # straight-line: whatever word it stops at is an inc
+    await reset(dut)
+    host = Host(dut)
+    await run_program(host, [encode(i) for i in prog], 0)
+    await ClockCycles(dut.clk, 200)
+    await host.write(DBG_HALT, [1])
+    await ClockCycles(dut.clk, 20)
+    st = await eng_read(host, E_STATUS)
+    assert st & E_HALTED and not st & E_RUNNING, f"STATUS {st:#x} under DBG_HALT"
+    assert (await host.read(DBG_HALT, 1))[0] == 1
+    r1 = await get_reg(host, 1)
+    assert 0 < r1 < 300, f"r1 {r1}: stopped too early or too late"
+    await ClockCycles(dut.clk, 100)
+    assert await get_reg(host, 1) == r1, "r1 moved while halted"
+    await host.write_words(COL1, [encode(Instr(Op.HALT))] * 400)
+    await host.write(DBG_HALT, [0])
+    await wait_halted(host)
+    await host.write(DBG_HALT, [1])   # still halted by HALT, whatever DBG_HALT does
+    assert await get_reg(host, 1) == r1, "a stale word ran after the resume"
+    assert await eng_read(host, E_STATUS) & E_HALTED

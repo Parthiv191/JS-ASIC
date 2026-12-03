@@ -8,6 +8,7 @@
 //   4. Host access to both SRAM columns (0x1000, 0x3000).
 //   5. Engine 0 running a program from column 1 (engine.v), with the shared
 //      PROF, LINE, LANE, ABORT_PC and BUS tables.
+//   6. Engine 1 (own cycles ph = 1), and LOOPBACK between the two engines.
 // Pins as in architecture §8.
 module tt_um_prot_emu_SAP (
     input  wire [7:0] ui_in,    // Dedicated inputs
@@ -46,9 +47,10 @@ module tt_um_prot_emu_SAP (
   //   inside  = low ? 0 : high ? 1 : LOOPBACK ? 1 : uio_in, then 2 sync flops
   reg  [7:0] h_low, h_high;      // the host's drive flops
   wire [7:0] e0_low, e0_high;    // engine 0's drive flops
+  wire [7:0] e1_low, e1_high;    // engine 1's
   reg        loopback, gpio_override;
-  wire [7:0] drv_low  = h_low  | (gpio_override ? 8'h00 : e0_low);
-  wire [7:0] drv_high = h_high | (gpio_override ? 8'h00 : e0_high);
+  wire [7:0] drv_low  = h_low  | (gpio_override ? 8'h00 : e0_low  | e1_low);
+  wire [7:0] drv_high = h_high | (gpio_override ? 8'h00 : e0_high | e1_high);
   wire [7:0] drv_oe   = drv_low | drv_high;
   wire [7:0] pin_in   = ~drv_low & (drv_high | {8{loopback}} | uio_in);
 
@@ -112,9 +114,13 @@ module tt_um_prot_emu_SAP (
   wire       in_col1  = haddr[15:11] == 5'b00010;  // 0x1000-0x17FF
   wire       in_col2  = haddr[15:11] == 5'b00110;  // 0x3000-0x37FF
   wire       in_eng0  = haddr[15:8] == 8'h20;
+  wire       in_eng1  = haddr[15:8] == 8'h21;
+  wire       in_eng   = in_eng0 | in_eng1;
+  wire       es       = haddr[8];          // which engine an 0x2x00 access names
   wire [7:0] off      = haddr[7:0];
   wire       gwr      = hwr & in_glob;
   wire       ewr      = hwr & in_eng0;
+  wire       ewr1     = hwr & in_eng1;
 
   // ---- Engine 0 ----
   wire        e0_running, e0_halted, e0_irq, e0_fetch;
@@ -125,11 +131,19 @@ module tt_um_prot_emu_SAP (
   wire [11:0] e0_irq_id;
   wire [23:0] e0_now, e0_tb;
   wire [31:0] col1_dout;
-  wire        any_running = e0_running;
+  wire        e1_running, e1_halted, e1_irq, e1_fetch;
+  wire [8:0]  e1_fetch_addr, e1_pc, e1_fv_pc;
+  wire [3:0]  e1_fv_kind;
+  wire [15:0] e1_viol, e1_reg;
+  wire [5:0]  e1_evt;
+  wire [11:0] e1_irq_id;
+  wire [23:0] e1_now, e1_tb;
+  wire        any_running = e0_running | e1_running;
 
   // ---- Global registers and the shared tables ----
   reg  [7:0]  scratch, pin_out, pin_oe_set;
   reg  [1:0]  run, run_eff;   // run_eff: RUN, taking effect on the next ph = 0 cycle
+  reg  [1:0]  dbg_halt;       // DBG_HALT, one bit per engine (architecture §5)
   reg         host_err;
   reg  [63:0] line_cfg;       // LINE[0..7]
   reg  [383:0] prof_all;      // PROF[0..7], 6 bytes each (min, nom, max LE); PROF0 is ignored
@@ -143,23 +157,41 @@ module tt_um_prot_emu_SAP (
   wire [2:0]  e0_tx_count;
   wire [3:0]  e0_rx_count;
   wire [15:0] e0_rx_head, e0_rx_next;
+  reg  [1:0]  e1_role;
+  reg  [2:0]  e1_reg_sel;
+  reg  [7:0]  e1_reg_lo;
+  reg  [7:0]  e1_tx_lo;
+  wire [2:0]  e1_tx_count;
+  wire [3:0]  e1_rx_count;
+  wire [15:0] e1_rx_head, e1_rx_next;
 
   wire soft_reset0 = gwr & (off == 8'h05) & hwdata[0];
+  wire soft_reset1 = gwr & (off == 8'h05) & hwdata[1];
   wire irq_clr0    = gwr & (off == 8'h06) & hwdata[0];
+  wire irq_clr1    = gwr & (off == 8'h06) & hwdata[1];
   wire e0_reg_we   = ewr & (off == 8'h15) & ~e0_running;
-  reg        rx_snapped;   // the last engine-0 fetch was RXDATA's low byte (snap holds its word)
+  reg        rx_snapped;   // the last engine fetch was RXDATA's low byte (snap holds its word)
+  reg        rx_snap_es;   // ... of this engine
   reg        rx_pop_ok;    // the RXDATA high byte fetched last came from a valid word: pop it
+  wire e1_reg_we   = ewr1 & (off == 8'h15) & ~e1_running;
   // TXDATA (0x30, pair) pushes on its high byte; RXDATA (0x32, pair) pops once its high byte has
   // fully shifted out to the host (architecture §4), so read-ahead never pops
   wire e0_tx_push  = ewr & (off == 8'h31);
+  wire e1_tx_push  = ewr1 & (off == 8'h31);
   wire e0_rx_pop   = hsent & (hsent_addr == 16'h2033) & rx_pop_ok;
+  wire e1_rx_pop   = hsent & (hsent_addr == 16'h2133) & rx_pop_ok;
   wire [15:0] e0_viol_clr = {(ewr && off == 8'h07) ? hwdata : 8'h00,
                              (ewr && off == 8'h06) ? hwdata : 8'h00};
+  wire [15:0] e1_viol_clr = {(ewr1 && off == 8'h07) ? hwdata : 8'h00,
+                             (ewr1 && off == 8'h06) ? hwdata : 8'h00};
 
   // Illegal accesses (architecture §4); the rest need later blocks
   wire mem_wr = hwr & (in_col1 | in_col2);
-  wire refuse = (any_running & ((hwr & in_table) | (hwr & in_col1) | (ewr & off == 8'h15))) |
-                (e0_tx_push & (e0_tx_count == 3'd4));   // TX full: the word is dropped
+  // column 1 belongs to the fetch while an engine runs: host writes and reads are refused
+  wire refuse = (any_running & ((hwr & in_table) | ((hwr | hrd) & in_col1))) |
+                (ewr & off == 8'h15 & e0_running) | (ewr1 & off == 8'h15 & e1_running) |
+                (e0_tx_push & (e0_tx_count == 3'd4)) |   // TX full: the word is dropped
+                (e1_tx_push & (e1_tx_count == 3'd4));
 
   // LANE writes use one constant byte position per address: the gds flow's synthesis built the
   // variable byte index (lane_all[{off[3:0] - 4'h8, 3'd0} +: 8]) as a bit index, so LANE byte k
@@ -177,11 +209,16 @@ module tt_um_prot_emu_SAP (
       pin_oe_set    <= 8'h00;
       run           <= 2'b00;
       run_eff       <= 2'b00;
+      dbg_halt      <= 2'b00;
       host_err      <= 1'b0;
       e0_role       <= 2'd0;
       e0_reg_sel    <= 3'd0;
       e0_reg_lo     <= 8'h00;
       e0_tx_lo      <= 8'h00;
+      e1_role       <= 2'd0;
+      e1_reg_sel    <= 3'd0;
+      e1_reg_lo     <= 8'h00;
+      e1_tx_lo      <= 8'h00;
       for (k = 0; k < 8; k = k + 1) line_cfg[8*k +: 8] <= 8'h68 + k[7:0];  // released OD
       prof_all      <= 384'h0;
       lane_all      <= 128'h0;
@@ -190,11 +227,13 @@ module tt_um_prot_emu_SAP (
     end else begin
       if (ph) run_eff <= run;   // the next cycle has ph = 0
       if (soft_reset0) begin run[0] <= 1'b0; run_eff[0] <= 1'b0; end
+      if (soft_reset1) begin run[1] <= 1'b0; run_eff[1] <= 1'b0; end
       if (refuse) host_err <= 1'b1;
       if (gwr) begin
         case (off)
           8'h02: scratch <= hwdata;
-          8'h04: run <= hwdata[1:0] & 2'b01;  // engine 1 comes with layer 6
+          8'h04: run <= hwdata[1:0];
+          8'h08: dbg_halt <= hwdata[1:0];
           8'h07: if (hwdata[0]) host_err <= 1'b0;
           8'h0B: {loopback, gpio_override} <= hwdata[1:0];
           8'h0E: pin_out    <= hwdata;
@@ -225,6 +264,15 @@ module tt_um_prot_emu_SAP (
           default: ;
         endcase
       end
+      if (ewr1) begin
+        case (off)
+          8'h00: e1_role    <= hwdata[1:0];
+          8'h12: e1_reg_sel <= hwdata[2:0];
+          8'h14: e1_reg_lo  <= hwdata;
+          8'h30: e1_tx_lo   <= hwdata;
+          default: ;
+        endcase
+      end
     end
   end
 
@@ -239,11 +287,31 @@ module tt_um_prot_emu_SAP (
     end
   end
 
+  // each engine's selected shared profile, muxed here next to the table (PROF[1..7])
+  wire [2:0]  e0_prof_idx, e1_prof_idx;
+  reg  [47:0] e0_prof_sh, e1_prof_sh;
+  function [47:0] prof_of;   // PROF[i], i = 1..7 (0, IDLE, is handled in the engine)
+    input [2:0] i;
+    case (i)
+      3'd1: prof_of = prof_all[95:48];
+      3'd2: prof_of = prof_all[143:96];
+      3'd3: prof_of = prof_all[191:144];
+      3'd4: prof_of = prof_all[239:192];
+      3'd5: prof_of = prof_all[287:240];
+      3'd6: prof_of = prof_all[335:288];
+      default: prof_of = prof_all[383:336];
+    endcase
+  endfunction
+  always @* begin
+    e0_prof_sh = prof_of(e0_prof_idx);
+    e1_prof_sh = prof_of(e1_prof_idx);
+  end
+
   engine #(.E(0)) u_eng0 (
-      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0),
+      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_tab(prof_all[383:48]), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
+      .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
       .fetch(e0_fetch), .fetch_addr(e0_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e0_low), .drv_high(e0_high),
       .reg_sel(e0_reg_sel), .reg_we(e0_reg_we), .reg_wdata({hwdata, e0_reg_lo}),
@@ -253,6 +321,22 @@ module tt_um_prot_emu_SAP (
       .now_o(e0_now), .tb_o(e0_tb),
       .tx_push(e0_tx_push), .tx_wdata({hwdata, e0_tx_lo}), .tx_count(e0_tx_count),
       .rx_pop(e0_rx_pop), .rx_count(e0_rx_count), .rx_head(e0_rx_head), .rx_next(e0_rx_next)
+  );
+
+  engine #(.E(1)) u_eng1 (
+      .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
+      .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
+      .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
+      .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
+      .fetch(e1_fetch), .fetch_addr(e1_fetch_addr), .sram_dout(col1_dout),
+      .drv_low(e1_low), .drv_high(e1_high),
+      .reg_sel(e1_reg_sel), .reg_we(e1_reg_we), .reg_wdata({hwdata, e1_reg_lo}),
+      .reg_rdata(e1_reg), .viol_clr(e1_viol_clr), .irq_clr(irq_clr1),
+      .running(e1_running), .halted(e1_halted), .viol(e1_viol), .evt(e1_evt),
+      .irq(e1_irq), .irq_id(e1_irq_id), .xpc(e1_pc), .fv_pc(e1_fv_pc), .fv_kind(e1_fv_kind),
+      .now_o(e1_now), .tb_o(e1_tb),
+      .tx_push(e1_tx_push), .tx_wdata({hwdata, e1_tx_lo}), .tx_count(e1_tx_count),
+      .rx_pop(e1_rx_pop), .rx_count(e1_rx_count), .rx_head(e1_rx_head), .rx_next(e1_rx_next)
   );
 
   // No boot controller yet (Plus), so boot is always done and never fails.
@@ -287,7 +371,7 @@ module tt_um_prot_emu_SAP (
       .clk(clk), .rst_n(rst_n_sync),
       .en((commit | hrd) & in_col1), .we(commit), .addr(haddr[10:2]),
       .wdata(mem_wdata), .rdata_q(col1_q),
-      .f_en(e0_fetch), .f_addr(e0_fetch_addr), .dout(col1_dout)
+      .f_en(e0_fetch | e1_fetch), .f_addr(e1_fetch ? e1_fetch_addr : e0_fetch_addr), .dout(col1_dout)
   );
 
   mem_port u_col2 (
@@ -306,32 +390,49 @@ module tt_um_prot_emu_SAP (
   reg [23:0] e_val;    // the engine register that `off` falls in
   reg [1:0]  e_byte;   // which byte of it
   reg        e_multi;  // multi-byte: the low byte snapshots, the rest read `snap`
+  // the engine an 0x2x00 read names (address bit 8)
+  wire [5:0] x_evt = es ? e1_evt : e0_evt;
+  wire [3:0] x_fv_kind = es ? e1_fv_kind : e0_fv_kind;
+  wire [8:0] x_fv_pc = es ? e1_fv_pc : e0_fv_pc;
+  wire x_halted = es ? e1_halted : e0_halted;
+  wire [11:0] x_irq_id = es ? e1_irq_id : e0_irq_id;
+  wire [23:0] x_now = es ? e1_now : e0_now;
+  wire [8:0] x_pc = es ? e1_pc : e0_pc;
+  wire [15:0] x_reg = es ? e1_reg : e0_reg;
+  wire x_running = es ? e1_running : e0_running;
+  wire [3:0] x_rx_count = es ? e1_rx_count : e0_rx_count;
+  wire [15:0] x_rx_head = es ? e1_rx_head : e0_rx_head;
+  wire [15:0] x_rx_next = es ? e1_rx_next : e0_rx_next;
+  wire [23:0] x_tb = es ? e1_tb : e0_tb;
+  wire [2:0] x_tx_count = es ? e1_tx_count : e0_tx_count;
+  wire [15:0] x_viol = es ? e1_viol : e0_viol;
+
   always @* begin
     e_val = 24'h0; e_byte = 2'd0; e_multi = 1'b0;
     case (off)
       // STATUS: running, halted, TX full, TX empty, RX full, RX empty; FIFO counts: TX [3:0], RX [7:4]
-      8'h02:        e_val = {18'h0, e0_rx_count == 4'd0, e0_rx_count == 4'd8,
-                             e0_tx_count == 3'd0, e0_tx_count == 3'd4, e0_halted, e0_running};
-      8'h03:        e_val = {16'h0, e0_rx_count, 1'b0, e0_tx_count};
+      8'h02:        e_val = {18'h0, x_rx_count == 4'd0, x_rx_count == 4'd8,
+                             x_tx_count == 3'd0, x_tx_count == 3'd4, x_halted, x_running};
+      8'h03:        e_val = {16'h0, x_rx_count, 1'b0, x_tx_count};
       // RXDATA. The low byte's fetch snapshots the whole word and whether it is valid (bit 16);
       // the high byte comes from that snapshot, and the pop happens only if it was valid, so a
       // word pushed between the two fetches stays in the FIFO. The low byte is fetched one byte
       // ahead: if the byte now shifting out is a valid RXDATA high byte, it pops when it
       // finishes, so the low byte comes from the next entry
       8'h32:        begin e_multi = 1'b1;
-                      e_val = (htx_valid && htx_addr == 16'h2033 && rx_pop_ok) ?
-                                ((e0_rx_count >= 4'd2) ? {8'h1, e0_rx_next} : 24'h0) :
-                                ((e0_rx_count != 4'd0) ? {8'h1, e0_rx_head} : 24'h0);
+                      e_val = (htx_valid && htx_addr == {7'h10, es, 8'h33} && rx_pop_ok) ?
+                                ((x_rx_count >= 4'd2) ? {8'h1, x_rx_next} : 24'h0) :
+                                ((x_rx_count != 4'd0) ? {8'h1, x_rx_head} : 24'h0);
                     end
-      8'h04, 8'h05: begin e_val = {15'h0, e0_pc};      e_multi = 1'b1; end
-      8'h06, 8'h07: begin e_val = {8'h0, e0_viol};     e_multi = 1'b1; end
-      8'h08:        e_val = {18'h0, e0_evt};
-      8'h0A, 8'h0B: begin e_val = {12'h0, e0_irq_id};  e_multi = 1'b1; end
-      8'h0C, 8'h0D: begin e_val = {15'h0, e0_fv_pc};   e_multi = 1'b1; end
-      8'h0E:        e_val = {20'h0, e0_fv_kind};
-      8'h14, 8'h15: begin e_val = {8'h0, e0_reg};      e_multi = 1'b1; end
-      8'h16, 8'h17, 8'h18: begin e_val = e0_tb;        e_multi = 1'b1; end
-      8'h1A, 8'h1B, 8'h1C: begin e_val = e0_now;       e_multi = 1'b1; end
+      8'h04, 8'h05: begin e_val = {15'h0, x_pc};      e_multi = 1'b1; end
+      8'h06, 8'h07: begin e_val = {8'h0, x_viol};     e_multi = 1'b1; end
+      8'h08:        e_val = {18'h0, x_evt};
+      8'h0A, 8'h0B: begin e_val = {12'h0, x_irq_id};  e_multi = 1'b1; end
+      8'h0C, 8'h0D: begin e_val = {15'h0, x_fv_pc};   e_multi = 1'b1; end
+      8'h0E:        e_val = {20'h0, x_fv_kind};
+      8'h14, 8'h15: begin e_val = {8'h0, x_reg};      e_multi = 1'b1; end
+      8'h16, 8'h17, 8'h18: begin e_val = x_tb;        e_multi = 1'b1; end
+      8'h1A, 8'h1B, 8'h1C: begin e_val = x_now;       e_multi = 1'b1; end
       default: ;
     endcase
     case (off)
@@ -347,12 +448,14 @@ module tt_um_prot_emu_SAP (
       hrdata <= 8'h00;
       snap   <= 24'h0;
       rx_snapped <= 1'b0;
+      rx_snap_es <= 1'b0;
       rx_pop_ok  <= 1'b0;
     end else begin
       rd_q <= {rd_q[2:0], hrd};
       if (rd_q[3]) begin
-        rx_snapped <= in_eng0 && off == 8'h32;
-        if (in_eng0 && off == 8'h33) rx_pop_ok <= rx_snapped & snap[16];
+        rx_snapped <= in_eng && off == 8'h32;
+        rx_snap_es <= es;
+        if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16];
         if (in_glob)
           case (off)
             8'h00:   hrdata <= ID;
@@ -360,7 +463,8 @@ module tt_um_prot_emu_SAP (
             8'h02:   hrdata <= scratch;
             8'h03:   hrdata <= status;
             8'h04:   hrdata <= {6'b0, run};
-            8'h06:   hrdata <= {7'b0, e0_irq};
+            8'h08:   hrdata <= {6'b0, dbg_halt};
+            8'h06:   hrdata <= {6'b0, e1_irq, e0_irq};
             8'h0B:   hrdata <= {6'b0, loopback, gpio_override};
             8'h0C:   hrdata <= uio_s;    // PINS: the synchronized pins
             8'h0D:   hrdata <= drv_oe;   // PIN_OE: what the chip drives, before LOOPBACK
@@ -370,8 +474,8 @@ module tt_um_prot_emu_SAP (
             8'h1D:   hrdata <= SIZES[31:24];
             default: hrdata <= 8'h00;
           endcase
-        else if (in_eng0) begin
-          if (off == 8'h33)              hrdata <= rx_snapped ? snap[15:8] : 8'h00;
+        else if (in_eng) begin
+          if (off == 8'h33)              hrdata <= (rx_snapped && rx_snap_es == es) ? snap[15:8] : 8'h00;
           else if (e_multi && e_byte != 2'd0) hrdata <= snap[{e_byte, 3'b000} +: 8];
           else                           hrdata <= e_val[7:0];
           if (e_multi && e_byte == 2'd0) snap <= e_val;
@@ -388,7 +492,8 @@ module tt_um_prot_emu_SAP (
   reg [7:0] uo_q;
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) uo_q <= 8'b0101_0000;
-    else             uo_q <= {e0_running, 1'b1, 1'b0, 1'b1, 1'b0, |e0_viol, e0_irq, miso};
+    else             uo_q <= {e0_running | e1_running, 1'b1, 1'b0, 1'b1, 1'b0,
+                                  |e0_viol | |e1_viol, e0_irq | e1_irq, miso};
   end
 
   wire tm_drive = testmode & ui_s[6];   // uio outputs the registered ui_in

@@ -35,10 +35,14 @@ module engine #(
     input  wire         ph,           // free-running phase bit
     input  wire         run,          // RUN, already aligned to a ph = 0 cycle
     input  wire         soft_reset,   // pulse: back to the reset state
+    input  wire         dbg_halt,     // DBG_HALT: stop at the next instruction boundary
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
     input  wire [63:0]  line_cfg,     // LINE[0..7]: pin[2:0] od[3] owner[5:4] idle[6] gated[7]
     input  wire [95:0]  lane_cfg,     // LANE[0..3], bytes b0-b2 (architecture §4)
-    input  wire [335:0] prof_tab,     // PROF[1..7]: {max, nom, min} per profile
+    // Profiles, {max, nom, min}: the top muxes the shared PROF[1..7] by prof_idx next to the
+    // table, so each engine takes 48 wires, not the whole table. PROF0 is IDLE.
+    output wire [2:0]   prof_idx,
+    input  wire [47:0]  prof_sh,      // PROF[prof_idx], for prof_idx 1..7
     input  wire [8:0]   abort_pc,
     input  wire [15:0]  bus_cfg,      // {BUS_CONFIRM, b[2:0], a[2:0], BUS_KIND} (architecture §4)
     input  wire [7:0]   pin_in,       // every pin as it is now (drives merged, before sync)
@@ -60,7 +64,7 @@ module engine #(
     input  wire [15:0]  viol_clr,     // W1C
     input  wire         irq_clr,
     output wire         running,
-    output reg          halted,
+    output wire         halted,       // HALT, ILLEGAL or DBG_HALT
     output reg  [15:0]  viol,
     output reg  [5:0]   evt,
     output reg          irq,
@@ -118,6 +122,13 @@ module engine #(
   wire s0  = run & ~started & own;  // first own cycle after RUN rises
   assign running = run & started & ~halted;
 
+  // DBG_HALT (architecture §5): no instruction starts while it is set; the engine stops at the
+  // next instruction boundary and reads halted. When it clears, the engine refetches the word at
+  // fpc (the host may have changed it) and goes on from there. Time freezes as at a HALT.
+  reg  halt_r;                      // HALT or ILLEGAL
+  reg  dbg_h;                       // stopped by DBG_HALT
+  assign halted = halt_r | dbg_h;
+
   // ---- fetch and the prefetch register ----
   reg  [31:0] pf;
   (* keep *) reg [3:0] pf_pi;      // a copy of pf[20:17] that only drives the profile mux
@@ -131,7 +142,9 @@ module engine #(
   reg  [2:0]  pop_rd;
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
-  wire start = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
+  wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
+  wire start = bound & ~dbg_halt;
+  wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
 
   // ---- decode (from pf, in the start cycle) ----
   wire [4:0]  op      = pf[31:27];
@@ -271,8 +284,15 @@ module engine #(
   end
 
   wire abort_fetch = abort_pend & own & running;
-  assign fetch      = s0 | (start & ~stop_op) | abort_fetch;
-  assign fetch_addr = s0 ? 9'd0 : abort_fetch ? abort_pc : next_pc;
+  assign fetch      = s0 | (start & ~stop_op) | abort_fetch | dbg_rs;
+  assign fetch_addr = s0 ? 9'd0 : abort_fetch ? abort_pc : dbg_rs ? fpc : next_pc;
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n)                        dbg_h <= 1'b0;
+    else if (soft_reset || !run || s0) dbg_h <= 1'b0;
+    else if (bound && dbg_halt)        dbg_h <= 1'b1;
+    else if (dbg_rs)                   dbg_h <= 1'b0;
+  end
 
   // ---- time ----
   reg  [23:0]        now_r;
@@ -319,18 +339,15 @@ module engine #(
   reg         s_srcfifo, s_fwait;      // src = FIFO; still waiting for the word
   reg  signed [23:0] slot_age, samp_age;
 
-  reg  [47:0] p7;                      // this engine's private profile 7, copied at RUN
+  // Profile 7 is per-engine (isa §1), initialised from the shared PROF7 at RUN and then written
+  // only by PROF, which isn't built (it halts as ILLEGAL): until it is, it always equals PROF7,
+  // so it comes from the shared table like the others. Restore the private copy with PROF.
   reg  [47:0] prof;
+  assign prof_idx = pf_pi[2:0];
   always @* begin
     case (pf_pi[2:0])
       3'd0:    prof = {16'hFFFF, 16'h0000, 16'h0000};   // IDLE = (0, 0, INF)
-      3'd7:    prof = p7;
-      3'd1:    prof = prof_tab[0 +: 48];     // explicit: no inline index arithmetic (see project.v)
-      3'd2:    prof = prof_tab[48 +: 48];
-      3'd3:    prof = prof_tab[96 +: 48];
-      3'd4:    prof = prof_tab[144 +: 48];
-      3'd5:    prof = prof_tab[192 +: 48];
-      default: prof = prof_tab[240 +: 48];   // 6
+      default: prof = prof_sh;
     endcase
   end
 
@@ -988,7 +1005,7 @@ module engine #(
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       started  <= 1'b0;
-      halted   <= 1'b0;
+      halt_r   <= 1'b0;
       pf       <= 32'h0;   // NOP
       pf_pi    <= 4'h0;
       pf_li    <= 2'd0;
@@ -1019,7 +1036,6 @@ module engine #(
       fv_pc    <= 9'd0;
       fv_kind  <= 4'd0;
       fv_valid <= 1'b0;
-      p7       <= {16'hFFFF, 32'h0};
       acc_pend <= 1'b0; acc_clrq <= 1'b0; wq_v <= 1'b0; wq_rd <= 3'd0; wq_val <= 16'h0;
       ev_q <= 11'h0; evpc_q <= 9'd0; evq_st <= 1'b0;
       pop_wait <= 1'b0; pop_rd <= 3'd0; stalled <= 1'b0; s_srcfifo <= 1'b0; s_fwait <= 1'b0;
@@ -1040,7 +1056,7 @@ module engine #(
       for (ri = 0; ri < 8; ri = ri + 1) r[ri] <= 16'h0;
     end else if (soft_reset) begin
       started  <= 1'b0;
-      halted   <= 1'b0;
+      halt_r   <= 1'b0;
       pf       <= 32'h0;
       pf_pi    <= 4'h0;
       pf_li    <= 2'd0;
@@ -1117,7 +1133,7 @@ module engine #(
         stalled  <= 1'b0;
         s_fwait  <= 1'b0;
         started  <= 1'b1;
-        halted   <= 1'b0;
+        halt_r   <= 1'b0;
         pf_valid <= 1'b0;
         skip     <= 11'd0;
         busy     <= 1'b0;
@@ -1131,7 +1147,6 @@ module engine #(
         acc_pend <= 1'b0;
         acc_clrq <= 1'b0;
         to_flag  <= 1'b0;
-        p7       <= prof_tab[288 +: 48];
         // preload: the engine sees idle levels at now 0-1 and the real wire from
         // now 2 (as of now 0), as the model does
         sync_s   <= preload;
@@ -1234,6 +1249,7 @@ module engine #(
           lg_v2      <= 1'b0;
         end
         if (abort_fetch) abort_pend <= 1'b0;
+        if (dbg_rs) pf_valid <= 1'b0;
 
         if (start) begin
           pf_valid <= 1'b0;
@@ -1261,7 +1277,7 @@ module engine #(
           endcase
           if (stop_op) begin
             // HALT and ILLEGAL: PP lines keep their level, OD lines are released (isa §4.1)
-            halted   <= 1'b1;
+            halt_r   <= 1'b1;
             drv_low  <= drv_low & ~od_pins;
             drv_high <= drv_high & ~od_pins;
             lg_v1    <= 1'b0;
