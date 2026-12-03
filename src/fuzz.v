@@ -706,14 +706,16 @@ module fuzz #(
               end
             end
           end
-          if (st_n == S_OT) begin ci <= 9'd0; res_v <= 1'b1; res <= n_q; end   // rd := the final length
+          if (st_n == S_OT) begin   // rd := the final length; in wire mode also src = FZ's first element
+            ci <= 9'd0; res_v <= 1'b1; res <= n_q;
+            if (wire_m) pf_f <= {2'b00, n_q};
+          end
         end
         S_OT: ot_q <= d[1:0];
         S_OP: begin pos_q <= d_pos; msk_q <= mask[d_pos]; end
         S_OO: begin cnt <= cnt - 2'd1; wt_q <= ot_q; wv_q <= d[7:0]; end
         S_FIN: if (st_n == S_IDLE) begin
-          if (wire_m) pf_f <= {2'b00, n_q};
-          else if (n_q < 6'd2) pf_b <= 8'h00;
+          if (!wire_m && n_q < 6'd2) pf_b <= 8'h00;
           pf_bv <= 1'b1; qf <= 6'd0; rd_phys <= stg_phys;
         end
         S_EBT: begin   // the bitmap's verdict: rd := new
