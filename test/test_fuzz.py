@@ -279,13 +279,16 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     assert int(u.lfsr.value) == unit.lfsr, "LFSR after the seed write"
     worst = {}
     probe = cocotb.start_soon(budget_probe(dut, worst))
-    ops = set()
+    ops, log = set(), []
     for it in range(1, iters + 1):
         before = (unit.stats.hangs, unit.stats.evictions, unit.stats.empty_picks, unit.stats.not_saved)
+        lens = list(unit.length)
         lfsr0 = unit.lfsr
         rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
         ops.update(t.split()[0] for t in unit.trace)
         hung = unit.stats.hangs != before[0]
+        log.append(dict(lens=lens, trace=list(unit.trace), events=None if hung else unit.events,
+                        tokens=list(unit.tokens)))
         if not await run_iteration(dut, host, rep):
             raise AssertionError("first iteration misaligned; rerun needs a fresh model state")
         got = int(u.lfsr.value)
@@ -315,7 +318,7 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     assert worst.get("next rd", 0) <= 47 and worst.get("next idle", 0) <= 48, worst
     assert worst.get("end rd", 0) <= 39 and worst.get("end idle", 0) <= 41, worst
     if stats is not None:
-        stats.update(ops=ops, s=unit.stats, log=unit.history, worst=worst)
+        stats.update(ops=ops, s=unit.stats, log=unit.history, worst=worst, iters=log)
     return unit
 
 
@@ -438,12 +441,61 @@ def fz_wire():
 
 @cocotb.test(skip=GL)
 async def test_fuzz_wire(dut):
-    """Wire mode, 16 iterations from a 2-byte seed with byte 3 masked: lengths change with
-    DELETE, DUP and SPLICE, src = FZ sends the length first, and everything matches the model."""
-    cfg = FuzzConfig(seed=0xBEEF, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    """Wire mode, byte 3 masked: lengths change with DELETE, DUP and SPLICE, src = FZ sends the
+    length first, and everything matches the model. Two campaigns of 16 iterations:
+    - seed 0xBEEF from 2- and 5-byte seeds: DUP and SPLICE change the length;
+    - seed 2 from 5- and 9-byte seeds: its first iteration deletes inside a 5-byte parent, so the
+      shortened length is a multiple of 4, where DELETE reads one source word past its output."""
     st = {}
+    cfg = FuzzConfig(seed=0xBEEF, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
     await campaign(dut, cfg, {0: (b"\x12\x34", 15, False), 1: (b"\x56\x78\x9a\xbc\xde", 15, False)},
                    16, check_every=4, stats=st, img=fz_wire())
     lens = {len(f.data) for f in st["log"]}
     dut._log.info(f"ops {sorted(st['ops'])}; message lengths saved {sorted(lens)}")
-    assert len(lens) >= 3, lens
+    assert {"dup", "splice"} <= st["ops"] and len(lens) >= 3, (st["ops"], lens)
+    cfg = FuzzConfig(seed=2, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    await campaign(dut, cfg, {0: (b"\x12\x34\x56\x78\x9a", 15, False), 1: (bytes(range(1, 10)), 15, False)},
+                   16, check_every=4, stats=st, img=fz_wire())
+    deletes = [it for it in st["iters"] for t in it["trace"] if t.startswith("delete")
+               and it["lens"][int(it["trace"][0].split()[1])] % 4 == 1]
+    assert deletes, "no wire DELETE that leaves a multiple of 4 bytes"
+
+
+def fz_send():
+    """ctl: fz.next, then all 32 staged bytes out (8-bit src = FZ XFERs, tight timing: the
+    OVERRUNs it logs are the event mask), then a 16-bit reply from dev (two tokens), fz.end."""
+    d = Description("fz_send", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    rx = d.line("rx", owner="dev", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    bit = d.profile("BIT", nom=20, min=19, max=21)
+    with d.only("ctl"):
+        d.fz_next("r0")
+    with d.only("dev"):
+        d.li("r5", 0x5AA5)
+    for _ in range(32):
+        d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r2")
+    d.cond("fall", rx, owner="dev")
+    d.hold(rx, 0, owner="dev", prof=bit)
+    d.xfer(16, rx, owner="dev", prof=bit, src="r5", dst="r3")
+    d.hold(rx, 1, owner="dev", prof=bit)
+    with d.only("ctl"):
+        d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_send(dut):
+    """32-byte messages sent whole (every staged byte is checked on the wire), from 32 distinct
+    seed slots: DELETE and DUP below the last word (the cross-word carry), a nonzero event mask
+    folded at every fz.end (the tight XFERs' OVERRUNs), and a 16-bit reply (a two-token step)."""
+    cfg = FuzzConfig(seed=1, length=32, bitmap_bits=4096)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1 + (7 * k) % 15, False) for k in range(32)}
+    st = {}
+    await campaign(dut, cfg, seeds, 8, check_every=2, stats=st, img=fz_send())
+    acted = {t.split()[0] for it in st["iters"] for t in it["trace"]
+             if t.split()[0] in ("delete", "dup") and int(t.split()[1]) < 28}
+    assert acted == {"delete", "dup"}, acted
+    assert all(it["events"] for it in st["iters"]), [it["events"] for it in st["iters"]]
+    assert all(it["tokens"][-2:] == [0xA5, 0x5A] for it in st["iters"]), [it["tokens"] for it in st["iters"]]
