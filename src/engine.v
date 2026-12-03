@@ -554,11 +554,10 @@ module engine #(
   reg                done, abort_now, to_set, fpush;
   reg  [10:0]        ev;            // event kinds logged this cycle
   reg                drv_en, drv_v;
-  reg                wr_en;
-  reg  [2:0]         wr_rd;
-  reg  [15:0]        wr_val;
+  reg                wr_en;         // write value to the step's register (MEAS rd, or XFER dst)
   // next-cycle ages: *_nx already includes this cycle's + 1; tb/anc update only when *_upd
-  reg  signed [23:0] tb_nx, anc_nx, slot_nx, samp_nx, s_cur, s_cur_p1;
+  // (the anchor only ever moves to tb's new value, so anc_upd takes tb_nx)
+  reg  signed [23:0] tb_nx, slot_nx, samp_nx, s_cur, s_cur_p1;
   reg                tb_upd, anc_upd;
   reg                acc_clr, acc_add;
   reg                k_inc, j_inc, smp;
@@ -577,23 +576,22 @@ module engine #(
   reg  [5:0]         e_nx;
   reg  [2:0]         sr_nx;
   reg  signed [23:0] et;
-  reg  [15:0]        rx_new;
   reg  [15:0]        value;         // the step's record value
   reg                sample_tr;     // a follower sample (trace)
 
   reg signed [23:0] m;
   reg               in_win;
-  reg [15:0]        rxs;
+  reg [15:0]        rxs;           // the bits received so far, after this cycle (s_rx's next)
 
   always @* begin
     done = 1'b0; abort_now = 1'b0; to_set = 1'b0; ev = 11'h0; fpush = 1'b0;
     drv_en = 1'b0; drv_v = 1'b0;
-    wr_en = 1'b0; wr_rd = 3'd0; wr_val = 16'h0;
-    tb_upd = rebase; anc_upd = 1'b0; tb_nx = tbx_p1; anc_nx = anc_p1;
+    wr_en = 1'b0;
+    tb_upd = rebase; anc_upd = 1'b0; tb_nx = tbx_p1;
     slot_nx = c_slot_p1; samp_nx = c_samp_p1; s_cur = c_samp; s_cur_p1 = c_samp_p1;
     acc_clr = 1'b0; acc_add = 1'b0;
     k_inc = 1'b0; j_inc = 1'b0; smp = 1'b0;
-    rx_new = c_rx; value = 16'h0; sample_tr = 1'b0;
+    value = 16'h0; sample_tr = 1'b0;
     m = 24'sd0; in_win = 1'b0; rxs = c_rx;
     ck_en = 1'b0; ck_v = 1'b0; nodst = 1'b0; ck_ev = 1'b0; lead = 1'b0; launch = 1'b0;
     lp_nx = c_lp; lcnt_nx = c_lcnt; e_nx = c_e; sr_nx = {c_sr[1:0], 1'b0}; ldly = 4'd0; et = 24'sd0;
@@ -613,8 +611,8 @@ module engine #(
               if (samp_age >= EDGE_LAT && inp) begin   // inp: the COND's line, the clock
                 et = tbx - EDGE_LAT;
                 value = c_meas ? clamp16(et) : 16'h0;
-                if (c_meas) begin wr_en = 1'b1; wr_rd = c_rd; wr_val = clamp16(et); end
-                tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1; anc_nx = EDGE_LAT + 24'sd1;
+                if (c_meas) wr_en = 1'b1;
+                tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                 acc_clr = 1'b1;
                 wt_nx = 1'b0; done = 1'b1;
               end else if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin
@@ -622,9 +620,9 @@ module engine #(
                 if (c_abort) abort_now = 1'b1;
                 else begin
                   to_set = 1'b1;
-                  tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1;
+                  tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
                   value = c_meas ? 16'hFFFF : 16'h0;
-                  if (c_meas) begin wr_en = 1'b1; wr_rd = c_rd; wr_val = 16'hFFFF; end
+                  if (c_meas) wr_en = 1'b1;
                 end
                 wt_nx = 1'b0; done = 1'b1;
               end
@@ -638,16 +636,16 @@ module engine #(
                   if (c_abort) abort_now = 1'b1;
                   else begin
                     to_set = 1'b1;
-                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1;
+                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
                     value = c_meas ? 16'hFFFF : 16'h0;
-                    if (c_meas) begin wr_en = 1'b1; wr_rd = c_rd; wr_val = 16'hFFFF; end
+                    if (c_meas) wr_en = 1'b1;
                   end
                   wt_nx = 1'b0; done = 1'b1;
                 end
               end else begin
                 value  = c_meas ? clamp16(tbx) : 16'h0;
-                if (c_meas) begin wr_en = 1'b1; wr_rd = c_rd; wr_val = clamp16(tbx); end
-                tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1;
+                if (c_meas) wr_en = 1'b1;
+                tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
                 done = 1'b1;
               end
             end
@@ -661,8 +659,8 @@ module engine #(
               m = tbx - et;
               if (c_min != 16'h0 && m + QUANT < u16(c_min)) ev[EARLY] = 1'b1;   // m < min - QUANT
               value = c_meas ? clamp16(m) : 16'h0;
-              if (c_meas) begin wr_en = 1'b1; wr_rd = c_rd; wr_val = clamp16(m); end
-              tb_upd = 1'b1; tb_nx = et + 24'sd1; anc_upd = 1'b1; anc_nx = et + 24'sd1;
+              if (c_meas) wr_en = 1'b1;
+              tb_upd = 1'b1; tb_nx = et + 24'sd1; anc_upd = 1'b1;
               acc_clr = 1'b1; bus_clr = c_bus;
               done = 1'b1;
             end else if (c_bus && c_level && evt[0] && c_abort) begin
@@ -672,10 +670,10 @@ module engine #(
               if (c_abort) abort_now = 1'b1;
               else begin
                 to_set = 1'b1;
-                tb_upd = 1'b1; tb_nx = tbx_p1 - nom; anc_upd = 1'b1; anc_nx = tbx_p1 - nom;
+                tb_upd = 1'b1; tb_nx = tbx_p1 - nom; anc_upd = 1'b1;
                 acc_clr = 1'b1;
                 value  = c_meas ? 16'hFFFF : 16'h0;
-                if (c_meas) begin wr_en = 1'b1; wr_rd = c_rd; wr_val = 16'hFFFF; end
+                if (c_meas) wr_en = 1'b1;
               end
               done = 1'b1;
             end
@@ -739,14 +737,14 @@ module engine #(
                     wt_end = 1'b1; wt_nx = 1'b0;
                     slot_nx = (EDGE_LAT + 24'sd1) - nom;
                     if (c_e == {c_n1, 1'b1} + 6'd1) begin   // after the last edge: tb := its real rise
-                      tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1; anc_nx = EDGE_LAT + 24'sd1;
+                      tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                     end
                   end else if (bounded && samp_age + nom > u16(c_max) + (EDGE_LAT + QUANT)) begin
                     ev[TIMEOUT] = 1'b1;
                     if (c_abort) abort_now = 1'b1;
                     else begin
                       to_set = 1'b1; nodst = 1'b1;
-                      tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1;
+                      tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
                       lg_reg = 1'b1;
                     end
                     wt_nx = 1'b0; done = 1'b1;
@@ -777,7 +775,7 @@ module engine #(
                   if (c_abort) abort_now = 1'b1;
                   else begin
                     to_set = 1'b1; nodst = 1'b1;
-                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1;
+                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
                     lg_reg = 1'b1;
                   end
                   done = 1'b1;
@@ -793,7 +791,7 @@ module engine #(
                 if (c_own && c_str && ck_v) begin wt_nx = 1'b1; samp_nx = 24'sd1; end   // a release
                 if (busy && e_nx == {c_n1, 1'b1} + 6'd1) begin   // the n-th trailing edge: tb, the anchor
                   tb_upd = 1'b1; tb_nx = c_own ? 24'sd1 : EDGE_LAT + 24'sd1;
-                  anc_upd = 1'b1; anc_nx = tb_nx; acc_clr = 1'b1;
+                  anc_upd = 1'b1; acc_clr = 1'b1;
                 end
               end
               // launches (the lines it owns)
@@ -826,7 +824,6 @@ module engine #(
                 // trace: the first followed line on tr_sample; tr_sample2 only when both are
                 j_inc = 1'b1; sample_tr = !c_do | (c_dx & !c_mine2); sample_tr2 = c_dx & !c_mine2 & !c_do;
               end
-              rx_new = rxs;
               // completion needs 2n >= 2 edges, at most one a cycle: never in the start cycle
               if (busy && !done && (e_nx == {c_n1, 1'b1} + 6'd1) && !(wt_nx && !wt_end) &&
                   (!((!c_do || c_od) || (c_dx && (!c_mine2 || c_od2))) ||
@@ -860,7 +857,7 @@ module engine #(
               end
               // an OD owner reads its bits back where a follower samples them (isa §6)
               if (c_od && c_j[3:0] <= c_n1 && !c_j[4] && c_samp >= 24'sd0) begin
-                rxs = c_rx; rxs[pos_j] = inp; rx_new = rxs;
+                rxs = c_rx; rxs[pos_j] = inp;
                 j_inc = 1'b1; samp_nx = c_samp_p1 - nom;
                 if (c_j[3:0] == c_n1) begin
                   tb_upd = 1'b1; tb_nx = slot_nx;     // base + n*P, after this cycle's drive
@@ -887,7 +884,7 @@ module engine #(
             if (!abort_now && s_cur >= 24'sd0) begin
               if (s_cur > 24'sd0) ev[OVERRUN] = 1'b1;
               sample_tr = 1'b1;
-              rxs = c_rx; rxs[pos_j] = inp; rx_new = rxs;
+              rxs = c_rx; rxs[pos_j] = inp;
               j_inc = 1'b1; acc_add = 1'b1;
               if (c_j[3:0] == c_n1) begin
                 tb_upd = 1'b1; tb_nx = s_cur_p1 - nom + h3;   // a + (n - ak)P
@@ -899,7 +896,7 @@ module engine #(
             if (abort_now) done = 1'b1;
           end
           if (done && !abort_now && !nodst && c_dst[3]) begin
-            wr_en = 1'b1; wr_rd = c_dst[2:0]; wr_val = value;
+            wr_en = 1'b1;
           end
           // dst = FIFO pushes in follow mode only (isa §4.3); a full RX FIFO drops it (§4.9)
           // dst = FIFO pushes in every engine that drives fewer than all of the step's data lines
@@ -914,7 +911,7 @@ module engine #(
       if (abort_now) begin
         ev[ABORT] = 1'b1;
         done = 1'b1;
-        tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1;
+        tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
         wr_en = 1'b0;
       end
 
@@ -927,7 +924,7 @@ module engine #(
         abort_now = 1'b1; done = 1'b1;
         drv_en = 1'b0; drv2_en = 1'b0; ck_en = 1'b0; wr_en = 1'b0; fpush = 1'b0; to_set = 1'b0;
         lg_reg = 1'b0; bus_clr = 1'b0; k_inc = 1'b0; j_inc = 1'b0;
-        tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; anc_nx = 24'sd1; acc_clr = 1'b1; acc_add = 1'b0;
+        tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1; acc_add = 1'b0;
       end
     end
   end
@@ -1214,7 +1211,7 @@ module engine #(
         // ages: this cycle's value (after the step's updates), plus one
         // a step's new value is never above 2^22, so only the plain increment saturates
         tb_age   <= tb_upd  ? tb_nx  : !tick ? tb_age  : (tb_age  >= AGE_MAX) ? AGE_MAX : tb_p1;
-        anc_age  <= anc_upd ? anc_nx : !tick ? anc_age : (anc_age >= AGE_MAX) ? AGE_MAX : anc_p1;
+        anc_age  <= anc_upd ? tb_nx : !tick ? anc_age : (anc_age >= AGE_MAX) ? AGE_MAX : anc_p1;
         slot_age <= sat(slot_nx);
         samp_age <= sat(samp_nx);
         // every window update lands one cycle late; readers use thr_*_e, acc_inf_e
@@ -1251,7 +1248,7 @@ module engine #(
           s_j  <= c_j + {4'd0, j_inc};
           s_e  <= e_nx; s_sr <= sr_nx; s_lp <= lp_nx; s_lcnt <= lcnt_nx;
           s_wt <= wt_nx & ~done; s_dv <= dv_nx;
-          s_rx <= rx_new;
+          s_rx <= rxs;
           busy <= ~done;
         end
         if (to_set) to_flag <= 1'b1;
@@ -1290,7 +1287,7 @@ module engine #(
         wq_v <= wr_en | u_wr | pop_done | fz_wr;
         if (u_wr) begin wq_rd <= rd; wq_val <= u_val; end
         else if (pop_done) begin wq_rd <= pop_rd; wq_val <= tx_head; end
-        else if (wr_en) begin wq_rd <= wr_rd; wq_val <= wr_val; end
+        else if (wr_en) begin wq_rd <= (c_kind == K_XFER) ? c_dst[2:0] : c_rd; wq_val <= value; end
         else if (fz_wr) begin wq_rd <= fz_rd; wq_val <= {10'h0, fz_res}; end
         if (wq_v) r[wq_rd] <= wq_val;
         // one assignment, so a flag set this cycle survives a RAW EVT that clears it (it wasn't read)
