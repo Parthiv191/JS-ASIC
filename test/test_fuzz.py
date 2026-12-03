@@ -53,7 +53,7 @@ def fz_device(nbytes: int):
     ctl follows rx's start edge with ABORT and a bounded window (its latency is a COND token) and
     the reply (a data token). On a byte with low nibble 15, dev waits 60 rounds instead: ctl times
     out, a fatal abort while armed, a hang (dev then waits on tx forever, which is idle). Then ctl
-    runs fz.end r1. abort_pc halts."""
+    runs fz.end r1. After the first reply ctl also queues it with fz.tok. abort_pc halts."""
     P = 20
     d = Description("fz_dev", parties=("ctl", "dev"))
     tx = d.line("tx", owner="ctl", idle=1)
@@ -85,6 +85,9 @@ def fz_device(nbytes: int):
         d.hold(rx, 0, owner="dev", prof=bit)
         d.xfer(8, rx, owner="dev", prof=bit, src="r5", dst="r3")
         d.hold(rx, 1, owner="dev", prof=bit)
+        if i == 0:
+            with d.only("ctl"):
+                d.fz_tok("r3")   # the first reply again, as an explicit token
     with d.only("ctl"):
         d.fz_end("r1")
     d.halt()
@@ -393,3 +396,49 @@ async def test_fuzz_burst(dut):
     await campaign(dut, cfg, seeds, 3, check_every=1, stats=st, img=fz_burst())
     assert st["s"].hangs == 3, st["s"]
     dut._log.info(f"worst: {st['worst']}")
+
+
+def fz_wire():
+    """Wire mode (bus-fuzzer §3.1): ctl's first src = FZ XFER sends the length, which dev takes
+    as its count; ctl copies fz.next's length into the same register, and both loop that many
+    times over one byte out (src = FZ) and one reply back (byte ^ 0x3C)."""
+    P = 20
+    d = Description("fz_wire", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    rx = d.line("rx", owner="dev", idle=1)
+    s = slack(P, 20000)
+    bit = d.profile("BIT", nom=P, min=P - s, max=P + s)
+
+    def frame(line, owner, src, dst):
+        d.cond("fall", line, owner=owner)
+        d.hold(line, 0, owner=owner, prof=bit)
+        d.xfer(8, line, owner=owner, prof=bit, src=src, dst=dst)
+        d.hold(line, 1, owner=owner, prof=bit)
+
+    with d.only("ctl"):
+        d.fz_next("r6")
+    frame(tx, "ctl", "fz", "r6")           # the length: dev's count; ctl's r6 already holds it
+    d.label("loop")
+    frame(tx, "ctl", "fz", "r2")
+    with d.only("dev"):
+        d.alu("xor", "r5", "r2", 0x3C)
+    frame(rx, "dev", "r5", "r3")
+    d.alu("sub", "r6", "r6", 1)
+    d.br("loop", "nz", "r6")
+    with d.only("ctl"):
+        d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_wire(dut):
+    """Wire mode, 16 iterations from a 2-byte seed with byte 3 masked: lengths change with
+    DELETE, DUP and SPLICE, src = FZ sends the length first, and everything matches the model."""
+    cfg = FuzzConfig(seed=0xBEEF, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    st = {}
+    await campaign(dut, cfg, {0: (b"\x12\x34", 15, False), 1: (b"\x56\x78\x9a\xbc\xde", 15, False)},
+                   16, check_every=4, stats=st, img=fz_wire())
+    lens = {len(f.data) for f in st["log"]}
+    dut._log.info(f"ops {sorted(st['ops'])}; message lengths saved {sorted(lens)}")
+    assert len(lens) >= 3, lens
