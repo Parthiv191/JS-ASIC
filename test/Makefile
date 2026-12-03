@@ -19,6 +19,14 @@ COMPILE_ARGS    += -DFUNCTIONAL
 VERILOG_SOURCES += $(SRAM_MODELS)
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 
+# FZ_SLOTS=16: the fuzz unit with 16 slots (test_fuzz.py reads FZ_SLOTS too)
+ifeq ($(FZ_SLOTS),16)
+SIM_BUILD				= sim_build/rtl16
+VERILOG_SOURCES += $(PWD)/slots16.v
+COMPILE_ARGS    += -s slots16
+export FZ_SLOTS
+endif
+
 else
 
 # Gate level simulation:

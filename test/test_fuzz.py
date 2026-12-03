@@ -10,7 +10,8 @@ RTL runs it with its own unit, which keeps its state between RUNs. Per iteration
 Every few iterations and at the end: the last staged message through STAGE_DATA, the corpus
 (length, energy, pinned and data of every slot) and the bitmap, read raw from column 2.
 
-SRAM_STORE 1, 32 slots, a 4096-bit bitmap (FuzzConfig(bitmap_bits=4096))."""
+SRAM_STORE 1, 32 slots and a 4096-bit bitmap; `make FZ_SLOTS=16` builds fuzz.v with 16 slots and
+runs these with an 8192-bit bitmap, against the model with its SLOTS set to 16."""
 
 import dataclasses
 import os
@@ -33,7 +34,9 @@ FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04
 FINDINGS_COUNT, MASK, FINDING, STAGE_SEL, STAGE_DATA, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x14, 0x15, 0x16, 0x18
 ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
-K_BASE, LP_BASE, BM_BASE = 0x110, 0x120, 0x180   # column 2 words (fuzz.v)
+NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
+K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
+BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)
 KIND = {"new": 1, "hang": 2, "hang not saved": 3}
 
 if not GL:
@@ -42,7 +45,9 @@ if not GL:
     from emu.compiler import compile_desc  # noqa: E402
     from emu.cosim import act, compare, compare_pins, pins, replay  # noqa: E402
     from emu.desc import Description  # noqa: E402
+    import emu.fuzz.unit  # noqa: E402
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
+    emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
     from emu.isa import Role  # noqa: E402
     from emu.model.system import EngineSpec  # noqa: E402
     from emu.protocols import slack  # noqa: E402
@@ -137,10 +142,10 @@ async def fz_setup(host, cfg, seeds):
 
 async def rtl_corpus(host):
     """[(length, energy, pinned, data)] per slot, from K, LP and the buffers in column 2."""
-    kb = bytes(await host.read(COL2 + 4 * K_BASE, 32))
-    lp = bytes(await host.read(COL2 + 4 * LP_BASE, 64))
+    kb = bytes(await host.read(COL2 + 4 * K_BASE, NSLOTS))
+    lp = bytes(await host.read(COL2 + 4 * LP_BASE, 2 * NSLOTS))
     out = []
-    for k in range(32):
+    for k in range(NSLOTS):
         key, ln, phys = kb[k], lp[2 * k] & 0x3F, lp[2 * k + 1] & 0x3F
         assert bool(key & 0x20) == (ln != 0), f"slot {k}: K's nonempty bit {key:#x} vs length {ln}"
         data = bytes(await host.read(COL2 + 4 * 8 * phys, ln)) if ln else b""
@@ -160,7 +165,7 @@ async def rtl_staged(host, n):
 
 def model_corpus(unit):
     return [(unit.length[k], unit.energy[k], unit.pinned[k], bytes(unit.data[k][:unit.length[k]]))
-            for k in range(32)]
+            for k in range(NSLOTS)]
 
 
 async def rtl_findings(host):
@@ -297,6 +302,7 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
         await host.write(addr, data)
     await host.write(ENG0 + E_ROLE, [int(role)])
     u = dut.user_project.g_fz.u_fz
+    assert int(u.SLOTS.value) == NSLOTS == len(unit.length), "the RTL's or the model's slot count"
     assert int(u.lfsr.value) == unit.lfsr, "LFSR after the seed write"
     worst = {}
     probe = cocotb.start_soon(budget_probe(dut, worst))
@@ -354,7 +360,7 @@ async def test_fuzz_campaign(dut):
     """60 iterations of a 3-byte message, fixed length, byte 0 masked: every draw, pick,
     mutation, fingerprint, bitmap verdict, save, eviction, hang and finding matches the model.
     The model side must have exercised each branch, or the comparison proves little."""
-    cfg = FuzzConfig(seed=0xACE1, length=3, mask=0xFFFFFFFE, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0xACE1, length=3, mask=0xFFFFFFFE, bitmap_bits=BM_BITS)
     st = {}
     await campaign(dut, cfg, {0: (b"\x00\x00\x00", 15, False)}, 60, nbytes=3, stats=st)
     s, ops = st["s"], st["ops"]
@@ -370,8 +376,8 @@ async def test_fuzz_pinned(dut):
     saved", and the corpus keeps its data (only energies decay). After iteration 6 the host unpins
     slot 7 through SLOT_META (engine 0 stopped): the next save must land there, so the victim is
     rescanned after a host write."""
-    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=4096)
-    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, True) for k in range(32)}
+    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, True) for k in range(NSLOTS)}
 
     async def unpin(it, host, unit):
         if it == 6:
@@ -425,8 +431,8 @@ async def test_fuzz_burst(dut):
     consecutive hang iterations (32-byte messages, so every byte comes from column 2). Seed 39
     with every slot at energy 1 makes the first fz.next the slowest path: 4 pick rounds, a SPLICE
     whose cut splits a word (9 copy jobs), and 4 point ops that all act."""
-    cfg = FuzzConfig(seed=39, length=32, bitmap_bits=4096)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(32)}
+    cfg = FuzzConfig(seed=39, length=32, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
     st = {}
     await campaign(dut, cfg, seeds, 3, check_every=1, stats=st, img=fz_burst())
     assert st["s"].hangs == 3, st["s"]
@@ -472,15 +478,17 @@ async def test_fuzz_wire(dut):
     length first, and everything matches the model. Two campaigns of 16 iterations:
     - seed 0xBEEF from 2- and 5-byte seeds: DUP and SPLICE change the length;
     - seed 2 from 5- and 9-byte seeds: its first iteration deletes inside a 5-byte parent, so the
-      shortened length is a multiple of 4, where DELETE reads one source word past its output."""
+      shortened length is a multiple of 4, where DELETE reads one source word past its output.
+    At 16 slots the draws differ: seeds 11 and 1 do the same."""
+    s1, s2 = (0xBEEF, 2) if NSLOTS == 32 else (11, 1)
     st = {}
-    cfg = FuzzConfig(seed=0xBEEF, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=s1, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=BM_BITS)
     await campaign(dut, cfg, {0: (b"\x12\x34", 15, False), 1: (b"\x56\x78\x9a\xbc\xde", 15, False)},
                    16, check_every=4, stats=st, img=fz_wire())
     lens = {len(f.data) for f in st["log"]}
     dut._log.info(f"ops {sorted(st['ops'])}; message lengths saved {sorted(lens)}")
     assert {"dup", "splice"} <= st["ops"] and len(lens) >= 3, (st["ops"], lens)
-    cfg = FuzzConfig(seed=2, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=s2, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=BM_BITS)
     await campaign(dut, cfg, {0: (b"\x12\x34\x56\x78\x9a", 15, False), 1: (bytes(range(1, 10)), 15, False)},
                    16, check_every=4, stats=st, img=fz_wire())
     deletes = [it for it in st["iters"] for t in it["trace"] if t.startswith("delete")
@@ -517,8 +525,8 @@ async def test_fuzz_send(dut):
     """32-byte messages sent whole (every staged byte is checked on the wire), from 32 distinct
     seed slots: DELETE and DUP below the last word (the cross-word carry), a nonzero event mask
     folded at every fz.end (the tight XFERs' OVERRUNs), and a 16-bit reply (a two-token step)."""
-    cfg = FuzzConfig(seed=1, length=32, bitmap_bits=4096)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1 + (7 * k) % 15, False) for k in range(32)}
+    cfg = FuzzConfig(seed=1, length=32, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1 + (7 * k) % 15, False) for k in range(NSLOTS)}
     st = {}
     await campaign(dut, cfg, seeds, 8, check_every=2, stats=st, img=fz_send())
     acted = {t.split()[0] for it in st["iters"] for t in it["trace"]
@@ -572,10 +580,10 @@ async def test_fuzz_port_steal(dut, at):
     saves and bitmap still match the model. 32-byte messages of which ctl sends 2, so the refill
     of a pop always reads staging from column 2."""
     states = {"pick": (S_PK,), "bitmap": (S_EBR,), "decay": (S_DR,), "all": PORT_STATES}[at]
-    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=BM_BITS)
     # 3 first-byte pairs (the 2 bytes sent), so fingerprints repeat and S_DR runs
     seeds = {k: (bytes([0x12 + 0x11 * (k % 3), 0x40 + k % 3]) + bytes((37 * k + 11 * i + 5) & 0xFF for i in range(2, 32)),
-                 1 + (7 * k) % 15, False) for k in range(32)}
+                 1 + (7 * k) % 15, False) for k in range(NSLOTS)}
     hits = {}
     thief = cocotb.start_soon(steal(dut, states, hits))
     try:
@@ -634,7 +642,7 @@ async def test_fuzz_tok_with_step(dut):
                 await FallingEdge(dut.clk)
                 u.tk_n.value, u.tk0.value, u.tk1.value = Release(), Release(), Release()
 
-    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=BM_BITS)
     inj = cocotb.start_soon(step_tokens())
     st = {}
     await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
@@ -719,7 +727,7 @@ async def test_fuzz_duplex(dut, fuzzer):
     frame 2. With t fuzzing, also bus exits (isa §4.7): not hangs (no 12 cycles, nothing
     pinned), capture stays armed, and fz.end at abort_pc folds the BUS bit and the tokens of the
     START and STOP followed there. The model side must show each path."""
-    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
     st = {}
     role = Role.P0 if fuzzer == "m" else Role.P1
     await campaign(dut, cfg, {0: (bytes(4), 15, False)}, 12, check_every=4, stats=st, img=fz_spi(fuzzer), role=role)
@@ -741,7 +749,7 @@ async def test_fuzz_duplex(dut, fuzzer):
 async def test_fuzz_bus_exit_armed(dut):
     """A bus exit into an abort_pc that halts: the unit stays armed (FZ_STATUS bit 3) with its
     fingerprint so far and no finding, until the next RUN's fz.next re-arms it."""
-    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
     st = {}
     await campaign(dut, cfg, {0: (bytes(4), 15, False)}, 10, check_every=5, stats=st, img=fz_spi("t", exit_end=False),
                    role=Role.P1)
@@ -839,7 +847,7 @@ async def test_fuzz_token_lost(dut):
             st = (await fz_read(host, FZ_STATUS))[0]
             assert st == ST_READY, f"FZ_STATUS after FZ_CTRL bit 1: {st:#x}"
 
-    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=BM_BITS)
     inj = cocotb.start_soon(force())
     st = {}
     unit = await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
@@ -905,9 +913,9 @@ async def test_fuzz_next_after_hang(dut, path, late, mode):
     element (the length) is set as the sequencer finishes. Both abort parities. In the paths a
     compiled program can take ("legal", "role_if") the op also keeps its budget (idle by s + 48);
     "direct" waits up to 2 cycles inside the unit, so only the bytes and results must match."""
-    seed = {"fixed": 616, "wire": 31}[mode]
-    cfg = FuzzConfig(seed=seed, length=32, length_mode=mode, bitmap_bits=4096)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(32)}
+    seed = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}[NSLOTS, mode]
+    cfg = FuzzConfig(seed=seed, length=32, length_mode=mode, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
     st = {}
     await campaign(dut, cfg, seeds, 2, check_every=1, stats=st, img=fz_abort_next(path, late),
                    budget=path != "direct")
