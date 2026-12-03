@@ -138,7 +138,7 @@ module fuzz #(
   reg  [4:0]  st;
   reg  [8:0]  ci;                // clear index; scan issue index; copy job index
   reg  [1:0]  rnd;               // pick round
-  reg  [SB-1:0] slot_q, parent, donor;
+  reg  [SB-1:0] slot_q, donor;   // slot_q: the pick, then the parent until the next fz.next
   reg  [3:0]  keep_q;
   reg  [5:0]  plen, dlen, n_q;   // parent length, donor length, message length
   reg  [PB-1:0] pphys, dphys, stg_phys, rd_phys;
@@ -479,13 +479,13 @@ module fuzz #(
           st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         end else st_n = S_DR;
       end
-      S_DR: begin s_en = 1'b1; s_rg = RG_K; s_ix = parent >> 2; st_n = S_DC; end
+      S_DR: begin s_en = 1'b1; s_rg = RG_K; s_ix = slot_q >> 2; st_n = S_DC; end
       S_DC: st_n = S_DW;
       S_DW: begin   // rdq: the parent's key word; only energy > 1 decays (the byte's other bits kept)
-        if (rdq[{parent[1:0], 3'b000} +: 4] > 4'd1) begin
-          s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = parent >> 2;
-          s_wd = {4{rdq[{parent[1:0], 3'b100} +: 4], rdq[{parent[1:0], 3'b000} +: 4] - 4'd1}};
-          s_be = 4'b0001 << parent[1:0];
+        if (rdq[{slot_q[1:0], 3'b000} +: 4] > 4'd1) begin
+          s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_q >> 2;
+          s_wd = {4{rdq[{slot_q[1:0], 3'b100} +: 4], rdq[{slot_q[1:0], 3'b000} +: 4] - 4'd1}};
+          s_be = 4'b0001 << slot_q[1:0];
           st_n = S_SCAN;
         end else st_n = S_IDLE;
       end
@@ -583,7 +583,7 @@ module fuzz #(
       fz_len <= 6'd8; wire_m <= 1'b0; bsz <= BSZ_MAX; mask <= 32'hFFFFFFFF;
       iter <= 16'h0; fcount <= 16'h0; fl0 <= 24'h0; fl1 <= 24'h0;
       st <= S_IDLE; ci <= 9'd0; rnd <= 2'd0;
-      slot_q <= {SB{1'b0}}; parent <= {SB{1'b0}}; donor <= {SB{1'b0}}; keep_q <= 4'h0;
+      slot_q <= {SB{1'b0}}; donor <= {SB{1'b0}}; keep_q <= 4'h0;
       plen <= 6'd0; dlen <= 6'd0; n_q <= 6'd8;
       pphys <= {PB{1'b0}}; dphys <= {PB{1'b0}}; stg_phys <= SPARE; rd_phys <= SPARE;
       sop <= NONE; sp_q <= 5'd0; cnt <= 2'd0; cph <= 2'd0; carry <= 8'h0;
@@ -619,7 +619,7 @@ module fuzz #(
       // ---- commands ----
       if (cmd_go && cmd == C_NEXT) begin
         armed <= 1'b1; fp <= 16'hFFFF; emask <= 11'h0;
-        tq0 <= 8'h0; tq1 <= 8'h0; tq2 <= 8'h0; tq3 <= 8'h0; tqn <= 3'd0;
+        tqn <= 3'd0;   // the entries are dead until pushed
         iter <= iter + 16'd1;
       end
       if (cmd_go && cmd == C_END) armed <= 1'b0;
@@ -653,7 +653,7 @@ module fuzz #(
         S_PK: keep_q <= d[3:0];
         S_PD: if (st_n == S_PK || st_n == S_P4) begin rnd <= rnd + 2'd1; slot_q <= d_slot; end
         S_PAR: begin   // the parent's length and buffer; the struct op draw
-          parent <= slot_q; carry <= 8'h00;
+          carry <= 8'h00;
           plen  <= rdq[{slot_q[0], 4'b0000} +: 6];
           pphys <= rdq[{slot_q[0], 4'b1000} +: PB];
           n_q   <= (wire_m && rdq[{slot_q[0], 4'b0000} +: 6] != 6'd0) ? rdq[{slot_q[0], 4'b0000} +: 6] : fz_len;
