@@ -506,6 +506,8 @@ module engine #(
   wire signed [23:0] c_samp = fresh ? tbx - h3 : samp_age;
   wire signed [23:0] c_slot_p1 = c_slot + 24'sd1;
   wire signed [23:0] c_samp_p1 = c_samp + 24'sd1;
+  // (a clock owner's edge timer and a clocked follower's edge reference count from slot_age and
+  // samp_age directly, keeping the lane and the src = FIFO take (tbx) off their paths)
   wire signed [23:0] start_p1  = start_age + 24'sd1, stop_p1 = stop_age + 24'sd1;
 
   wire       inp  = sync_s[c_pin];
@@ -757,7 +759,7 @@ module engine #(
                   // clock reads 1 at c >= t + E (samp_age = now - t); the rest of the step then
                   // shifts by c - E - t (>= 0): the next edge at c - E + H, an age of E - H at c.
                   // The bound counts from the previous edge, t - H: now - E - (t - H) > max + Q.
-                  slot_nx = c_slot_p1;   // slot_age + 1 (not fresh)
+                  slot_nx = slot_age + 24'sd1;
                   if (samp_age >= EDGE_LAT && c_lvl) begin
                     wt_end = 1'b1; wt_nx = 1'b0;
                     slot_nx = (EDGE_LAT + 24'sd1) - nom;
@@ -775,23 +777,23 @@ module engine #(
                     wt_nx = 1'b0; done = 1'b1;
                   end
                 end else begin
-                  slot_nx = c_slot_p1;
+                  slot_nx = slot_age + 24'sd1;
                   if (c_e != {c_n1, 1'b1} + 6'd1 && slot_age >= 24'sd0) begin
                     ck_ev = 1'b1;
-                    slot_nx = c_slot_p1 - nom;
+                    slot_nx = slot_age + 24'sd1 - nom;
                   end
                 end
                 ck_en = ck_ev;
               end else begin
                 // the timeout and CLK_PHASE reference: the start, then each edge (samp_age)
                 et = fresh ? 24'sd0 : samp_age;
-                samp_nx = fresh ? 24'sd1 : c_samp_p1;   // et + 1
+                samp_nx = et + 24'sd1;
                 // CLK_PHASE needs an earlier edge, and the timeout a count past max + Q: neither in
                 // the start cycle, so both read only flops (busy)
                 if (c_edg && (c_e != 6'd0 || c_lvl != c_cpol)) begin
                   ck_ev = 1'b1;
                   samp_nx = 24'sd1;
-                  if (busy && c_chk && c_e != 6'd0 && (fresh ? 24'sd1 : c_samp_p1) < u16(c_min)) begin   // et + QUANT
+                  if (busy && c_chk && c_e != 6'd0 && et + QUANT < u16(c_min)) begin
                     ev[CLK_PHASE] = 1'b1;
                     if (c_abort) abort_now = 1'b1;
                   end
