@@ -286,7 +286,12 @@ module fuzz #(
   wire [5:0] in2 = ebyte(qn, wire_m);
   wire       pf_cap = (rdq_tag == T_PF);
   wire [7:0] b_now  = pf_bv ? pf_b : rdq[{ib[1:0], 3'b000} +: 8];
-  wire       popu   = pop & en_u;
+  // The refill takes column 2 first in S_IDLE and S_SCAN, where fz.next's start and the scan wait
+  // for it (SLOT_META is written only while engine 0 is stopped). In every other state the
+  // sequencer keeps the port: no program pops then (the engine waits out an FZ op's fixed cost
+  // and a hang's 12 cycles), and a pop there is ignored.
+  wire       seq_port = (st != S_IDLE) & (st != S_SCAN);
+  wire       popu   = pop & en_u & ~seq_port;
   // element qn: immediate (the length, or past the message) or a read of the last staging
   wire       qn_imm = (in2 >= n_q);
   wire       pf_req = popu & ~qn_imm;
@@ -373,6 +378,7 @@ module fuzz #(
   wire cmd_go   = cmd_v & en_u & ((cmd == C_NEXT) | ((cmd == C_END) & armed));
   wire nx_go    = cmd_pend | cmd_go;
   wire [1:0] nx_cmd = cmd_pend ? cmd_pq : cmd;
+  wire nx_wait  = nx_go & (nx_cmd == C_NEXT) & ~grant;   // fz.next waits for the refill
   wire hang     = en_u & armed & ev[ABORT];
 
   // ---- the sequencer's port request and next state (combinational) ----
@@ -397,9 +403,9 @@ module fuzz #(
         end
       end
       S_IDLE:
-        if (nx_go && nx_cmd == C_NEXT) begin   // round 1's slot draw, and its key read
-          drw = 1'b1; s_en = 1'b1; s_rg = RG_K; s_ix = d_slot >> 2;
-          st_n = S_PK;
+        if (nx_go && nx_cmd == C_NEXT) begin   // round 1's slot draw, and its key read, once granted
+          drw = grant; s_en = grant; s_rg = RG_K; s_ix = d_slot >> 2;
+          if (grant) st_n = S_PK;
         end else if (nx_go) st_n = S_EDR;
         else if (hang_pend) st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         else if (clr_pend) st_n = S_CLR;
@@ -631,7 +637,7 @@ module fuzz #(
       case (st)
         S_IDLE: begin
           ci <= 9'd0; cph <= 2'd0;
-          if (nx_go) cmd_pend <= 1'b0;
+          if (nx_go) begin cmd_pend <= nx_wait; cmd_pq <= nx_cmd; end
           if (st_n == S_PK) begin rnd <= 2'd0; slot_q <= d_slot; end
           else if (!nx_go && hang_pend) begin
             hang_pend <= 1'b0;
