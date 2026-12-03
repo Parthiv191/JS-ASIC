@@ -442,7 +442,10 @@ module engine #(
   wire        x_wait    = ~c_ck | c_own;        // a data owner without the clock can't wait (isa §4.3)
   wire        fwait     = x_fifo & (sel | s_fwait) & ~tx_ne & x_wait;
   wire        take      = x_fifo & (sel | s_fwait) & tx_ne;
-  wire        take_late = take & busy;
+  // take & busy, from the latched s_* alone: busy selects them, and this keeps the start cycle's
+  // lane lookup off the re-base and the bit timers (fresh), which take_late feeds
+  wire        take_late = busy & (s_kind == K_XFER) & (s_do | (s_dx & s_mine2)) & s_srcfifo &
+                          s_fwait & tx_ne;
   // (a clock owner's clocked XFER re-bases by its own rule from the raw tb_age instead, so the
   // lane stays off tbx: every timed step's start-cycle arithmetic starts from it)
   wire        rebase    = (st & stalled & t_does) | take_late;
