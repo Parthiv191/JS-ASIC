@@ -508,20 +508,19 @@ module fuzz #(
   wire [1:0] tpush   = armed ? (tok_cmd ? 2'd1 : tk_n) : 2'd0;
   wire [7:0] tp0     = tok_cmd ? tok_b : tk0;
   wire       tpop    = (tqn != 3'd0) & (armed | (st == S_EDR));
-  reg  [7:0] tqa [0:3];
-  reg  [2:0] tqn_n;
-  reg        tlost;
-  integer    qi;
+  reg  [31:0] tqa;          // the queue after this cycle, entry 0 in [7:0]
+  reg  [2:0]  tqn_n;
+  reg         tlost;
   always @* begin
-    tqa[0] = tq0; tqa[1] = tq1; tqa[2] = tq2; tqa[3] = tq3;
-    if (tpop) begin tqa[0] = tq1; tqa[1] = tq2; tqa[2] = tq3; tqa[3] = 8'h00; end
+    tqa = {tq3, tq2, tq1, tq0};
+    if (tpop) tqa = {8'h00, tq3, tq2, tq1};
     tqn_n = tqn - {2'd0, tpop};
     tlost = 1'b0;
     if (tpush != 2'd0) begin
-      if (tqn_n < 3'd4) begin tqa[tqn_n[1:0]] = tp0; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
+      if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tp0; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
     end
     if (tpush == 2'd2) begin
-      if (tqn_n < 3'd4) begin tqa[tqn_n[1:0]] = tk1; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
+      if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tk1; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
     end
   end
 
@@ -592,7 +591,7 @@ module fuzz #(
       if (drw) lfsr <= nx;
 
       // ---- tokens, events, the fingerprint ----
-      tq0 <= tqa[0]; tq1 <= tqa[1]; tq2 <= tqa[2]; tq3 <= tqa[3]; tqn <= tqn_n;
+      {tq3, tq2, tq1, tq0} <= tqa; tqn <= tqn_n;
       if (tlost) token_lost <= 1'b1;
       if (tpop) fp <= crc8(fp, tq0);
       if (armed) emask <= emask | ev;

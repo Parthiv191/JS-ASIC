@@ -315,7 +315,8 @@ module engine #(
   reg  [2:0] hang_n;   // own cycles still to wait before fetching abort_pc (FZ_HANG_CYCLES / U)
   wire       fz_wr;    // the fuzz unit's result for the FZ op's rd (g_fz)
   wire [2:0] fz_rd;
-  wire abort_fetch = abort_pend & own & running & (hang_n == 3'd0);
+  wire       hang_w = (FZ != 0) && (hang_n != 3'd0);   // no flops at all with FZ = 0
+  wire abort_fetch = abort_pend & own & running & ~hang_w;
   assign fetch      = s0 | (start & ~stop_op) | abort_fetch | dbg_rs;
   assign fetch_addr = s0 ? 9'd0 : abort_fetch ? abort_pc : dbg_rs ? fpc : next_pc;
 
@@ -1303,7 +1304,7 @@ module engine #(
         if (abort_fetch) abort_pend <= 1'b0;
         // a hang (a fatal abort while the fuzz unit is armed) waits FZ_HANG_CYCLES more (isa §4.0)
         if (FZ != 0 && abort_now && ev[ABORT] && fz_armed) hang_n <= 3'd6;
-        else if (abort_pend && own && running && hang_n != 3'd0) hang_n <= hang_n - 3'd1;
+        else if (abort_pend && own && running && hang_w) hang_n <= hang_n - 3'd1;
         if (dbg_rs) pf_valid <= 1'b0;
 
         if (start) begin
