@@ -8,8 +8,8 @@
 // clocked lanes (clock owner and follower, CPOL/CPHA, ldelay, CLK_PHASE,
 // TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc;
 // PUSH/POP and src/dst FIFO; the bus detector (I2C, SELECT), COND START/STOP,
-// bus exits and gated lines. Not built yet, and halting as ILLEGAL until they
-// are: CRC, FZ and PROF; the SE0 bus [P] runs no detector.
+// bus exits and gated lines; FZ with no fuzz unit (isa §4.6). Not built yet, and halting
+// as ILLEGAL until they are: CRC and PROF; the SE0 bus [P] runs no detector.
 //
 // Fetch and issue (isa §4.0): own cycles are those with ph == E. An
 // instruction starts only on an own cycle, presents its successor's address in
@@ -89,15 +89,18 @@ module engine #(
   localparam [4:0] OP_NOP = 5'd0, OP_COND = 5'd1, OP_HOLD = 5'd2, OP_XFER = 5'd3, OP_LI = 5'd4,
                    OP_ALU = 5'd5, OP_BR = 5'd6, OP_ROLE_IF = 5'd7, OP_PUSH = 5'd8, OP_POP = 5'd9,
                    OP_MARK = 5'd10,
-                   OP_RAW = 5'd11, OP_HALT = 5'd12;
+                   OP_RAW = 5'd11, OP_HALT = 5'd12, OP_FZ = 5'd14;
   localparam [3:0] RAW_SET = 4'd0, RAW_REL = 4'd1, RAW_GET = 4'd2, RAW_DELAY = 4'd3,
                    RAW_JPIN = 4'd4, RAW_EVT = 4'd5;
   localparam [3:0] BR_ALWAYS = 4'd0, BR_Z = 4'd1, BR_NZ = 4'd2, BR_TO = 4'd3, BR_ROLE = 4'd4;
+  localparam [3:0] FZ_NEXT = 4'd0, FZ_TOK = 4'd1, FZ_END = 4'd2;
+  // FZ totals (isa §4.6) as skip counts: U x (1 + skip) cycles
+  localparam [10:0] FZ_NEXT_SKIP = 11'd23, FZ_END_SKIP = 11'd19;   // 48, 40
   localparam [1:0] K_COND = 2'd1, K_HOLD = 2'd2, K_XFER = 2'd3;  // tr_op codes
   // event kinds
   localparam OVERRUN = 0, EARLY = 1, TIMEOUT = 2, LEVEL = 3, EDGE = 4, CLK_PHASE = 5, ABORT = 6,
              OVERFLOW = 7, UNDERRUN = 8, BUS = 9, ILLEGAL = 10;
-  localparam [3:0] SRC_FIFO = 4'd2, DST_FIFO = 4'd2;
+  localparam [3:0] SRC_FIFO = 4'd2, SRC_FZ = 4'd3, DST_FIFO = 4'd2;
   localparam signed [23:0] AGE_MAX = 24'sh400000;  // 2^22: the 24-bit time clamp (isa §4.1)
   localparam signed [23:0] EDGE_LAT = 24'sd3;
   localparam signed [23:0] ISSUE = 24'sd2;
@@ -135,7 +138,7 @@ module engine #(
   (* keep *) reg [1:0] pf_li;      // a copy of pf[22:21] that only drives the lane mux
   reg         pf_valid, fetch_d, drop_d;
   reg  [8:0]  fpc;                  // address of the last fetch = pc of the word in pf
-  reg  [10:0] skip;                 // own cycles still to wait (RAW DELAY)
+  reg  [10:0] skip;                 // own cycles still to wait (RAW DELAY, FZ)
   reg         busy;                 // a timed step is running (after its start cycle)
   reg         abort_pend;           // fetch abort_pc on the next own cycle
   reg         pop_wait;             // POP is stalled on an empty TX FIFO
@@ -182,17 +185,19 @@ module engine #(
 
   wire timed   = (op == OP_COND) | (op == OP_HOLD) | (op == OP_XFER);
   // Reserved codes halt as ILLEGAL in the start cycle (isa §3): step owner 3, profile >= 8,
-  // line >= 8, lane >= 4, src 4-7, dst 1 and 3-7, ALU sub 10-15, BR 5-15, RAW 6-15.
-  // src FZ is defined but not built yet; the SE0 bus [P] runs no detector.
+  // line >= 8, lane >= 4, src 4-7, dst 1 and 3-7, ALU sub 10-15, BR 5-15, RAW 6-15, FZ 3-15.
+  // The SE0 bus [P] runs no detector.
   wire t_ok    = (t_prof[3] == 1'b0) && (t_owner != 2'd3) &&
                  (op == OP_COND ? (t_line[3] == 1'b0) :
                   op == OP_HOLD ? (t_line[3] == 1'b0) :
-                  (t_line[3:2] == 2'b00 &&
-                   (x_src == 4'd0 || x_src == 4'd1 || x_src == SRC_FIFO || x_src[3]) &&
+                  (t_line[3:2] == 2'b00 && x_src[3:2] != 2'b01 &&
                    (x_dst == 4'd0 || x_dst == DST_FIFO || x_dst[3])));
+  // FZ with no fuzz unit (isa §4.6): on engine 0 each op only takes its cycles and sets rd := 0
+  // (fz.next, fz.end); on engine 1 FZ is ILLEGAL
+  wire fz      = (op == OP_FZ) && (E == 0) && (sub <= FZ_END);
   wire untimed = (op == OP_NOP || op == OP_LI || (op == OP_ALU && sub <= 4'd9) ||
                   (op == OP_BR && sub <= BR_ROLE) || op == OP_ROLE_IF || op == OP_MARK ||
-                  (op == OP_RAW && sub <= RAW_EVT) || op == OP_HALT || op == OP_PUSH || op == OP_POP);
+                  (op == OP_RAW && sub <= RAW_EVT) || op == OP_HALT || op == OP_PUSH || op == OP_POP || fz);
   wire illegal = ~(untimed | (timed & t_ok));
   wire stop_op = (op == OP_HALT) | illegal;
 
@@ -366,7 +371,8 @@ module engine #(
                         (lane_cfg[30] & lane_cfg[37] & (lane_cfg[29:27] == cond_ln)) |
                         (lane_cfg[54] & lane_cfg[61] & (lane_cfg[53:51] == cond_ln)) |
                         (lane_cfg[78] & lane_cfg[85] & (lane_cfg[77:75] == cond_ln));
-  wire [15:0] st_v   = (x_src == 4'd0) ? 16'h0 : (x_src == 4'd1) ? 16'hFFFF :
+  // src = FZ reads 0 with no fuzz unit, on both engines (isa §4.6)
+  wire [15:0] st_v   = (x_src == 4'd0 || x_src == SRC_FZ) ? 16'h0 : (x_src == 4'd1) ? 16'hFFFF :
                        (x_src == SRC_FIFO) ? (tx_ne ? tx_head : 16'hFFFF) : rb;   // empty: UNDERRUN sends ONES
 
   // In the start cycle the fields come from pf; after it, from the latched s_*. Selecting on
@@ -900,12 +906,12 @@ module engine #(
   // every own cycle, and completes on the first one with data
   wire        pop_st   = start & (op == OP_POP);
   wire        pop_done = pop_wait & own & running & tx_ne;
-  // untimed register writes (LI, ALU, RAW GET/EVT, POP) also land one cycle after the start
+  // untimed register writes (LI, ALU, RAW GET/EVT, POP, FZ NEXT/END) also land one cycle after the start
   wire        u_wr = start & ((op == OP_LI) | (op == OP_ALU && sub <= 4'd9) |
                               (op == OP_RAW && (sub == RAW_GET || sub == RAW_EVT)) |
-                              (op == OP_POP && tx_ne));
+                              (op == OP_POP && tx_ne) | (fz && sub != FZ_TOK));
   wire [15:0] u_val = (op == OP_LI) ? pf[20:5] : (op == OP_ALU) ? alu : (op == OP_POP) ? tx_head :
-                      (sub == RAW_GET) ? {15'h0, l_in} : {10'h0, evt};
+                      fz ? 16'h0 : (sub == RAW_GET) ? {15'h0, l_in} : {10'h0, evt};
   // pushes into RX: PUSH ra, or a followed XFER with dst = FIFO; full drops it with OVERFLOW
   wire        u_push   = start & (op == OP_PUSH);
   wire        rx_push  = u_push | fpush;
@@ -1268,6 +1274,9 @@ module engine #(
                 RAW_DELAY: skip  <= dly[11:1];
                 default: ;
               endcase
+            OP_FZ:   // TOK takes U: skip stays 0
+              if (fz && sub == FZ_NEXT)     skip <= FZ_NEXT_SKIP;
+              else if (fz && sub == FZ_END) skip <= FZ_END_SKIP;
             OP_MARK:
               if (flags[4]) begin
                 irq    <= 1'b1;
