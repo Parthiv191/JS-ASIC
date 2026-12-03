@@ -514,7 +514,6 @@ module engine #(
   // with the pending add folded in.
   reg                acc_pend, acc_clrq, evq_st;
   reg  [10:0]        ev_q;
-  reg  [8:0]         evpc_q;
   // the window, with last cycle's clear and add applied (thr_*, acc_inf lag one cycle behind)
   localparam [23:0]  THR_LO0 = EDGE_LAT - QUANT, THR_HI0 = EDGE_LAT + QUANT;  // the empty window
   wire [23:0]        thr_lo_e  = (acc_clrq ? THR_LO0 : thr_lo) + (acc_pend ? {8'h0, s_min} : 24'h0);
@@ -1076,7 +1075,7 @@ module engine #(
   wire step_end = c_on & done & ~abort_now;
   reg  cq_data, cq_meas, cq_mark;
   assign cap_ev   = ev_q;
-  assign cap_pc   = evpc_q;
+  assign cap_pc   = xpc;   // after a start xpc holds its pc, which is the pc of last cycle's events
   assign cap_rec  = cq_data | cq_meas | cq_mark;
   assign cap_type = {1'b0, cq_meas, cq_mark, cq_mark};   // DATA 0, MARK 3, MEAS 4
   assign cap_val  = cq_mark ? {4'h0, pf[16:5]} : cq_meas ? wq_val : s_rx;
@@ -1116,7 +1115,7 @@ module engine #(
       fv_kind  <= 4'd0;
       fv_valid <= 1'b0;
       acc_pend <= 1'b0; acc_clrq <= 1'b0; wq_v <= 1'b0; wq_rd <= 3'd0; wq_val <= 16'h0;
-      ev_q <= 11'h0; evpc_q <= 9'd0; evq_st <= 1'b0;
+      ev_q <= 11'h0; evq_st <= 1'b0;
       cq_data <= 1'b0; cq_meas <= 1'b0; cq_mark <= 1'b0; cap_bus <= 1'b0; cap_stop <= 1'b0;
       pop_wait <= 1'b0; pop_rd <= 3'd0; stalled <= 1'b0; s_srcfifo <= 1'b0; s_fwait <= 1'b0;
       s_kind <= 2'd0; s_do <= 1'b0; s_od <= 1'b0; s_abort <= 1'b0; s_chk <= 1'b0;
@@ -1387,7 +1386,6 @@ module engine #(
       if (irq_clr && !(mark && flags[4])) irq <= 1'b0;
       ev_q   <= evs;
       evq_st <= ~busy;
-      evpc_q <= start ? fpc : xpc;
       cq_data  <= step_end & (c_kind == K_XFER) & ~nodst & (~c_do | (c_dx & ~c_mine2));
       cq_meas  <= step_end & (c_kind == K_COND) & c_meas;
       cq_mark  <= mark;
@@ -1395,7 +1393,7 @@ module engine #(
       cap_stop <= conf_stp;
       viol <= (viol & ~viol_clr) | {5'h0, ev_q & ~(11'd1 << BUS)};   // a bus exit is normal
       if (fv_any && !fv_valid) begin
-        fv_pc    <= evpc_q;
+        fv_pc    <= xpc;
         fv_kind  <= fv_new;
         fv_valid <= 1'b1;
       end else if ((viol & ~viol_clr) == 16'h0) begin
