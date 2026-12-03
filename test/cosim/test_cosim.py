@@ -19,6 +19,8 @@ from emu.desc import Description
 from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
+from emu.protocols.jtag import DEFAULT_IDCODE
+from emu.protocols.mdio import read_header, write_header
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
 from emu.protocols.lin import expect as lin_expect
@@ -419,6 +421,75 @@ async def test_onewire_no_device(dut):
     read 0xFF, as on an empty bus."""
     rep = onewire(Role.P0, peers=False)
     assert rep.trace.engines[0].rx == [NOPRES] + [0xFF] * 7 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
+
+
+JTAG_TDI = [0xFFFF, 0xFFFF, 0x1234, 0xABCD]   # two reads: all 1s (as real tools send), then a pattern
+JTAG_ID = [DEFAULT_IDCODE & 0xFFFF, DEFAULT_IDCODE >> 16]
+
+
+def jtag(role, peers=True):
+    img = compile_desc(get("jtag").build(half_cycles=23))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: JTAG_TDI})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_jtag_protocol(dut, role):
+    """The library JTAG (emu/protocols/jtag.py), two IDCODE reads at the shortest half period the
+    compiler accepts at 2% (23), as ctl, tgt and mon, against peers 2% slow: a TMS lane and a
+    duplex TDI/TDO lane on one clock, a RAW SET of TMS between two XFERs, and 32-bit words built
+    from 8, 8, 8, 7 and 1-bit XFERs. ctl and mon push the IDCODE, tgt the TDI bits."""
+    rep = jtag(role)
+    et = rep.trace.engines[0]
+    assert et.rx == (JTAG_TDI if role == Role.P1 else JTAG_ID * 2) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role, sample2=True)   # MON samples TDO on tr_sample2
+
+
+@cocotb.test()
+async def test_jtag_no_target(dut):
+    """The controller alone: TDO floats high, so it reads an IDCODE of all 1s, as real tools do on
+    an empty chain."""
+    rep = jtag(Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [0xFFFF] * 4 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
+
+
+MDIO_HOST = {  # the STA's host words: frames to the library PHY (1) and to one nobody answers
+    "read": [read_header(1, 2), read_header(2, 3), read_header(1, 3)],
+    "write": [write_header(1, 4), 0xBEEF, write_header(5, 4), 0x1234],
+}
+MDIO_RX = {  # what each role pushes into RX
+    "read": {Role.P0: [0x1622, 0xFFFF, 0x1622], Role.P1: [2, 3],
+             Role.MON: [read_header(1, 2), 0x1622, read_header(2, 3), 0xFFFF, read_header(1, 3), 0x1622]},
+    "write": {Role.P0: [], Role.P1: [4, 0xBEEF],
+              Role.MON: [write_header(1, 4), 0xBEEF, write_header(5, 4), 0x1234]},
+}
+
+
+def mdio(op, role, peers=True):
+    img = compile_desc(get("mdio").build(op=op, half_cycles=21))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: MDIO_HOST[op]})
+
+
+@cocotb.test()
+@cocotb.parametrize(op=["read", "write"], role=[Role.P0, Role.P1, Role.MON])
+async def test_mdio_protocol(dut, op, role):
+    """The library MDIO (emu/protocols/mdio.py), Clause 22 frames at the shortest half period the
+    compiler accepts at 2% (21), as sta, phy and mon, against peers 2% slow: a cpol 0, cpha 1 lane
+    on one shared OD line for both directions, the PHY's turnaround and its answer computed in
+    its role block, and frames to another PHY that nobody answers (read 0xFFFF)."""
+    rep = mdio(op, role)
+    et = rep.trace.engines[0]
+    assert et.rx == MDIO_RX[op][role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_mdio_no_phy(dut):
+    """The STA alone: MDIO stays released, so every read gets 0xFFFF."""
+    rep = mdio("read", Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [0xFFFF] * 3 and not rep.trace.engines[0].events
     await cosim(dut, rep, Role.P0)
 
 
