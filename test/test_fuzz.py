@@ -169,32 +169,33 @@ def model_findings(unit):
 
 
 # ---------------------------------------------------------------- one iteration, co-simulated
-class Mon(Monitor):
-    """The co-sim monitor, stoppable: each iteration gets its own. Until engine 0 runs again it
-    still shows the last iteration's HALT, which isn't this run's."""
+if not GL:   # the co-sim monitor needs the RTL's trace port
+    class Mon(Monitor):
+        """The co-sim monitor, stoppable: each iteration gets its own. Until engine 0 runs again it
+        still shows the last iteration's HALT, which isn't this run's."""
 
-    def __init__(self, *a, **k):
-        orig, got = cocotb.start_soon, []
+        def __init__(self, *a, **k):
+            orig, got = cocotb.start_soon, []
 
-        def grab(c):
-            t = orig(c)
-            got.append(t)
-            return t
-        cocotb.start_soon = grab
-        try:
-            super().__init__(*a, **k)
-        finally:
-            cocotb.start_soon = orig
-        self.task = got[0]
-        self.stale = True
+            def grab(c):
+                t = orig(c)
+                got.append(t)
+                return t
+            cocotb.start_soon = grab
+            try:
+                super().__init__(*a, **k)
+            finally:
+                cocotb.start_soon = orig
+            self.task = got[0]
+            self.stale = True
 
-    def _trace(self, tick):
-        if self.stale and int(self.eng.run.value) and not int(self.eng.tr_halted.value):
-            self.stale = False
-            self.halted = False
-        if self.stale:
-            self.halted = True
-        super()._trace(tick)
+        def _trace(self, tick):
+            if self.stale and int(self.eng.run.value) and not int(self.eng.tr_halted.value):
+                self.stale = False
+                self.halted = False
+            if self.stale:
+                self.halted = True
+            super()._trace(tick)
 
 
 PH0 = [None]   # ph at the monitor's start that puts s0 at RUN_S0 (calibrated once)
