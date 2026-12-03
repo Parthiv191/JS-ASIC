@@ -567,7 +567,11 @@ module engine #(
   reg                wt_nx, wt_end, dv_nx;
   reg                lg_reg, lg_now; // register an OD let-go at completion; release it this cycle
   reg  [3:0]         lg_c0;          // its countdown (cpha 0)
-  reg  [3:0]         n4, p2k, p2j;   // n, and data2's value bit positions (pos + n)
+  reg  [3:0]         n4;             // n
+  // the received word's two write ports: the data line's bit (wa) and data2's (wb), each from a
+  // sample (s) or, for a PP line it drives in a duplex lane, a launch (l); data2's bits go at pos + n
+  reg                wa, wb, wa_s, wb_l, ba, bb, val_rx;
+  reg  [3:0]         ia, kb;
   reg                bus_clr;        // a followed START/STOP completes: clear both bus flags
   reg                bus_ev;         // a followed STOP saw START, with ABORT: a bus exit
   reg                nodst;         // a clocked timeout: no dst, no push
@@ -597,7 +601,8 @@ module engine #(
     lp_nx = c_lp; lcnt_nx = c_lcnt; e_nx = c_e; sr_nx = {c_sr[1:0], 1'b0}; ldly = 4'd0; et = 24'sd0;
     drv2_en = 1'b0; sample_tr2 = 1'b0; wt_nx = c_wt; wt_end = 1'b0; dv_nx = c_dv;
     lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0; bus_ev = 1'b0;
-    n4 = c_n1 + 4'd1; p2k = pos_k + n4; p2j = pos_j + n4;
+    n4 = c_n1 + 4'd1;
+    wa = 1'b0; wb = 1'b0; wa_s = 1'b0; wb_l = 1'b0; ia = pos_j; kb = pos_j; ba = inp; bb = inp2; val_rx = 1'b0;
 
     if (c_on) begin
       case (c_kind)
@@ -810,8 +815,8 @@ module engine #(
                 if (launch) begin
                   drv_v = c_v[pos_k]; k_inc = 1'b1; dv_nx = 1'b1;
                   drv_en = c_do; drv2_en = c_dx & c_mine2;
-                  if (c_dx && c_do && !c_od) rxs[pos_k] = c_v[pos_k];       // PP: the wire is src
-                  if (c_dx && c_mine2 && !c_od2) rxs[p2k] = c_v[pos_k];
+                  if (c_dx && c_do && !c_od) begin wa = 1'b1; ia = pos_k; ba = c_v[pos_k]; end   // PP: the wire is src
+                  if (c_dx && c_mine2 && !c_od2) begin wb = 1'b1; wb_l = 1'b1; kb = pos_k; bb = c_v[pos_k]; end
                 end
               end
               // samples: a follower, and an OD owner reading its bits back (no tr_sample). The
@@ -819,8 +824,8 @@ module engine #(
               smp = c_own ? (c_sr[2] && !(c_wt && !wt_end)) : (ck_ev && lead == !c_cpha);
               if (c_own && c_wt && !wt_end && c_sr[2]) sr_nx = c_sr;
               if (((!c_do || c_od) || (c_dx && (!c_mine2 || c_od2))) && smp && !abort_now) begin
-                if (!c_do || c_od) rxs[pos_j] = inp;
-                if (c_dx && (!c_mine2 || c_od2)) rxs[p2j] = inp2;
+                if (!c_do || c_od) begin wa = 1'b1; wa_s = 1'b1; end
+                if (c_dx && (!c_mine2 || c_od2)) wb = 1'b1;
                 // trace: the first followed line on tr_sample; tr_sample2 only when both are
                 j_inc = 1'b1; sample_tr = !c_do | (c_dx & !c_mine2); sample_tr2 = c_dx & !c_mine2 & !c_do;
               end
@@ -828,7 +833,8 @@ module engine #(
               if (busy && !done && (e_nx == {c_n1, 1'b1} + 6'd1) && !(wt_nx && !wt_end) &&
                   (!((!c_do || c_od) || (c_dx && (!c_mine2 || c_od2))) ||
                    (c_j + {4'd0, j_inc} == {1'b0, c_n1} + 5'd1))) begin
-                value = (!c_dx && c_do && !c_od) ? (c_v & ~(16'hFFFF << {1'b0, c_n1} << 1)) : rxs;
+                if (!c_dx && c_do && !c_od) value = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
+                else val_rx = 1'b1;
                 done  = 1'b1;
                 lg_reg = 1'b1;
               end
@@ -857,11 +863,11 @@ module engine #(
               end
               // an OD owner reads its bits back where a follower samples them (isa §6)
               if (c_od && c_j[3:0] <= c_n1 && !c_j[4] && c_samp >= 24'sd0) begin
-                rxs = c_rx; rxs[pos_j] = inp;
+                wa = 1'b1;
                 j_inc = 1'b1; samp_nx = c_samp_p1 - nom;
                 if (c_j[3:0] == c_n1) begin
                   tb_upd = 1'b1; tb_nx = slot_nx;     // base + n*P, after this cycle's drive
-                  value  = rxs;
+                  val_rx = 1'b1;
                   done   = 1'b1;
                 end
               end
@@ -884,11 +890,11 @@ module engine #(
             if (!abort_now && s_cur >= 24'sd0) begin
               if (s_cur > 24'sd0) ev[OVERRUN] = 1'b1;
               sample_tr = 1'b1;
-              rxs = c_rx; rxs[pos_j] = inp;
+              wa = 1'b1;
               j_inc = 1'b1; acc_add = 1'b1;
               if (c_j[3:0] == c_n1) begin
                 tb_upd = 1'b1; tb_nx = s_cur_p1 - nom + h3;   // a + (n - ak)P
-                value  = rxs;
+                val_rx = 1'b1;
                 done   = 1'b1;
               end
               samp_nx = s_cur_p1 - nom;
@@ -907,6 +913,9 @@ module engine #(
         end
         default: ;
       endcase
+      if (wa) rxs[ia] = ba;
+      if (wb && !(wa_s && wb_l && ia == kb + n4)) rxs[kb + n4] = bb;
+      if (val_rx) value = rxs;
 
       if (abort_now) begin
         ev[ABORT] = 1'b1;
