@@ -529,25 +529,27 @@ module fuzz #(
   end
 
   // ---- the token queue (bus-fuzzer §3): 4 entries, one into the fingerprint a cycle ----
+  // Pushes in program order: the step that completed last cycle, then an fz.tok that started then
+  // (no program does both: the engine starts no instruction while a step runs)
   wire       tok_cmd = cmd_v & en_u & (cmd == C_TOK);
-  wire [1:0] tpush   = armed ? (tok_cmd ? 2'd1 : tk_n) : 2'd0;
-  wire [7:0] tp0     = tok_cmd ? tok_b : tk0;
+  wire [2:0]  tpv    = armed ? {tok_cmd, tk_n == 2'd2, tk_n != 2'd0} : 3'b000;
+  wire [23:0] tpd    = {tok_b, tk1, tk0};
   wire       tpop    = (tqn != 3'd0) & (armed | (st == S_EDR));
   wire [7:0] crc_in  = (st == S_EF0) ? emask[7:0] : (st == S_EF1) ? {5'd0, emask[10:8]} : tq0;
   reg  [31:0] tqa;          // the queue after this cycle, entry 0 in [7:0]
   reg  [2:0]  tqn_n;
   reg         tlost;
+  integer     tj;
   always @* begin
     tqa = {tq3, tq2, tq1, tq0};
     if (tpop) tqa = {8'h00, tq3, tq2, tq1};
     tqn_n = tqn - {2'd0, tpop};
     tlost = 1'b0;
-    if (tpush != 2'd0) begin
-      if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tp0; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
-    end
-    if (tpush == 2'd2) begin
-      if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tk1; tqn_n = tqn_n + 3'd1; end else tlost = 1'b1;
-    end
+    for (tj = 0; tj < 3; tj = tj + 1)
+      if (tpv[tj]) begin
+        if (tqn_n < 3'd4) begin tqa[{tqn_n[1:0], 3'b000} +: 8] = tpd[8*tj +: 8]; tqn_n = tqn_n + 3'd1; end
+        else tlost = 1'b1;
+      end
   end
 
   // ---- the scan of K: per word, the first empty slot and the lowest-energy unpinned one ----
