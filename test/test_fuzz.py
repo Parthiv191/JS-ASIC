@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
 sys.path.insert(0, str(HERE / "cosim"))
 
-from chip import COL2, ENG0, E_ROLE, RUN, Host, reset  # noqa: E402
+from chip import COL2, ENG0, E_ROLE, RUN, Host, get_reg, reset, set_reg  # noqa: E402
 
 GL = os.environ.get("GATES") == "yes"
 
@@ -204,6 +204,8 @@ async def run_iteration(dut, host, rep, margin=64):
     """RUN engine 0 on the image already loaded and compare it with the model run `rep`, as the
     co-sim harness does, without a reset (the unit keeps its state)."""
     await host.write(RUN, [0])
+    for i in range(8):   # r0-r7 keep their values across RUNs; the model starts each from 0
+        await set_reg(host, i, 0)
     dut.uio_in.value = rep.stimulus[0]
     fz = dut.user_project
     while PH0[0] is not None and int(fz.ph.value) != PH0[0]:
@@ -231,6 +233,9 @@ async def run_iteration(dut, host, rep, margin=64):
     want_act = act(rep.trace, 0, range(first, first + len(mon.act)))
     bad = next((k for k, (w, g) in enumerate(zip(want_act, mon.act)) if w != g), None)
     assert bad is None, f"ACT differs at tick {first + bad}"
+    # r0-r7: fz.next's length and fz.end's verdict among them (the trace port has no register writes)
+    got = [await get_reg(host, i) for i in range(8)]
+    assert got == rep.trace.engines[0].regs, f"r0-r7 {got}, model {rep.trace.engines[0].regs}"
     return True
 
 
