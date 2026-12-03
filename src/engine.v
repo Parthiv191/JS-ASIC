@@ -158,7 +158,7 @@ module engine #(
 
   // ---- fetch and the prefetch register ----
   reg  [31:0] pf;
-  (* keep *) reg [3:0] pf_pi;      // a copy of pf[20:17] that only drives the profile mux
+  (* keep *) reg [2:0] pf_pi;      // a copy of pf[19:17] that only drives the profile index
   (* keep *) reg [1:0] pf_li;      // a copy of pf[22:21] that only drives the lane mux
   reg         pf_valid, fetch_d, drop_d;
   reg  [8:0]  fpc;                  // address of the last fetch = pc of the word in pf
@@ -368,10 +368,10 @@ module engine #(
 
   // ---- the timed step: fields latched at its start (s_*), or straight from pf in the start cycle ----
   reg  [1:0]  s_kind;
-  reg         s_do, s_od, s_abort, s_chk, s_resync, s_msb, s_level, s_meas, s_profz;
+  reg         s_do, s_od, s_abort, s_chk, s_resync, s_msb, s_level, s_meas;
   reg  [2:0]  s_pin, s_rd, s_line;
   reg  [3:0]  s_n1, s_dst;
-  reg  [15:0] s_min, s_nom, s_max, s_v, s_rx;
+  reg  [15:0] s_min, s_max, s_v, s_rx;
   reg  [3:0]  s_k;                     // bits driven
   reg  [4:0]  s_j;                     // bits sampled (to n = 16 on a clocked lane)
   // clocked lane (isa §4.3): the clock line, its mode, the launch delay, and the step's state
@@ -388,10 +388,15 @@ module engine #(
   // Profile 7 is per-engine (isa §1), initialised from the shared PROF7 at RUN and then written
   // only by PROF, which isn't built (it halts as ILLEGAL): until it is, it always equals PROF7,
   // so it comes from the shared table like the others. Restore the private copy with PROF.
+  // A step reads its profile from the table all through it, by index: pf's until it starts, then
+  // the one it latched (s_pi). The tables don't change while an engine runs. Only the window add,
+  // a cycle after the step's last bit (when the next step may be starting), keeps s_min and s_max.
+  reg  [2:0]  s_pi;
+  wire [2:0]  pi = busy ? s_pi : pf_pi;
   reg  [47:0] prof;
-  assign prof_idx = pf_pi[2:0];
+  assign prof_idx = pi;
   always @* begin
-    case (pf_pi[2:0])
+    case (pi)
       3'd0:    prof = {16'hFFFF, 16'h0000, 16'h0000};   // IDLE = (0, 0, INF)
       default: prof = prof_sh;
     endcase
@@ -426,9 +431,9 @@ module engine #(
   wire [2:0]  c_line  = sel ? st_line : s_line;
   wire [2:0]  c_pin   = sel ? line_cfg[{st_line, 3'd0} +: 3] : s_pin;
   wire        c_od    = sel ? line_cfg[{st_line, 3'd3}] : s_od;
-  wire [15:0] c_min   = sel ? prof[15:0]  : s_min;
-  wire [15:0] c_nom   = sel ? prof[31:16] : s_nom;
-  wire [15:0] c_max   = sel ? prof[47:32] : s_max;
+  wire [15:0] c_min   = prof[15:0];
+  wire [15:0] c_nom   = prof[31:16];
+  wire [15:0] c_max   = prof[47:32];
   wire        c_abort = sel ? flags[2] : s_abort;
   wire        c_chk   = sel ? flags[0] : s_chk;
   wire        c_rsync = sel ? flags[1] : s_resync;
@@ -436,7 +441,7 @@ module engine #(
   wire        c_level = sel ? operand[0] : s_level;   // COND: RISE 1 / FALL 0; HOLD: level
   wire        c_meas  = sel ? (op == OP_COND && operand[2]) : s_meas;
   wire [2:0]  c_rd    = sel ? operand[5:3] : s_rd;
-  wire        c_profz = sel ? (t_prof == 4'd0) : s_profz;
+  wire        c_profz = (pi == 3'd0);   // a step that starts has t_prof < 8
   wire [3:0]  c_n1    = sel ? (op == OP_XFER ? x_n1 : 4'd0) : s_n1;
   wire [3:0]  c_dst   = sel ? x_dst : s_dst;
   wire        c_ck    = sel ? (op == OP_XFER && lane_ck) : s_ck;
@@ -1085,7 +1090,7 @@ module engine #(
       started  <= 1'b0;
       halt_r   <= 1'b0;
       pf       <= 32'h0;   // NOP
-      pf_pi    <= 4'h0;
+      pf_pi    <= 3'd0;
       pf_li    <= 2'd0;
       pf_valid <= 1'b0;
       fetch_d  <= 1'b0;
@@ -1119,9 +1124,9 @@ module engine #(
       cq_data <= 1'b0; cq_meas <= 1'b0; cq_mark <= 1'b0; cap_bus <= 1'b0; cap_stop <= 1'b0;
       pop_wait <= 1'b0; pop_rd <= 3'd0; stalled <= 1'b0; s_srcfifo <= 1'b0; s_fwait <= 1'b0;
       s_kind <= 2'd0; s_do <= 1'b0; s_od <= 1'b0; s_abort <= 1'b0; s_chk <= 1'b0;
-      s_resync <= 1'b0; s_msb <= 1'b0; s_level <= 1'b0; s_meas <= 1'b0; s_profz <= 1'b0;
+      s_resync <= 1'b0; s_msb <= 1'b0; s_level <= 1'b0; s_meas <= 1'b0; s_pi <= 3'd0;
       s_pin <= 3'd0; s_rd <= 3'd0; s_line <= 3'd0; s_n1 <= 4'd0; s_dst <= 4'd0;
-      s_min <= 16'h0; s_nom <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;
+      s_min <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;
       s_k <= 4'd0; s_j <= 5'd0; slot_age <= 24'sd0; samp_age <= 24'sd0;
       s_ck <= 1'b0; s_own <= 1'b0; s_cod <= 1'b0; s_cpol <= 1'b0; s_cpha <= 1'b0; s_lp <= 1'b0;
       s_cpin <= 3'd0; s_sr <= 3'd0; s_ld <= 4'd0; s_lcnt <= 4'd0; s_e <= 6'd0;
@@ -1175,7 +1180,7 @@ module engine #(
       // pf loads every arriving word; only pf_valid depends on an abort dropping it
       if (fetch_d) begin
         pf       <= sram_dout;
-        pf_pi    <= sram_dout[20:17];
+        pf_pi    <= sram_dout[19:17];
         pf_li    <= sram_dout[22:21];
       end
       if (fetch_d && !drop_d && !abort_now) pf_valid <= 1'b1;
@@ -1268,8 +1273,8 @@ module engine #(
         if (st) begin
           s_kind <= c_kind; s_do <= c_do; s_od <= c_od; s_abort <= c_abort; s_chk <= c_chk;
           s_resync <= c_rsync; s_msb <= c_msb; s_level <= c_level; s_meas <= c_meas;
-          s_profz <= c_profz; s_pin <= c_pin; s_line <= c_line; s_rd <= c_rd; s_n1 <= c_n1; s_dst <= c_dst;
-          s_min <= c_min; s_nom <= c_nom; s_max <= c_max; s_v <= c_v;
+          s_pi <= pf_pi; s_pin <= c_pin; s_line <= c_line; s_rd <= c_rd; s_n1 <= c_n1; s_dst <= c_dst;
+          s_min <= c_min; s_max <= c_max; s_v <= c_v;
           s_ck <= c_ck; s_own <= c_own; s_cpin <= c_cpin; s_cod <= c_cod; s_cpol <= c_cpol;
           s_cpha <= c_cpha; s_ld <= c_ld;
           s_dx <= c_dx; s_mine2 <= c_mine2; s_od2 <= c_od2; s_pin2 <= c_pin2; s_str <= c_str;
