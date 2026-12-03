@@ -261,7 +261,7 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 | 4 | `src = FZ` reads staging | staging is in column 2; a 2-byte prefetch (F, B) refilled from column 2 serves one byte every 2 cycles (`test_fuzz_burst`) |
 | 5 | Findings log: the 2 newest entries | a 2-entry ring in column 2: FINDING[k] holds the entries numbered k mod 2, and FINDINGS_COUNT says which is newer. Entry: kind [25:24] (1 new, 2 hang, 3 not saved), slot [21:16] (0x3F none), iteration [15:0] (16 bits) |
 | 6 | FZ_CTRL.clear wipes the bitmap, 256 cycles | it also sets K and FL to 0 and LP to the identity map: 154 cycles. SLOT_META writes come after it |
-| 7 | SLOT_META RW while stopped | write-only (reads 0); metadata reads go to column 2 raw. A write while the unit is busy is dropped |
+| 7 | SLOT_META RW while stopped | write-only (reads 0); metadata reads go to column 2 raw. A write while the unit is busy, or in MEM2_MODE 1, is dropped (`test_fuzz_gl_slot_meta_mode1`) |
 | 8 | LFSR_SEED is a 16-bit register | each byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half |
 | 9 | Copying reads 0x00 past a slot's length | yes; the bytes past it in column 2 are not zeroed |
 | 10 | A hang save fits FZ_HANG_CYCLES | the unit is idle 18 cycles after the abort, while abort_pc's first instruction starts at 15–16. Nothing can observe the 2–3 cycles: `T5-abort` puts a timed step before any FZ op, and a refill takes the port first |

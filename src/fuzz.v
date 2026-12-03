@@ -409,10 +409,12 @@ module fuzz #(
         end else if (nx_go) st_n = S_EDR;
         else if (hang_pend) st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         else if (clr_pend) st_n = S_CLR;
-        else if (hwr && off == 8'h18) begin   // SLOT_META (stopped): the length byte, then the key byte
+        // SLOT_META (stopped, MEM2_MODE 0): the length byte, then the key byte. In MEM2_MODE 1 column 2
+        // is off to the unit, so its scan would read a stale A_DOUT: the write does nothing
+        else if (hwr && off == 8'h18 && mode_ok) begin
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = slot_sel >> 1;
           s_wd = {2{8'h00, 2'b00, hwdata[5:0]}}; s_be = slot_sel[0] ? 4'b0100 : 4'b0001;
-        end else if (hwr && off == 8'h19) begin
+        end else if (hwr && off == 8'h19 && mode_ok) begin
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_sel >> 2;
           s_wd = {4{2'b00, meta_ne, hwdata[4:0]}};
           s_be = 4'b0001 << slot_sel[1:0];
