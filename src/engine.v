@@ -239,19 +239,29 @@ module engine #(
   wire [15:0] b    = flags[3] ? rb : {4'h0, operand};
   assign reg_rdata = r[reg_sel];
 
+  // one adder serves add, sub and lt (a - b's carry is a >= b), one shifter both shifts
+  function [15:0] rev16;
+    input [15:0] x;
+    integer i;
+    for (i = 0; i < 16; i = i + 1) rev16[i] = x[15 - i];
+  endfunction
+  wire        alu_add = (sub == 4'd0);
+  wire [16:0] alu_s   = {1'b0, a} + {1'b0, alu_add ? b : ~b} + {16'h0, ~alu_add};
+  wire [15:0] alu_x   = a ^ b;
+  wire [15:0] alu_sh  = (sub[0] ? a : rev16(a)) << b[3:0];
   reg  [15:0] alu;
   always @* begin
     case (sub)
-      4'd0:    alu = a + b;
-      4'd1:    alu = a - b;
+      4'd0:    alu = alu_s[15:0];
+      4'd1:    alu = alu_s[15:0];
       4'd2:    alu = a & b;
       4'd3:    alu = a | b;
-      4'd4:    alu = a ^ b;
-      4'd5:    alu = a << b[3:0];
-      4'd6:    alu = a >> b[3:0];
-      4'd7:    alu = {15'h0, a == b};
-      4'd8:    alu = {15'h0, a != b};
-      4'd9:    alu = {15'h0, a < b};
+      4'd4:    alu = alu_x;
+      4'd5:    alu = alu_sh;
+      4'd6:    alu = rev16(alu_sh);
+      4'd7:    alu = {15'h0, ~|alu_x};
+      4'd8:    alu = {15'h0, |alu_x};
+      4'd9:    alu = {15'h0, ~alu_s[16]};
       default: alu = 16'h0;
     endcase
   end
