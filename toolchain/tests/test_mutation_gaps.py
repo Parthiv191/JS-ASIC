@@ -599,6 +599,25 @@ def test_an_owner_waiting_on_an_empty_tx_is_idle(clocked):
     assert t.quiescent and t.ticks < 20_000 and not t.engines[0].halted
 
 
+@pytest.mark.parametrize("cpha", [0, 1])
+def test_a_clock_follower_waiting_for_its_first_edge_is_idle(cpha):
+    """isa §4.3: a clock follower with no maximum waits forever for the clock owner's first edge,
+    as an unbounded followed COND does. So a run whose clock owner stalls on POP before the XFER
+    ends quiescent rather than at its tick budget (the PS/2 receivers), the follower still in the
+    step."""
+    d = Description("q", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    clk = d.line("c", owner="a", idle=0)
+    with d.only("a"):
+        d.pop("r0")
+    d.xfer(4, d.lane("L", ln, clk=clk, cpha=cpha), owner="a", prof=d.profile("H", nom=4, min=0, max=INF),
+           src="r0", dst="discard")
+    d.halt()
+    t = run_sys(compile_desc(d, check_timing=False), roles=(Role.P0, Role.P1), max_ticks=20_000)
+    assert t.quiescent and t.ticks < 20_000
+    assert not any(et.halted for et in t.engines) and not any(et.records for et in t.engines)
+
+
 def late_xfer(kind, head):
     d = Description("x", parties=("a", "b"))
     ln = d.line("l", kind, owner="a", idle=1)

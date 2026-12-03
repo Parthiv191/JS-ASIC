@@ -1030,6 +1030,9 @@ class Engine:
                     pending.pop(0)
                 if ntrail == n:
                     break
+                # before the first edge, with no maximum and nothing left to launch, it waits
+                # forever on the clock owner, as an unbounded followed COND does
+                self.idle = nlead == 0 and not pending and p.max == INF
                 yield
             self.tb = self.now - EDGE_LAT
         v = vals[0] if len(dl) == 1 else vals[1] << n | vals[0]
