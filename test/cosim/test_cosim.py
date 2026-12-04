@@ -17,6 +17,8 @@ from emu.desc import Description
 from emu.isa import F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
+from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
+from emu.protocols.ps2 import ERR
 
 ALU_OPS = ("add", "sub", "and", "or", "xor", "shl", "shr", "eq", "ne", "lt")
 P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
@@ -346,6 +348,72 @@ async def test_i2c_reg_protocol(dut, case, role, peer_clock):
     rx, events = I2C_REG_RX[case][role]
     assert et.rx == rx and et.tx_left == 0 and {ev.kind for ev in et.events} == events
     await cosim(dut, rep, role)
+
+
+PS2_DEV = [0x00, 0xFF, 0x1C, 0xF0]  # 4: the TX FIFO's depth. No ones, all ones, 'A' pressed and released
+
+
+def ps2(role, glitches=()):
+    img = compile_desc(get("ps2").build(half_cycles=49))
+    return model(img, role, (49, 50), glitches=glitches, host={Role.P0: PS2_DEV})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_ps2_protocol(dut, role):
+    """The library PS/2 (emu/protocols/ps2.py) at the shortest half period the compiler accepts at
+    2% (49 cycles), as dev, host and mon, against peers 2% slow: an 11-bit OD lane (cpol 1,
+    cpha 0) the device clocks from a register, its parity and the receivers' start, stop and
+    parity checks in role blocks, and receivers waiting in an unbounded clocked XFER."""
+    rep = ps2(role)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else PS2_DEV) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P1, Role.MON])
+async def test_ps2_parity_error(dut, role):
+    """DATA pulled low around frame 1's parity bit (0xFF's is 1): the receiver pushes that byte
+    with ERR (0x100), and the frames after it arrive clean."""
+    falls = ps2(role).trace.wire_edges[1][0::2]   # CLK's falling edges, where the host samples
+    rep = ps2(role, glitches=[Glitch(0, falls[11 * 1 + 9] - 24, 49, 0)])
+    assert rep.trace.engines[0].rx == [0x00, ERR | 0xFF, 0x1C, 0xF0]
+    await cosim(dut, rep, role)
+
+
+OW_US = 4   # cycles per µs: a slow clock keeps the run short (the compiler accepts 2 at 2%)
+# 7 of the ROM's 8 bytes: MON pushes the command too, and RX holds 8 words until the host reads it
+# after the run. The 7th byte still comes from r7, so the device's byte rotation is all used.
+OW_ROM = list(default_rom())[:7]
+OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
+
+
+def onewire(role, peers=True):
+    img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_onewire_protocol(dut, role):
+    """The library 1-Wire (emu/protocols/onewire.py), one Read ROM, as ctl, dev and mon, against
+    peers 2% slow: reset and presence on a shared OD line, write slots sent from a register, read
+    slots, unclocked XFERs of up to 5 sub-bits, the bit and byte loops, and the device's ROM
+    moving down a byte at a time."""
+    rep = onewire(role)
+    et = rep.trace.engines[0]
+    assert et.rx == OW_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_onewire_no_device(dut):
+    """The controller alone: nobody answers the reset, so it pushes NOPRES, and its read slots
+    read 0xFF, as on an empty bus."""
+    rep = onewire(Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [NOPRES] + [0xFF] * 7 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
 
 
 @cocotb.test()
