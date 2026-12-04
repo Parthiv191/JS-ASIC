@@ -72,8 +72,9 @@ jobs:
   gl_test:
     needs: gds
     runs-on: ubuntu-24.04
-    # main's took 22 min; the fuzz unit's gate-level tests add ~2 min of simulation on a larger netlist
-    timeout-minutes: 45
+    # main's took 22 min; #100's gate-level fuzz tests took it to 26; #105's sweeps of host reads
+    # against the unit's column 2 accesses (140 offsets each) ran past 45
+    timeout-minutes: 90
     steps:
       - name: checkout repo
         uses: actions/checkout@v6

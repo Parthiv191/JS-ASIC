@@ -81,7 +81,7 @@ module fuzz #(
   localparam ABORT = 6;
 
   // ---- sequencer states ----
-  localparam [4:0] S_IDLE = 5'd0, S_CLR = 5'd1, S_SCAN = 5'd2,
+  localparam [4:0] S_IDLE = 5'd0, S_CLR = 5'd1, S_SCAN = 5'd2, S_RST = 5'd3,
                    S_PK = 5'd5, S_PD = 5'd6, S_P4 = 5'd7, S_PAR = 5'd8, S_ST2 = 5'd9,
                    S_ST3 = 5'd10, S_ST4 = 5'd11, S_CP = 5'd12, S_OT = 5'd13, S_OP = 5'd14,
                    S_OO = 5'd15, S_FIN = 5'd16, S_EDR = 5'd17, S_EF0 = 5'd18, S_EF1 = 5'd19,
@@ -165,7 +165,7 @@ module fuzz #(
   reg  [SB-1:0] slot_sel;
   reg  [4:0]  stage_sel;
   reg         meta_ne;           // SLOT_META's length was nonzero
-  reg         cmd_pend, hang_pend, clr_pend;
+  reg         cmd_pend, hang_pend, clr_pend, rst_pend;
   reg  [1:0]  cmd_pq;
   // the read pipeline
   reg  [1:0]  rtag, rdq_tag;
@@ -176,7 +176,7 @@ module fuzz #(
   assign on       = en_u;
   assign byte_o   = en_u ? pf_f : 8'h00;
   assign clearing = (st == S_CLR) | clr_pend;
-  assign busy     = (st != S_IDLE) | cmd_pend | hang_pend | clr_pend;
+  assign busy     = (st != S_IDLE) | cmd_pend | hang_pend | clr_pend | rst_pend;
 
   // ---- the draw: d is the next draw's value, taken when `drw` ----
   wire [31:0] nx = draw16(lfsr);
@@ -286,11 +286,11 @@ module fuzz #(
   wire [5:0] in2 = ebyte(qn, wire_m);
   wire       pf_cap = (rdq_tag == T_PF);
   wire [7:0] b_now  = pf_bv ? pf_b : rdq[{ib[1:0], 3'b000} +: 8];
-  // The refill takes column 2 first in S_IDLE and S_SCAN, where fz.next's start and the scan wait
-  // for it (SLOT_META is written only while engine 0 is stopped). In every other state the
-  // sequencer keeps the port: no program pops then (the engine waits out an FZ op's fixed cost
-  // and a hang's 12 cycles), and a pop there is ignored.
-  wire       seq_port = (st != S_IDLE) & (st != S_SCAN);
+  // The refill takes column 2 first in S_IDLE, S_SCAN and S_RST, where fz.next's start, the scan
+  // and the reset's writes wait for it (SLOT_META is written only while engine 0 is stopped). In
+  // every other state the sequencer keeps the port: no program pops then (the engine waits out an
+  // FZ op's fixed cost and a hang's 12 cycles), and a pop there is ignored.
+  wire       seq_port = (st != S_IDLE) & (st != S_SCAN) & (st != S_RST);
   wire       popu   = pop & en_u & ~seq_port;
   // element qn: immediate (the length, or past the message) or a read of the last staging
   wire       qn_imm = (in2 >= n_q);
@@ -409,10 +409,13 @@ module fuzz #(
         end else if (nx_go) st_n = S_EDR;
         else if (hang_pend) st_n = v_none ? (SRAM_STORE ? S_FW : S_IDLE) : (SRAM_STORE ? S_SR : S_SCP);
         else if (clr_pend) st_n = S_CLR;
-        else if (hwr && off == 8'h18) begin   // SLOT_META (stopped): the length byte, then the key byte
+        else if (rst_pend) st_n = S_RST;
+        // SLOT_META (stopped, MEM2_MODE 0): the length byte, then the key byte. In MEM2_MODE 1 column 2
+        // is off to the unit, so its scan would read a stale A_DOUT: the write does nothing
+        else if (hwr && off == 8'h18 && mode_ok) begin
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = slot_sel >> 1;
           s_wd = {2{8'h00, 2'b00, hwdata[5:0]}}; s_be = slot_sel[0] ? 4'b0100 : 4'b0001;
-        end else if (hwr && off == 8'h19) begin
+        end else if (hwr && off == 8'h19 && mode_ok) begin
           s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = slot_sel >> 2;
           s_wd = {4{2'b00, meta_ne, hwdata[4:0]}};
           s_be = 4'b0001 << slot_sel[1:0];
@@ -421,6 +424,10 @@ module fuzz #(
       S_SCAN: begin
         if (ci < KW) begin s_en = grant; s_rg = RG_K; s_ix = ci; s_tag = T_SC; end
         if (sc_p == KW) st_n = S_IDLE;
+      end
+      S_RST: begin   // FZ_CTRL bit 1: FL's two words to 0 (SRAM_STORE 0's findings are flops)
+        s_en = grant & (SRAM_STORE != 0); s_we = 1'b1; s_rg = RG_K; s_ix = KW | {8'd0, ci[0]}; s_be = 4'hF;
+        if (grant && ci[0]) st_n = S_IDLE;
       end
       // ---- fz.next ----
       // pick: a round draws its slot (and reads its key), then its keep draw (and reads its LP
@@ -600,7 +607,7 @@ module fuzz #(
       sc_s <= {SB{1'b0}}; sc_ei <= {SB{1'b0}}; sc_e <= 4'h0; sc_m <= 1'b0; sc_eh <= 1'b0; sc_p <= 4'd0;
       pf_f <= 8'h0; pf_b <= 8'h0; pf_bv <= 1'b0; qf <= 6'd0;
       slot_sel <= {SB{1'b0}}; stage_sel <= 5'd0; meta_ne <= 1'b0;
-      cmd_pend <= 1'b0; hang_pend <= 1'b0; clr_pend <= 1'b0;
+      cmd_pend <= 1'b0; hang_pend <= 1'b0; clr_pend <= 1'b0; rst_pend <= 1'b0;
       cmd_pq <= 2'd0;
       rtag <= 2'd0; rdq_tag <= 2'd0; rdq <= 32'h0;
       frg_q <= 2'd0; fix_q <= 9'd0; fl_q <= 1'b0;
@@ -647,6 +654,11 @@ module fuzz #(
             fcount <= fcount + 16'd1; irq <= 1'b1; sv_hang <= 1'b1;
           end
           else if (st_n == S_CLR) clr_pend <= 1'b0;
+          else if (st_n == S_RST) begin   // FZ_CTRL bit 1, once no op is in flight
+            rst_pend <= 1'b0;
+            armed <= 1'b0; token_lost <= 1'b0; iter <= 16'h0; fcount <= 16'h0; fl0 <= 24'h0; fl1 <= 24'h0;
+            tqn <= 3'd0; irq <= 1'b0;
+          end
         end
         S_CLR: begin
           ci <= ci + 9'd1;
@@ -704,14 +716,16 @@ module fuzz #(
               end
             end
           end
-          if (st_n == S_OT) begin ci <= 9'd0; res_v <= 1'b1; res <= n_q; end   // rd := the final length
+          if (st_n == S_OT) begin   // rd := the final length; in wire mode also src = FZ's first element
+            ci <= 9'd0; res_v <= 1'b1; res <= n_q;
+            if (wire_m) pf_f <= {2'b00, n_q};
+          end
         end
         S_OT: ot_q <= d[1:0];
         S_OP: begin pos_q <= d_pos; msk_q <= mask[d_pos]; end
         S_OO: begin cnt <= cnt - 2'd1; wt_q <= ot_q; wv_q <= d[7:0]; end
         S_FIN: if (st_n == S_IDLE) begin
-          if (wire_m) pf_f <= {2'b00, n_q};
-          else if (n_q < 6'd2) pf_b <= 8'h00;
+          if (!wire_m && n_q < 6'd2) pf_b <= 8'h00;
           pf_bv <= 1'b1; qf <= 6'd0; rd_phys <= stg_phys;
         end
         S_EBT: begin   // the bitmap's verdict: rd := new
@@ -722,6 +736,7 @@ module fuzz #(
           end
         end
         S_SCP: ci <= ci + 9'd1;
+        S_RST: if (grant) ci <= ci + 9'd1;
         S_SW: if (SRAM_STORE) stg_phys <= rdq[{v_slot[0], 4'b1000} +: PB];   // the slot's old buffer
         default: ;
       endcase
@@ -768,10 +783,7 @@ module fuzz #(
         endcase
       end
       if (h_clr) begin clr_pend <= 1'b1; ready <= 1'b0; end
-      if (h_rst) begin
-        armed <= 1'b0; token_lost <= 1'b0; iter <= 16'h0; fcount <= 16'h0; fl0 <= 24'h0; fl1 <= 24'h0;
-        tqn <= 3'd0; irq <= 1'b0;
-      end
+      if (h_rst) rst_pend <= 1'b1;
     end
   end
 

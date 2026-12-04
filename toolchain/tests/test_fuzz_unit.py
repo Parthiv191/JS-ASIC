@@ -78,6 +78,29 @@ def test_seed_zero_rejected():
         FuzzConfig(seed=0)
 
 
+def test_bitmap_defaults_to_the_chips_4k_and_8k_acts_as_4k_at_32_slots():
+    """bus-fuzzer §7.2 #1: column 2 holds a 4K bitmap beside 32 slots, and FZ_MODE's size 3 (8K)
+    acts as 4K, as in the RTL. The register keeps the size written."""
+    assert SLOTS == 32 and FuzzConfig().bitmap_bits == 4096
+    big = FuzzUnit(FuzzConfig(seed=7, length=2, bitmap_bits=8192))
+    small = FuzzUnit(FuzzConfig(seed=7, length=2, bitmap_bits=4096))
+    assert big.cfg.bitmap_bits == 8192 and big.bitmap_bits == len(big.bitmap) * 8 == 4096
+    for u in (big, small):
+        u.load(0, bytes(2))
+        for i in range(600):
+            u.next()
+            u.tok(i & 0xFF)
+            u.tok(i >> 8)
+            u.end()
+    assert big.bitmap == small.bitmap and big.history == small.history
+
+
+def test_bitmap_keeps_8k_at_16_slots(monkeypatch):
+    import emu.fuzz.unit as unit
+    monkeypatch.setattr(unit, "SLOTS", 16)
+    assert unit.FuzzUnit(FuzzConfig(bitmap_bits=8192)).bitmap_bits == 8192
+
+
 def test_draw_sequence_structural_then_point_ops():
     """§3 draw sequence: pick (slot, keep), structural op + pos, count, then type/pos/operand."""
     u = FuzzUnit(FuzzConfig(length=4))

@@ -169,6 +169,8 @@ module tt_um_prot_emu_SAP (
   reg  [1:0]  run, run_eff;   // run_eff: RUN, taking effect on the next ph = 0 cycle
   reg  [1:0]  dbg_halt;       // DBG_HALT, one bit per engine (architecture §5)
   reg         host_err;
+  reg         hlost;          // hrdata is a FINDING or STAGE_DATA byte whose column 2 read was lost
+  reg         tx_lost;        // ... the byte now shifting out on MISO (read-ahead sets no host_err)
   reg         mem2_mode;      // MEM2_MODE: 0 the fuzz unit, 1 the capture writer (architecture §3)
   reg  [5:0]  cap_ctrl;       // CAP_CTRL: {Δt shift[3:0], engine, enable}
   reg  [63:0] line_cfg;       // LINE[0..7]
@@ -221,7 +223,8 @@ module tt_um_prot_emu_SAP (
                 (ewr & off == 8'h15 & e0_running) | (ewr1 & off == 8'h15 & e1_running) |
                 (e0_tx_push & (e0_tx_count == 3'd4)) |   // TX full: the word is dropped
                 (e1_tx_push & (e1_tx_count == 3'd4)) |
-                (gwr & (off == 8'h04) & fz_clearing);    // RUN during FZ_CTRL.clear (architecture §3)
+                (gwr & (off == 8'h04) & fz_clearing) |   // RUN during FZ_CTRL.clear (architecture §3)
+                (hsent & tx_lost);   // a FINDING or STAGE_DATA byte whose read lost column 2 to the fuzz unit
 
   // Table writes use one constant byte position per address (smaller than a variable part-select).
   // LANE writes needed it first: the gds flow's synthesis built the
@@ -466,11 +469,12 @@ module tt_um_prot_emu_SAP (
 
   wire [31:0] mem_wdata = {hwdata, wbuf};
   wire [31:0] col1_q, col2_q;
+  wire        col2_lost;
 
   mem_port #(.PROG(1)) u_col1 (
       .clk(clk), .rst_n(rst_n_sync),
       .en((commit | hrd) & in_col1), .we(commit), .addr(haddr[10:2]),
-      .wdata(mem_wdata), .rdata_q(col1_q),
+      .wdata(mem_wdata), .rdata_q(col1_q), .lost_q(),
       .f_en(e0_fetch | e1_fetch), .f_addr(e1_fetch ? e1_fetch_addr : e0_fetch_addr), .dout(col1_dout),
       .u_en(1'b0), .u_we(1'b0), .u_addr(9'd0), .u_wdata(32'h0), .u_be(4'h0)
   );
@@ -482,7 +486,7 @@ module tt_um_prot_emu_SAP (
       .clk(clk), .rst_n(rst_n_sync),
       .en(cap_we | ((commit | hrd) & in_col2) | stage_rd), .we(cap_we | commit),
       .addr(cap_we ? cap_count[8:0] : stage_rd ? fz_stage : haddr[10:2]),
-      .wdata(cap_we ? cap_wdata : mem_wdata), .rdata_q(col2_q),
+      .wdata(cap_we ? cap_wdata : mem_wdata), .rdata_q(col2_q), .lost_q(col2_lost),
       .f_en(1'b0), .f_addr(9'd0), .dout(col2_dout),
       .u_en(fz_en), .u_we(fz_we), .u_addr(fz_addr), .u_wdata(fz_wd), .u_be(fz_be)
   );
@@ -556,9 +560,13 @@ module tt_um_prot_emu_SAP (
       rx_snapped <= 1'b0;
       rx_snap_es <= 1'b0;
       rx_pop_ok  <= 1'b0;
+      hlost      <= 1'b0;
+      tx_lost    <= 1'b0;
     end else begin
       rd_q <= {rd_q[2:0], hrd};
+      if (hrd) tx_lost <= hlost;   // host_spi loads MISO's next byte from hrdata as it pulses rd
       if (rd_q[3]) begin
+        hlost <= in_fz & fz_hc & col2_lost;
         rx_snapped <= in_eng && off == 8'h32;
         rx_snap_es <= es;
         if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16];
@@ -639,6 +647,7 @@ module mem_port #(
     input  wire [AW-1:0] addr,
     input  wire [31:0]   wdata,
     output reg  [31:0]   rdata_q,// the last word the host read, 3 cycles after en
+    output reg           lost_q, // the host's last read lost the port (rdata_q kept its old word)
     input  wire          f_en,   // engine fetch this cycle (PROG only)
     input  wire [AW-1:0] f_addr,
     output wire [31:0]   dout,   // A_DOUT, to the engines' prefetch registers (or the fuzz unit's rdq)
@@ -652,7 +661,7 @@ module mem_port #(
 
   reg [AW-1:0] addr_q;
   reg [31:0]   wdata_q;
-  reg          en_q, we_q, rd_d;
+  reg          en_q, we_q, rd_d, lost_d;
 
   wire fe = (PROG != 0) & f_en;
   wire ue = (PROG == 0) & u_en;
@@ -664,7 +673,9 @@ module mem_port #(
       en_q    <= 1'b0;
       we_q    <= 1'b0;
       rd_d    <= 1'b0;
+      lost_d  <= 1'b0;
       rdata_q <= 32'h0;
+      lost_q  <= 1'b0;
     end else begin
       en_q <= en;
       we_q <= en & we;
@@ -673,7 +684,9 @@ module mem_port #(
         wdata_q <= wdata;
       end
       rd_d <= en_q & ~we_q & ~fe & ~ue;
+      lost_d <= en_q & ~we_q & (fe | ue);
       if (rd_d) rdata_q <= dout;
+      if (rd_d | lost_d) lost_q <= lost_d;
     end
   end
 

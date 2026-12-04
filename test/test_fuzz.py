@@ -7,18 +7,20 @@ RTL runs it with its own unit, which keeps its state between RUNs. Per iteration
   on the wire, the replies), the pins, ACT and r0-r7 (fz.next's length, fz.end's verdict);
 - the LFSR state (draw count and sequence) and the fingerprint, by hierarchy;
 - the findings log and count, over the host port.
-Every few iterations and at the end: the corpus (length, energy, pinned and data of every slot)
-and the bitmap, read raw from column 2.
+Every few iterations and at the end: the last staged message through STAGE_DATA, the corpus
+(length, energy, pinned and data of every slot) and the bitmap, read raw from column 2.
 
-SRAM_STORE 1, 32 slots, a 4096-bit bitmap (FuzzConfig(bitmap_bits=4096))."""
+SRAM_STORE 1, 32 slots and a 4096-bit bitmap; `make FZ_SLOTS=16` builds fuzz.v with 16 slots and
+runs these with an 8192-bit bitmap, against the model with its SLOTS set to 16."""
 
+import dataclasses
 import os
 import sys
 from pathlib import Path
 
 import cocotb
 from cocotb.handle import Force, Release
-from cocotb.triggers import FallingEdge, RisingEdge
+from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
@@ -30,9 +32,11 @@ GL = os.environ.get("GATES") == "yes"
 
 FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04
-FINDINGS_COUNT, MASK, FINDING, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x16, 0x18
-ST_BUSY, ST_READY, ST_LOST = 1, 2, 4
-K_BASE, LP_BASE, BM_BASE = 0x110, 0x120, 0x180   # column 2 words (fuzz.v)
+FINDINGS_COUNT, MASK, FINDING, STAGE_SEL, STAGE_DATA, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x14, 0x15, 0x16, 0x18
+ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
+NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
+K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
+BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)
 KIND = {"new": 1, "hang": 2, "hang not saved": 3}
 
 if not GL:
@@ -41,8 +45,10 @@ if not GL:
     from emu.compiler import compile_desc  # noqa: E402
     from emu.cosim import act, compare, compare_pins, pins, replay  # noqa: E402
     from emu.desc import Description  # noqa: E402
+    import emu.fuzz.unit  # noqa: E402
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
-    from emu.isa import Role  # noqa: E402
+    emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
+    from emu.isa import INF, Role  # noqa: E402
     from emu.model.system import EngineSpec  # noqa: E402
     from emu.protocols import slack  # noqa: E402
 
@@ -136,10 +142,10 @@ async def fz_setup(host, cfg, seeds):
 
 async def rtl_corpus(host):
     """[(length, energy, pinned, data)] per slot, from K, LP and the buffers in column 2."""
-    kb = bytes(await host.read(COL2 + 4 * K_BASE, 32))
-    lp = bytes(await host.read(COL2 + 4 * LP_BASE, 64))
+    kb = bytes(await host.read(COL2 + 4 * K_BASE, NSLOTS))
+    lp = bytes(await host.read(COL2 + 4 * LP_BASE, 2 * NSLOTS))
     out = []
-    for k in range(32):
+    for k in range(NSLOTS):
         key, ln, phys = kb[k], lp[2 * k] & 0x3F, lp[2 * k + 1] & 0x3F
         assert bool(key & 0x20) == (ln != 0), f"slot {k}: K's nonempty bit {key:#x} vs length {ln}"
         data = bytes(await host.read(COL2 + 4 * 8 * phys, ln)) if ln else b""
@@ -147,9 +153,19 @@ async def rtl_corpus(host):
     return out
 
 
+async def rtl_staged(host, n):
+    """STAGE_DATA[0..n-1] through STAGE_SEL: the last staged message (bytes past its length are
+    unspecified, §7.2 #9)."""
+    out = []
+    for i in range(n):
+        await host.write(FZ + STAGE_SEL, [i])
+        out += await fz_read(host, STAGE_DATA)
+    return bytes(out)
+
+
 def model_corpus(unit):
     return [(unit.length[k], unit.energy[k], unit.pinned[k], bytes(unit.data[k][:unit.length[k]]))
-            for k in range(32)]
+            for k in range(NSLOTS)]
 
 
 async def rtl_findings(host):
@@ -245,13 +261,15 @@ async def budget_probe(dut, worst):
     """The cycles each FZ op's work takes in the unit, from the op's start cycle s (the unit sees
     it at s + 1): to its rd result and to the sequencer's idle; and a hang's save, from the abort
     to idle. isa §4.6: the successor of fz.next starts at s + 48, of fz.end at s + 40; abort_pc
-    after a hang at the abort + 3 or 4 + 12."""
+    after a hang at the abort + 3 or 4 + 12. Also the most tokens waiting in the queue at once
+    (isa §4.6: at most 3)."""
     u = dut.user_project.g_fz.u_fz
     op, t0, res = None, 0, None
     clk = 0
     while True:
         await RisingEdge(dut.clk)
         clk += 1
+        worst["queue"] = max(worst.get("queue", 0), int(u.tqn.value))
         if int(u.cmd_v.value) and int(u.cmd.value) != 1:
             op, t0, res = ("next", "end")[int(u.cmd.value) == 2], clk - 1, None
         elif int(u.hang.value):
@@ -265,9 +283,15 @@ async def budget_probe(dut, worst):
 
 
 async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None,
-                   unit_cls=None):
+                   unit_cls=None, role=None, max_queue=3, budget=True, device=True):
     """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model (a `unit_cls`,
-    default FuzzUnit); compare after each. `between(it, host, unit)` runs after iteration `it`'s checks."""
+    default FuzzUnit), engine 0 as `role` (default P0) and engine 1 as the other party; compare
+    after each. `between(it, host, unit)` runs after iteration `it`'s checks. FZ_STATUS.token_lost
+    must read the model unit's `token_lost` (False if it has none). `budget`: assert the FZ ops'
+    cycle budgets (else they are in `stats["worst"]` only). `device=False`: the other party is
+    absent, so its lines stay idle."""
+    role = role or Role.P0
+    other = Role.P1 if role == Role.P0 else Role.P0
     img = img or fz_device(nbytes)
     unit = (unit_cls or FuzzUnit)(cfg)
     for slot, (data, energy, pinned) in seeds.items():
@@ -277,8 +301,9 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     await fz_setup(host, cfg, seeds)
     for addr, data in img.host_writes():
         await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await host.write(ENG0 + E_ROLE, [int(role)])
     u = dut.user_project.g_fz.u_fz
+    assert int(u.SLOTS.value) == NSLOTS == len(unit.length), "the RTL's or the model's slot count"
     assert int(u.lfsr.value) == unit.lfsr, "LFSR after the seed write"
     worst = {}
     probe = cocotb.start_soon(budget_probe(dut, worst))
@@ -287,7 +312,7 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
         before = (unit.stats.hangs, unit.stats.evictions, unit.stats.empty_picks, unit.stats.not_saved)
         lens = list(unit.length)
         lfsr0 = unit.lfsr
-        rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
+        rep = replay([EngineSpec(img, role, fuzz=unit)] + ([EngineSpec(img, other)] if device else []), 0)
         ops.update(t.split()[0] for t in unit.trace)
         hung = unit.stats.hangs != before[0]
         log.append(dict(lens=lens, trace=list(unit.trace), events=None if hung else unit.events,
@@ -302,11 +327,15 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
         await wait_idle(host)
         assert await rtl_findings(host) == model_findings(unit), \
             f"iteration {it}: findings {await rtl_findings(host)}, model {model_findings(unit)}"
-        assert not (await fz_read(host, FZ_STATUS))[0] & ST_LOST, f"iteration {it}: token_lost"
+        st = (await fz_read(host, FZ_STATUS))[0]
+        assert bool(st & ST_LOST) == getattr(unit, "token_lost", False), f"iteration {it}: FZ_STATUS {st:#x}"
+        assert bool(st & ST_ARMED) == unit.armed, f"iteration {it}: FZ_STATUS {st:#x}, model armed {unit.armed}"
         if it % check_every == 0 or it == iters:
             got_c, want_c = await rtl_corpus(host), model_corpus(unit)
             for k, (g, w) in enumerate(zip(got_c, want_c)):
                 assert g == w, f"iteration {it}: slot {k}: RTL {g}, model {w}"
+            staged = await rtl_staged(host, unit.msg_len)
+            assert staged == unit.staged(), f"iteration {it}: STAGE_DATA {staged.hex()}, model {unit.staged().hex()}"
             dut._log.info(f"iteration {it}: corpus matches ({sum(1 for c in want_c if c[0])} slots), "
                           f"{unit.findings_count} findings, {unit.stats.hangs} hangs, coverage {unit.coverage}")
         if between is not None:
@@ -318,8 +347,10 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     # res_v in cycle s + k reaches rd through the engine's write stage by s + k + 1: in time for
     # the successor at s + 48 / s + 40 when k <= 47 / 39. After fz.end the sequencer must be idle
     # by s + 41, where the next op's command could arrive.
-    assert worst.get("next rd", 0) <= 47 and worst.get("next idle", 0) <= 48, worst
-    assert worst.get("end rd", 0) <= 39 and worst.get("end idle", 0) <= 41, worst
+    if budget:
+        assert worst.get("next rd", 0) <= 47 and worst.get("next idle", 0) <= 48, worst
+        assert worst.get("end rd", 0) <= 39 and worst.get("end idle", 0) <= 41, worst
+    assert worst["queue"] <= max_queue, worst
     if stats is not None:
         stats.update(ops=ops, s=unit.stats, log=unit.history, worst=worst, iters=log)
     return unit
@@ -330,7 +361,7 @@ async def test_fuzz_campaign(dut):
     """60 iterations of a 3-byte message, fixed length, byte 0 masked: every draw, pick,
     mutation, fingerprint, bitmap verdict, save, eviction, hang and finding matches the model.
     The model side must have exercised each branch, or the comparison proves little."""
-    cfg = FuzzConfig(seed=0xACE1, length=3, mask=0xFFFFFFFE, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0xACE1, length=3, mask=0xFFFFFFFE, bitmap_bits=BM_BITS)
     st = {}
     await campaign(dut, cfg, {0: (b"\x00\x00\x00", 15, False)}, 60, nbytes=3, stats=st)
     s, ops = st["s"], st["ops"]
@@ -346,8 +377,8 @@ async def test_fuzz_pinned(dut):
     saved", and the corpus keeps its data (only energies decay). After iteration 6 the host unpins
     slot 7 through SLOT_META (engine 0 stopped): the next save must land there, so the victim is
     rescanned after a host write."""
-    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=4096)
-    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, True) for k in range(32)}
+    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, True) for k in range(NSLOTS)}
 
     async def unpin(it, host, unit):
         if it == 6:
@@ -401,8 +432,8 @@ async def test_fuzz_burst(dut):
     consecutive hang iterations (32-byte messages, so every byte comes from column 2). Seed 39
     with every slot at energy 1 makes the first fz.next the slowest path: 4 pick rounds, a SPLICE
     whose cut splits a word (9 copy jobs), and 4 point ops that all act."""
-    cfg = FuzzConfig(seed=39, length=32, bitmap_bits=4096)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(32)}
+    cfg = FuzzConfig(seed=39, length=32, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
     st = {}
     await campaign(dut, cfg, seeds, 3, check_every=1, stats=st, img=fz_burst())
     assert st["s"].hangs == 3, st["s"]
@@ -448,15 +479,17 @@ async def test_fuzz_wire(dut):
     length first, and everything matches the model. Two campaigns of 16 iterations:
     - seed 0xBEEF from 2- and 5-byte seeds: DUP and SPLICE change the length;
     - seed 2 from 5- and 9-byte seeds: its first iteration deletes inside a 5-byte parent, so the
-      shortened length is a multiple of 4, where DELETE reads one source word past its output."""
+      shortened length is a multiple of 4, where DELETE reads one source word past its output.
+    At 16 slots the draws differ: seeds 11 and 1 do the same."""
+    s1, s2 = (0xBEEF, 2) if NSLOTS == 32 else (11, 1)
     st = {}
-    cfg = FuzzConfig(seed=0xBEEF, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=s1, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=BM_BITS)
     await campaign(dut, cfg, {0: (b"\x12\x34", 15, False), 1: (b"\x56\x78\x9a\xbc\xde", 15, False)},
                    16, check_every=4, stats=st, img=fz_wire())
     lens = {len(f.data) for f in st["log"]}
     dut._log.info(f"ops {sorted(st['ops'])}; message lengths saved {sorted(lens)}")
     assert {"dup", "splice"} <= st["ops"] and len(lens) >= 3, (st["ops"], lens)
-    cfg = FuzzConfig(seed=2, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=s2, length=4, length_mode="wire", mask=0xFFFFFFF7, bitmap_bits=BM_BITS)
     await campaign(dut, cfg, {0: (b"\x12\x34\x56\x78\x9a", 15, False), 1: (bytes(range(1, 10)), 15, False)},
                    16, check_every=4, stats=st, img=fz_wire())
     deletes = [it for it in st["iters"] for t in it["trace"] if t.startswith("delete")
@@ -493,8 +526,8 @@ async def test_fuzz_send(dut):
     """32-byte messages sent whole (every staged byte is checked on the wire), from 32 distinct
     seed slots: DELETE and DUP below the last word (the cross-word carry), a nonzero event mask
     folded at every fz.end (the tight XFERs' OVERRUNs), and a 16-bit reply (a two-token step)."""
-    cfg = FuzzConfig(seed=1, length=32, bitmap_bits=4096)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1 + (7 * k) % 15, False) for k in range(32)}
+    cfg = FuzzConfig(seed=1, length=32, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1 + (7 * k) % 15, False) for k in range(NSLOTS)}
     st = {}
     await campaign(dut, cfg, seeds, 8, check_every=2, stats=st, img=fz_send())
     acted = {t.split()[0] for it in st["iters"] for t in it["trace"]
@@ -548,10 +581,10 @@ async def test_fuzz_port_steal(dut, at):
     saves and bitmap still match the model. 32-byte messages of which ctl sends 2, so the refill
     of a pop always reads staging from column 2."""
     states = {"pick": (S_PK,), "bitmap": (S_EBR,), "decay": (S_DR,), "all": PORT_STATES}[at]
-    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=BM_BITS)
     # 3 first-byte pairs (the 2 bytes sent), so fingerprints repeat and S_DR runs
     seeds = {k: (bytes([0x12 + 0x11 * (k % 3), 0x40 + k % 3]) + bytes((37 * k + 11 * i + 5) & 0xFF for i in range(2, 32)),
-                 1 + (7 * k) % 15, False) for k in range(32)}
+                 1 + (7 * k) % 15, False) for k in range(NSLOTS)}
     hits = {}
     thief = cocotb.start_soon(steal(dut, states, hits))
     try:
@@ -610,7 +643,7 @@ async def test_fuzz_tok_with_step(dut):
                 await FallingEdge(dut.clk)
                 u.tk_n.value, u.tk0.value, u.tk1.value = Release(), Release(), Release()
 
-    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=4096)
+    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=BM_BITS)
     inj = cocotb.start_soon(step_tokens())
     st = {}
     await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
@@ -618,3 +651,463 @@ async def test_fuzz_tok_with_step(dut):
     inj.cancel()
     assert forced == list(range(1, 7)), forced
     assert all(len(it["tokens"]) == 3 for it in st["iters"]), [it["tokens"] for it in st["iters"]]
+
+
+# ---------------------------------------------------------------- duplex lanes and bus exits
+BUS_BIT = 1 << 9   # the BUS event kind's bit in the event mask (isa §7)
+
+
+def fz_spi(fuzzer, exit_end=True):
+    """SPI under SELECT, m the controller (P0, CS, SCK, MOSI) and t the target (P1, a gated
+    MISO), on a duplex lane: `fuzzer` runs the FZ ops on engine 0, the other party is the device.
+    Frame 1, 8 bits from src = FZ: the fuzzer sends staged byte 0 and the other party 0 (it has
+    no unit). The other party turns that byte b into (b + 7) | 0x10 and sends it in frame 2, 5
+    bits: the fuzzer's token there is that party's data line, 5 bits (n != 8, so the duplex
+    shift and mask). With t fuzzing, when b & 3 == 0, m stops after 3 of frame 2's bits (a lead
+    block), so t's XFER with ABORT bus-exits to abort_pc. There t follows a START and a STOP
+    (two COND tokens) and runs fz.end (`exit_end`), or halts still armed."""
+    d = Description("fz_spi", parties=("m", "t"))
+    cs = d.line("cs", owner="m", idle=1)
+    sck = d.line("sck", owner="m", idle=0)
+    mosi = d.line("mosi", owner="m", idle=1)
+    miso = d.line("miso", owner="t", idle=1, gated=True)
+    d.bus("select", cs)
+    ln = d.lane("ln", mosi, clk=sck, cpol=0, cpha=1, data2=miso)
+    bit = d.profile("H", nom=12, min=12, max=0xFFFF)
+    cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    wait = d.profile("W", nom=12, min=0, max=0xFFFF)
+    setup = d.profile("SU", nom=20, min=10, max=0xFFFF)
+    other = "t" if fuzzer == "m" else "m"
+    d.abort_to("exit")
+    with d.only(fuzzer):
+        d.fz_next("r6")
+        d.li("r2", 0x15)   # the fuzzer's own bits in frame 2
+    if fuzzer == "t":
+        with d.only("m"):
+            d.raw_delay(120)   # past t's fz.next
+    d.cond("start", owner="m", prof=cnd)
+    d.hold(cs, 0, owner="m", prof=setup)
+    d.xfer(8, ln, owner="m", prof=bit, src="fz", dst="r1", abort=True)
+    with d.only(other):
+        d.alu("shr" if fuzzer == "t" else "and", "r2", "r1", 8 if fuzzer == "t" else 0xFF)
+        d.alu("and", "r4", "r2", 3)
+        d.alu("add", "r2", "r2", 7)
+        d.alu("or", "r2", "r2", 0x10)
+    if fuzzer == "t":
+        with d.lead("m"):
+            d.br("full", "nz", "r4")
+            d.xfer(3, ln, owner="m", prof=bit, src="r2", dst="r5")
+            d.cond("stop", owner="m", prof=cnd)
+            d.br("exit")
+    d.label("full")
+    d.xfer(5, ln, owner="m", prof=bit, src="r2", dst="r3", abort=True)
+    d.cond("stop", owner="m", prof=cnd)
+    with d.only(fuzzer):
+        d.fz_end("r7")
+    d.halt()
+    d.label("exit")
+    if exit_end:
+        d.cond("start", owner="m", prof=wait)
+        d.hold(cs, 0, owner="m", prof=setup)
+        d.cond("stop", owner="m", prof=cnd)
+        with d.only(fuzzer):
+            d.fz_end("r7")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+def frame2_token(staged):
+    return ((staged[0] + 7) | 0x10) & 0x1F
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(fuzzer=["m", "t"])
+async def test_fuzz_duplex(dut, fuzzer):
+    """Auto-tokens from duplex XFERs (isa §4.6), against the model draw for draw: the controller
+    (P0) gets the target's MISO bits, the target (P1) the controller's MOSI bits, 5 at a time in
+    frame 2. With t fuzzing, also bus exits (isa §4.7): not hangs (no 12 cycles, nothing
+    pinned), capture stays armed, and fz.end at abort_pc folds the BUS bit and the tokens of the
+    START and STOP followed there. The model side must show each path."""
+    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
+    st = {}
+    role = Role.P0 if fuzzer == "m" else Role.P1
+    await campaign(dut, cfg, {0: (bytes(4), 15, False)}, 12, check_every=4, stats=st, img=fz_spi(fuzzer), role=role)
+    assert st["s"].hangs == 0, st["s"]
+    full = [it for it in st["iters"] if not it["events"] & BUS_BIT]
+    exits = [it for it in st["iters"] if it["events"] & BUS_BIT]
+    toks = [it["tokens"] for it in st["iters"]]
+    dut._log.info(f"{len(full)} full frames, {len(exits)} bus exits; tokens {toks}")
+    if fuzzer == "m":   # MISO bits only: frame 1's 0, then frame 2's
+        assert not exits and all(it["tokens"][0] == 0 and 0x10 <= it["tokens"][1] <= 0x1F for it in full), toks
+    else:               # START, MOSI (0, then frame 2's or, on an exit, none), STOP or abort_pc's START and STOP
+        assert len(full) >= 3 and len(exits) >= 3, (len(full), len(exits))
+        assert all(len(it["tokens"]) == 4 and 0x10 <= it["tokens"][2] <= 0x1F for it in full), toks
+        assert all(len(it["tokens"]) == 4 and 0x40 <= min(it["tokens"][2:]) for it in exits), toks
+    assert len({it["tokens"][-2 if fuzzer == "t" else -1] for it in full}) >= 3, "frame 2's token never varies"
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_bus_exit_armed(dut):
+    """A bus exit into an abort_pc that halts: the unit stays armed (FZ_STATUS bit 3) with its
+    fingerprint so far and no finding, until the next RUN's fz.next re-arms it."""
+    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
+    st = {}
+    await campaign(dut, cfg, {0: (bytes(4), 15, False)}, 10, check_every=5, stats=st, img=fz_spi("t", exit_end=False),
+                   role=Role.P1)
+    exits = [it for it in st["iters"] if it["events"] & BUS_BIT]
+    assert len(exits) >= 3 and st["s"].hangs == 0 and len(exits) < 10, (len(exits), st["s"])
+
+
+# ---------------------------------------------------------------- token_lost
+def queue_kept(arrivals, depth=4):
+    """The token queue of bus-fuzzer §2-§3, cycle by cycle: arrivals[c] reach it in cycle c, in
+    order. Each cycle it first hands its oldest token to the fingerprint, then takes that cycle's
+    arrivals while it has room (the reading fuzz.v takes: a pop frees its entry the same cycle);
+    a token that finds it full is dropped. Returns (the tokens fingerprinted, in order; the lost)."""
+    q, out, lost = [], [], []
+    for arr in arrivals:
+        if q:
+            out.append(q.pop(0))
+        for t in arr:
+            (q if len(q) < depth else lost).append(t)
+    return out + q, lost
+
+
+def fz_tok_wait():
+    """ctl: fz.next, fz.tok of 0x5A, 20 idle cycles, fz.end: no step, so fz.tok's is the
+    iteration's only token unless more are forced in."""
+    d = Description("fz_tok_wait", parties=("ctl", "dev"))
+    d.line("tx", owner="ctl", idle=1)
+    with d.only("ctl"):
+        d.fz_next("r0")
+        d.li("r3", 0x5A)
+        d.fz_tok("r3")
+        d.raw_delay(20)
+        d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_token_lost(dut):
+    """FZ_STATUS.token_lost (bus-fuzzer §3). No program overflows the 4-entry queue (isa §4.6:
+    one instruction starts every 2 cycles at most, a step queues at most 2 tokens, and the queue
+    drains one a cycle; every campaign here checks it never holds more than 3). So in iteration
+    2 a step's 2 auto-tokens are forced in for 4 cycles in a row from the cycle fz.tok's token
+    arrives: 9 tokens with one popped a cycle, so 2 are dropped. The fingerprint covers the kept
+    ones in order, token_lost reads 1 from then on (through later fz.next and fz.end), and
+    FZ_CTRL bit 1 after iteration 4 clears it with the rest of the reset (§7.2 #15)."""
+    u = dut.user_project.g_fz.u_fz
+    at = 2
+
+    def arrivals(n):
+        """What reaches the queue in fz.tok's cycle and the 3 after it, in iteration n."""
+        steps = [((0x11 * n + 0x24 * c) & 0xFF, (0x93 ^ c << 4 ^ n) & 0xFF) for c in range(4)]
+        return [[*steps[0], 0x5A]] + [list(p) for p in steps[1:]]
+
+    class Lossy(FuzzUnit):
+        def __init__(self, cfg):
+            super().__init__(cfg)
+            self.nexts, self.token_lost, self.lost = 0, False, []
+
+        def next(self):
+            self.nexts += 1
+            return super().next()
+
+        def tok(self, b):   # called only by fz.tok here
+            if self.armed and self.nexts == at:
+                assert b == 0x5A
+                kept, self.lost = queue_kept(arrivals(at))
+                for t in kept:
+                    super().tok(t)
+                self.token_lost |= bool(self.lost)
+            else:
+                super().tok(b)
+
+    forced = []
+
+    async def force():
+        n = 0
+        while True:
+            await FallingEdge(dut.clk)
+            if int(u.cmd_v.value) and int(u.cmd.value) == 0:
+                n += 1
+            if int(u.cmd_v.value) and int(u.cmd.value) == 1 and n == at:
+                for a, b in (arr[:2] for arr in arrivals(n)):
+                    u.tk_n.value, u.tk0.value, u.tk1.value = Force(2), Force(a), Force(b)
+                    await FallingEdge(dut.clk)
+                u.tk_n.value, u.tk0.value, u.tk1.value = Release(), Release(), Release()
+                forced.append(n)
+
+    async def reset_after_4(it, host, unit):
+        if it == 4:
+            assert unit.token_lost
+            await host.write(FZ + FZ_CTRL, [2])
+            unit.token_lost, unit.armed, unit.findings_count, unit.log = False, False, 0, []
+            unit.stats.iterations = 0
+            st = (await fz_read(host, FZ_STATUS))[0]
+            assert st == ST_READY, f"FZ_STATUS after FZ_CTRL bit 1: {st:#x}"
+
+    cfg = FuzzConfig(seed=0x70C, length=4, bitmap_bits=BM_BITS)
+    inj = cocotb.start_soon(force())
+    st = {}
+    unit = await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
+                          img=fz_tok_wait(), unit_cls=Lossy, between=reset_after_4, max_queue=4)
+    inj.cancel()
+    assert forced == [at], forced
+    assert len(unit.lost) == 2 and len(st["iters"][at - 1]["tokens"]) == 7, (unit.lost, st["iters"][at - 1])
+    assert st["worst"]["queue"] == 4, st["worst"]
+
+
+# ---------------------------------------------------------------- fz.next right after a hang
+def fz_abort_next(path, late):
+    """ctl: fz.next, one src = FZ byte (so the src = FZ element the unit shows next is a data
+    byte, not the next message's length), then follows dev's COND on rx with ABORT, which dev
+    drives far too late: a timeout, a hang (the abort comes in cycle 89 + late of the RUN). At
+    abort_pc, ctl runs fz.next and 4 8-bit src = FZ XFERs back to back from the cycle fz.next's
+    48 end, then fz.end. Both paths are ones T5-abort forbids (the legal one is
+    fz_hang_next's); `path` sets what comes first at abort_pc:
+    - "role_if": fz.next's role block;
+    - "direct": fz.next itself (abort_pc set past the ROLE_IF), as a hand-written image could.
+    The unit is idle 18 cycles after the abort (§7.2 #10); "direct" sends fz.next at the abort
+    + 15 or 16, so it waits inside the unit."""
+    d = Description("fz_abort_next", parties=("ctl", "dev"))
+    cs = d.line("cs", owner="ctl", idle=1)
+    tx = d.line("tx", owner="ctl", idle=1)
+    rx = d.line("rx", owner="dev", idle=1)
+    d.bus("select", cs)
+    b = d.profile("B", nom=2, min=1, max=3)
+    lat = d.profile("LAT", nom=4, min=0, max=60 + late)
+    d.abort_to("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r6")
+    with d.only("dev"):
+        d.raw_delay(120)
+    d.cond("fall", rx, owner="dev", prof=lat, abort=True)
+    d.halt()
+    d.label("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    for r in ("r2", "r3", "r4", "r5"):
+        d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst=r)
+    with d.only("ctl"):
+        d.fz_end("r1")
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    if path == "direct":
+        img = dataclasses.replace(img, abort_pc=img.abort_pc + 1)
+    return img
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(path=["role_if", "direct"], late=[0, 1], mode=["fixed", "wire"])
+async def test_fuzz_next_after_hang(dut, path, late, mode):
+    """An fz.next that comes right after a hang (§7.2 #17) on a path T5-abort forbids, against the
+    model: its length, the bytes of the 4 src = FZ XFERs that follow at once, the LFSR, the
+    corpus. SLOWEST_SEED makes the RUN's second fz.next the slowest path (slowest_next). Both
+    abort parities. With a ROLE_IF first the op also keeps its budget (idle by s + 48);
+    "direct" waits up to 2 cycles inside the unit, so only the bytes and results must match."""
+    cfg, seeds = slowest_next(mode)
+    st = {}
+    await campaign(dut, cfg, seeds, 1, stats=st, img=fz_abort_next(path, late), budget=path != "direct")
+    check_slowest(dut, st, f"{path} late {late} {mode}")
+
+
+# ---------------------------------------------------------------- the tightest legal path after a hang
+SLOWEST_SEED = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}
+
+
+def slowest_next(mode):
+    """32-byte messages and every slot a seed at energy 1, with SLOWEST_SEED: the RUN's second
+    fz.next, the first after the hang, is the slowest path (4 pick rounds, a SPLICE that splits a
+    word, 4 point ops that act), whose rd and src = FZ bytes are the latest: in fixed mode its last
+    point op writes byte 0, the first one sent; in wire mode the first element (the length) is set
+    as the sequencer finishes."""
+    cfg = FuzzConfig(seed=SLOWEST_SEED[NSLOTS, mode], length=32, length_mode=mode, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
+    return cfg, seeds
+
+
+def check_slowest(dut, st, name):
+    first = st["iters"][0]
+    dut._log.info(f"{name}: worst {st['worst']}; the RUN's ops {first['trace']}")
+    assert st["s"].hangs == 1, st["s"]
+    ops = [t for t in first["trace"][1:] if not t.startswith(("splice", "masked"))]
+    assert first["trace"][1].startswith("splice") and len(ops) == 4, first["trace"]
+
+
+def fz_hang_next(late):
+    """The tightest legal path after a hang (§7.2 #17), compiled with every timing rule. ctl is an
+    SPI controller (CS a SELECT bus, SCK, MOSI) that, after a frame of one src = FZ byte, follows
+    the device's RDY fall, bounded, with ABORT. The device is absent, so RDY never falls: ctl times
+    out while armed, a hang. At abort_pc comes T5-abort's shortest first timed step: a COND START
+    ctl does, which acts in its start cycle and takes 2 cycles, as any instruction. abort_pc can't
+    be inside a block (R3-escape) and FZ must be in one (R3-fz), so fz.next's ROLE_IF follows:
+    fz.next starts 4 cycles after abort_pc, the earliest any legal image can (every fatal abort
+    kind reaches abort_pc by the same path, so a timeout is as tight as any). Then 4 src = FZ
+    XFERs, the first at fz.next's s + 48 (a clocked XFER ctl clocks, so it never waits), and
+    fz.end. `late` delays the abort by a cycle (the other parity)."""
+    d = Description("fz_hang_next", parties=("ctl", "dev"), tolerance_ppm=20000)
+    cs = d.line("cs", owner="ctl", idle=1)
+    sck = d.line("sck", owner="ctl", idle=0)
+    mosi = d.line("mosi", owner="ctl", idle=1)
+    rdy = d.line("rdy", owner="dev", idle=1)
+    d.bus("select", cs)
+    lane = d.lane("L", mosi, clk=sck, cpol=0, cpha=0)
+    half = d.profile("HALF", nom=10, min=0, max=INF)
+    wait = d.profile("WAIT", nom=10, min=0, max=INF)
+    d.abort_to("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    d.cond("start", owner="ctl", prof=wait)
+    d.xfer(8, lane, owner="ctl", prof=half, src="fz", dst="r1")
+    d.cond("stop", owner="ctl", prof=wait)
+    d.cond("fall", rdy, owner="dev", prof=d.profile("RDY", nom=12, min=0, max=40 + late), abort=True)
+    with d.only("ctl"):
+        d.fz_end("r2")
+    d.halt()
+    d.label("out")
+    d.cond("start", owner="ctl", prof=d.profile("NOW", nom=1, min=0, max=INF))
+    with d.only("ctl"):
+        d.fz_next("r0")
+    for r in ("r3", "r4", "r5", "r6"):
+        d.xfer(8, lane, owner="ctl", prof=half, src="fz", dst=r)
+    d.cond("stop", owner="ctl", prof=wait)
+    with d.only("ctl"):
+        d.fz_end("r2")
+    d.halt()
+    return compile_desc(d)
+
+
+async def hang_margin(dut, out):
+    """For each hang, the cycles from the unit's idle after the hang's save to the next fz.next's
+    command (bus-fuzzer §7.2 #17's spare), or None if that command came while the unit was still
+    busy, and so waited inside it."""
+    u = dut.user_project.g_fz.u_fz
+    clk, hung, idle = 0, False, None
+    while True:
+        await RisingEdge(dut.clk)
+        clk += 1
+        if not u.hang.value.is_resolvable:   # before the reset
+            continue
+        if int(u.hang.value):
+            hung, idle = True, None
+            continue
+        if hung and idle is None and not int(u.busy.value):
+            idle = clk
+        if hung and int(u.cmd_v.value) and int(u.cmd.value) == 0:
+            out.append(None if idle is None else clk - idle)
+            hung = False
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(late=[0, 1], mode=["fixed", "wire"])
+async def test_fuzz_next_after_hang_legal(dut, late, mode):
+    """The tightest legal path after a hang (fz_hang_next), the device absent, against the model:
+    fz.next's rd, the 4 src = FZ bytes on the wire, the trace (fz.next's 48 cycles among it),
+    r0-r7, the LFSR and the corpus. The fz.next is the slowest path (slowest_next), and the unit
+    finishes it in its budget (rd by s + 47, idle by s + 48). It also finds the unit idle: the
+    hang's save is done before its command comes (§7.2 #17), with the spare cycles logged."""
+    cfg, seeds = slowest_next(mode)
+    st, spare = {}, []
+    watch = cocotb.start_soon(hang_margin(dut, spare))
+    try:
+        await campaign(dut, cfg, seeds, 1, stats=st, img=fz_hang_next(late), device=False)
+    finally:
+        watch.cancel()
+    check_slowest(dut, st, f"legal late {late} {mode}")
+    dut._log.info(f"late {late} {mode}: the hang's save was done {spare} cycles before fz.next's command")
+    assert spare and None not in spare, f"fz.next came while the hang's save still ran: {spare}"
+
+
+# ---------------------------------------------------------------- FZ_CTRL bit 1's column 2 writes
+S_RST = 3
+JUNK_FL = 0x02A5A5A5   # FL junk the host writes before the second reset
+
+
+async def reset_window(dut, host, force=None):
+    """Write FZ_CTRL bit 1 and record, per cycle from the write until the unit is idle: busy,
+    STATUS.mem2_busy, the sequencer's state, column 2's access (we, word, data, byte enables) or
+    None, and cmd_pend. `force`: "pop", a src = FZ pop, or "next", an fz.next's command, forced
+    into the reset's first write cycle."""
+    u = dut.user_project.g_fz.u_fz
+    rec, seen = [], False
+
+    async def watch():
+        nonlocal seen
+        forced = False
+        while True:
+            await FallingEdge(dut.clk)
+            if forced:
+                u.pop.value, u.cmd_v.value, u.cmd.value = Release(), Release(), Release()
+                forced = False
+            if seen and force and int(u.st.value) == S_RST and not any(r[2] == S_RST for r in rec):
+                if force == "pop":
+                    u.pop.value = Force(1)
+                else:
+                    u.cmd_v.value, u.cmd.value = Force(1), Force(0)
+                forced = True
+            await ReadOnly()
+            if int(u.hwr.value) and int(u.off.value) == FZ_CTRL and int(u.hwdata.value) & 2:
+                seen = True
+                continue
+            if not seen:
+                continue
+            busy = int(u.busy.value)
+            acc = ((int(u.m_we.value), int(u.m_addr.value), int(u.m_wd.value), int(u.m_be.value))
+                   if int(u.m_en.value) else None)
+            rec.append((busy, int(dut.user_project.mem2_busy.value), int(u.st.value), acc, int(u.cmd_pend.value)))
+            if not busy:
+                return
+
+    w = cocotb.start_soon(watch())
+    await host.write(FZ + FZ_CTRL, [2])
+    await w
+    await FallingEdge(dut.clk)   # out of the ReadOnly phase the watch may have ended in
+    return rec[:-1]
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_reset_cost(dut):
+    """FZ_CTRL bit 1 clears the findings ring in column 2 (§7.2 #15). It costs 3 cycles from the
+    write: one to start, once no op is in flight, then FL's two words written 0. The unit is busy
+    throughout, so STATUS.mem2_busy refuses the host's column 2 access, and column 2's only
+    accesses are those two writes. A src = FZ pop in a write cycle takes the port first (the
+    refill's read), and the write follows a cycle later. An fz.next whose command comes in the
+    first write cycle waits for both writes (cmd_pend), and its pick starts the cycle after."""
+    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([0x12 + 0x11 * (k % 3), 0x40 + k % 3]) + bytes((37 * k + 11 * i + 5) & 0xFF for i in range(2, 32)),
+                 1 + (7 * k) % 15, False) for k in range(NSLOTS)}
+    unit = await campaign(dut, cfg, seeds, 4)
+    assert unit.findings_count >= 2, unit.log
+    host = Host(dut)
+    assert any(await fz_read(host, FINDING, 8)), "no finding to clear"
+    fl = K_BASE + NSLOTS // 4
+    writes = [(1, fl, 0, 0xF), (1, fl + 1, 0, 0xF)]
+    rec = await reset_window(dut, host)
+    dut._log.info(f"the reset, per cycle (busy, mem2_busy, state, column 2 access): {rec}")
+    assert len(rec) == 3 and all(b and m for b, m, *_ in rec), rec
+    assert [r[3] for r in rec if r[3]] == writes, rec
+    assert await fz_read(host, FINDING, 8) == [0] * 8 and await u16(host, FINDINGS_COUNT) == 0
+
+    await host.write_words(COL2 + 4 * fl, [JUNK_FL, JUNK_FL])
+    qf = int(dut.user_project.g_fz.u_fz.qf.value)
+    rec = await reset_window(dut, host, force="pop")
+    dut._log.info(f"the reset with a pop: {rec}")
+    acc = [r[3] for r in rec if r[3]]
+    assert len(rec) == 4 and all(b and m for b, m, *_ in rec), rec
+    assert acc[0][0] == 0 and acc[0][1] < fl and acc[1:] == writes, rec   # the refill's read, then the writes
+    assert int(dut.user_project.g_fz.u_fz.qf.value) == qf + 1, "the pop was not served"
+    assert await fz_read(host, FINDING, 8) == [0] * 8
+
+    await host.write_words(COL2 + 4 * fl, [JUNK_FL, JUNK_FL])
+    rec = await reset_window(dut, host, force="next")
+    dut._log.info(f"the reset with an fz.next, its first 6 cycles: {rec[:6]}")
+    # the command comes with the first write; it waits (cmd_pend) 2 cycles, then the pick starts:
+    # round 1's key read in S_IDLE, then S_PK
+    assert [r[3] for r in rec[1:3]] == writes and [r[4] for r in rec[1:4]] == [0, 1, 1], rec[:6]
+    assert rec[3][2] == 0 and rec[4][2] == S_PK, rec[:6]
+    assert rec[3][3][0] == 0 and K_BASE <= rec[3][3][1] < fl, rec[:6]
+    assert await fz_read(host, FINDING, 8) == [0] * 8
+
