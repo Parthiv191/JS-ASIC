@@ -4,6 +4,7 @@
     python bringup.py --port COM5 gpio     # layer 3: GPIO override drives Pmod JB
     python bringup.py --port COM5 sram     # layer 4: program SRAM write and read back
     python bringup.py --port COM5 engine   # layer 5: one engine runs a tiny program
+    python bringup.py --port COM5 loopback # layer 6: LOOPBACK, the two engines talk on-chip (F2)
     python bringup.py --port COM5 uart-tx  # layer 7: the library UART sends to a device (M1)
     python bringup.py --port COM5 uart-rx  # layer 7: the library UART receives from a device
     python bringup.py --port COM5 i2c-read --addr 0x50 --reg 0x00 --n 2   # demo step 8
@@ -11,8 +12,8 @@
 
 Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
 first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
-printing only the first run's checks and any failure. Layer 6 (LOOPBACK, two engines) waits
-for engine 1 in the RTL.
+printing only the first run's checks and any failure. `all` runs layers 2-6, which need nothing
+on Pmod JB.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from emu_host import ID, RUN, SCRATCH, VERSION, Chip
+from emu_host import ID, RUN, SCRATCH, SOFT_RESET, STATUS, VERSION, Chip
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "toolchain"))
 
@@ -139,17 +140,97 @@ def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> None:
     check("bytes received", len(words) >= n, True)
 
 
-def wait_rx(chip: Chip, n: int, wait: float, done=lambda words: False) -> list[int]:
-    """Pop engine 0's RX until `n` words, `done(words)`, or `wait` seconds."""
+def wait_rx(chip: Chip, n: int, wait: float, done=lambda words: False, engine: int = 0) -> list[int]:
+    """Pop `engine`'s RX until `n` words, `done(words)`, or `wait` seconds."""
     words: list[int] = []
     t0 = time.time()
     while len(words) < n and not done(words) and time.time() - t0 < wait:
-        k = chip.fifo_counts(0)[1]
+        k = chip.fifo_counts(engine)[1]
         if k:
-            words += chip.rx_pop(0, k)
+            words += chip.rx_pop(engine, k)
         else:
             time.sleep(0.01)
     return words
+
+
+# Layer 6's cases (verification.md §4, F2): (protocol, build parameters, what it is, host words
+# by party, at most TX_DEPTH = 4 each, so all go into TXDATA before RUN). Speeds at 40 MHz.
+SPI_TOKEN = 0
+LOOPBACK_CASES = (
+    [("uart", dict(bit_cycles=347), "UART 115200 baud", {"tx": [0x4A, 0x53, 0x00, 0xFF]}),
+     ("uart", dict(bit_cycles=19), "UART 2.1 Mbaud", {"tx": [0xA5, 0x3C, 0x81, 0x7E]})]
+    + [("spi", dict(half_cycles=h, cpol=m >> 1, cpha=m & 1), f"SPI mode {m}, {20 / h:.1f} MHz",
+        {"ctl": [SPI_TOKEN, 0xA5], "per": [0x3C]}) for h in (25, 10) for m in range(4)]
+    + [("i2c", dict(half_cycles=h), f"I2C write, {khz}", {"ctl": [0x5A << 1, 0xA5]})
+       for h, khz in ((200, "100 kHz"), (52, "385 kHz"), (20, "1 MHz"))]
+    + [("i2c_reg", dict(half_cycles=200), "I2C register read, ACK", {"ctl": [0x5A << 1, 0x10, 0x5A << 1 | 1]}),
+       ("i2c_reg", dict(half_cycles=200), "I2C register read, NACK (address 0x50)",
+        {"ctl": [0x50 << 1, 0x10, 0x50 << 1 | 1]})]
+)
+
+
+def loopback_case(chip: Chip, name: str, params: dict, words: dict, roles, wait: float, loopback: bool = True):
+    """One library image on both engines, engine e playing roles[e], with PIN_CTRL.loopback set:
+    every pad released, each engine seeing the other's drives inside the chip and undriven lines
+    reading 1 (architecture §2). The sender's host words go into its TXDATA before RUN; each
+    engine's RX must hold what the model's run of the same two roles, engine 1 a clk behind
+    (isa §4.0), pushes. Returns [(rx, model rx, VIOL)] per engine."""
+    from emu.compiler import compile_desc
+    from emu.isa import Role
+    from emu.protocols import get, run_roles
+    desc = get(name).build(**params)
+    parties = {Role.P0: desc.parties[0], Role.P1: desc.parties[1]}   # each role's party
+    model = run_roles(desc, roles, {parties[r]: list(words.get(parties[r], [])) for r in roles},
+                      phases={1: 1})
+    for k, et in enumerate(model.engines):
+        if et.events:
+            raise AssertionError(f"{name} {params}: the model's engine {k} logs {et.events}")
+    want = [list(et.rx) for et in model.engines]
+    chip.write(SOFT_RESET, [0b11])                    # both engines stopped, their FIFOs empty
+    chip.load(compile_desc(desc))
+    for e, r in enumerate(roles):
+        chip.set_role(e, r)
+    chip.write(PIN_CTRL, [0b10 if loopback else 0b00])
+    for e, r in enumerate(roles):
+        if words.get(parties[r]):
+            chip.tx_push(e, words[parties[r]])
+    chip.run(0b11)
+    got = [[], []]
+    t0 = time.time()
+    while any(len(got[e]) < len(want[e]) for e in (0, 1)) and time.time() - t0 < wait:
+        moved = False
+        for e in (0, 1):
+            k = chip.fifo_counts(e)[1]
+            if k:
+                got[e] += chip.rx_pop(e, k)
+                moved = True
+        if not moved:
+            time.sleep(0.001)
+    chip.run(0)
+    for e in (0, 1):                                  # anything more than the model pushed
+        k = chip.fifo_counts(e)[1]
+        if k:
+            got[e] += chip.rx_pop(e, k)
+    out = [(got[e], want[e], chip.status(e)["viol"]) for e in (0, 1)]
+    chip.write(PIN_CTRL, [0b00])
+    return out
+
+
+def layer_loopback(chip: Chip, cases=None, wait: float = 2.0) -> None:
+    """Layer 6 (architecture §5; verification.md §4, F2): LOOPBACK, two engines on one image.
+    Each of the library's UART, SPI (modes 0-3), I2C write and I2C register read (ACK, NACK) cases
+    runs both ways, engine 0 as P0 and engine 1 as P1, then swapped. Nothing on Pmod JB is driven
+    or needed."""
+    from emu.isa import Role
+    chip.write(PIN_CTRL, [0b10])
+    check("STATUS.loopback with PIN_CTRL.loopback set", chip.read(STATUS, 1)[0] >> 5 & 1, 1)
+    chip.write(PIN_CTRL, [0b00])
+    for name, params, what, words in (LOOPBACK_CASES if cases is None else cases):
+        for roles in ((Role.P0, Role.P1), (Role.P1, Role.P0)):
+            res = loopback_case(chip, name, params, words, roles, wait)
+            way = "engine 0 -> 1" if roles[0] == Role.P0 else "engine 1 -> 0"
+            check(f"{what}, {way}: RX (engine 0, engine 1)", [r[0] for r in res], [r[1] for r in res])
+            check(f"{what}, {way}: VIOL (engine 0, engine 1)", [r[2] for r in res], [0, 0])
 
 
 def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wait: float = 2.0) -> None:
@@ -194,7 +275,7 @@ def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> None:
 
 
 LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": layer_engine,
-          "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
+          "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
           "spi-jedec": layer_spi_jedec}
 
 
@@ -214,7 +295,7 @@ def main() -> None:
         QUIET = run > 0
         if QUIET:
             print(f"\r--- run {run + 1} of {args.repeat}", end="", flush=True)
-        for name in (["id", "gpio", "sram", "engine"] if args.layer == "all" else [args.layer]):
+        for name in (["id", "gpio", "sram", "engine", "loopback"] if args.layer == "all" else [args.layer]):
             if not QUIET:
                 print(f"--- {name}")
             if name == "i2c-read":

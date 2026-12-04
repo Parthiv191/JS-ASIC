@@ -37,6 +37,10 @@ cd fpga
 D:\2026.1\Vivado\bin\vivado.bat -mode batch -nojournal -nolog -source build.tcl
 ```
 
+It prints `BUILD RESULT: setup WNS ... ns, hold WHS ... ns` (both must be ≥ 0) and `BUILD DONE`.
+Rebuild from `main` before each session: the design follows `test/Makefile`'s file list, so a
+bitstream from before 12-04 has no engine 1 or fuzz unit, and layer 6 needs engine 1.
+
 ## Bring-up session (architecture §5's order; stop at the first failure)
 
 Setup: `pip install pyserial`, plug in the board, program `fpga/build/basys3_top.bit`
@@ -50,13 +54,15 @@ All switches down.
 | 3 GPIO override | `... gpio` | PINS follows PIN_OUT (led[15:8] too), and reads 0xFF once released |
 | 4 program SRAM | `... sram` | 2048 random bytes read back |
 | 5 one engine | `... engine` | engine 0 halts with r0–r2 = 0x1234, 0x0FF0, 0x1DC4 |
-| 6 LOOPBACK | waits for engine 1 in the RTL | |
+| 6 LOOPBACK | nothing on Pmod JB (unplug any device: nothing there is driven, and none is needed); `... loopback`, then `... loopback --repeat 100` | `STATUS.loopback` 1, then for each of 15 cases (UART 115200 and 2.1 Mbaud, SPI modes 0–3 at 0.8 and 2 MHz, I2C write at 100 kHz, 385 kHz and 1 MHz, I2C register read with ACK and with NACK) and each way (`engine 0 -> 1`, `engine 1 -> 0`) an `ok` line for RX (engine 0, engine 1), matching the model's run of the same roles, and one for VIOL [0, 0]: 61 `ok` lines, then `all checks passed`. A `FAIL` line names the case, the way and what each engine received |
 | 7a UART to a device (M1) | the microcontroller's UART RX on JB pin 1 at 115200 8N1 (3.3 V), ground shared; `... uart-tx` | it prints "Hello from the JS-ASIC engine"; TX drains, no violations, the engine waits on POP |
 | 7b UART from a device | the microcontroller's UART TX on JB pin 1 instead; `... uart-rx`, then send 4 bytes | the bytes arrive in RX, no violations |
 | 7c I2C read (demo step 8) | an I2C EEPROM or sensor: SDA on JB pin 1, SCL on JB pin 2, 3.3 V, ground, 2.2–4.7 kΩ pull-ups on both (breakouts usually have them); `... i2c-read --addr 0x50 --reg 0x00 --n 2` (a sensor: its address and WHO_AM_I register) | the bytes, no NACK (0x100), no violations; 100 kHz with a repeated START, the last byte NACKed |
 | 7d SPI flash ID (demo step 10) | an SPI flash: CS on JB pin 1, SCK pin 2, MOSI (flash DI) pin 3, MISO (flash DO) pin 4, 3.3 V, ground, /WP and /HOLD high; `... spi-jedec` | three ID bytes, the first a manufacturer (EF Winbond, C2 Macronix, 20 Micron), no violations; mode 0 at 1 MHz |
 
 Layers 1–7b also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
-the board points at the board, the pins or the build, not the sequence. 7c and 7d don't yet; the
+the board points at the board, the pins or the build, not the sequence. Layer 6 runs there with
+`bringup.py`'s own code (`layer_loopback` through `emu_host` and the bridge, in a cocotb bridge
+thread) on 4 of its 15 cases, both ways, and checks that no pad is driven. 7c and 7d don't yet; the
 engine side of each runs in co-sim (`test/cosim`: the library I2C register read and SPI in every
 role), so for them the bridge and the pads are what's untested off the board.

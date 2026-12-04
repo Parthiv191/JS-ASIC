@@ -222,3 +222,85 @@ async def test_uart_tx_sends_the_host_bytes_on_io0(dut):
     (st,) = await read(dut, 0x2002, 1)
     assert counts & 0x7 == 0, "TX drained"
     assert st & 0b11 == 0b01, "still running: POP stalls on the empty TX FIFO"
+
+
+# ---------------------------------------------------------------- host/ itself, through the bridge
+class SimPort:
+    """A serial port for host/emu_host.Bridge inside the simulation: write() keeps a bridge frame,
+    read(n) sends it on RsRx at 1 Mbaud and decodes n bytes from RsTx. The host code runs in a
+    cocotb bridge thread, as blocking code (cocotb.task.bridge); the simulation runs while it
+    waits on read(), so its time.sleep() calls take no simulated time."""
+
+    def __init__(self, dut):
+        self.dut, self.frame = dut, b""
+
+    def write(self, data):
+        self.frame = bytes(data)
+
+    def read(self, n):
+        from cocotb.task import resume
+        return bytes(resume(self._xfer)(n))
+
+    async def _xfer(self, n):
+        got = []
+
+        async def reader():
+            for _ in range(n):
+                got.append(await uart_recv(self.dut))
+        r = cocotb.start_soon(reader())
+        for b in self.frame:
+            await uart_send(self.dut, b)
+        await r
+        return got
+
+
+def host_modules():
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for p in (root / "host", root / "toolchain"):
+        if str(p) not in sys.path:
+            sys.path.insert(0, str(p))
+    import bringup
+    from emu_host import Bridge, Chip
+
+    def check(what, got, want):           # a failure raises, not sys.exit, so the test reports it
+        print(f"{'ok  ' if got == want else 'FAIL'} {what}: {got!r}")
+        assert got == want, f"{what}: {got!r}, want {want!r}"
+    bringup.check = check
+    return bringup, Bridge, Chip
+
+
+# a cut of layer 6 that the simulation runs in a few minutes; the board runs all of LOOPBACK_CASES
+SIM_LOOPBACK = ("UART 2.1 Mbaud", "SPI mode 3, 2.0 MHz", "I2C write, 1 MHz", "I2C register read, NACK (address 0x50)")
+
+
+@cocotb.test()
+async def test_loopback_layer_as_bringup_runs_it(dut):
+    """Layer 6 (verification.md §4, F2) with host/bringup.py's own code: layer_loopback through
+    emu_host and the bridge, on a cut of its cases, both ways each (engine 0 as P0, then engine 1).
+    Every pad stays released throughout (uio_oe 0). Then the negative: the same UART case with
+    PIN_CTRL.loopback clear drives the pads, so the uio_oe check is one that can fail (on the
+    Basys 3 the two engines would still meet through Pmod JB's pins)."""
+    from cocotb.task import bridge
+    from emu.isa import Role
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    oe = []
+
+    async def watch():
+        while True:
+            await ClockCycles(dut.clk, 1)
+            oe.append(int(dut.u_chip.uio_oe.value))
+    w = cocotb.start_soon(watch())
+    chip = Chip(Bridge(SimPort(dut)))
+    cases = [c for c in bringup.LOOPBACK_CASES if c[2] in SIM_LOOPBACK]
+    assert len(cases) == len(SIM_LOOPBACK)
+    await bridge(bringup.layer_loopback)(chip, cases, wait=600.0)
+    assert oe and not any(oe), "a pad was driven under LOOPBACK"
+    n = len(oe)
+    name, params, what, words = cases[0]
+    res = await bridge(bringup.loopback_case)(chip, name, params, words, (Role.P0, Role.P1), 600.0, False)
+    w.cancel()
+    assert any(oe[n:]), "without LOOPBACK the transmitter drives its pad"
+    assert [r[0] for r in res] == [r[1] for r in res], "through the pads the frame arrives too"
