@@ -1,4 +1,4 @@
-"""`python -m emu.gen run --iters N --seed S [--family lines|i2c] [--out DIR]`: a campaign of random
+"""`python -m emu.gen run --iters N --seed S [--family lines|i2c|fz] [--out DIR]`: a campaign of random
 programs (`lines`: UART frames and clocked lanes; `i2c`: bus programs with plain drives and HALTs).
 Each failure is shrunk and saved as `DIR/<oracles>-<seed>.json`; exit 1 if any.
 `python -m emu.gen replay FILE...`: run saved cases again; exit 1 if any fails."""

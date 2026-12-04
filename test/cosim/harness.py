@@ -5,6 +5,7 @@ reads (VIOL, FIRST_VIOL, IRQ_ID, and the ERR and IRQ pins). Gate level
 (COSIM_GATES=1, set by `make GATES=yes`): synthesis removes the trace port, so the pins, r0-r7 and
 the FIFOs."""
 import os
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -102,10 +103,12 @@ def _check_polled(polled: list[int], pops: int, rx: list[int]) -> None:
                             f"and RX popped {pops} words; the model pushed {[hex(w) for w in rx]}")
 
 
-async def _check_status(dut, host, rep: Replay) -> None:
+async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False) -> None:
     """What the host sees after the run (isa §7, architecture §4): VIOL, FIRST_VIOL and IRQ_ID over
-    the host port, and the ERR (uo_out[2]) and IRQ (uo_out[1]) pins. Nothing clears them in a run."""
+    the host port, and the ERR (uo_out[2]) and IRQ (uo_out[1]) pins. Nothing clears them in a run.
+    `fuzz_irq`: the fuzz unit raised its IRQ bit (a finding), which the IRQ pin ORs in."""
     want = status(rep.trace, rep.engine, rep.image)
+    want = replace(want, irq=want.irq or fuzz_irq)
     got_viol = await eng_read(host, E_VIOL, 2)
     got_irq_id = await eng_read(host, E_IRQ_ID, 2)
     got_first = (await eng_read(host, E_FV_PC, 2), await eng_read(host, E_FV_KIND)) if got_viol else None
@@ -125,13 +128,18 @@ async def _check_status(dut, host, rep: Replay) -> None:
         raise CosimMismatch("status after the run differs:\n  " + "\n  ".join(errs) + f"\n  model events: {events}")
 
 async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = False,
-                poll_rx: bool = False) -> None:
+                poll_rx: bool = False, before_run=None, after_run=None, fuzz_irq: bool = False) -> None:
     """`sample2` also compares a duplex MON's data2 samples (tr_sample2, architecture §5).
-    `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would."""
+    `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would.
+    `before_run(host)` runs after the reset, before the image is loaded; `after_run(host)` after
+    every other check, and returns a list of what differs (the fuzz unit's state, fz.py).
+    `fuzz_irq`: the model's fuzz unit logged a finding, so the IRQ pin is high too."""
     _check_build(dut)
     await reset(dut)
     dut.uio_in.value = rep.stimulus[0]
     host = Host(dut)
+    if before_run is not None:
+        await before_run(host)
     for addr, data in rep.image.host_writes():
         await host.write(addr, data)
     await host.write(ENG0 + E_ROLE, [int(role)])
@@ -150,6 +158,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if poller is not None:
         stop.append(True)
         await poller
+    mon.stop()
     _check_alignment(mon)
     if not GATES:
         m = compare(rep.expected, mon.pulses)
@@ -188,7 +197,11 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         if got != et.rx[pops:]:
             raise CosimMismatch(f"RX FIFO after the run: expected {[hex(w) for w in et.rx[pops:]]}, observed "
                                 f"{[hex(w) for w in got]}")
-    await _check_status(dut, host, rep)
+    await _check_status(dut, host, rep, fuzz_irq)
+    if after_run is not None:
+        bad = await after_run(host)
+        if bad:
+            raise CosimMismatch("after the run:\n" + "\n".join(f"  {b}" for b in bad))
     what = "pins, ACT" if GATES else f"{len(rep.expected)} pulses, pins, ACT"
     if poll_rx:
         what += f", RXDATA polled {len(polled)} times ({pops} words)"

@@ -37,7 +37,7 @@ from ..isa import F_ABORT, BusKind, CondKind, Dst, Op, Role, unpack_cond, unpack
 from ..model.engine import VIOLATIONS
 from ..model.system import EngineSpec, System
 from .randdesc import (HOST_WORDS, PARTIES, Recipe, build, expected_halts, expected_values, random_bus_recipe,
-                       random_recipe)
+                       random_fz_recipe, random_recipe)
 
 ROLES = (Role.P0, Role.P1, Role.MON)
 MAX_TICKS = 400_000
@@ -115,15 +115,20 @@ def run_case(case: Case) -> Result:
     if rejected is not None:
         return rejected
     env = case.env
-    specs = [EngineSpec(img, r, clock=c, phase=p) for r, c, p in zip(ROLES, env.clocks, env.phases)]
+    # the fuzzing party runs on engine 0, the only one with FZ (isa §4.6); the oracles below see
+    # the engines in ROLES order, with the env's clocks, phases and words still per role
+    order = (Role.P1, Role.P0, Role.MON) if case.recipe.fz == "b" else ROLES
+    at = [order.index(r) for r in ROLES]
+    specs = [EngineSpec(img, r, clock=env.clocks[ROLES.index(r)], phase=env.phases[ROLES.index(r)]) for r in order]
     s = System(specs)
     for i in (0, 1):
         if env.late is None:
-            s.host_push(i, list(env.words[i]))
+            s.host_push(at[i], list(env.words[i]))
         else:  # a slow host: POPs stall, and T5-stall must keep the others waiting
             for k, w in enumerate(env.words[i]):
-                s.host_push(i, [w], at_tick=env.late[0] + k * env.late[1])
+                s.host_push(at[i], [w], at_tick=env.late[0] + k * env.late[1])
     t = s.run(MAX_TICKS)
+    t = replace(t, engines=[t.engines[k] for k in at])
     fails: list[tuple[str, str]] = []
     if t.contention:
         fails.append(("contention", f"first at tick, wire {t.contention[0]}"))
@@ -353,7 +358,7 @@ def underrun_free(r: Recipe) -> bool:
                    for f in r.frames)
 
 
-FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe}
+FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe}
 
 
 def campaign(seed: int, iters: int, envs: int = 2, family: str = "lines") -> Report:

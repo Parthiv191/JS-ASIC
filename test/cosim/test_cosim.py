@@ -11,6 +11,8 @@ import cocotb
 
 from harness import GATES, CosimMismatch, cosim
 
+import fz   # after harness, which puts test/ (chip.py) on the path
+
 from emu.compiler import compile_desc
 from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
@@ -25,10 +27,12 @@ P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
 DATA = 0xA4   # reads 0x25 reversed, so the bit order shows on the wire (0xA5 and 0x5A read the same)
 
 
-def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000):
+def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
+          fuzz=None):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
-    `host` maps a party role to its host's TX words (the RTL's are written before RUN)."""
-    specs = [EngineSpec(img, role)]
+    `host` maps a party role to its host's TX words (the RTL's are written before RUN). `fuzz`:
+    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN."""
+    specs = [EngineSpec(img, role, fuzz=fuzz)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -576,6 +580,8 @@ async def test_role_branches(dut):
 RANDOM_RUNS = int(os.environ.get("COSIM_RANDOM", "24"))
 RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
 RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
+# at gate level 3: each case's readback of the unit (corpus, bitmap) is ~1.5 ms of simulated time
+RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "3" if GATES else "12"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -618,6 +624,55 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 if not lead or bus_exit(rep):
                     return r, rep, role
         seed += 1
+
+
+def random_fz_case(k: int):
+    """The k-th random program with the fuzzer (emu/gen's fz family) for co-sim: the first recipe
+    from seed 7000 + 100 k that the compiler accepts and whose fuzzing party needs at most 4 host
+    words. The RTL is the fuzzing party (engine 0 has the unit), its lines declared in a drawn
+    order on drawn pins, the peers at a tolerance corner on odd k, and the unit's configuration
+    and seed slots drawn from the seed too (fz.draw)."""
+    from emu.gen.check import compile_recipe
+    from emu.gen.randdesc import random_fz_recipe
+    seed = 7000 + 100 * k
+    while True:
+        r = random_fz_recipe(seed)
+        need = r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
+                             for f in r.frames if f.owner == r.fz)
+        img, rejected = compile_recipe(r)
+        if rejected is None and need <= 4:
+            role = Role.P0 if r.fz == "a" else Role.P1
+            rng = random.Random(seed)
+            r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+            img, rejected = compile_recipe(r)
+            assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+            img = replace(img, lines=[replace(ln, pin=p) for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+            lo = 1000 - r.ppm // 1000
+            peer = (lo, 1000) if k % 2 else (1, 1)
+            words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
+                     for p in (Role.P0, Role.P1)}
+            cfg, seeds = fz.draw(seed)
+            unit = fz.model_unit(cfg, seeds)
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=unit)
+            return r, rep, role, cfg, seeds, unit
+        seed += 1
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_FZ_RUNS)))
+async def test_random_fz_program(dut, k):
+    """A random program with the fuzzer as the RTL's party, with the fuzz unit on and set up from
+    the seed: FZ ops amid timed steps (also before steps it only follows), src = FZ in its frames,
+    tokens from what it follows. On top of the usual checks, the unit after the run against the
+    model's: the findings, FZ_STATUS, the staged message, the corpus and the bitmap, and at RTL
+    the LFSR and the fingerprint. COSIM_RANDOM_FZ sets the count."""
+    r, rep, role, cfg, seeds, unit = random_fz_case(k)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, before_run=lambda host: fz.setup(host, cfg, seeds),
+                after_run=lambda host: fz.compare(dut, host, unit, GATES), fuzz_irq=unit.findings_count > 0)
+    dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): last fz.next {unit.trace[:3]}, "
+                  f"{unit.findings_count} findings, {len(unit.tokens)} tokens")
 
 
 @cocotb.test()
