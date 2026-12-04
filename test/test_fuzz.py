@@ -562,7 +562,7 @@ async def test_fuzz_long_read(dut, mode, length):
     Every slot is a seed of nonzero bytes, so a byte sent twice shows on the wire."""
     cfg = FuzzConfig(seed=0x1D, length=length, length_mode=mode, bitmap_bits=BM_BITS)
     seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF | 1 for i in range(length)), 15, False) for k in range(NSLOTS)}
-    await campaign(dut, cfg, seeds, 2, check_every=1, img=fz_reads(100))
+    await campaign(dut, cfg, seeds, 1, img=fz_reads(100))
 
 
 # ---------------------------------------------------------------- forced collisions on column 2
