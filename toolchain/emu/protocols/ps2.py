@@ -14,11 +14,14 @@ period of 30–50 µs (1200–2000 cycles at the 40 MHz sign-off clock).
   and push the data byte into RX, with `ERR` (0x100, above any byte) added when a check fails.
 
 Limits: the host never inhibits the clock or sends a command (host to device: the host pulls CLK
-low, then DATA, and the device clocks the command in and ACKs it). A missed clock edge
-desynchronizes the receivers until a frame's checks fail, and there is no inter-bit timeout to
-recover sooner. DATA changes `ldelay` cycles (at most 15, 0.375 µs at 40 MHz) after CLK rises and
-so is stable for about a half period (30-50 µs) before the fall; the PS/2 spec asks for at least
-5 µs after the rise and 5-25 µs before the fall, which a host sampling on the fall doesn't need.
+low, then DATA, and the device clocks the command in and ACKs it). The receivers count CLK's falls
+and never resynchronize: one missed or stray edge (or a host that starts mid-frame, during a
+keyboard's power-up 0xAA, say) misaligns every frame after it, each pushed with `ERR`. A real host
+times out between bits instead. The device doesn't wait for CLK to be high for 50 µs before a
+frame, or check for a host holding it low, so it suits hosts that only listen. DATA changes
+`ldelay` cycles (at most 15, 0.375 µs at 40 MHz) after CLK rises and so is stable for about a half
+period (30-50 µs) before the fall; the PS/2 spec asks for at least 5 µs after the rise and 5-25 µs
+before the fall, which a host sampling on the fall doesn't need.
 """
 from __future__ import annotations
 

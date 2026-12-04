@@ -646,6 +646,30 @@ def test_a_follower_is_not_idle_in_the_cycle_it_launches():
     _ends_like_the_full_run(compile_desc(d))
 
 
+@pytest.mark.parametrize("confirm", [4, 20])
+def test_an_engine_that_halts_with_a_bus_candidate_pending_is_not_idle_until_its_release(confirm):
+    """A follower with a bus detector (SELECT) holds an OD line low, then halts while the
+    master's START is still being confirmed. HALT releases the line, and the run may end only
+    once that release is on the wire, though the detector will confirm nothing more. The HALT
+    moves across the confirm window, one cycle at a time."""
+    for k in range(80, 120):
+        d = Description("hd", parties=("m", "s"))
+        cs = d.line("cs", "pp", owner="m", idle=1)
+        sp = d.line("sp", "od", owner="s", idle=1)
+        d.bus("select", cs, confirm=confirm)
+        pr = d.profile("P", nom=100)
+        d.nop()
+        d.hold(sp, 0, owner="s", prof=pr)
+        with d.only("s"):
+            for _ in range(k):
+                d.nop()
+            d.halt()
+        d.cond("start", owner="m", prof=pr)
+        d.cond("fall", sp, owner="s")           # the master then waits for ever
+        d.halt()
+        _ends_like_the_full_run(compile_desc(d, check_timing=False, check_levels=False), ticks=5000)
+
+
 @pytest.mark.parametrize("ld", [1, 15])
 def test_an_engine_is_not_idle_while_its_let_go_is_due(ld):
     """An OD let-go (isa §4.3) with cpha 0 releases ldelay after the XFER's own last edge, while

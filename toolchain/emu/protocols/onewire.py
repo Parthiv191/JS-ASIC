@@ -19,11 +19,12 @@ low; bytes go LSB first. Times are in µs, `us` cycles each (40 at the 40 MHz si
   Below 13 cycles per µs the short steps are stretched to at least 40 and 12 cycles, so the
   model can run fast; the µs above hold at 40 MHz.
 - **Following another controller:** the device and a monitor follow each slot to its last step's
-  sample point: they wait for the next fall from about 61.5 µs into a write slot and 45.5 µs into
-  a read slot (and 2% of that later on a 2% slow clock). So they follow slots of 64 µs or more
-  from fall to fall (63 µs on a nominal clock), which real controllers use (Arduino's OneWire
-  65-70 µs, Maxim's AN126 and Linux 70 µs), but not the standard's shortest, 61 µs. They can't stop following sooner: every timed step is
-  followed, and the compiler knows DQ released only after a step from ONES or a HOLD 1.
+  sample point: they wait for the next fall from about 61.5 µs into a write slot and 45.5 µs into a
+  read slot (and 2% of that later on a 2% slow clock). So they follow slots of 64 µs or more from
+  fall to fall (63 µs on a nominal clock), which real controllers use (Arduino's OneWire 65-70 µs,
+  Maxim's AN126 70 µs), but not the standard's shortest, 61 µs. They can't stop following sooner:
+  every timed step is followed, and the compiler knows DQ released only after a step from ONES or a
+  HOLD 1.
 
 What each party pushes into RX: the device and a monitor push each written byte; the controller
 and a monitor push each read byte, and `NOPRES` (0x100, above any byte) when no device answered
@@ -33,9 +34,18 @@ and a POP stall ends at the controller's own fall (isa §6 T5-stall).
 The device's answer is compiled into the image (`rom`): it can't POP, since the controller times
 the read slots and a late host would leave it behind.
 
-Limits: the device answers every transaction the same way, whatever the command; it doesn't do
-Search ROM (two read slots and a write per bit, three-way) or overdrive speed, and it doesn't
-check the reset's length.
+Limits:
+- The device and a monitor count slots: a reset, `wbytes` written, `rbytes` read. They must
+  start in step with the controller, and they don't resynchronize on a reset: a transaction of
+  another shape (a reset mid-transaction, a command with other byte counts, Search ROM) puts them
+  out of step for good. So the device answers controllers that only ever run this transaction:
+  Linux's w1 core, which finds devices with Search ROM, won't find it.
+- The device answers every transaction the same way, whatever the command; there's no Search ROM
+  (two read slots and a write per bit, three-way) or overdrive speed, and the reset's length
+  isn't checked.
+- One device on the bus: the device pulls a read slot's 0 low 3.5 µs after the fall, so against
+  a controller whose low is shorter than 3 µs DQ rises in between, and another device on the bus
+  would take the second fall as a new slot.
 """
 from __future__ import annotations
 

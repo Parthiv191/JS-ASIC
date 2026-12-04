@@ -146,7 +146,8 @@ def test_at_40mhz_with_drift():
 
 def controller(t: dict, us: int = 10):
     """A controller written apart from the library, with a real one's timings (µs, in `t`): reset
-    low 480 µs, presence sampled `pres` µs after the release; a 1 written as `w1` µs low, a 0 as
+    low 480 µs, presence sampled `pres` µs after the release and the first slot `rsth` µs after
+    that sample; a 1 written as `w1` µs low, a 0 as
     `w0` µs low, each slot `wslot` µs from fall to fall; a read as `r_low` µs low, sampled `r_at`
     µs after the fall, `rslot` µs from fall to fall. It pushes the presence sample (0: present),
     then each byte it reads, then resets the bus again before it waits for data.
@@ -159,6 +160,7 @@ def controller(t: dict, us: int = 10):
     q = d.profile("Q", nom=us)                                # 1 µs
     gap = d.profile("GAP", nom=us, min=0, max=INF)            # 1 µs of recovery to the next fall
     rstl = d.profile("RSTL", nom=480 * us, min=0, max=INF)
+    rsth = d.profile("RSTH", nom=(t["rsth"] - 1) * us)       # after the 1 µs presence sample
 
     def run(src: str, n: int, dst: str = "discard") -> None:
         while n > 0:
@@ -175,7 +177,7 @@ def controller(t: dict, us: int = 10):
     d.cond("fall", dq, owner="ctl", prof=gap)
     d.cond("rise", dq, owner="ctl", prof=rstl)
     sample(t["pres"])
-    d.hold(dq, 1, owner="ctl", prof=rstl)
+    d.hold(dq, 1, owner="ctl", prof=rsth)
     with d.only("ctl"):
         d.push("r3")
         d.pop("r0")

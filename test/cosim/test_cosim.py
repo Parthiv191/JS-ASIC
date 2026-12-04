@@ -382,7 +382,7 @@ async def test_ps2_parity_error(dut, role):
     await cosim(dut, rep, role)
 
 
-OW_US = 4   # cycles per µs: the slowest clock the compiler accepts at 2% (3 µs read pulses)
+OW_US = 4   # cycles per µs: a slow clock keeps the run short (the compiler accepts 2 at 2%)
 # 7 of the ROM's 8 bytes: MON pushes the command too, and RX holds 8 words until the host reads it
 # after the run. The 7th byte still comes from r7, so the device's byte rotation is all used.
 OW_ROM = list(default_rom())[:7]
@@ -399,7 +399,7 @@ def onewire(role, peers=True):
 async def test_onewire_protocol(dut, role):
     """The library 1-Wire (emu/protocols/onewire.py), one Read ROM, as ctl, dev and mon, against
     peers 2% slow: reset and presence on a shared OD line, write slots sent from a register, read
-    slots, unclocked XFERs of up to 10 sub-bits, the bit and byte loops, and the device's ROM
+    slots, unclocked XFERs of up to 5 sub-bits, the bit and byte loops, and the device's ROM
     moving down a byte at a time."""
     rep = onewire(role)
     et = rep.trace.engines[0]
