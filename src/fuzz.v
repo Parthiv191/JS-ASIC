@@ -606,7 +606,7 @@ module fuzz #(
       ot_q <= 2'd0; wt_q <= 2'd0; pos_q <= 5'd0; msk_q <= 1'b0; ow1 <= 1'b0; ow2 <= 1'b0; wv_q <= 8'h0;
       sv_hang <= 1'b0;
       sc_s <= {SB{1'b0}}; sc_ei <= {SB{1'b0}}; sc_e <= 4'h0; sc_m <= 1'b0; sc_eh <= 1'b0; sc_p <= 4'd0;
-      pf_f <= 8'h0; pf_b <= 8'h0; pf_bv <= 1'b0; qf <= 6'd0;
+      pf_f <= 8'h0; pf_b <= 8'h0; pf_bv <= 1'b1; qf <= 6'd32;   // past the message: src = FZ reads 0
       slot_sel <= {SB{1'b0}}; stage_sel <= 5'd0; meta_ne <= 1'b0;
       cmd_pend <= 1'b0; hang_pend <= 1'b0; clr_pend <= 1'b0; rst_pend <= 1'b0;
       cmd_pq <= 2'd0;
@@ -665,6 +665,7 @@ module fuzz #(
           ci <= ci + 9'd1;
           if (st_n == S_SCAN) begin
             ci <= 9'd0; ready <= 1'b1; stg_phys <= SPARE; rd_phys <= SPARE;
+            qf <= 6'd32; pf_f <= 8'h00; pf_b <= 8'h00; pf_bv <= 1'b1;   // as after reset: src = FZ reads 0 until fz.next
           end
         end
         S_SCAN: begin
