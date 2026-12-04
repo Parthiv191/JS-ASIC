@@ -169,7 +169,12 @@ module engine #(
   reg  [2:0]  pop_rd;
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
-  wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
+  // The engine acts this cycle: RUN and no SOFT_RESET. Every effect comes from a start or from the
+  // step block (c_on), and both carry it: a step still busy when RUN falls stops there, and nothing
+  // it would do in the first stopped cycle happens (what the last running cycle did is in flops and
+  // still lands). busy implies started and not halted, so live is the whole condition for c_on.
+  wire live  = run & ~soft_reset;
+  wire bound = running & live & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
   wire start = bound & ~dbg_halt;
   wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
 
@@ -430,7 +435,7 @@ module engine #(
   // In the start cycle the fields come from pf; after it, from the latched s_*. Selecting on
   // busy (a flop) instead of st keeps the instruction decode off every datapath.
   wire        sel     = ~busy;
-  wire        c_on    = st | busy;
+  wire        c_on    = st | (busy & live);
   wire [1:0]  c_kind  = sel ? (op == OP_COND ? K_COND : op == OP_HOLD ? K_HOLD : K_XFER) : s_kind;
   wire        c_do    = sel ? t_does : s_do;
   wire [2:0]  c_line  = sel ? st_line : s_line;
