@@ -236,3 +236,45 @@ within 30K), then the distinct fingerprints at the end.
   is ~1 in 10⁷ per iteration either way.
 - **The 16-bit LFSR** of the earlier draft, same setup: unlock 1/5 and hang 4/5 in 100K
   iterations, with coverage frozen after ~20K. This is why the LFSR is now 32 bits (§3.2).
+
+## 7. Stage 3: the RTL, as built (2026-12-03)
+
+`src/fuzz.v`, attached to engine 0, behind `localparam FUZZ` in `project.v` (0: FZ ops only take
+their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slots.
+
+### 7.1 Fit and checks
+| Item | Result |
+|---|---|
+| gds, full chip with the unit (two engines, capture) | passes: slow corner +2.75 ns, fast hold +0.082 ns, 60.2% utilisation, 0 DRC/LVS (GitHub run 47084970940) |
+| What made room | the engines slimmed by 22.1K µm² with no observable change (8 steps proven equivalent); the unit shrunk by ~2K; `take_late` taken from the latched step fields (a false path off the start cycle) |
+| Unit area | ~49K µm² at synthesis (386 flops); storage in flops instead (`SRAM_STORE = 0`) is ~110K |
+| Against the model | `test_fuzz.py`: draw for draw against `emu/fuzz/unit.py` (campaign with every mutation op and hangs, pinned, burst, wire, send) |
+| Gate level | `test_fuzz_gl.py`: clear, status and a 16-iteration campaign, host port and pins only, against the model |
+| Learning at fewer slots (model, 5 seeds, 30K iterations) | unlock found 5/5 at 32 slots, 4/5 at 16 and 8; the baseline 0/5 at every size |
+
+### 7.2 Departures from §2–§3 (for verification to confirm or change)
+| # | Spec | This RTL |
+|---|---|---|
+| 1 | Bitmap 8192 bits, host-set 1K–8K (bus-fuzzer §2) | at most 4096 with 32 slots (FZ_MODE size 3 reads as 4K). 16 slots keep 8K |
+| 2 | Corpus 32 × 32 B; staging in flops, copied into a slot on a save | 33 column 2 buffers. A slot's data is in buffer `phys[k]` (LP map), and a save swaps the slot's buffer with staging's: no copy. After FZ_CTRL.clear, slot k is buffer k; after saves the host must follow the map |
+| 3 | Slot metadata in flops; lowest-energy pick by a comparator tree (§3.1) | metadata in column 2: K, one byte per slot `{nonempty, pinned, energy}`, and LP, a half-word `{phys, length}`. The victim is a scan of the 8 K words, rerun after every metadata change and held in flops |
+| 4 | `src = FZ` reads staging | staging is in column 2; a 2-byte prefetch (F, B) refilled from column 2 serves one byte every 2 cycles (`test_fuzz_burst`) |
+| 5 | Findings log: the 2 newest entries | a 2-entry ring in column 2: FINDING[k] holds the entries numbered k mod 2, and FINDINGS_COUNT says which is newer. Entry: kind [25:24] (1 new, 2 hang, 3 not saved), slot [21:16] (0x3F none), iteration [15:0] (16 bits) |
+| 6 | FZ_CTRL.clear wipes the bitmap, 256 cycles | it also sets K and FL to 0 and LP to the identity map: 154 cycles. SLOT_META writes come after it |
+| 7 | SLOT_META RW while stopped | write-only (reads 0); metadata reads go to column 2 raw. A write while the unit is busy is dropped |
+| 8 | LFSR_SEED is a 16-bit register | each byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half |
+| 9 | Copying reads 0x00 past a slot's length | yes; the bytes past it in column 2 are not zeroed |
+| 10 | A hang save fits FZ_HANG_CYCLES | the unit is idle 18 cycles after the abort, while abort_pc's first instruction starts at 15–16. Nothing can observe the 2–3 cycles: `T5-abort` puts a timed step before any FZ op, and a refill takes the port first |
+| 11 | No multipliers (architecture §9) | met: `pos(d)` is six conditional shifted adds, equal to the 8 × 6 multiply on all 256 × 64 inputs |
+| 12 | "raises the IRQ" | bit 2 of the global IRQ register (W1C), ORed onto the IRQ pin |
+| 13 | Column 2 host access when idle | also refused while the unit is on and engine 0 runs (the prefetch may take the port); FZ_STATUS bit 3 shows `armed` |
+| 14 | Setup through SLOT_META | raw column 2 writes to K or LP don't rescan the victim: metadata goes through SLOT_META |
+| 15 | FZ_CTRL bit 1 resets the unit | it clears the findings, the iteration count, `token_lost` and `armed`; it doesn't reload the LFSR (write LFSR_SEED) |
+| 16 | §3.1 stage budgets (fz.next 29, fz.end 22) | the stages run serially on one port: fz.next takes up to 47 of its 48 cycles, fz.end up to ~23 of 40 |
+| 17 | FZ ops take fixed cycles | still true for the program. An fz.next or fz.end that arrives while the unit is busy waits inside the unit; that happens only right after a hang's rescan (by analysis 0–2 cycles of margin, untested) |
+| 18 | Bit-masked column 2 writes | byte enables (4 wires, not a 32-bit mask). A bitmap set and an energy decay rewrite their byte from the word just read; a K or LP byte write sets its spare bits [7:6] to 0, which the unit never reads |
+
+Measured cycles, from an op's start cycle (the budget is when its successor starts):
+- **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
+- **fz.end:** the unit is idle by s+23. Budget 40.
+- **Hang:** idle at abort+18.
