@@ -171,19 +171,31 @@ def random_fz_recipe(seed: int) -> Recipe:
     come at random, so fz.next while armed, fz.end while disarmed and fz.tok either way all occur.
     Some go before the other party's frames too (`fzprep`), which the fuzzing party only follows:
     there the compiler must count an op's cycles (isa §4.6) for it to watch the edge in time.
-    Results go to prep registers, tokens come from any register."""
+    fz.tok queues a register some frame or prep wrote, when there is one, and recipes loop more
+    often than the lines family's, so a run has several fz.next / fz.end pairs. Results go to prep
+    registers."""
     base = random_recipe(seed)
     rng = random.Random(seed * 2654435761 + 7)
+    base = replace(base, loops=rng.choice((base.loops, 2, 3, 4)))
     owners = sorted({f.owner for f in base.frames})
     fz = rng.choice(owners)
     mine = [i for i, f in enumerate(base.frames) if f.owner == fz]
     frames = list(base.frames)
+    written: list[str] = []        # registers the fuzzing party holds values in: wire dsts, its prep's
+    for f in base.frames:
+        written += [f.dst] if f.dst in WIRE_REGS else []
+        if f.owner == fz:
+            written += [p[2] if p[0] == "alu" else p[1] for p in f.prep if p[0] in ("li", "pop", "alu")]
+
+    def tok_reg() -> str:
+        return rng.choice(written) if written and rng.random() < 0.8 else rng.choice(PREP_REGS + WIRE_REGS)
+
     for k, i in enumerate(mine):
         f = frames[i]
         prep = list(f.prep)
         for _ in range(rng.choice((0, 0, 1, 2))):
             op = rng.choice(("fz_next", "fz_tok", "fz_tok", "fz_end"))
-            reg = rng.choice(PREP_REGS + (WIRE_REGS if op == "fz_tok" else ()))
+            reg = tok_reg() if op == "fz_tok" else rng.choice(PREP_REGS)
             prep.insert(rng.randint(0, len(prep)), (op, reg))
         if k == 0 and rng.random() < 0.85:
             prep.insert(0, ("fz_next", rng.choice(PREP_REGS)))
@@ -198,7 +210,7 @@ def random_fz_recipe(seed: int) -> Recipe:
             # worst case puts it, and an op's cycles decide whether the fuzzing party is in time
             nom = rng.randint(1, 3 * base.P) + (48 if op == "fz_next" else 40 if op == "fz_end" else 0)
             wait = (nom, max(0, nom - rng.randint(0, 6))) if f.kind == "uart" and rng.random() < 0.7 else f.wait
-            frames[i] = replace(f, fzprep=((op, rng.choice(PREP_REGS)),), wait=wait)
+            frames[i] = replace(f, fzprep=((op, tok_reg() if op == "fz_tok" else rng.choice(PREP_REGS)),), wait=wait)
     if not any(p[0].startswith("fz") for f in frames for p in f.prep + f.fzprep):
         # R3-fz names the fuzzing party by its FZ ops: src = FZ alone has none
         f = frames[mine[0]]

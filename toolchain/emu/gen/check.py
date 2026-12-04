@@ -307,7 +307,7 @@ def simplifications(case: Case):
         yield replace(case, recipe=replace(r, frames=fr[:i] + fr[i + 1:]))
     for i, f in enumerate(fr):
         for g in (replace(f, prep=()), replace(f, skip_on=None), replace(f, n=1), replace(f, src="zero"),
-                  replace(f, dst="discard"), replace(f, msb=False), replace(f, wait=None)):
+                  replace(f, dst="discard"), replace(f, msb=False), replace(f, wait=None), replace(f, fzprep=())):
             if g != f:
                 yield replace(case, recipe=replace(r, frames=fr[:i] + (g,) + fr[i + 1:]))
     if r.loops > 1:

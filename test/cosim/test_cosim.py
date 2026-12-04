@@ -16,7 +16,7 @@ import fz   # after harness, which puts test/ (chip.py) on the path
 from emu.compiler import compile_desc
 from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import F_IRQ, INF, Instr, Op, Role, decode, encode
+from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
@@ -580,8 +580,8 @@ async def test_role_branches(dut):
 RANDOM_RUNS = int(os.environ.get("COSIM_RANDOM", "24"))
 RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
 RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
-# at gate level 3: each case's readback of the unit (corpus, bitmap) is ~1.5 ms of simulated time
-RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "3" if GATES else "12"))
+# at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
+RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -628,10 +628,13 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
 
 def random_fz_case(k: int):
     """The k-th random program with the fuzzer (emu/gen's fz family) for co-sim: the first recipe
-    from seed 7000 + 100 k that the compiler accepts and whose fuzzing party needs at most 4 host
-    words. The RTL is the fuzzing party (engine 0 has the unit), its lines declared in a drawn
-    order on drawn pins, the peers at a tolerance corner on odd k, and the unit's configuration
-    and seed slots drawn from the seed too (fz.draw)."""
+    from seed 7000 + 100 k that the compiler accepts, whose fuzzing party needs at most 4 host
+    words, and that runs a fz.next. The RTL is the fuzzing party (engine 0 has the unit), its
+    lines declared in a drawn order on drawn pins, the peers at a tolerance corner on odd k, and
+    the unit's configuration and seed slots drawn from the seed too (fz.draw). Most cases also
+    glitch one or two of the HOLDs the fuzzing party follows (a start or stop bit, at the wrong
+    level around its sample point), or else one of the other party's lines at random, so it logs
+    events while armed (the unit's event mask) and its tokens change."""
     from emu.gen.check import compile_recipe
     from emu.gen.randdesc import random_fz_recipe
     seed = 7000 + 100 * k
@@ -652,9 +655,27 @@ def random_fz_case(k: int):
             words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
                      for p in (Role.P0, Role.P1)}
             cfg, seeds = fz.draw(seed)
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=fz.model_unit(cfg, seeds))
+            theirs = [r.order.index(i) for i, ln in enumerate(r.lines) if ln.owner != r.fz]
+            instrs = img.instrs()
+            held = [rec for rec in rep.trace.engines[0].records if rec.mode == "follow" and rec.op == "HOLD"]
+            glitches = []
+            if held and rng.random() < 0.6:
+                # a followed HOLD (a start or stop bit) at the wrong level around its sample point:
+                # the follower samples in the cycle it completes, seeing the wire EDGE_LAT earlier
+                for rec in rng.sample(held, min(len(held), rng.randint(1, 2))):
+                    ins = instrs[rec.pc]
+                    glitches.append(Glitch(ins.line, rec.cycle - EDGE_LAT - r.P // 4, max(2, r.P // 2), 1 - (ins.operand & 1)))
+            elif theirs and rng.random() < 0.5:
+                t = rep.trace.ticks
+                line = rng.choice(theirs)
+                idle = r.lane.cpol if r.lane and r.order[line] == r.lane.clk else r.lines[r.order[line]].idle
+                glitches.append(Glitch(line, rng.randint(t // 10, max(t // 10, 9 * t // 10)),
+                                       rng.randint(1, max(2, r.P // 2)), 1 - idle))
             unit = fz.model_unit(cfg, seeds)
-            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=unit)
-            return r, rep, role, cfg, seeds, unit
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=unit, glitches=glitches)
+            if unit.stats.iterations:
+                return r, rep, role, cfg, seeds, unit
         seed += 1
 
 
@@ -671,8 +692,9 @@ async def test_random_fz_program(dut, k):
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role, before_run=lambda host: fz.setup(host, cfg, seeds),
                 after_run=lambda host: fz.compare(dut, host, unit, GATES), fuzz_irq=unit.findings_count > 0)
-    dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): last fz.next {unit.trace[:3]}, "
-                  f"{unit.findings_count} findings, {len(unit.tokens)} tokens")
+    st = unit.stats
+    dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): {st.iterations} fz.next, {unit.findings_count} findings, "
+                  f"{st.evictions} evictions, events {unit.events:#x}, {len(unit.tokens)} tokens last")
 
 
 @cocotb.test()

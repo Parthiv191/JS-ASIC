@@ -16,17 +16,22 @@ ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
 NSLOTS = 32
 K_BASE, LP_BASE, BM_BASE = 0x110, 0x120, 0x180   # column 2 words (architecture §4)
 KIND = {"new": 1, "hang": 2, "hang not saved": 3}
+IRQ = 0x06   # the global IRQ register: bit 2, a fuzz unit finding (architecture §4)
 
 
 def draw(seed: int) -> tuple[FuzzConfig, dict]:
-    """A random configuration and 1-3 seed slots: (data, energy, pinned) by slot."""
+    """A random configuration (a 1K, 2K or 4K bitmap) and seed slots, (data, energy, pinned) by
+    slot: most slots full, so picks find seeds, and in a third of cases all 32, so a save evicts
+    (the lowest-energy unpinned slot; a few are pinned)."""
     rng = random.Random(seed)
     cfg = FuzzConfig(seed=rng.randint(1, 0xFFFF), length=rng.randint(1, SLOT_BYTES),
-                     length_mode=rng.choice(("fixed", "wire")), mask=rng.getrandbits(32) | 1, bitmap_bits=4096)
+                     length_mode=rng.choice(("fixed", "wire")), mask=rng.getrandbits(32) | 1,
+                     bitmap_bits=rng.choice((1024, 2048, 4096)))
+    n = NSLOTS if rng.random() < 1 / 3 else rng.randint(NSLOTS // 2, NSLOTS - 1)
     seeds = {}
-    for slot in rng.sample(range(NSLOTS), rng.randint(1, 3)):
+    for slot in rng.sample(range(NSLOTS), n):
         data = bytes(rng.randrange(256) for _ in range(rng.randint(1, SLOT_BYTES)))
-        seeds[slot] = (data, rng.randint(1, ENERGY_MAX), rng.random() < 0.3)
+        seeds[slot] = (data, rng.randint(1, ENERGY_MAX), rng.random() < 0.15)
     return cfg, seeds
 
 
@@ -69,21 +74,19 @@ async def setup(host, cfg: FuzzConfig, seeds: dict) -> None:
 
 
 async def rtl_findings(host):
-    """FINDINGS_COUNT and the log, oldest first: FINDING[k] holds the entries numbered k mod 2."""
+    """FINDINGS_COUNT and the ring's two words as they are: finding n is in word n & 1, and
+    FZ_CTRL.clear leaves an unused word 0."""
     b = await fz_read(host, FINDINGS_COUNT, 2)
-    n = b[0] | b[1] << 8
-    b = await fz_read(host, FINDING, 8)
-    log = []
-    for i in range(2):
-        w = int.from_bytes(bytes(b[4 * i:4 * i + 4]), "little")
-        log.append((w >> 24 & 3, w >> 16 & 0x3F, w & 0xFFFF))
-    log = log if n % 2 == 0 else log[::-1]
-    return n, [e if k >= 2 - min(n, 2) else (0, 0, 0) for k, e in enumerate(log)]
+    b2 = await fz_read(host, FINDING, 8)
+    return b[0] | b[1] << 8, [int.from_bytes(bytes(b2[4 * i:4 * i + 4]), "little") for i in range(2)]
 
 
 def model_findings(unit: FuzzUnit):
-    log = [(KIND[f.kind], 0x3F if f.slot is None else f.slot, f.iteration & 0xFFFF) for f in unit.log]
-    return unit.findings_count & 0xFFFF, [(0, 0, 0)] * (2 - len(log)) + log
+    n, words = unit.findings_count, [0, 0]
+    for k, f in enumerate(unit.log[-2:]):      # the last two findings: numbers n - len .. n - 1
+        num = n - len(unit.log[-2:]) + k
+        words[num & 1] = KIND[f.kind] << 24 | (0x3F if f.slot is None else f.slot) << 16 | f.iteration & 0xFFFF
+    return n & 0xFFFF, words
 
 
 async def rtl_corpus(host):
@@ -94,12 +97,12 @@ async def rtl_corpus(host):
     for k in range(NSLOTS):
         key, ln, phys = kb[k], lp[2 * k] & 0x3F, lp[2 * k + 1] & 0x3F
         data = bytes(await host.read(COL2 + 4 * 8 * phys, ln)) if ln else b""
-        out.append((ln, key & 0xF, bool(key & 0x10), data))
+        out.append((ln, bool(key & 0x20), key & 0xF, bool(key & 0x10), data))   # K: nonempty b5, pinned b4
     return out
 
 
 def model_corpus(unit: FuzzUnit):
-    return [(unit.length[k], unit.energy[k], unit.pinned[k], bytes(unit.data[k][:unit.length[k]]))
+    return [(unit.length[k], unit.length[k] != 0, unit.energy[k], unit.pinned[k], bytes(unit.data[k][:unit.length[k]]))
             for k in range(NSLOTS)]
 
 
@@ -112,12 +115,20 @@ async def rtl_staged(host, n):
 
 
 async def compare(dut, host, unit: FuzzUnit, gates: bool) -> list[str]:
-    """What differs between the RTL's unit and the model's after a run: the findings, FZ_STATUS's
-    armed and token_lost, the staged message (once a fz.next has staged one: before that staging
-    holds column 2's power-up contents), the corpus and the bitmap over the host port; and at RTL
-    the LFSR and the fingerprint by hierarchy."""
+    """What differs between the RTL's unit and the model's after a run, over the host port: the
+    findings (the count and the ring's raw words), the IRQ register's bit 2, FZ_STATUS's armed and
+    token_lost, the LFSR's top half (LFSR_SEED reads lfsr[31:16]), the staged message (once a
+    fz.next has staged one: before that staging holds column 2's power-up contents), the corpus
+    (K's nonempty, pinned and energy bits, the lengths, the data) and the bitmap; and at RTL the
+    whole LFSR and the fingerprint by hierarchy."""
     await wait_idle(host)
     bad = []
+    irq = (await host.read(IRQ, 1))[0]
+    if bool(irq >> 2 & 1) != (unit.findings_count > 0):
+        bad.append(f"IRQ register {irq:#x}, model findings {unit.findings_count}")
+    b = await fz_read(host, LFSR_SEED, 2)
+    if (b[0] | b[1] << 8) != unit.lfsr >> 16:
+        bad.append(f"LFSR[31:16] {b[0] | b[1] << 8:#06x}, model {unit.lfsr >> 16:#06x}")
     got, want = await rtl_findings(host), model_findings(unit)
     if got != want:
         bad.append(f"findings {got}, model {want}")

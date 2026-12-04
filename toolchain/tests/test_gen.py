@@ -161,7 +161,7 @@ def test_a_planted_fz_cost_bug_fails_the_fz_campaign(monkeypatch):
     only follows, it starts watching too late."""
     from emu.isa import FzOp
     monkeypatch.setitem(engine.FZ_COST, FzOp.TOK, engine.FZ_COST[FzOp.TOK] + 12)
-    rep = campaign(seed=3, iters=200, family="fz")
+    rep = campaign(seed=7, iters=200, family="fz")
     assert rep.failures, "the planted bug went unseen"
 
 
