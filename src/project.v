@@ -202,6 +202,7 @@ module tt_um_prot_emu_SAP (
   reg        rx_snapped;   // the last engine fetch was RXDATA's low byte (snap holds its word)
   reg        rx_snap_es;   // ... of this engine
   reg        rx_pop_ok;    // the RXDATA high byte fetched last came from a valid word: pop it
+  reg        rx_cut;       // CS rose since the last fetch: its capture belongs to no frame
   wire e1_reg_we   = ewr1 & (off == 8'h15) & ~e1_running;
   // TXDATA (0x30, pair) pushes on its high byte; RXDATA (0x32, pair) pops once its high byte has
   // fully shifted out to the host (architecture §4), so read-ahead never pops
@@ -560,16 +561,19 @@ module tt_um_prot_emu_SAP (
       rx_snapped <= 1'b0;
       rx_snap_es <= 1'b0;
       rx_pop_ok  <= 1'b0;
+      rx_cut     <= 1'b1;
       hlost      <= 1'b0;
       tx_lost    <= 1'b0;
     end else begin
       rd_q <= {rd_q[2:0], hrd};
       if (hrd) tx_lost <= hlost;   // host_spi loads MISO's next byte from hrdata as it pulses rd
+      if (ui_s[2]) rx_cut <= 1'b1;
+      else if (hrd) rx_cut <= 1'b0;
       if (rd_q[3]) begin
         hlost <= in_fz & fz_hc & col2_lost;
-        rx_snapped <= in_eng && off == 8'h32;
+        rx_snapped <= in_eng && off == 8'h32 && !rx_cut;
         rx_snap_es <= es;
-        if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16];
+        if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16] & !rx_cut;
         if (in_glob && (off == 8'h12 || off == 8'h14))
           snap <= {8'h0, off[2] ? cap_lost : {6'h0, cap_count}};
         if (in_glob)
@@ -606,6 +610,8 @@ module tt_um_prot_emu_SAP (
         else if (in_col2) hrdata <= mem2_busy ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
       end
+      // CS high: no frame, so no RXDATA word carries over to the next one
+      if (ui_s[2]) begin rx_snapped <= 1'b0; rx_pop_ok <= 1'b0; end
     end
   end
 
