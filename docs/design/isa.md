@@ -390,7 +390,8 @@ program sees.
   zero-extended. In wire mode the length comes first. It reads 0 once the message is exhausted,
   and always 0 without a unit (engine 1 included). The fuzzing party sends in every `src = FZ`
   XFER (`R3-fz`): as its owner, or as the owner of a duplex lane's data2. Any other sender
-  reads 0.
+  reads 0. The unit serves a byte every 2 cycles, and an engine issues at most one step every
+  2 cycles (§4.0), so no program outruns it.
 - **While the unit is armed**, engine 0:
   - queues a step's tokens when it completes: what the engine received from the other party.
     - An XFER gives the bits of each data line the engine follows. On one data line that is
@@ -555,7 +556,7 @@ per-iteration event mask:
 
 | Type | Value |
 |---|---|
-| 0 DATA | the followed XFER's wire value (duplex: packed) |
+| 0 DATA | the wire value (duplex: packed) of each completed XFER whose data lines the engine doesn't all drive: the rule of `dst = FIFO` (§4.3), so a duplex controller logs what it reads on data2 |
 | 1 BUS | 0 START, 1 STOP (I2C, SELECT), 2 end of packet (SE0) |
 | 2 EVENT | `[3:0]` kind, `[15:4]` pc |
 | 3 MARK | id |

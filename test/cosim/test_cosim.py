@@ -4,6 +4,7 @@ Each test checks, on the model and before it simulates, that its scenario does w
 names (an event happens, a value changes, a flag changes what is compared), so no case can pass
 without testing it."""
 import os
+import random
 from dataclasses import replace
 
 import cocotb
@@ -11,9 +12,9 @@ import cocotb
 from harness import GATES, CosimMismatch, cosim
 
 from emu.compiler import compile_desc
-from emu.cosim import Kind, pulse, replay
+from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import INF, Instr, Op, Role, decode, encode
+from emu.isa import F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 
@@ -241,6 +242,32 @@ async def test_uart_protocol(dut, role, peer_clock):
     await cosim(dut, rep, role)
 
 
+POLL_PUSHES = [0x1111 * (i + 1) for i in range(8)]  # 8: the RX FIFO's depth, so none overflows
+POLL_EVERY = 1500                                     # clk between pushes: DELAY 1495 (1496), LI, PUSH
+
+
+@cocotb.test()
+async def test_rxdata_polled(dut):
+    """PUSH 8 words, 1500 clk apart, while the host reads RXDATA throughout the run, as a host
+    streaming RX would. Each read takes about 400 clk and the gaps between them vary, so the
+    pushes land all through a read: each word must arrive once and whole, and a read that finds RX
+    empty returns 0 and pops nothing, even when the engine pushes during it (architecture §4)."""
+    d = Description("rx_polled", parties=("a", "b"))
+    d.line("l", owner="a", idle=1)
+    for v in POLL_PUSHES:
+        d.raw_delay(1495)
+        d.li("r1", v)
+        d.push("r1")
+    d.halt()
+    img = compile_desc(d)
+    rep = model(img, Role.P0, peers=False)
+    et = rep.trace.engines[0]
+    assert et.rx == POLL_PUSHES and not et.events
+    at = [now for pc, now in et.starts if decode(img.words[pc]).op == Op.PUSH]
+    assert {b - a for a, b in zip(at, at[1:])} == {POLL_EVERY}
+    await cosim(dut, rep, Role.P0, poll_rx=True)
+
+
 SPI_CTL = [0, 0xA4, 0x3C]  # the frame token, then the frame's two bytes
 SPI_PER = [0x5A, 0xC3]
 
@@ -449,6 +476,20 @@ async def test_illegal(dut):
 
 
 @cocotb.test()
+async def test_mark_irq(dut):
+    """isa §4.5, §7: a MARK with IRQ raises the IRQ pin and latches its id, a later one's id
+    replaces it, and a MARK without IRQ changes neither; the harness compares IRQ_ID and the pin.
+    (Raw words: a description can't ask for IRQ yet.)"""
+    words = [Instr(Op.MARK, flags=F_IRQ, operand=0x12), Instr(Op.MARK, flags=F_IRQ, operand=0x345),
+             Instr(Op.MARK, operand=0x7), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = model(img, Role.P0, peers=False)
+    st = status(rep.trace, 0, img)
+    assert (st.irq, st.irq_id, st.viol) == (True, 0x345, 0)
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
 async def test_role_branches(dut):
     """architecture §5: tr_br pulses for ROLE_IF and RAW JPIN, not only for BR."""
     d = Description("roles", parties=("a", "b"))
@@ -466,12 +507,18 @@ async def test_role_branches(dut):
 # ---------------------------------------------------------------- random programs (emu/gen)
 RANDOM_RUNS = int(os.environ.get("COSIM_RANDOM", "24"))
 RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
+RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 
 
-def random_case(k: int, family: str = "lines"):
+def random_case(k: int, family: str = "lines", lead: bool = False):
     """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
-    before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k)."""
+    before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
+    are declared in an order and put on pins both drawn from the seed, so the RTL's line indices and
+    line-to-pin map vary (the model's don't matter: `test_gen.py` checks it). `lead`:
+    only recipes with lead blocks, from seed 50000 + 1000 k (about one in forty compiles, so the
+    first accepted recipe is almost never one), and only runs where a bus exit to abort_pc is taken:
+    by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven)."""
     from emu.gen.check import FAMILIES, compile_recipe
     random_recipe = FAMILIES[family]
     role = (Role.P0, Role.P1, Role.MON)[k % 3]
@@ -480,17 +527,29 @@ def random_case(k: int, family: str = "lines"):
     def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
         return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == party)
-    seed = 1000 + 100 * k
+    def bus_exit(rep) -> bool:
+        ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
+        return any(ev.kind == "BUS" for et in ets for ev in et.events)
+    seed = 50000 + 1000 * k if lead else 1000 + 100 * k
     while True:
         r = random_recipe(seed)
-        img, rejected = compile_recipe(r)
-        if rejected is None and words_needed(r) <= 4:
-            break
+        if not lead or r.abort is not None:
+            img, rejected = compile_recipe(r)
+            if rejected is None and words_needed(r) <= 4:
+                rng = random.Random(seed)
+                r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+                img, rejected = compile_recipe(r)
+                assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+                img = replace(img, lines=[replace(ln, pin=p)
+                                          for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+                lo = 1000 - r.ppm // 1000
+                peer = (lo, 1000) if k % 2 else (1, 1)
+                words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
+                         for p in (Role.P0, Role.P1)}
+                rep = model(img, role, peer, host=words, max_ticks=400_000)
+                if not lead or bus_exit(rep):
+                    return r, rep, role
         seed += 1
-    lo = 1000 - r.ppm // 1000
-    peer = (lo, 1000) if k % 2 else (1, 1)
-    words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)] for p in (Role.P0, Role.P1)}
-    return r, model(img, role, peer, host=words, max_ticks=400_000), role
 
 
 @cocotb.test()
@@ -512,6 +571,20 @@ async def test_random_bus_program(dut, k):
     HALTs in role blocks) in one role: the RTL's detector and OD drives against the model's.
     COSIM_RANDOM_BUS sets the count."""
     r, rep, role = random_case(k, "i2c")
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_LEAD_RUNS)))
+async def test_random_lead_program(dut, k):
+    """A random I2C program with lead blocks (the library's pairing, or either party's blocks, with
+    exits back to abort_pc) in one role, where a bus exit is taken: the RTL's role blocks, bus exits
+    and abort_pc against the model's. The bus programs above draw none (their first accepted recipe
+    per seed never has lead blocks). COSIM_RANDOM_LEAD sets the count."""
+    r, rep, role = random_case(k, "i2c", lead=True)
+    assert r.abort is not None and any(ev.kind == "BUS" for et in rep.trace.engines for ev in et.events)
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)

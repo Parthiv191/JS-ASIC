@@ -13,6 +13,7 @@ concurrency:
 jobs:
   fpga:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -20,4 +21,6 @@ jobs:
           submodules: recursive
 
       - name: FPGA bitstream for TT ASIC Sim (ICE40UP5K)
-        uses: TinyTapeout/tt-gds-action/fpga/ice40up5k@ihp-cmos5l
+        uses: TinyTapeout/tt-gds-action/fpga/ice40up5k@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+        with:
+          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077

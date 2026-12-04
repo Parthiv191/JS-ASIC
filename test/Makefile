@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v host_spi.v engine.v uart_tx.v prog_mem.v
+PROJECT_SOURCES = project.v host_spi.v engine.v prog_mem.v capture.v fuzz.v
 
 # PDK behavioural models of the SRAM macro (simulation only, see sram/README.md)
 SRAM_MODELS = $(PWD)/sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
@@ -18,6 +18,14 @@ SIM_BUILD				= sim_build/rtl
 COMPILE_ARGS    += -DFUNCTIONAL
 VERILOG_SOURCES += $(SRAM_MODELS)
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+
+# FZ_SLOTS=16: the fuzz unit with 16 slots (test_fuzz.py reads FZ_SLOTS too)
+ifeq ($(FZ_SLOTS),16)
+SIM_BUILD				= sim_build/rtl16
+VERILOG_SOURCES += $(PWD)/slots16.v
+COMPILE_ARGS    += -s slots16
+export FZ_SLOTS
+endif
 
 else
 
@@ -44,7 +52,7 @@ VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
-COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus
+COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_capture,test_fz,test_fuzz,test_fuzz_gl
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

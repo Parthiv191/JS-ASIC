@@ -6,7 +6,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # superseded branch runs are cancelled; every commit on main keeps its own result
+  # superseded branch runs are cancelled; a running main run finishes, but a queued one is replaced
+  # by the next push (re-dispatch gds on a commit before tagging it)
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -42,8 +43,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.hw == 'true'
     runs-on: ubuntu-24.04
-    # post-GRT design repair is marked experimental ("may result in hangs"); a normal run takes ~35 min
-    timeout-minutes: 120
+    # post-GRT design repair is marked experimental ("may result in hangs"). One engine took 40-56 min;
+    # two engines take ~95 min of flow steps locally (detailed routing 72 min), so ~2.2 h here
+    timeout-minutes: 240
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -51,20 +53,28 @@ jobs:
           submodules: recursive
 
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ihp-cmos5l
+        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
         with:
           pdk: ihp-sg13cmos5l
+          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077  # tt-support-tools main, 12-01
 
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
+    # takes ~1h45m (run 44918951478)
+    timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@ihp-cmos5l
+        uses: TinyTapeout/tt-gds-action/precheck@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+        with:
+          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077
 
   gl_test:
     needs: gds
     runs-on: ubuntu-24.04
+    # main's took 22 min; #100's gate-level fuzz tests took it to 26; #105's sweeps of host reads
+    # against the unit's column 2 accesses (140 offsets each) ran past 45
+    timeout-minutes: 90
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -72,15 +82,72 @@ jobs:
           submodules: recursive
 
       - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@ihp-cmos5l
+        uses: TinyTapeout/tt-gds-action/gl_test@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+
+  # co-sim on the gate-level netlist (test/cosim/README.md §5), set up as gl_test sets up its run
+  cosim_gl:
+    needs: gds
+    runs-on: ubuntu-24.04
+    # main's took 44-55 min by 12-03 (co-sim grew to 142 cases); the fuzz unit's netlist ran past 60
+    timeout-minutes: 120
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v6
+
+      - name: Download the netlist
+        uses: actions/download-artifact@v7
+        with:
+          name: tt_submission
+
+      - name: PDK version
+        shell: bash
+        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> $GITHUB_ENV
+
+      - name: Install the PDK
+        uses: TinyTapeout/ciel-action@7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6  # v1
+        with:
+          pdk_name: ihp-sg13cmos5l
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: /home/runner/pdk
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+
+      # Icarus 12 leaves every IHP flop at X (test/cosim/README.md): TT's Icarus 13, as gl_test
+      - name: Install iverilog
+        shell: bash
+        run: |
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y
+          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+
+      - name: Co-sim at gate level
+        shell: bash
+        run: |
+          cd test/cosim
+          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST=$(ls $GITHUB_WORKSPACE/tt_submission/*.v)
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosim_gl_results
+          path: test/cosim/results.xml
 
   viewer:
     needs: gds
     # branch runs must not overwrite the page built from main
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@ihp-cmos5l
+      - uses: TinyTapeout/tt-gds-action/viewer@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24

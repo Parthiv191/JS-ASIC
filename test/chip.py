@@ -163,7 +163,7 @@ class Bench:
         self.samples = []      # (uo_out, uio_out, uio_oe) per cycle
         self.probed = []       # probe() per cycle, if given (RTL-only signals)
         self.at = {}           # now -> uio_in from that cycle on
-        cocotb.start_soon(self._run())
+        self.task = cocotb.start_soon(self._run())
 
     async def _run(self):
         from cocotb.triggers import RisingEdge

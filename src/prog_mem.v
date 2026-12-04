@@ -14,6 +14,7 @@ module prog_mem #(
     input  wire          we,     // with en: write wdata to addr; otherwise read addr
     input  wire [AW-1:0] addr,
     input  wire [31:0]   wdata,
+    input  wire [31:0]   bm,     // write bit mask: bit i is written if bm[i]
     output wire [31:0]   rdata
 );
 
@@ -26,7 +27,7 @@ module prog_mem #(
       .A_DIN      (wdata),
       .A_DLY      (1'b1),       // datasheet: must be tied high
       .A_DOUT     (rdata),
-      .A_BM       (32'hFFFFFFFF),  // whole-word writes
+      .A_BM       (bm),
       .A_BIST_CLK (1'b0),
       .A_BIST_EN  (1'b0),
       .A_BIST_MEN (1'b0),
