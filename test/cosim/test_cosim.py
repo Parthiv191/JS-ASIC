@@ -32,6 +32,12 @@ P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
 DATA = 0xA4   # reads 0x25 reversed, so the bit order shows on the wire (0xA5 and 0x5A read the same)
 
 
+def gl_one(roles):
+    """At gate level one role is enough for a protocol case: RTL co-sim runs every role, and gate
+    level looks for synthesis mismatches and X, which any role's run shows (cosim_gl's time)."""
+    return roles[:1] if GATES else roles
+
+
 def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
           fuzz=None):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
@@ -368,7 +374,7 @@ def ps2(role, glitches=()):
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_ps2_protocol(dut, role):
     """The library PS/2 (emu/protocols/ps2.py) at the shortest half period the compiler accepts at
     2% (49 cycles), as dev, host and mon, against peers 2% slow: an 11-bit OD lane (cpol 1,
@@ -381,7 +387,7 @@ async def test_ps2_protocol(dut, role):
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
 async def test_ps2_parity_error(dut, role):
     """DATA pulled low around frame 1's parity bit (0xFF's is 1): the receiver pushes that byte
     with ERR (0x100), and the frames after it arrive clean."""
@@ -404,7 +410,7 @@ def onewire(role, peers=True):
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_onewire_protocol(dut, role):
     """The library 1-Wire (emu/protocols/onewire.py), one Read ROM, as ctl, dev and mon, against
     peers 2% slow: reset and presence on a shared OD line, write slots sent from a register, read
@@ -429,7 +435,7 @@ WS2812_CTL = [0xA5, 0x00, 0xFF]   # one LED's green, red and blue: mixed, no one
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_ws2812_protocol(dut, role):
     """The library WS2812 (emu/protocols/ws2812.py), one LED's three bytes at the shortest bit
     the compiler accepts at 2% (41 cycles), as ctl, led and mon, against peers 2% slow: a COND
@@ -448,7 +454,7 @@ HD44780_CTL = [HD_NIBBLE | 0x30, HD_NIBBLE | 0x20, 0x28, HD_RS | 0x48]
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_hd44780_protocol(dut, role):
     """The library HD44780 (emu/protocols/hd44780.py), the 4-bit start-up, a command and a
     character at the shortest E pulse and low the compiler accepts at 2% (3 and 64 cycles), as
@@ -472,7 +478,7 @@ def jtag(role, peers=True):
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_jtag_protocol(dut, role):
     """The library JTAG (emu/protocols/jtag.py), two IDCODE reads at the shortest half period the
     compiler accepts at 2% (23), as ctl, tgt and mon, against peers 2% slow: a TMS lane and a
@@ -511,7 +517,7 @@ def mdio(op, role, peers=True):
 
 
 @cocotb.test()
-@cocotb.parametrize(op=["read", "write"], role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(op=["read", "write"], role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_mdio_protocol(dut, op, role):
     """The library MDIO (emu/protocols/mdio.py), Clause 22 frames at the shortest half period the
     compiler accepts at 2% (17), as sta, phy and mon, against peers 2% slow: a cpol 0, cpha 0 lane
@@ -533,7 +539,7 @@ async def test_mdio_no_phy(dut):
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON], fmt=[("even", 1), ("odd", 2)])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]), fmt=[("even", 1), ("odd", 2)])
 async def test_uart_parity_protocol(dut, role, fmt):
     """The library UART with parity (8E1, 8O2), as tx, rx and mon against peers 2% slow: the
     transmitter's parity fold in its role block, a 9-bit XFER, a two-bit stop HOLD. The receivers
@@ -553,7 +559,7 @@ DMX_VALUES = [0x11, 0xA4, 0x3C, 0xFF]   # 4: the TX FIFO's depth, one packet
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_dmx512_protocol(dut, role):
     """The library DMX512 (emu/protocols/dmx512.py) at 40-cycle bits, one 4-slot packet, as
     console, fixture and mon against peers 2% slow: BREAK and MARK AFTER BREAK as CONDs, the
@@ -569,7 +575,7 @@ LIN_IDS, LIN_DATA = [0x3D, 0x01], [0xA4, 0x00, 0xFF, 0x3C]   # a classic, then a
 
 
 @cocotb.test()
-@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_lin_protocol(dut, role):
     """The library LIN (emu/protocols/lin.py) at 64-cycle bits, two frames, as commander, responder
     and mon against peers 2% slow: one shared OD line both parties drive in turn, the BREAK as
