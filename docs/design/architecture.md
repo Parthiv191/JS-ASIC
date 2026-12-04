@@ -63,8 +63,26 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - `CAP_COUNT` counts the records written (0–512). `CAP_LOST` is 16 bits and saturates.
   - While column 2 is busy, a host write sets `host_err` and a host read returns 0.
 - Changing `MEM2_MODE` while column 2 is busy is refused (`host_err`).
-- Column 2 powers up as random data. FZ_CTRL.clear (256 cycles) must finish before a RUN that
-  fuzzes; a RUN during the clear sets `host_err` and is ignored.
+- **Column 2 in fuzz mode** (`MEM2_MODE` = 0) holds the fuzz unit's storage, 32 slots
+  (bus-fuzzer §7.2). Word addresses:
+
+  | Words | Holds |
+  |---|---|
+  | 0x000–0x107 | 33 buffers of 8 words: the 32 slots and staging. Slot k's bytes are in buffer `phys` of LP[k]; a save swaps the slot's buffer with staging's |
+  | 0x110–0x117 | K, a byte per slot: bit 5 nonempty, bit 4 pinned, [3:0] energy |
+  | 0x118–0x119 | the findings ring: finding n (from 0) is in word n & 1, read as FINDING[n & 1] |
+  | 0x120–0x12F | LP, a half-word per slot: byte 0 the length [5:0], byte 1 `phys` [5:0] |
+  | 0x180–0x1FF | the coverage bitmap, 4096 bits |
+
+  - It is busy while the unit's sequencer runs, and while the unit is on and engine 0 runs (the
+    `src = FZ` prefetch may take the port; `FZ_STATUS.armed` shows a live iteration). The
+    capture-mode rule applies: a host write sets `host_err` and a host read returns 0.
+- Column 2 powers up as random data. FZ_CTRL.clear wipes the bitmap, K and the findings ring and
+  puts slot k in buffer k (154 cycles). It must finish before a RUN that fuzzes; a RUN during the
+  clear sets `host_err` and is ignored.
+- **Seeds**, after the clear: write slot k's bytes into buffer k, then its SLOT_META. A raw
+  write to K or LP doesn't update the unit's choice of the slot to evict, so metadata goes
+  through SLOT_META. After saves, read a slot through its LP entry.
 
 ## 4. Host interface (SPI target)
 
@@ -107,7 +125,7 @@ trigger, W1C = write 1 to clear):
 | **0x1000–0x17FF** | program SRAM, 512 words × 4 bytes, little-endian (a word commits on its 4th byte) |
 | **0x2000 + 0x100·e** engine e | 00 ROLE (W) · 02 STATUS (running, halted, FIFO flags) · 03 FIFO counts · 04 PC · 06 VIOL (W1C, `isa.md` §7) · 08 EVT · 0A IRQ_ID · 0C FIRST_VIOL_PC · 0E FIRST_VIOL_KIND · 10 BREAK_PC (bit 15 = enable) · 12 REG_SEL (W) · 14 REG_DATA (r[REG_SEL]; writable while stopped or halted) · 16 TB · 1A NOW (3 bytes each) · 20 DBG_EXEC (W, 4 bytes; the 4th runs it) · 30 TXDATA (pair; pushes on the high byte) · 32 RXDATA (pair) |
 | **0x3000–0x37FF** | column 2 SRAM, 512 × 4 bytes, host access when idle |
-| **0x4000 fuzz unit** | 00 FZ_CTRL (W1: clear bitmap, reset) · 01 FZ_STATUS (busy, ready, token_lost) · 02 FZ_LEN · 03 FZ_MODE (wire, bitmap size) · 04 LFSR_SEED · 06 FINDINGS_COUNT · 08 MASK (4 bytes, 1 bit per byte position) · 0C FINDING[0..1] (4 bytes each) · 14 STAGE_SEL (W) · 15 STAGE_DATA · 16 SLOT_SEL (W) · 18 SLOT_META (length, energy, pinned; RW while stopped) |
+| **0x4000 fuzz unit** | 00 FZ_CTRL (W1: clear, reset) · 01 FZ_STATUS (busy, ready, token_lost, armed) · 02 FZ_LEN · 03 FZ_MODE (wire, bitmap size) · 04 LFSR_SEED (2 bytes) · 06 FINDINGS_COUNT (2 bytes) · 08 MASK (4 bytes, 1 bit per byte position) · 0C FINDING[0..1] (4 bytes each) · 14 STAGE_SEL (W) · 15 STAGE_DATA · 16 SLOT_SEL (W) · 18 SLOT_META (W: length, then key) |
 
 **Register behaviour** where the map is silent (stopped = RUN bit 0; halted = HALT, ILLEGAL or
 DBG_HALT):
@@ -120,7 +138,7 @@ DBG_HALT):
 | RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it and releases its lines; its state stays readable. r0–r7 keep their values (`isa.md` §1). |
 | SOFT_RESET | also clears that engine's RUN bit, so the engine is left stopped |
 | CAP_CTRL | bit 0 enable, bit 1 engine, bits [5:2] the Δt prescale exponent; `report_en` (Plus) isn't built yet. A write with enable set restarts the log |
-| IRQ | one W1C bit per engine |
+| IRQ | bit `e` = engine `e`, bit 2 = a fuzz unit finding; W1C. The IRQ pin is their OR |
 | ERR_CLR | clears `STATUS.host_err` |
 | ERR pin | the OR of the VIOL bits under ERR_MASK (all bits until ERR_MASK is built) |
 | FIRST_VIOL_PC/KIND | re-arm when the host clears VIOL to 0 |
@@ -133,6 +151,13 @@ DBG_HALT):
 | PINS | the synchronized value the engines see (§2's formula), so LOOPBACK can be checked from the host alone |
 | PIN_OE | what the chip drives, before the LOOPBACK mask |
 | read-only registers | writes are ignored and don't set host_err |
+| FZ_CTRL | bit 0 clear (§3; only with `MEM2_MODE` = 0), bit 1 reset: disarms, and clears the findings ring, FINDINGS_COUNT, the iteration count, `token_lost` and the IRQ. Reset doesn't reload the LFSR |
+| FZ_STATUS | bit 0 busy (the sequencer runs), 1 ready (a clear finished: with `MEM2_MODE` = 0 the FZ ops act, `isa.md` §4.6), 2 token_lost, 3 armed |
+| FZ_MODE | bit 0 wire mode; bits [2:1] the bitmap size, 1K << size. Size 3 (8K) acts as 4K, since column 2 holds 4K bits with 32 slots |
+| LFSR_SEED | a byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half, so it shows the live state |
+| FINDING[k] | finding n (from 0) is FINDING[n & 1]; the newest is FINDING[(FINDINGS_COUNT − 1) & 1]. Bytes 0–1 the iteration, byte 2 the slot (0x3F: none), byte 3 [1:0] the kind (1 new, 2 hang, 3 hang not saved) |
+| FINDING, STAGE_DATA reads | served from column 2. A read that collides with the unit's own access while engine 0 runs is refused: it sets `host_err`, and the host retries |
+| SLOT_META | write-only, at SLOT_SEL: 0x18 the length [5:0], then 0x19 the key (bit 4 pinned, [3:0] energy), which makes the unit rescan for the slot to evict. Dropped while the unit is busy or `MEM2_MODE` = 1. Read the metadata from column 2 (§3) |
 
 An image's table and program bytes come from the toolchain: `Image.host_writes()` in
 `toolchain/emu/image.py`.
@@ -301,8 +326,6 @@ the gate. Levers, in order, if it comes in over:
 
 | Item | Decide by |
 |---|---|
-| Engine area: the timed engine is ≈ 220K µm² after place and route (#14), ~2× §9's estimate, projecting ~65% of the core against the 60% target. Scope cuts wait for devOps's engine area pass. | engine 1's harden (devOps) |
-| Congestion and IR drop with full logic | first full harden |
-| The macro positions with both engines: local runs route with no overflow (§9), CI has not hardened two engines yet | engine 1's harden (devOps) |
+| Area, congestion and IR drop with full logic: **closed.** Two engines fit at 55% with IR drop 6.6 mV (D9, decisions 12-02), and the whole chip with the fuzz unit routes at 60.8% with 0 DRC/LVS (#100) | done |
 | TT demo-board facts | §8 |
 | Sign-off clock: **40 MHz, decided 11-11.** One engine missed 50 MHz by 2.76 ns at the slow corner (#36); two engines with FIFOs pass 40 MHz with ~0.5 ns to spare. The clock comes from the board, so this changes no silicon and no cycle counts; protocol rates scale by 0.8 (chip-spec §5). | decided |
