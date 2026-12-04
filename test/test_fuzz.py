@@ -537,6 +537,34 @@ async def test_fuzz_send(dut):
     assert all(it["tokens"][-2:] == [0xA5, 0x5A] for it in st["iters"]), [it["tokens"] for it in st["iters"]]
 
 
+def fz_reads(n, framed=True):
+    """ctl: n 8-bit src = FZ XFERs on tx, dev following; `framed`: between fz.next and fz.end."""
+    d = Description("fz_reads", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    if framed:
+        with d.only("ctl"):
+            d.fz_next("r0")
+    for _ in range(n):
+        d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r2")
+    if framed:
+        with d.only("ctl"):
+            d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(mode=["fixed", "wire"], length=[8, 32])
+async def test_fuzz_long_read(dut, mode, length):
+    """100 src = FZ XFERs in one iteration (a fixed frame padded with zeros), more than a 6-bit
+    count of them holds: every byte past the message reads 0 (isa §4.6), however many follow.
+    Every slot is a seed of nonzero bytes, so a byte sent twice shows on the wire."""
+    cfg = FuzzConfig(seed=0x1D, length=length, length_mode=mode, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF | 1 for i in range(length)), 15, False) for k in range(NSLOTS)}
+    await campaign(dut, cfg, seeds, 2, check_every=1, img=fz_reads(100))
+
+
 # ---------------------------------------------------------------- forced collisions on column 2
 # fuzz.v's sequencer states that use column 2 (S_SCAN yields to the src = FZ refill already):
 # S_IDLE (fz.next's first key read), the pick, the copy, the point ops and their writes (in S_OP
