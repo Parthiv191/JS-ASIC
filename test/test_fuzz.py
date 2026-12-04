@@ -20,7 +20,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.handle import Force, Release
-from cocotb.triggers import FallingEdge, RisingEdge
+from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
@@ -923,3 +923,78 @@ async def test_fuzz_next_after_hang(dut, path, late, mode):
     assert st["s"].hangs == 1, st["s"]
     ops = [t for t in first["trace"][1:] if not t.startswith(("splice", "masked"))]
     assert first["trace"][1].startswith("splice") and len(ops) == 4, first["trace"]
+
+# ---------------------------------------------------------------- FZ_CTRL bit 1's column 2 writes
+S_RST = 3
+JUNK_FL = 0x02A5A5A5   # FL junk the host writes before the second reset
+
+
+async def reset_window(dut, host, force_pop=False):
+    """Write FZ_CTRL bit 1 and record, per cycle from the write until the unit is idle: busy,
+    STATUS.mem2_busy, the sequencer's state and column 2's access (we, word, data, byte enables)
+    or None. `force_pop`: a src = FZ pop forced into the reset's first write cycle."""
+    u = dut.user_project.g_fz.u_fz
+    rec, seen = [], False
+
+    async def watch():
+        nonlocal seen
+        forced = False
+        while True:
+            await FallingEdge(dut.clk)
+            if forced:
+                u.pop.value = Release()
+                forced = False
+            if seen and force_pop and int(u.st.value) == S_RST and not any(r[2] == S_RST for r in rec):
+                u.pop.value = Force(1)
+                forced = True
+            await ReadOnly()
+            if int(u.hwr.value) and int(u.off.value) == FZ_CTRL and int(u.hwdata.value) & 2:
+                seen = True
+                continue
+            if not seen:
+                continue
+            busy = int(u.busy.value)
+            acc = ((int(u.m_we.value), int(u.m_addr.value), int(u.m_wd.value), int(u.m_be.value))
+                   if int(u.m_en.value) else None)
+            rec.append((busy, int(dut.user_project.mem2_busy.value), int(u.st.value), acc))
+            if not busy:
+                return
+
+    w = cocotb.start_soon(watch())
+    await host.write(FZ + FZ_CTRL, [2])
+    await w
+    return rec[:-1]
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_reset_cost(dut):
+    """FZ_CTRL bit 1 clears the findings ring in column 2 (§7.2 #15). It costs 3 cycles from the
+    write: one to start, once no op is in flight, then FL's two words written 0. The unit is busy
+    throughout, so STATUS.mem2_busy refuses the host's column 2 access, and column 2's only
+    accesses are those two writes. A src = FZ pop in a write cycle takes the port first (the
+    refill's read), and the write follows a cycle later."""
+    cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([0x12 + 0x11 * (k % 3), 0x40 + k % 3]) + bytes((37 * k + 11 * i + 5) & 0xFF for i in range(2, 32)),
+                 1 + (7 * k) % 15, False) for k in range(NSLOTS)}
+    unit = await campaign(dut, cfg, seeds, 4)
+    assert unit.findings_count >= 2, unit.log
+    host = Host(dut)
+    assert any(await fz_read(host, FINDING, 8)), "no finding to clear"
+    fl = K_BASE + NSLOTS // 4
+    writes = [(1, fl, 0, 0xF), (1, fl + 1, 0, 0xF)]
+    rec = await reset_window(dut, host)
+    dut._log.info(f"the reset, per cycle (busy, mem2_busy, state, column 2 access): {rec}")
+    assert len(rec) == 3 and all(b and m for b, m, _, _ in rec), rec
+    assert [a for *_, a in rec if a] == writes, rec
+    assert await fz_read(host, FINDING, 8) == [0] * 8 and await u16(host, FINDINGS_COUNT) == 0
+
+    await host.write_words(COL2 + 4 * fl, [JUNK_FL, JUNK_FL])
+    qf = int(dut.user_project.g_fz.u_fz.qf.value)
+    rec = await reset_window(dut, host, force_pop=True)
+    dut._log.info(f"the reset with a pop: {rec}")
+    acc = [a for *_, a in rec if a]
+    assert len(rec) == 4 and all(b and m for b, m, _, _ in rec), rec
+    assert acc[0][0] == 0 and acc[0][1] < fl and acc[1:] == writes, rec   # the refill's read, then the writes
+    assert int(dut.user_project.g_fz.u_fz.qf.value) == qf + 1, "the pop was not served"
+    assert await fz_read(host, FINDING, 8) == [0] * 8
+
