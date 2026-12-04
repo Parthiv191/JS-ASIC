@@ -944,7 +944,8 @@ def fz_hang_next(late):
     out while armed, a hang. At abort_pc comes T5-abort's shortest first timed step: a COND START
     ctl does, which acts in its start cycle and takes 2 cycles, as any instruction. abort_pc can't
     be inside a block (R3-escape) and FZ must be in one (R3-fz), so fz.next's ROLE_IF follows:
-    fz.next starts 4 cycles after abort_pc, the earliest any legal image can. Then 4 src = FZ
+    fz.next starts 4 cycles after abort_pc, the earliest any legal image can (every fatal abort
+    kind reaches abort_pc by the same path, so a timeout is as tight as any). Then 4 src = FZ
     XFERs, the first at fz.next's s + 48 (a clocked XFER ctl clocks, so it never waits), and
     fz.end. `late` delays the abort by a cycle (the other parity)."""
     d = Description("fz_hang_next", parties=("ctl", "dev"), tolerance_ppm=20000)
@@ -1025,10 +1026,11 @@ S_RST = 3
 JUNK_FL = 0x02A5A5A5   # FL junk the host writes before the second reset
 
 
-async def reset_window(dut, host, force_pop=False):
+async def reset_window(dut, host, force=None):
     """Write FZ_CTRL bit 1 and record, per cycle from the write until the unit is idle: busy,
-    STATUS.mem2_busy, the sequencer's state and column 2's access (we, word, data, byte enables)
-    or None. `force_pop`: a src = FZ pop forced into the reset's first write cycle."""
+    STATUS.mem2_busy, the sequencer's state, column 2's access (we, word, data, byte enables) or
+    None, and cmd_pend. `force`: "pop", a src = FZ pop, or "next", an fz.next's command, forced
+    into the reset's first write cycle."""
     u = dut.user_project.g_fz.u_fz
     rec, seen = [], False
 
@@ -1038,10 +1040,13 @@ async def reset_window(dut, host, force_pop=False):
         while True:
             await FallingEdge(dut.clk)
             if forced:
-                u.pop.value = Release()
+                u.pop.value, u.cmd_v.value, u.cmd.value = Release(), Release(), Release()
                 forced = False
-            if seen and force_pop and int(u.st.value) == S_RST and not any(r[2] == S_RST for r in rec):
-                u.pop.value = Force(1)
+            if seen and force and int(u.st.value) == S_RST and not any(r[2] == S_RST for r in rec):
+                if force == "pop":
+                    u.pop.value = Force(1)
+                else:
+                    u.cmd_v.value, u.cmd.value = Force(1), Force(0)
                 forced = True
             await ReadOnly()
             if int(u.hwr.value) and int(u.off.value) == FZ_CTRL and int(u.hwdata.value) & 2:
@@ -1052,13 +1057,14 @@ async def reset_window(dut, host, force_pop=False):
             busy = int(u.busy.value)
             acc = ((int(u.m_we.value), int(u.m_addr.value), int(u.m_wd.value), int(u.m_be.value))
                    if int(u.m_en.value) else None)
-            rec.append((busy, int(dut.user_project.mem2_busy.value), int(u.st.value), acc))
+            rec.append((busy, int(dut.user_project.mem2_busy.value), int(u.st.value), acc, int(u.cmd_pend.value)))
             if not busy:
                 return
 
     w = cocotb.start_soon(watch())
     await host.write(FZ + FZ_CTRL, [2])
     await w
+    await FallingEdge(dut.clk)   # out of the ReadOnly phase the watch may have ended in
     return rec[:-1]
 
 
@@ -1068,7 +1074,8 @@ async def test_fuzz_reset_cost(dut):
     write: one to start, once no op is in flight, then FL's two words written 0. The unit is busy
     throughout, so STATUS.mem2_busy refuses the host's column 2 access, and column 2's only
     accesses are those two writes. A src = FZ pop in a write cycle takes the port first (the
-    refill's read), and the write follows a cycle later."""
+    refill's read), and the write follows a cycle later. An fz.next whose command comes in the
+    first write cycle waits for both writes (cmd_pend), and its pick starts the cycle after."""
     cfg = FuzzConfig(seed=0x51D, length=32, bitmap_bits=BM_BITS)
     seeds = {k: (bytes([0x12 + 0x11 * (k % 3), 0x40 + k % 3]) + bytes((37 * k + 11 * i + 5) & 0xFF for i in range(2, 32)),
                  1 + (7 * k) % 15, False) for k in range(NSLOTS)}
@@ -1080,17 +1087,27 @@ async def test_fuzz_reset_cost(dut):
     writes = [(1, fl, 0, 0xF), (1, fl + 1, 0, 0xF)]
     rec = await reset_window(dut, host)
     dut._log.info(f"the reset, per cycle (busy, mem2_busy, state, column 2 access): {rec}")
-    assert len(rec) == 3 and all(b and m for b, m, _, _ in rec), rec
-    assert [a for *_, a in rec if a] == writes, rec
+    assert len(rec) == 3 and all(b and m for b, m, *_ in rec), rec
+    assert [r[3] for r in rec if r[3]] == writes, rec
     assert await fz_read(host, FINDING, 8) == [0] * 8 and await u16(host, FINDINGS_COUNT) == 0
 
     await host.write_words(COL2 + 4 * fl, [JUNK_FL, JUNK_FL])
     qf = int(dut.user_project.g_fz.u_fz.qf.value)
-    rec = await reset_window(dut, host, force_pop=True)
+    rec = await reset_window(dut, host, force="pop")
     dut._log.info(f"the reset with a pop: {rec}")
-    acc = [a for *_, a in rec if a]
-    assert len(rec) == 4 and all(b and m for b, m, _, _ in rec), rec
+    acc = [r[3] for r in rec if r[3]]
+    assert len(rec) == 4 and all(b and m for b, m, *_ in rec), rec
     assert acc[0][0] == 0 and acc[0][1] < fl and acc[1:] == writes, rec   # the refill's read, then the writes
     assert int(dut.user_project.g_fz.u_fz.qf.value) == qf + 1, "the pop was not served"
+    assert await fz_read(host, FINDING, 8) == [0] * 8
+
+    await host.write_words(COL2 + 4 * fl, [JUNK_FL, JUNK_FL])
+    rec = await reset_window(dut, host, force="next")
+    dut._log.info(f"the reset with an fz.next, its first 6 cycles: {rec[:6]}")
+    # the command comes with the first write; it waits (cmd_pend) 2 cycles, then the pick starts:
+    # round 1's key read in S_IDLE, then S_PK
+    assert [r[3] for r in rec[1:3]] == writes and [r[4] for r in rec[1:4]] == [0, 1, 1], rec[:6]
+    assert rec[3][2] == 0 and rec[4][2] == S_PK, rec[:6]
+    assert rec[3][3][0] == 0 and K_BASE <= rec[3][3][1] < fl, rec[:6]
     assert await fz_read(host, FINDING, 8) == [0] * 8
 
