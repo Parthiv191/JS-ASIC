@@ -169,12 +169,13 @@ module engine #(
   reg  [2:0]  pop_rd;
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
-  // The engine acts this cycle: RUN and no SOFT_RESET. Every effect comes from a start or from the
-  // step block (c_on), and both carry it: a step still busy when RUN falls stops there, and nothing
-  // it would do in the first stopped cycle happens (what the last running cycle did is in flops and
-  // still lands). busy implies started and not halted, so live is the whole condition for c_on.
-  wire live  = run & ~soft_reset;
-  wire bound = running & live & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
+  // The engine acts only while RUN is 1. Every effect comes from a start (running) or from the step
+  // block (c_on = st | busy & live): a step still busy when RUN falls stops there, and nothing it
+  // would do in the first stopped cycle happens (what the last running cycle did is in flops and
+  // still lands). busy implies started and not halted. live is RUN alone, a flop: SOFT_RESET is a
+  // host decode, too deep for the head of the step block, and its branch wins at every flop.
+  wire live  = run;
+  wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
   wire start = bound & ~dbg_halt;
   wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
 
@@ -1478,6 +1479,8 @@ module engine #(
       if (!rst_n) begin
         cmd_v_q <= 1'b0; cmd_q <= 2'd0; tok_q <= 8'h0; rd_q <= 3'd0; pop_q <= 1'b0;
         tk_x <= 1'b0; tk_c <= 1'b0; tk_m <= 16'h0;
+      end else if (soft_reset) begin   // as every other engine flop: nothing reaches the unit
+        cmd_v_q <= 1'b0; pop_q <= 1'b0; tk_x <= 1'b0; tk_c <= 1'b0;
       end else begin
         cmd_v_q <= start & fz & running;
         if (start & fz) begin cmd_q <= sub[1:0]; tok_q <= a[7:0]; rd_q <= rd; end
