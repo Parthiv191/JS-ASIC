@@ -16,6 +16,7 @@ co-sim's replay (pure Python):
 Expected values come from the model and fuzz-area.md. Only the clear test's offsets
 (CLEAR_END, BUSY_AT) were found on the RTL: they also hold the SPI and RUN timing."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -503,7 +504,10 @@ async def test_fuzz_gl_read_busy(dut, reg):
         return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
 
     refused, midway, changed = [], [], 0
-    for x in range(BUSY_AT - 40, BUSY_AT + 100):
+    # gate level samples every 3rd offset (still hitting refusals) to keep gl_test well inside its
+    # timeout; the RTL run sweeps all 140 (READ_BUSY_STEP overrides)
+    step = int(os.environ.get("READ_BUSY_STEP", "3" if os.environ.get("GATES") == "yes" else "1"))
+    for x in range(BUSY_AT - 40, BUSY_AT + 100, step):
         if reg == "stage":
             await host.write(FZ + STAGE_SEL, [x % msg])
         before = await read(x)
@@ -525,7 +529,7 @@ async def test_fuzz_gl_read_busy(dut, reg):
             assert reg == "stage" and got != SENTINEL & 0xFF, \
                 f"offset {x}: read {got:#04x} with no host_err (before {before:#04x}, after {after:#04x})"
             midway.append((x, got, before, after))
-    dut._log.info(f"{reg}: {len(refused)} of 140 offsets refused the read: {refused}; mid-mutation bytes "
+    dut._log.info(f"{reg}: {len(refused)} of {len(range(BUSY_AT - 40, BUSY_AT + 100, step))} offsets refused the read: {refused}; mid-mutation bytes "
                   f"(offset, got, before, after): {midway}; the value changed in {changed} probes")
     assert changed, "the probes never changed the register"
     assert refused, "no read collided with the unit's column 2 access"
