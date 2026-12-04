@@ -21,9 +21,12 @@ and older parts already latch after a low of 6-10 µs).
   more, in bits of 875 ns or longer: WS2812B's nominal timings and its 650 ns corner, the
   original WS2812's, SK6812's, WS2812B-V5's 580 ns 1, FastLED's and the RP2040 PIO driver's
   (also 3% fast), and the SPI encodings (tests/test_ws2812.py builds each controller's waveform
-  apart from the library). Not a 0 high for 500-550 ns, which WS2812B allows (move the sample
-  with `t0h` and `t1h` for such a controller), or bits shorter than 875 ns, as WS2812B-V5's
-  shortest 0 (220/580 ns) is.
+  apart from the library). Not a 0 high for 500-550 ns, which WS2812B allows, or a 1 high for
+  450-535 ns, which SK6812 allows (move the sample with `t0h` and `t1h` for such a controller),
+  or bits shorter than 875 ns, as WS2812B-V5's shortest 0 (220/580 ns) is; and 875 ns bits only
+  with `leds` matching the chain (a receiver whose count ends mid-stream needs about 1.05 µs).
+- The controller's 1 is low for 550 ns, under the 580 ns some WS2812B-V5 tables give: a longer
+  `period` (52, 1.3 µs) meets it.
 - Inside a byte the next rise must come within `max_low` cycles (default 200, 5 µs) of the bit's
   end: a longer low is a reset, so the LED and a monitor log TIMEOUT and abort to the frame's
   start. A monitor started mid-frame lines up again at the next reset inside a byte.
@@ -43,8 +46,10 @@ from . import ProtocolSpec
 
 def build(t0h: int = 12, t1h: int = 28, period: int = 50, leds: int = 1, reset: int = 12000,
           max_low: int = 200, tolerance_ppm: int = 20000) -> Description:
-    if t0h % 2 or t1h % 2 or not 8 <= t0h < t1h or period < t0h + t1h:
-        raise ValueError("WS2812 needs even t0h >= 8 and t1h > t0h (RAW DELAY counts in pairs of "
+    if t0h % 2 or t1h % 2 or not 8 <= t0h or t1h < t0h + 4 or period < t0h + t1h:
+        # the sample, (t0h + t1h) / 2 after the rise, needs 2 cycles or more on each side, for 2%
+        # drift and a cycle of quantization: t0h 16, t1h 18 compiles and misreads at 2% (the review)
+        raise ValueError("WS2812 needs even t0h >= 8 and t1h >= t0h + 4 (RAW DELAY counts in pairs of "
                          "cycles), and period >= t0h + t1h")
     d = Description("ws2812", parties=("ctl", "led"), tolerance_ppm=tolerance_ppm)
     din = d.line("din", owner="ctl", idle=0)

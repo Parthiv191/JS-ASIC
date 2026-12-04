@@ -222,7 +222,7 @@ def receives(data, role=Role.MON, **times):
 
 DRIVERS = {   # times in ns
     "arduino-liquidcrystal": dict(tas=4000, pweh=1000, pwel=100_000, gap=100_000),
-    "fast-mcu": dict(tas=100, pweh=1000, pwel=1000, gap=50_000),
+    "1us-e-cycle": dict(tas=100, pweh=1000, pwel=1000, gap=50_000),   # data held 900 ns: not a fast MCU
     "short-e": dict(tas=40, pweh=50, pwel=1500),
     "data-after-e-rises": dict(pweh=1000, pwel=1000, data_after_rise=100),
     "hold-300": dict(pweh=450, pwel=1500, th=300),
@@ -243,6 +243,15 @@ def test_the_receivers_need_800_ns_between_a_bytes_nibbles():
     assert receives(INIT, pweh=450, pwel=800)
     assert not receives(INIT, pweh=450, pwel=700)
     assert not receives(INIT, tas=60, pweh=450, pwel=550)
+
+
+@pytest.mark.parametrize("th", [100, 200, 250])
+def test_data_moved_soon_after_e_falls_is_misread(th):
+    """The limit their Limits give: D7-D4 must hold 300 ns after E falls. A driver that sets the
+    next nibble 100-250 ns after the fall (Peter Fleury's AVR lcd.c, bare-metal code) is misread,
+    and nothing is logged; 500 ns is fine."""
+    assert not receives(INIT, pweh=450, pwel=1500, th=th)
+    assert receives(INIT, pweh=450, pwel=1500, th=500)
 
 
 def test_a_controller_that_skips_the_start_up_is_read_as_a_real_lcd_reads_it():

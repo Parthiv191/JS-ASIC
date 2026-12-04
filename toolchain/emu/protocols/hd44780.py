@@ -29,13 +29,18 @@ apart from the library): E may be high for as little as 50 ns, and the lines may
 is high; E low for 800 ns between a byte's nibbles (their work after the high nibble) and 1.7 µs
 after a pulse that ends an instruction; D7-D4 held for 300 ns after E falls, RS 400 ns, where the datasheet asks 10 ns. So
 the datasheet's shortest E cycles (500 ns at 5 V, 1 µs at 3 V) are too quick for them, as is an
-MCU that sets the next nibble's lines at once after dropping E. Arduino's LiquidCrystal and
-drivers that wait a µs or more are fine.
+MCU that sets the next nibble's lines at once after dropping E: Peter Fleury's AVR `lcd.c`
+(the next nibble, and all data lines high after a byte, 60-190 ns after the fall, with E low
+about 250 ns between nibbles) and bare-metal code like it are misread with nothing logged.
+Arduino's LiquidCrystal, LiquidCrystal_I2C and drivers that wait a µs or more are fine.
 
 Limits: write only, so the controller never reads the busy flag; it keeps to fixed times instead.
 Most commands take 37 µs at the LCD's typical 270 kHz oscillator, 52.6 µs at its slowest
 (190 kHz), so `gap` defaults to 60 µs. Clear display and return home take 1.52 ms typical, up to
-about 2.2 ms: the host pushes the next word only after that time.
+about 2.2 ms: the host pushes the next word only after that time (the tests don't: the receivers
+don't model the busy time). The LCD and a monitor don't resynchronize: one started mid-session,
+between a byte's nibbles or after the start-up, pairs nibbles wrongly with nothing logged
+(`four_bit` assumes it starts at a byte's high nibble).
 """
 from __future__ import annotations
 
@@ -60,6 +65,8 @@ def build(pulse: int = 20, nibble: int = 80, gap: int = 2400, four_bit: bool = F
     # lines to set (bit 4 RS, bits 3-0 D7-D4), r2 scratch. The LCD and a monitor: r7 1 when a
     # high nibble comes next (4-bit mode), r1 the high nibble's D7 D6 (bit 2 set: one is held)
     # and r3 its D5 D4, and r0, r2, r4, r5, r6 the lines read (D7, D6, D5, D4, RS).
+    with d.only("ctl"):
+        d.li("r6", 0)   # registers keep their values across RUN (isa §1): no low nibble pending
     with d.only("lcd", "mon"):
         d.li("r7", 1 if four_bit else 0)
         d.li("r1", 0)
