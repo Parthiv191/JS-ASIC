@@ -1479,16 +1479,15 @@ module engine #(
       if (!rst_n) begin
         cmd_v_q <= 1'b0; cmd_q <= 2'd0; tok_q <= 8'h0; rd_q <= 3'd0; pop_q <= 1'b0;
         tk_x <= 1'b0; tk_c <= 1'b0; tk_m <= 16'h0;
-      end else if (soft_reset) begin   // as every other engine flop: nothing reaches the unit
-        cmd_v_q <= 1'b0; pop_q <= 1'b0; tk_x <= 1'b0; tk_c <= 1'b0;
       end else begin
-        cmd_v_q <= start & fz & running;
+        // SOFT_RESET clears the strobes, as every other engine flop: nothing reaches the unit
+        cmd_v_q <= start & fz & running & ~soft_reset;
         if (start & fz) begin cmd_q <= sub[1:0]; tok_q <= a[7:0]; rd_q <= rd; end
         // an XFER that sends takes src = FZ in its start cycle (as its owner or data2's), unless it
         // makes a bus exit there
-        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv & ~bus_x;
-        tk_x  <= step_end & (c_kind == K_XFER) & ~nodst;
-        tk_c  <= step_end & (c_kind == K_COND) & ~c_do;
+        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv & ~bus_x & ~soft_reset;
+        tk_x  <= step_end & (c_kind == K_XFER) & ~nodst & ~soft_reset;
+        tk_c  <= step_end & (c_kind == K_COND) & ~c_do & ~soft_reset;
         if (step_end) tk_m <= to_set ? 16'hFFFF : clamp16(m);
       end
     end
