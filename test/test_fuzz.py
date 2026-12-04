@@ -49,7 +49,7 @@ if not GL:
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
     emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
     from emu.isa import INF, Role  # noqa: E402
-    from emu.model.system import EngineSpec  # noqa: E402
+    from emu.model.system import EngineSpec, Glitch  # noqa: E402
     from emu.protocols import slack  # noqa: E402
 
 
@@ -757,6 +757,72 @@ async def test_fuzz_bus_exit_armed(dut):
     exits = [it for it in st["iters"] if it["events"] & BUS_BIT]
     assert len(exits) >= 3 and st["s"].hangs == 0 and len(exits) < 10, (len(exits), st["s"])
 
+
+def fz_spi_exit():
+    """SELECT, duplex, t fuzzing: two bytes with src = FZ (t's MISO from the unit, m's MOSI 0),
+    an untimed gap between them; abort_pc: t sends one more src = FZ byte on MISO alone."""
+    d = Description("fz_exit", parties=("m", "t"))
+    cs = d.line("cs", owner="m", idle=1)
+    sck = d.line("sck", owner="m", idle=0)
+    mosi = d.line("mosi", owner="m", idle=1)
+    miso = d.line("miso", owner="t", idle=1)
+    d.bus("select", cs)
+    ln = d.lane("ln", mosi, clk=sck, cpol=0, cpha=1, data2=miso)
+    bit = d.profile("H", nom=12, min=12, max=0xFFFF)
+    cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    setup = d.profile("SU", nom=20, min=10, max=0xFFFF)
+    d.abort_to("exit")
+    with d.only("t"):
+        d.fz_next("r6")
+    with d.only("m"):
+        d.raw_delay(120)   # past t's fz.next
+    d.cond("start", owner="m", prof=cnd)
+    d.hold(cs, 0, owner="m", prof=setup)
+    d.xfer(8, ln, owner="m", prof=bit, src="fz", dst="r1", abort=True)
+    d.raw_delay(60)
+    d.xfer(8, ln, owner="m", prof=bit, src="fz", dst="r2", abort=True)
+    d.cond("stop", owner="m", prof=cnd)
+    with d.only("t"):
+        d.fz_end("r7")
+    d.halt()
+    d.label("exit")
+    d.xfer(8, miso, owner="t", prof=bit, src="fz", dst="r3")
+    with d.only("t"):
+        d.fz_end("r7")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+FZ_EXIT_BYTE2 = 8   # ROLE_IF, fz.next, ROLE_IF, DELAY, COND START, HOLD, byte 1, DELAY, byte 2
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_bus_exit_no_pop(dut):
+    """CS glitched high in the gap: t's byte 2 exits in its start cycle (isa §4.7) and takes no
+    byte from the unit, so abort_pc's XFER sends staged byte 1 into r3, on the wire and in r3,
+    as the model does. Staged bytes 1 and 2 differ, so a byte taken by the exit shows."""
+    img = fz_spi_exit()
+    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
+    seeds = {0: (bytes(4), 15, False)}
+    for _ in range(2):   # the first run calibrates the monitor's phase (run_iteration)
+        unit = FuzzUnit(cfg)
+        for slot, (data, energy, pinned) in seeds.items():
+            unit.load(slot, bytes(data), energy, pinned)
+        rep = replay([EngineSpec(img, Role.P1, fuzz=unit), EngineSpec(img, Role.P0)], 0,
+                     glitches=[Glitch(0, 380, 8, 1)])
+        e = rep.trace.engines[0]
+        assert [ev.cycle for ev in e.events if ev.kind == "BUS"] == [n for p, n in e.starts if p == FZ_EXIT_BYTE2]
+        staged = unit.staged()
+        assert staged[1] != staged[2] and e.regs[3] == staged[1], (staged.hex(), e.regs)
+        await reset(dut)
+        host = Host(dut)
+        await fz_setup(host, cfg, seeds)
+        for addr, data in img.host_writes():
+            await host.write(addr, data)
+        await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+        if await run_iteration(dut, host, rep):
+            return
+    raise AssertionError("the monitor stayed misaligned")
 
 # ---------------------------------------------------------------- token_lost
 def queue_kept(arrivals, depth=4):
