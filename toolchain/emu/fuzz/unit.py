@@ -53,6 +53,12 @@ def crc16_byte(crc: int, b: int) -> int:
     return crc & 0xFFFF
 
 
+def bitmap_max() -> int:
+    """The largest bitmap column 2 holds beside the corpus: 4K bits with 32 slots, 8K with 16
+    (bus-fuzzer.md §7.2 #1). A larger FZ_MODE size acts as this, as it does in the RTL."""
+    return 8192 if SLOTS == 16 else 4096
+
+
 def bucket(m: int) -> int:
     """Latency bucket: min(15, floor(log2(m + 1))), so cycle jitter doesn't look new."""
     return min(15, max(0, m + 1).bit_length() - 1)
@@ -64,7 +70,7 @@ class FuzzConfig:
     length: int = 8                                # FZ_LEN, 1..32
     length_mode: Literal["fixed", "wire"] = "fixed"
     mask: int = (1 << SLOT_BYTES) - 1              # MASK: bit i set = byte i may mutate
-    bitmap_bits: int = 8192                        # 1K..8K, a power of two
+    bitmap_bits: int = 4096                        # FZ_MODE's size, 1K..8K; acts as at most bitmap_max()
     feedback: bool = True                          # False: the no-feedback baseline (see FuzzUnit)
 
     def __post_init__(self):
@@ -110,7 +116,8 @@ class FuzzUnit:
         self.length = [0] * SLOTS
         self.energy = [0] * SLOTS
         self.pinned = [False] * SLOTS
-        self.bitmap = bytearray(cfg.bitmap_bits // 8)
+        self.bitmap_bits = min(cfg.bitmap_bits, bitmap_max())
+        self.bitmap = bytearray(self.bitmap_bits // 8)
         self.log: list[Finding] = []         # the chip's 2-entry log: the 2 newest findings
         self.findings_count = 0
         self.history: list[Finding] = []     # every finding (model only, for experiments)
@@ -136,7 +143,7 @@ class FuzzUnit:
         self.pinned[slot] = pinned
 
     def clear_bitmap(self) -> None:
-        self.bitmap = bytearray(self.cfg.bitmap_bits // 8)
+        self.bitmap = bytearray(self.bitmap_bits // 8)
 
     @property
     def coverage(self) -> int:
@@ -311,7 +318,7 @@ class FuzzUnit:
         self.armed = False
         fp = crc16_byte(crc16_byte(self.fingerprint, self.events & 0xFF), self.events >> 8)
         self.fingerprint = fp
-        idx = fp & (self.cfg.bitmap_bits - 1)
+        idx = fp & (self.bitmap_bits - 1)
         new = not self.bitmap[idx >> 3] >> (idx & 7) & 1
         self.bitmap[idx >> 3] |= 1 << (idx & 7)
         if new:
@@ -344,4 +351,5 @@ class FuzzUnit:
 
 
 __all__ = ["FuzzConfig", "FuzzUnit", "Finding", "Stats", "lfsr_step", "lfsr_draw", "lfsr_seed", "crc16_byte", "bucket",
+           "bitmap_max",
            "EVENT_KINDS", "EVENT_BIT", "INTERESTING", "SLOTS", "SLOT_BYTES", "ENERGY_MAX"]

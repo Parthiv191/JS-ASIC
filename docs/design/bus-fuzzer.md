@@ -200,7 +200,8 @@ loop:  reset prefix                      ; device to a known state (steps, or RA
   cached per device state path, and a test checks the cache against fresh runs. The tokens are
   identical with a 2% clock difference and phase offsets.
 - **Run:** messages are 4 bytes, and the corpus starts as one all-zero seed. A run is 30K
-  iterations, ~0.8 s of chip time at ~1 300 cycles each.
+  iterations, ~0.8 s of chip time at ~1 300 cycles each. The bitmap was 8K bits then; the chip's
+  configuration (4K) is in §7.3.
 - **Seeds:** `0xACE1, 0x5EED, 0x1D2C, 0xBEEF, 0x7A3B`.
 - **Baseline:** the same unit with feedback off. The bitmap still records, so coverage can be
   measured, but nothing is saved and no energy changes: only the seed is mutated.
@@ -255,7 +256,7 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 ### 7.2 Departures from §2–§3 (for verification to confirm or change)
 | # | Spec | This RTL |
 |---|---|---|
-| 1 | Bitmap 8192 bits, host-set 1K–8K (bus-fuzzer §2) | at most 4096 with 32 slots (FZ_MODE size 3 reads as 4K). 16 slots keep 8K |
+| 1 | Bitmap 8192 bits, host-set 1K–8K (bus-fuzzer §2) | at most 4096 with 32 slots: FZ_MODE size 3 reads back 3 and acts as 4K. 16 slots keep 8K. The model does the same (`bitmap_max()`), and its `FuzzConfig` defaults to 4K |
 | 2 | Corpus 32 × 32 B; staging in flops, copied into a slot on a save | 33 column 2 buffers. A slot's data is in buffer `phys[k]` (LP map), and a save swaps the slot's buffer with staging's: no copy. After FZ_CTRL.clear, slot k is buffer k; after saves the host must follow the map |
 | 3 | Slot metadata in flops; lowest-energy pick by a comparator tree (§3.1) | metadata in column 2: K, one byte per slot `{nonempty, pinned, energy}`, and LP, a half-word `{phys, length}`. The victim is a scan of the 8 K words, rerun after every metadata change and held in flops |
 | 4 | `src = FZ` reads staging | staging is in column 2; a 2-byte prefetch (F, B) refilled from column 2 serves one byte every 2 cycles (`test_fuzz_burst`) |
@@ -279,3 +280,26 @@ Measured cycles, from an op's start cycle (the budget is when its successor star
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
 - **fz.end:** the unit is idle by s+23. Budget 40.
 - **Hang:** idle at abort+18.
+
+### 7.3 Learning at the chip's configuration (2026-12-04)
+
+The Dec 15 gate's model condition, rerun at what the chip builds: **32 slots and a 4096-bit
+bitmap** (§7.2 #1; `FuzzConfig`'s default now). Otherwise as §6.1: 5 seeds, 30K iterations,
+`cd toolchain && python -m emu.fuzz` (80 s).
+
+| Device | 0x1d2c | 0x5eed | 0x7a3b | 0xace1 | 0xbeef | Found |
+|---|---|---|---|---|---|---|
+| unlock, learning | 16005 / 29 | 17016 / 28 | 7063 / 28 | 9246 / 30 | 26858 / 31 | 5/5 |
+| unlock, baseline | – / 5 | – / 5 | – / 5 | – / 5 | – / 5 | 0/5 |
+| leak, learning | 16005 / 29 | 17016 / 28 | 7063 / 28 | 9246 / 30 | 26858 / 31 | 5/5 |
+| leak, baseline | – / 5 | – / 5 | – / 5 | – / 5 | – / 5 | 0/5 |
+| hang, learning | 631 / 16 | 2014 / 15 | 5947 / 15 | 3174 / 15 | 5187 / 14 | 5/5 |
+| hang, baseline | – / 5 | – / 5 | – / 6 | – / 5 | – / 5 | 0/5 |
+| magic, learning | – / 1 | – / 1 | – / 1 | – / 1 | – / 1 | 0/5 |
+| magic, baseline | – / 1 | – / 1 | – / 1 | – / 1 | – / 1 | 0/5 |
+
+- **Learning beats the baseline** on every device with partial feedback, in every seed: 5/5
+  against 0/5, and ~3–6× the coverage.
+- **The same as §6.1's 8K table, cell for cell.** A run sees at most 31 distinct fingerprints
+  (the coverage), and in no run do two of them share their low 12 bits, so a 4K bitmap marks
+  exactly what 8K does (checked by a rerun at each size that counts those collisions).
