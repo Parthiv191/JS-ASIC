@@ -121,12 +121,12 @@ def smallest_us(ppm):
 
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
 def test_slowest_clock_the_compiler_accepts_runs_clean_at_2pct(perm):
-    """Rule cross-check: at 2% the compiler accepts 1-Wire down to 4 cycles per µs (T1-sample:
-    at 3 the read pulse's 3 µs sub-bits, 9 cycles, leave P//2 = 4, no more than drift, QUANT and
-    ISSUE), and that clock runs clean with the full 2% drift at every sub-cycle phase, in every
-    role assignment."""
+    """Rule cross-check: at 2% the compiler accepts 1-Wire down to 2 cycles per µs (T1-sample:
+    at 1 the 6 µs sub-bits, 6 cycles, leave P//2 = 3, no more than drift, QUANT and ISSUE), and
+    that clock runs clean with the full 2% drift at every sub-cycle phase, in every role
+    assignment."""
     us = smallest_us(20000)
-    assert us == 4
+    assert us == 2
     ctl = perm.index(Role.P0)
     for ctl_fast, phase in itertools.product((True, False), range(2)):
         fast, slow = (BASE, SLOW) if ctl_fast else (SLOW, BASE)
@@ -144,43 +144,53 @@ def test_at_40mhz_with_drift():
     assert_clean(t, perm, [[READ_ROM]], ROM)
 
 
-def arduino_controller(us: int = US) -> Description:
-    """A controller written apart from the library, with the Arduino OneWire library's timings:
-    reset low 480 µs, presence sampled 70 µs after the release, 410 µs more; a 1 written as 10 µs
-    low and 55 µs high, a 0 as 65 µs low and 5 µs high; a read as 3 µs low, sampled 13 µs after
-    the fall, then 53 µs. Its device steps are only what it samples, so the device sends ONES
-    in them. It pushes the presence sample (0: present), then each byte it reads."""
-    d = Description("ow_arduino", parties=("ctl", "dev"))
+def controller(t: dict, us: int = 10):
+    """A controller written apart from the library, with a real one's timings (µs, in `t`): reset
+    low 480 µs, presence sampled `pres` µs after the release; a 1 written as `w1` µs low, a 0 as
+    `w0` µs low, each slot `wslot` µs from fall to fall; a read as `r_low` µs low, sampled `r_at`
+    µs after the fall, `rslot` µs from fall to fall. It pushes the presence sample (0: present),
+    then each byte it reads, then resets the bus again before it waits for data.
+
+    Its times are chains of 1 µs sub-bits, as the chip's 8 profiles can't hold them all. It runs
+    only as the controller, so only its own role's timing is checked: it reads DQ back in its own
+    XFERs from ONES, where a device may hold DQ low."""
+    d = Description("ow_other", parties=("ctl", "dev"))
     dq = d.line("dq", "od", owner="shared", idle=1)
-    gap = d.profile("GAP", nom=16 * us, min=0, max=INF)
+    q = d.profile("Q", nom=us)                                # 1 µs
+    gap = d.profile("GAP", nom=us, min=0, max=INF)            # 1 µs of recovery to the next fall
     rstl = d.profile("RSTL", nom=480 * us, min=0, max=INF)
-    t60 = d.profile("T60", nom=60 * us)
-    t20 = d.profile("T20", nom=20 * us)
-    t410 = d.profile("T410", nom=400 * us)
-    t5 = d.profile("T5", nom=5 * us)
-    t3 = d.profile("T3", nom=3 * us)
+
+    def run(src: str, n: int, dst: str = "discard") -> None:
+        while n > 0:
+            k = min(n, 16)
+            d.xfer(k, dq, owner="ctl", prof=q, src=src, dst=dst)
+            n -= k
+
+    def sample(at: int) -> None:
+        """Released from now on; DQ read back in the sub-bit that starts `at` µs from now."""
+        run("ones", at)
+        run("ones", 1, dst="r3")
+
     d.label("frame")
     d.cond("fall", dq, owner="ctl", prof=gap)
     d.cond("rise", dq, owner="ctl", prof=rstl)
-    d.hold(dq, 1, owner="ctl", prof=t60)
-    d.xfer(1, dq, owner="dev", prof=t20, src="ones", dst="r3")   # sampled at 70 µs
-    d.hold(dq, 1, owner="ctl", prof=t410)
+    sample(t["pres"])
+    d.hold(dq, 1, owner="ctl", prof=rstl)
     with d.only("ctl"):
         d.push("r3")
-    with d.only("ctl"):
         d.pop("r0")
     d.li("r1", 8)
     d.label("wbit")
     with d.only("ctl"):
-        # 13 sub-bits of 5 µs: a 1 is low for 2 (0xFFFC), a 0 for all 13
         d.alu("and", "r2", "r0", 1)
         d.alu("xor", "r2", "r2", 1)
-        d.alu("sub", "r2", "r2", 1)
-        d.alu("shl", "r2", "r2", 2)
-        d.alu("shr", "r0", "r0", 1)
+        d.alu("sub", "r2", "r2", 1)                # r2: all 1s for a 1, all 0s for a 0
     d.cond("fall", dq, owner="ctl", prof=gap)
-    d.xfer(13, dq, owner="ctl", prof=t5, src="r2")
-    d.xfer(1, dq, owner="ctl", prof=t5, src="ones")
+    run("zero", t["w1"])
+    run("r2", t["w0"] - t["w1"])
+    run("ones", t["wslot"] - 1 - t["w0"])
+    with d.only("ctl"):
+        d.alu("shr", "r0", "r0", 1)
     d.alu("sub", "r1", "r1", 1)
     d.br("wbit", cond="nz", reg="r1")
     d.li("r4", 8)
@@ -188,10 +198,11 @@ def arduino_controller(us: int = US) -> Description:
     d.li("r1", 8)
     d.label("rbit")
     d.cond("fall", dq, owner="ctl", prof=gap)
-    d.xfer(1, dq, owner="ctl", prof=t3, src="zero")
-    d.xfer(1, dq, owner="ctl", prof=t20, src="ones", dst="r3")   # released 3-23 µs: read at 13 µs
-    d.xfer(1, dq, owner="dev", prof=t60, src="ones")
+    run("zero", t["r_low"])
+    sample(t["r_at"] - t["r_low"])
+    run("ones", t["rslot"] - 1 - t["r_at"] - 1)
     with d.only("ctl"):
+        d.alu("and", "r3", "r3", 1)
         d.alu("shl", "r3", "r3", 7)
         d.alu("shr", "r5", "r5", 1)
         d.alu("or", "r5", "r5", "r3")
@@ -202,26 +213,88 @@ def arduino_controller(us: int = US) -> Description:
     d.alu("sub", "r4", "r4", 1)
     d.br("rbyte", cond="nz", reg="r4")
     d.br("frame")
-    return d
+    return compile_desc(d, check_timing=False, check_levels=False)
 
 
-def test_the_library_device_answers_a_controller_with_arduino_timings():
-    """Interop: the library's device and monitor against a controller written with other timings
-    (arduino_controller). The device reads the command, its ROM goes out on the wire, and the
-    controller's samples of the read slots (13 µs after each fall) read it back."""
-    ard = compile_desc(arduino_controller())
-    lib = compile_desc(get("onewire").build(us=US))
-    s = System([EngineSpec(ard, Role.P0), EngineSpec(lib, Role.P1, clock=(49, 50)), EngineSpec(lib, Role.MON)])
+CONTROLLERS = {
+    # Arduino's OneWire library: reset 480/70/410; write 10 or 65 low, 70 µs slots (its 1 is
+    # 65 µs, shorter than this structure allows); read 3 low, sampled at 13, 66 µs slots
+    "arduino": dict(pres=70, rsth=410, w1=10, w0=65, wslot=70, r_low=3, r_at=13, rslot=66),
+    # Maxim's application note 126, standard speed: write 6 or 60 low, 70 µs; read 6 low, sampled at 15
+    "an126": dict(pres=70, rsth=410, w1=6, w0=60, wslot=70, r_low=6, r_at=15, rslot=70),
+    # tighter than any of them: 64 µs slots, the shortest the library device follows on a clock
+    # 2% slow (63 µs on a nominal one)
+    "tight": dict(pres=70, rsth=410, w1=6, w0=60, wslot=64, r_low=3, r_at=13, rslot=64),
+}
+
+
+@pytest.mark.parametrize("dev_clock", [(1, 1), (49, 50)], ids=["dev-nominal", "dev-2pct-slow"])
+@pytest.mark.parametrize("name", list(CONTROLLERS))
+def test_the_library_device_answers_real_controller_timings(name, dev_clock):
+    """Interop: the library's device and monitor against a controller written apart, with a real
+    controller's timings and slot lengths (`CONTROLLERS`). The device reads the command, its ROM
+    goes out on the wire, and the controller's own samples read it back. At the sign-off clock
+    (40 cycles per µs): the device's instructions between slots take fixed cycles, so a slower
+    clock leaves it less of each slot."""
+    us = 40
+    other = controller(CONTROLLERS[name], us)
+    lib = compile_desc(get("onewire").build(us=us))
+    s = System([EngineSpec(other, Role.P0), EngineSpec(lib, Role.P1, clock=dev_clock),
+                EngineSpec(lib, Role.MON, clock=dev_clock)])
     s.host_push(0, [READ_ROM])
-    t = s.run(400_000)
+    t = s.run(4_000_000)
     assert t.quiescent
     for i in (1, 2):
         assert not t.engines[i].events, f"engine {i}: {t.engines[i].events}"
-    # present, the ROM as it sampled it, and present again: it resets the bus before it waits
-    # for its next byte, unlike the library's controller
-    assert t.engines[0].rx == [0] + ROM + [0]
+    assert t.engines[0].rx == [0] + ROM + [0]     # present, the ROM, present again
     assert t.engines[1].rx == [READ_ROM]
     assert t.engines[2].rx == [READ_ROM] + ROM
+
+
+def low_pulses(t, us):
+    """(fall, rise) tick pairs of DQ's low pulses, from its edges (DQ idles high). A release
+    shorter than 1 µs is below a real bus's rise time, so it joins the pulses on either side; the
+    longest such release is returned too."""
+    e = t.wire_edges[0]
+    pulses, longest = [], 0
+    for f, r in zip(e[0::2], e[1::2]):
+        if pulses and f - pulses[-1][1] < us:
+            longest = max(longest, f - pulses[-1][1])
+            pulses[-1] = (pulses[-1][0], r)
+        else:
+            pulses.append((f, r))
+    return pulses, longest
+
+
+def test_the_wire_meets_the_datasheet_at_40mhz():
+    """An oracle off the wire, independent of the description: one Read ROM at 40 cycles per µs
+    with the device 2% slow, every pulse against the 1-Wire standard-speed limits (µs): reset low
+    >= 480; presence 15-60 after the release, 60-240 long, covering 60-75 where controllers sample;
+    write 1 low 1-15, write 0 low 60-120; a read's 0 low >= 15 from the fall and a read's 1 low
+    1-15; every slot >= 60 µs plus >= 1 µs of recovery."""
+    us = 40
+    perm = (Role.P0, Role.P1, Role.MON)
+    t = run_roles(get("onewire").build(us=us), perm, {"ctl": [READ_ROM]}, clocks={1: (49, 50), 2: (49, 50)},
+                  max_ticks=2_000_000)
+    assert_clean(t, perm, [[READ_ROM]], ROM)
+    merged, longest = low_pulses(t, us)
+    assert longest <= 3 * us // 4          # the read slot's 0.5 µs release, at most 0.75 µs
+    pulses = [((f / us), (r - f) / us) for f, r in merged]
+    reset, presence, slots = pulses[0], pulses[1], pulses[2:]
+    assert reset[1] >= 480
+    released = reset[0] + reset[1]
+    assert 15 <= presence[0] - released <= 60 and 60 <= presence[1] <= 240
+    assert presence[0] - released <= 60 <= 75 <= presence[0] + presence[1] - released
+    bits = [b >> i & 1 for b in [READ_ROM] for i in range(8)] + [b >> i & 1 for b in ROM for i in range(8)]
+    assert len(slots) == len(bits)
+    for k, ((fall, low), bit) in enumerate(zip(slots, bits)):
+        if k < 8:   # written
+            assert (1 <= low <= 15) if bit else (60 <= low <= 120), (k, bit, low)
+        else:       # read: a 0 is one low pulse from the fall, held past 15 µs
+            assert (1 <= low <= 15) if bit else low >= 15, (k, bit, low)
+        if k + 1 < len(slots):
+            nxt = slots[k + 1][0]
+            assert nxt - fall >= 61 and nxt - (fall + low) >= 1, (k, nxt - fall)
 
 
 def test_every_onewire_space_point_compiles():

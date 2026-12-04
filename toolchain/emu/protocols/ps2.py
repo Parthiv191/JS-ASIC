@@ -16,7 +16,9 @@ period of 30–50 µs (1200–2000 cycles at the 40 MHz sign-off clock).
 Limits: the host never inhibits the clock or sends a command (host to device: the host pulls CLK
 low, then DATA, and the device clocks the command in and ACKs it). A missed clock edge
 desynchronizes the receivers until a frame's checks fail, and there is no inter-bit timeout to
-recover sooner.
+recover sooner. DATA changes `ldelay` cycles (at most 15, 0.375 µs at 40 MHz) after CLK rises and
+so is stable for about a half period (30-50 µs) before the fall; the PS/2 spec asks for at least
+5 µs after the rise and 5-25 µs before the fall, which a host sampling on the fall doesn't need.
 """
 from __future__ import annotations
 

@@ -618,6 +618,51 @@ def test_a_clock_follower_waiting_for_its_first_edge_is_idle(cpha):
     assert not any(et.halted for et in t.engines) and not any(et.records for et in t.engines)
 
 
+def _ends_like_the_full_run(img, tx=None, ticks=20_000):
+    """A run that stops when quiescent has every wire edge and final drive of one that doesn't."""
+    q = run_sys(img, roles=(Role.P0, Role.P1), tx=tx or {}, max_ticks=ticks)
+    s = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)])
+    for i, words in (tx or {}).items():
+        s.host_push(i, words)
+    full = s.run(ticks, stop_when_quiescent=False)
+    assert q.quiescent and q.ticks < ticks
+    assert q.wire_edges == full.wire_edges
+    assert [et.drives[-1] for et in q.engines] == [et.drives[-1] for et in full.engines]
+
+
+def test_a_follower_is_not_idle_in_the_cycle_it_launches():
+    """A cpha 0 data owner that doesn't own the clock launches bit 0 at max(start, tb) (isa §4.3).
+    Here its XFER starts ~200 cycles before tb, so the launch comes while it waits for the clock
+    owner, who stalls on POP for ever: the run may end only once that drive is on the wire."""
+    d = Description("p", parties=("a", "b"))
+    dl = d.line("d", "pp", owner="b", idle=1)
+    c = d.line("c", "pp", owner="a", idle=0)
+    lane = d.lane("L", dl, clk=c, cpha=0)
+    d.hold(dl, 0, owner="b", prof=d.profile("HP", nom=200))
+    with d.only("a"):
+        d.pop("r0")
+    d.xfer(4, lane, owner="b", prof=d.profile("H", nom=8, min=0, max=INF), src="ones")
+    d.halt()
+    _ends_like_the_full_run(compile_desc(d))
+
+
+@pytest.mark.parametrize("ld", [1, 15])
+def test_an_engine_is_not_idle_while_its_let_go_is_due(ld):
+    """An OD let-go (isa §4.3) with cpha 0 releases ldelay after the XFER's own last edge, while
+    the engine already waits in its next step (a src = FIFO XFER with TX empty, so the clock
+    owner waits for ever). The run may end only once the line is released."""
+    d = Description("lg", parties=("a", "b"))
+    dl = d.line("d", "od", owner="shared", idle=1)
+    c = d.line("c", "pp", owner="b", idle=1)
+    lane = d.lane("L", dl, clk=c, cpol=1, cpha=0, ldelay=ld)
+    h = d.profile("H", nom=20, min=0, max=INF)
+    d.label("top")
+    d.xfer(8, lane, owner="a", prof=h, src="zero", dst="r1")
+    d.xfer(8, lane, owner="b", prof=h, src="fifo", dst="r2")
+    d.br("top")
+    _ends_like_the_full_run(compile_desc(d), tx={1: [0xAA]})
+
+
 def late_xfer(kind, head):
     d = Description("x", parties=("a", "b"))
     ln = d.line("l", kind, owner="a", idle=1)
