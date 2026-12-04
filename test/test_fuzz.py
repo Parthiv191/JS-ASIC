@@ -48,7 +48,7 @@ if not GL:
     import emu.fuzz.unit  # noqa: E402
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
     emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
-    from emu.isa import Role  # noqa: E402
+    from emu.isa import INF, Role  # noqa: E402
     from emu.model.system import EngineSpec  # noqa: E402
     from emu.protocols import slack  # noqa: E402
 
@@ -283,12 +283,13 @@ async def budget_probe(dut, worst):
 
 
 async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, img=None, between=None,
-                   unit_cls=None, role=None, max_queue=3, budget=True):
+                   unit_cls=None, role=None, max_queue=3, budget=True, device=True):
     """Run `iters` iterations of `img` (default: fz_device) on the RTL and the model (a `unit_cls`,
     default FuzzUnit), engine 0 as `role` (default P0) and engine 1 as the other party; compare
     after each. `between(it, host, unit)` runs after iteration `it`'s checks. FZ_STATUS.token_lost
     must read the model unit's `token_lost` (False if it has none). `budget`: assert the FZ ops'
-    cycle budgets (else they are in `stats["worst"]` only)."""
+    cycle budgets (else they are in `stats["worst"]` only). `device=False`: the other party is
+    absent, so its lines stay idle."""
     role = role or Role.P0
     other = Role.P1 if role == Role.P0 else Role.P0
     img = img or fz_device(nbytes)
@@ -311,7 +312,7 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
         before = (unit.stats.hangs, unit.stats.evictions, unit.stats.empty_picks, unit.stats.not_saved)
         lens = list(unit.length)
         lfsr0 = unit.lfsr
-        rep = replay([EngineSpec(img, role, fuzz=unit), EngineSpec(img, other)], 0)
+        rep = replay([EngineSpec(img, role, fuzz=unit)] + ([EngineSpec(img, other)] if device else []), 0)
         ops.update(t.split()[0] for t in unit.trace)
         hung = unit.stats.hangs != before[0]
         log.append(dict(lens=lens, trace=list(unit.trace), events=None if hung else unit.events,
@@ -864,10 +865,9 @@ def fz_abort_next(path, late):
     byte, not the next message's length), then follows dev's COND on rx with ABORT, which dev
     drives far too late: a timeout, a hang (the abort comes in cycle 89 + late of the RUN). At
     abort_pc, ctl runs fz.next and 4 8-bit src = FZ XFERs back to back from the cycle fz.next's
-    48 end, then fz.end.
-    `path` sets what comes first at abort_pc:
-    - "legal": a COND START on ctl's own CS (done, so at once), T5-abort's first timed step;
-    - "role_if": fz.next's role block, which T5-abort forbids;
+    48 end, then fz.end. Both paths are ones T5-abort forbids (the legal one is
+    fz_hang_next's); `path` sets what comes first at abort_pc:
+    - "role_if": fz.next's role block;
     - "direct": fz.next itself (abort_pc set past the ROLE_IF), as a hand-written image could.
     The unit is idle 18 cycles after the abort (§7.2 #10); "direct" sends fz.next at the abort
     + 15 or 16, so it waits inside the unit."""
@@ -887,8 +887,6 @@ def fz_abort_next(path, late):
     d.cond("fall", rx, owner="dev", prof=lat, abort=True)
     d.halt()
     d.label("out")
-    if path == "legal":
-        d.cond("start", owner="ctl", prof=d.profile("NOW", nom=1, min=0, max=0xFFFF))
     with d.only("ctl"):
         d.fz_next("r0")
     for r in ("r2", "r3", "r4", "r5"):
@@ -903,26 +901,124 @@ def fz_abort_next(path, late):
 
 
 @cocotb.test(skip=GL)
-@cocotb.parametrize(path=["legal", "role_if", "direct"], late=[0, 1], mode=["fixed", "wire"])
+@cocotb.parametrize(path=["role_if", "direct"], late=[0, 1], mode=["fixed", "wire"])
 async def test_fuzz_next_after_hang(dut, path, late, mode):
-    """An fz.next that comes right after a hang (§7.2 #17), against the model: its length, the
-    bytes of the 4 src = FZ XFERs that follow at once, the LFSR, the corpus. 32 seed slots at
-    energy 1; the seeds make the RUN's second fz.next the slowest path (4 pick rounds, a
-    SPLICE that splits a word, 4 point ops that act), whose rd and src = FZ bytes are the latest:
-    in fixed mode its last point op writes byte 0, the first one sent; in wire mode the first
-    element (the length) is set as the sequencer finishes. Both abort parities. With a timed step
-    or a ROLE_IF first ("legal", "role_if") the op also keeps its budget (idle by s + 48);
+    """An fz.next that comes right after a hang (§7.2 #17) on a path T5-abort forbids, against the
+    model: its length, the bytes of the 4 src = FZ XFERs that follow at once, the LFSR, the
+    corpus. SLOWEST_SEED makes the RUN's second fz.next the slowest path (slowest_next). Both
+    abort parities. With a ROLE_IF first the op also keeps its budget (idle by s + 48);
     "direct" waits up to 2 cycles inside the unit, so only the bytes and results must match."""
-    seed = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}[NSLOTS, mode]
-    cfg = FuzzConfig(seed=seed, length=32, length_mode=mode, bitmap_bits=BM_BITS)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
+    cfg, seeds = slowest_next(mode)
     st = {}
     await campaign(dut, cfg, seeds, 1, stats=st, img=fz_abort_next(path, late), budget=path != "direct")
+    check_slowest(dut, st, f"{path} late {late} {mode}")
+
+
+# ---------------------------------------------------------------- the tightest legal path after a hang
+SLOWEST_SEED = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}
+
+
+def slowest_next(mode):
+    """32-byte messages and every slot a seed at energy 1, with SLOWEST_SEED: the RUN's second
+    fz.next, the first after the hang, is the slowest path (4 pick rounds, a SPLICE that splits a
+    word, 4 point ops that act), whose rd and src = FZ bytes are the latest: in fixed mode its last
+    point op writes byte 0, the first one sent; in wire mode the first element (the length) is set
+    as the sequencer finishes."""
+    cfg = FuzzConfig(seed=SLOWEST_SEED[NSLOTS, mode], length=32, length_mode=mode, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF for i in range(32)), 1, False) for k in range(NSLOTS)}
+    return cfg, seeds
+
+
+def check_slowest(dut, st, name):
     first = st["iters"][0]
-    dut._log.info(f"{path} late {late} {mode}: worst {st['worst']}; first RUN's ops {first['trace']}")
+    dut._log.info(f"{name}: worst {st['worst']}; the RUN's ops {first['trace']}")
     assert st["s"].hangs == 1, st["s"]
     ops = [t for t in first["trace"][1:] if not t.startswith(("splice", "masked"))]
     assert first["trace"][1].startswith("splice") and len(ops) == 4, first["trace"]
+
+
+def fz_hang_next(late):
+    """The tightest legal path after a hang (§7.2 #17), compiled with every timing rule. ctl is an
+    SPI controller (CS a SELECT bus, SCK, MOSI) that, after a frame of one src = FZ byte, follows
+    the device's RDY fall, bounded, with ABORT. The device is absent, so RDY never falls: ctl times
+    out while armed, a hang. At abort_pc comes T5-abort's shortest first timed step: a COND START
+    ctl does, which acts in its start cycle and takes 2 cycles, as any instruction. abort_pc can't
+    be inside a block (R3-escape) and FZ must be in one (R3-fz), so fz.next's ROLE_IF follows:
+    fz.next starts 4 cycles after abort_pc, the earliest any legal image can. Then 4 src = FZ
+    XFERs, the first at fz.next's s + 48 (a clocked XFER ctl clocks, so it never waits), and
+    fz.end. `late` delays the abort by a cycle (the other parity)."""
+    d = Description("fz_hang_next", parties=("ctl", "dev"), tolerance_ppm=20000)
+    cs = d.line("cs", owner="ctl", idle=1)
+    sck = d.line("sck", owner="ctl", idle=0)
+    mosi = d.line("mosi", owner="ctl", idle=1)
+    rdy = d.line("rdy", owner="dev", idle=1)
+    d.bus("select", cs)
+    lane = d.lane("L", mosi, clk=sck, cpol=0, cpha=0)
+    half = d.profile("HALF", nom=10, min=0, max=INF)
+    wait = d.profile("WAIT", nom=10, min=0, max=INF)
+    d.abort_to("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    d.cond("start", owner="ctl", prof=wait)
+    d.xfer(8, lane, owner="ctl", prof=half, src="fz", dst="r1")
+    d.cond("stop", owner="ctl", prof=wait)
+    d.cond("fall", rdy, owner="dev", prof=d.profile("RDY", nom=12, min=0, max=40 + late), abort=True)
+    with d.only("ctl"):
+        d.fz_end("r2")
+    d.halt()
+    d.label("out")
+    d.cond("start", owner="ctl", prof=d.profile("NOW", nom=1, min=0, max=INF))
+    with d.only("ctl"):
+        d.fz_next("r0")
+    for r in ("r3", "r4", "r5", "r6"):
+        d.xfer(8, lane, owner="ctl", prof=half, src="fz", dst=r)
+    d.cond("stop", owner="ctl", prof=wait)
+    with d.only("ctl"):
+        d.fz_end("r2")
+    d.halt()
+    return compile_desc(d)
+
+
+async def hang_margin(dut, out):
+    """For each hang, the cycles from the unit's idle after the hang's save to the next fz.next's
+    command (bus-fuzzer §7.2 #17's spare), or None if that command came while the unit was still
+    busy, and so waited inside it."""
+    u = dut.user_project.g_fz.u_fz
+    clk, hung, idle = 0, False, None
+    while True:
+        await RisingEdge(dut.clk)
+        clk += 1
+        if not u.hang.value.is_resolvable:   # before the reset
+            continue
+        if int(u.hang.value):
+            hung, idle = True, None
+            continue
+        if hung and idle is None and not int(u.busy.value):
+            idle = clk
+        if hung and int(u.cmd_v.value) and int(u.cmd.value) == 0:
+            out.append(None if idle is None else clk - idle)
+            hung = False
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(late=[0, 1], mode=["fixed", "wire"])
+async def test_fuzz_next_after_hang_legal(dut, late, mode):
+    """The tightest legal path after a hang (fz_hang_next), the device absent, against the model:
+    fz.next's rd, the 4 src = FZ bytes on the wire, the trace (fz.next's 48 cycles among it),
+    r0-r7, the LFSR and the corpus. The fz.next is the slowest path (slowest_next), and the unit
+    finishes it in its budget (rd by s + 47, idle by s + 48). It also finds the unit idle: the
+    hang's save is done before its command comes (§7.2 #17), with the spare cycles logged."""
+    cfg, seeds = slowest_next(mode)
+    st, spare = {}, []
+    watch = cocotb.start_soon(hang_margin(dut, spare))
+    try:
+        await campaign(dut, cfg, seeds, 1, stats=st, img=fz_hang_next(late), device=False)
+    finally:
+        watch.cancel()
+    check_slowest(dut, st, f"legal late {late} {mode}")
+    dut._log.info(f"late {late} {mode}: the hang's save was done {spare} cycles before fz.next's command")
+    assert spare and None not in spare, f"fz.next came while the hang's save still ran: {spare}"
+
 
 # ---------------------------------------------------------------- FZ_CTRL bit 1's column 2 writes
 S_RST = 3
