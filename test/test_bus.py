@@ -276,3 +276,101 @@ async def test_late_bits_one_per_cycle(dut, role):
     d.halt()
     r = Role[role]
     await cosim_pins(dut, model(compile_desc(d, check_timing=False), r), r)
+
+
+# ---------------------------------------------------------------- a bus exit takes nothing
+# A bus exit is decided before the step acts (isa §4.7): a src = FIFO or FZ XFER that exits in
+# its start cycle pops no word or byte, and a follower that exits logs no sample.
+def spi_fifo():
+    """SELECT, duplex: the controller m and the target t each send two bytes from their TX FIFO
+    (src = FIFO: m clocks them, t sends MISO in step), with an untimed gap between the bytes."""
+    d = Description("sfifo", parties=("m", "t"))
+    cs = d.line("cs", owner="m", idle=1)
+    sck = d.line("sck", owner="m", idle=0)
+    mosi = d.line("mosi", owner="m", idle=1)
+    miso = d.line("miso", owner="t", idle=1)
+    d.bus("select", cs)
+    lane = d.lane("ln", mosi, clk=sck, cpol=0, cpha=1, data2=miso)
+    bit = d.profile("H", nom=12, min=12, max=0xFFFF)
+    cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    setup = d.profile("SU", nom=20, min=10, max=0xFFFF)
+    d.cond("start", owner="m", prof=cnd)
+    d.hold(cs, 0, owner="m", prof=setup)
+    d.xfer(8, lane, owner="m", prof=bit, src="fifo", dst="r1", abort=True)
+    d.raw_delay(60)
+    d.xfer(8, lane, owner="m", prof=bit, src="fifo", dst="r2", abort=True)
+    d.cond("stop", owner="m", prof=cnd)
+    d.mark(1)
+    d.halt()
+    d.label("exit")
+    d.mark(2)
+    d.halt()
+    d.abort_to("exit")
+    return compile_desc(d, check_timing=False)
+
+
+SPI_FIFO_BYTE2 = 4   # COND START, HOLD, byte 1, DELAY, byte 2
+
+
+def exit_at_start(rep, pc):
+    """The model's engine made its bus exit in the start cycle of the step at `pc`."""
+    e = rep.trace.engines[rep.engine]
+    exits = [ev.cycle for ev in e.events if ev.kind == "BUS"]
+    return exits == [now for p, now in e.starts if p == pc]
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(glitch=[False, True])
+async def test_fifo_xfer_bus_exit(dut, glitch):
+    """t (P1) with 0xA5 and 0x3C in TX. CS glitched high in the gap between the bytes: byte 2
+    exits in its start cycle (STOP and START set), so only 0xA5 leaves TX and 0x3C stays for the
+    host. Without the glitch both bytes go."""
+    img = spi_fifo()
+    gl = [Glitch(0, 240, 8, 1)] if glitch else []
+    specs = [EngineSpec(img, Role.P1)] + [EngineSpec(img, r) for r in Role if r != Role.P1]
+    rep = replay(specs, 0, glitches=gl, tx={0: [0xA5, 0x3C], 1: [0x11, 0x22]})
+    e = rep.trace.engines[0]
+    assert exit_at_start(rep, SPI_FIFO_BYTE2) if glitch else "BUS" not in kinds(rep)
+    assert e.tx_left == int(glitch)
+    await cosim_pins(dut, rep, Role.P1)
+
+
+def late_follow():
+    """t follows m's unclocked byte (ABORT) after a 60-cycle gap, so its first sample is due by
+    the start cycle."""
+    d = Description("late", parties=("m", "t"))
+    cs = d.line("cs", owner="m", idle=1)
+    dat = d.line("d", owner="m", idle=1)
+    d.bus("select", cs)
+    bit = d.profile("B", nom=12, min=10, max=14)
+    cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    setup = d.profile("SU", nom=20, min=10, max=0xFFFF)
+    d.li("r0", 0xA4)
+    d.cond("start", owner="m", prof=cnd)
+    d.hold(cs, 0, owner="m", prof=setup)
+    d.raw_delay(60)
+    d.xfer(8, dat, owner="m", prof=bit, src="r0", dst="r1", abort=True)
+    d.cond("stop", owner="m", prof=cnd)
+    d.mark(1)
+    d.halt()
+    d.label("exit")
+    d.mark(2)
+    d.halt()
+    d.abort_to("exit")
+    return compile_desc(d, check_timing=False)
+
+
+LATE_BYTE = 4   # LI, COND START, HOLD, DELAY, the byte
+
+
+@cocotb.test(skip=GL)
+async def test_bus_exit_no_sample(dut):
+    """CS glitched high in the gap: t's follow exits in its start cycle, the cycle its first
+    (late) sample is due without the glitch; the trace shows no sample there."""
+    img = late_follow()
+    plain = model(img, Role.P1)
+    start = [now for p, now in plain.trace.engines[0].starts if p == LATE_BYTE]
+    assert start and start[0] in [s.cycle for s in plain.trace.engines[0].samples]
+    rep = model(img, Role.P1, glitches=[Glitch(0, 60, 8, 1)])
+    assert exit_at_start(rep, LATE_BYTE)
+    await cosim_pins(dut, rep, Role.P1)

@@ -13,16 +13,21 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from emu.isa import (CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, encode, li,
-                     role_if_operand, xfer_operand)
+from emu.isa import (BrCond, CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, encode,
+                     li, role_if_operand, xfer_operand)
 
-from chip import (COL1, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, LOOPBACK, PIN_CTRL,
-                  RUN, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
+from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, LOOPBACK,
+                  PIN_CTRL, RUN, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
 
 GL = os.environ.get("GATES") == "yes"
+if not GL:
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    from emu.model.system import EngineSpec, System
 HALT = Instr(Op.HALT)
 UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
 PP0 = line_byte(0, od=False, owner=0, idle=1)   # pin 0, push-pull, owned by P0
+K_TIMEOUT = 2
 
 
 def words(prog):
@@ -163,3 +168,130 @@ async def test_engines_one_clk_apart(dut):
     await mon
     assert starts["e1"][0] - starts["e0"][0] == 1, starts
     assert starts["e0"][1] == 2 and starts["e1"][1] == 2, starts
+
+
+# ---------------------------------------------------------------- RUN 1 -> 0 (architecture §4)
+# RUN falls on a ph = 0 cycle (isa §4.0), so an engine's last running cycle is always ph = 1:
+# engine 1's own cycle, and one where a timed step of either engine may complete. A stop must
+# lose nothing that cycle did: "its state stays readable" (architecture §4), r0-r7 keep their
+# values and the host may write them while stopped (isa §1), evt is sticky (isa §4.1).
+BR0 = Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=0)
+
+
+async def stop_at(dut, host, k):
+    """Let the engines started by the last RUN write run k more clk, then stop them."""
+    await ClockCycles(dut.clk, k)
+    await host.write(RUN, [0])
+
+
+@cocotb.test(skip=GL)
+async def test_stop_keeps_last_write(dut):
+    """Both engines loop LI r1, 1..8 and BR. Stopped after any pc, r1 holds what that pc's LI wrote
+    (the BR leaves the 8), and a value the host writes to r1 while stopped is still there after
+    the next RUN (of a lone HALT). The 20 offsets put the stop after every pc on both engines."""
+    loop = [li(1, k + 1) for k in range(8)] + [BR0]
+    await reset(dut)
+    host = Host(dut)
+    seen, bad = set(), []
+    for k in range(20):
+        await run_both(host, loop)
+        await stop_at(dut, host, k)
+        for e in (0, 1):
+            pc = await eng_read(host, E_PC, 2, eng=e)
+            got = await get_reg(host, 1, eng=e)
+            seen.add((e, pc))
+            if got != min(pc + 1, 8):
+                bad.append(f"offset {k}, engine {e}: stopped at pc {pc}, r1 {got:#x}")
+            await set_reg(host, 1, 0x5A5A, eng=e)
+        await host.write_words(COL1, words([HALT]))
+        await host.write(RUN, [3])
+        await wait_both(host)
+        for e in (0, 1):
+            got = await get_reg(host, 1, eng=e)
+            if got != 0x5A5A:
+                bad.append(f"offset {k}, engine {e}: the host's r1 0x5a5a read {got:#x} after the next RUN")
+    assert seen == {(e, pc) for e in (0, 1) for pc in range(9)}, sorted(seen)
+    assert not bad, "\n".join(bad)
+
+
+@cocotb.test(skip=GL)
+async def test_stop_keeps_evt(dut):
+    """Both engines (P1) loop: a followed COND FALL with max 0 and nom 0 (its TIMEOUT leaves tb
+    where it was), so from the second round on it times out in its start cycle; RAW EVT r2 reads
+    evt and clears TIMEOUT; BR. Stopped with pc at the COND, EVT bit 2 (TIMEOUT) is set, as
+    VIOL's TIMEOUT bit is; at the RAW EVT or the BR it is clear."""
+    loop = [Instr(Op.COND, owner=Owner.P0, line=0, prof=1, operand=cond_operand(CondKind.FALL)),
+            Instr(Op.RAW, sub=int(RawOp.EVT), rd=2, operand=0x04), BR0]
+    await reset(dut)
+    dut.uio_in.value = 0xFF   # line 0 stays at its idle 1: no edge ends the COND
+    host = Host(dut)
+    seen, bad = set(), []
+    for k in range(12):
+        await run_both(host, loop, roles=(1, 1), lines=UNUSED, profs={1: (0, 0, 0)})
+        await stop_at(dut, host, k)
+        for e in (0, 1):
+            pc = await eng_read(host, E_PC, 2, eng=e)
+            evt = await eng_read(host, E_EVT, 1, eng=e)
+            viol = await eng_read(host, E_VIOL, 2, eng=e)
+            seen.add((e, pc))
+            if (evt >> 2 & 1) != (pc == 0) or not viol >> K_TIMEOUT & 1:
+                bad.append(f"offset {k}, engine {e}: stopped at pc {pc}, EVT {evt:#x}, VIOL {viol:#x}")
+    assert seen == {(e, pc) for e in (0, 1) for pc in range(3)}, sorted(seen)
+    assert not bad, "\n".join(bad)
+
+
+def xfer_loop():
+    """a sends 4 bits of r2 (0x5), then 3 of r3 (0xA: 0x2), into r1, forever. With P = 3 the
+    steps complete on both cycle parities, so on either engine some complete in a ph = 1 cycle,
+    the last one before RUN can fall."""
+    d = Description("xl", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    p = d.profile("B", nom=3)
+    d.li("r2", 0x5)
+    d.li("r3", 0xA)
+    d.label("top")
+    d.xfer(4, ln, owner="a", prof=p, src="r2", dst="r1")
+    d.xfer(3, ln, owner="a", prof=p, src="r3", dst="r1")
+    d.br("top")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(eng=[0, 1])
+async def test_stop_keeps_step_write(dut, eng):
+    """One engine (P0) runs xfer_loop alone. NOW after the stop is the last running cycle's now
+    + 1, so r1 must hold the value of the model's last XFER completing at or before NOW - 1.
+    Offsets where one completed in that very cycle are the case this checks (asserted to occur).
+    The host's r1 then survives the next RUN, as above."""
+    img = xfer_loop()
+    trace = System([EngineSpec(img, Role.P0)], host_reads_rx=False).run(3000, stop_when_quiescent=False)
+    done = [(r.cycle, r.value) for r in trace.engines[0].records if r.op == "XFER"]
+    period = done[-1][0] - done[-3][0]
+    tables, program = img.host_writes()
+    await reset(dut)
+    host = Host(dut)
+    await host.write(*tables)
+    await host.write(ENG0 + 0x100 * eng + E_ROLE, [int(Role.P0)])
+    seen_last, bad = 0, []
+    for k in range(period + 6):   # the stop moves 2 clk per 2 offsets on average
+        await host.write(RUN, [0])
+        await host.write(*program)   # over the last offset's HALT
+        await host.write(RUN, [1 << eng])
+        await stop_at(dut, host, k)
+        now = await eng_read(host, E_NOW, 3, eng=eng)
+        assert now < done[-1][0], f"the model run is too short for a stop at now {now}"
+        want = [v for c, v in done if c <= now - 1][-1]
+        seen_last += any(c == now - 1 for c, _ in done)
+        got = await get_reg(host, 1, eng=eng)
+        if got != want:
+            bad.append(f"offset {k}: NOW {now}, r1 {got:#x}, the model's last XFER wrote {want:#x}")
+        await set_reg(host, 1, 0x5A5A, eng=eng)
+        await host.write_words(COL1, words([HALT]))
+        await host.write(RUN, [1 << eng])
+        await wait_halted(host, eng)
+        got = await get_reg(host, 1, eng=eng)
+        if got != 0x5A5A:
+            bad.append(f"offset {k}: NOW {now}, the host's r1 0x5a5a read {got:#x} after the next RUN")
+    assert seen_last, "no stop came right after a completion: the sweep misses the case"
+    assert not bad, "\n".join(bad)
