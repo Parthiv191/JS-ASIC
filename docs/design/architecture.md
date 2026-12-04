@@ -135,7 +135,7 @@ DBG_HALT):
 | 0x0000–0x000F | 1-byte registers |
 | VERSION | 0x01 |
 | STATUS | bit 0 boot_done (1 when no boot runs), 1 boot_err, 2 host_err, 3 mem2_busy, 4 testmode, 5 loopback |
-| RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it and releases its lines; its state stays readable. r0–r7 keep their values (`isa.md` §1). |
+| RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it at a cycle boundary and releases its lines: what the last running cycle does all lands (its register write, `evt` and VIOL bits, pushes), and the stopped engine does nothing more (no step, push, capture record, VIOL bit or fuzz token). Its state stays readable. r0–r7 keep their values (`isa.md` §1). |
 | SOFT_RESET | also clears that engine's RUN bit, so the engine is left stopped |
 | CAP_CTRL | bit 0 enable, bit 1 engine, bits [5:2] the Δt prescale exponent; `report_en` (Plus) isn't built yet. A write with enable set restarts the log |
 | IRQ | bit `e` = engine `e`, bit 2 = a fuzz unit finding; W1C. The IRQ pin is their OR |
