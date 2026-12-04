@@ -537,32 +537,69 @@ async def test_fuzz_send(dut):
     assert all(it["tokens"][-2:] == [0xA5, 0x5A] for it in st["iters"]), [it["tokens"] for it in st["iters"]]
 
 
-def fz_reads(n, framed=True):
-    """ctl: n 8-bit src = FZ XFERs on tx, dev following; `framed`: between fz.next and fz.end."""
+def fz_reads(n, staged=True):
+    """ctl: n 8-bit src = FZ XFERs on tx, dev following, between fz.next and fz.end; with
+    `staged` False, after a lone fz.end instead (disarmed, it does nothing; R3-fz wants an FZ op)."""
     d = Description("fz_reads", parties=("ctl", "dev"))
     tx = d.line("tx", owner="ctl", idle=1)
     b = d.profile("B", nom=2, min=1, max=3)
-    if framed:
-        with d.only("ctl"):
+    with d.only("ctl"):
+        if staged:
             d.fz_next("r0")
+        else:
+            d.fz_end("r1")
     for _ in range(n):
         d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r2")
-    if framed:
+    if staged:
         with d.only("ctl"):
             d.fz_end("r1")
     d.halt()
     return compile_desc(d, check_timing=False)
 
 
+def nonzero_seeds(length):
+    """Every slot a seed of nonzero bytes, so no pick is empty and a stray byte shows on the wire."""
+    return {k: (bytes((37 * k + 11 * i + 5) & 0xFF | 1 for i in range(length)), 15, False) for k in range(NSLOTS)}
+
+
 @cocotb.test(skip=GL)
 @cocotb.parametrize(mode=["fixed", "wire"], length=[8, 32])
 async def test_fuzz_long_read(dut, mode, length):
     """100 src = FZ XFERs in one iteration (a fixed frame padded with zeros), more than a 6-bit
-    count of them holds: every byte past the message reads 0 (isa §4.6), however many follow.
-    Every slot is a seed of nonzero bytes, so a byte sent twice shows on the wire."""
+    count of them holds: every byte past the message reads 0 (isa §4.6), however many follow."""
     cfg = FuzzConfig(seed=0x1D, length=length, length_mode=mode, bitmap_bits=BM_BITS)
-    seeds = {k: (bytes((37 * k + 11 * i + 5) & 0xFF | 1 for i in range(length)), 15, False) for k in range(NSLOTS)}
-    await campaign(dut, cfg, seeds, 1, img=fz_reads(100))
+    await campaign(dut, cfg, nonzero_seeds(length), 1, img=fz_reads(100))
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(clear=["first", "again"], mode=["fixed", "wire"])
+async def test_fuzz_read_before_next(dut, clear, mode):
+    """src = FZ before the first fz.next after FZ_CTRL.clear reads 0, as the model's fresh unit
+    does (bus-fuzzer §2.1: garbage SRAM never reaches the wire). After a clear, staging is column
+    2's spare buffer, which no clear writes: here it holds nonzero bytes, and every slot is a seed,
+    so the clear's last key read is nonzero too.
+    - "first": the first clear after reset (until one, the unit is off);
+    - "again": a clear after an iteration that sent 2 of its 8 bytes."""
+    cfg = FuzzConfig(seed=0x1D, length=8, length_mode=mode, bitmap_bits=BM_BITS)
+    seeds = nonzero_seeds(8)
+    spare = [int.from_bytes(bytes(0x80 | 4 * i + j for j in range(4)), "little") for i in range(8)]
+    if clear == "first":
+        await reset(dut)
+        host = Host(dut)
+        await host.write_words(COL2 + 4 * 8 * NSLOTS, spare)
+        await fz_setup(host, cfg, seeds)
+    else:
+        await campaign(dut, cfg, seeds, 1, img=fz_reads(2))
+        host = Host(dut)
+        await host.write(RUN, [0])
+        await fz_setup(host, cfg, seeds)
+        await host.write_words(COL2 + 4 * 8 * NSLOTS, spare)
+    img = fz_reads(40, staged=False)
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    rep = replay([EngineSpec(img, Role.P0, fuzz=FuzzUnit(cfg)), EngineSpec(img, Role.P1)], 0)
+    assert await run_iteration(dut, host, rep), "the module's first RUN: misaligned"
 
 
 # ---------------------------------------------------------------- forced collisions on column 2
