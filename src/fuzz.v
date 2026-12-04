@@ -280,8 +280,9 @@ module fuzz #(
     input       w;
     ebyte = q - {5'd0, w};
   endfunction
-  wire [5:0] qb  = qf + 6'd1;
-  wire [5:0] qn  = (qf < 6'd40) ? qf + 6'd2 : qf;
+  // qf stops at 32: B is then element 33 or later, which reads 0 (n_q <= 32), however many reads follow
+  wire [5:0] qb  = qf + {5'd0, ~qf[5]};
+  wire [5:0] qn  = qf + 6'd2;
   wire [5:0] ib  = ebyte(qb, wire_m);
   wire [5:0] in2 = ebyte(qn, wire_m);
   wire       pf_cap = (rdq_tag == T_PF);
@@ -664,6 +665,7 @@ module fuzz #(
           ci <= ci + 9'd1;
           if (st_n == S_SCAN) begin
             ci <= 9'd0; ready <= 1'b1; stg_phys <= SPARE; rd_phys <= SPARE;
+            qf <= 6'd32; pf_f <= 8'h00; pf_b <= 8'h00; pf_bv <= 1'b1;   // past the message: src = FZ reads 0 until fz.next
           end
         end
         S_SCAN: begin
