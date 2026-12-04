@@ -488,6 +488,10 @@ module engine #(
   // (a clock owner's clocked XFER re-bases by its own rule from the raw tb_age instead, so the
   // lane stays off tbx: every timed step's start-cycle arithmetic starts from it)
   wire        rebase    = (st & stalled & t_does) | take_late;
+  // A bus exit (isa §4.7, the override in the step block) comes before the step acts, so it takes
+  // no TX word or fuzz byte. From flops and decode only, off take and the step block: it gates the
+  // pops (tx_pop, the fuzz unit's pop_q), not take, which also selects c_v on the drive path.
+  wire        bus_x     = c_abort & (evt[0] | evt[1]) & ~(c_kind == K_COND & c_bus & ~c_do);
   wire [15:0] c_v     = take ? tx_head : sel ? st_v : s_v;
   wire [15:0] c_rx    = sel ? 16'h0 : s_rx;
   wire [3:0]  c_k     = sel ? 4'd0 : s_k;
@@ -950,11 +954,11 @@ module engine #(
       // bus flag (set now or earlier) at its start or in any later cycle, before it acts; or a
       // followed STOP sees START. It is normal: a BUS record only (no ABORT, no VIOL bit), the
       // step does nothing this cycle; then as an abort (release, tb := now, abort_pc).
-      if ((c_abort && (evt[0] || evt[1]) && !(c_kind == K_COND && c_bus && !c_do)) || bus_ev) begin
+      if (bus_x || bus_ev) begin
         ev = 11'h0; ev[BUS] = 1'b1;
         abort_now = 1'b1; done = 1'b1;
         drv_en = 1'b0; drv2_en = 1'b0; ck_en = 1'b0; wr_en = 1'b0; fpush = 1'b0; to_set = 1'b0;
-        lg_reg = 1'b0; bus_clr = 1'b0; k_inc = 1'b0; j_inc = 1'b0;
+        lg_reg = 1'b0; bus_clr = 1'b0; k_inc = 1'b0; j_inc = 1'b0; sample_tr = 1'b0; sample_tr2 = 1'b0;
         tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1; acc_add = 1'b0;
       end
     end
@@ -977,7 +981,7 @@ module engine #(
   wire        u_push   = start & (op == OP_PUSH);
   wire        rx_push  = u_push | fpush;
   wire [15:0] rx_wval  = u_push ? a : value;
-  wire        tx_pop   = (pop_st & tx_ne) | pop_done | take;
+  wire        tx_pop   = (pop_st & tx_ne) | pop_done | (take & ~bus_x);   // bus_ev is a COND's
   wire        ill  = start & illegal;
   wire [10:0] evs  = ev | {ill, 10'h0} | ((u_push && rx_full) ? 11'h080 : 11'h0);
   // evt (isa §4.1): bits set this cycle, and RAW EVT's clear mask (it reads evt before clearing).
@@ -1477,8 +1481,9 @@ module engine #(
       end else begin
         cmd_v_q <= start & fz & running;
         if (start & fz) begin cmd_q <= sub[1:0]; tok_q <= a[7:0]; rd_q <= rd; end
-        // an XFER that sends takes src = FZ in its start cycle (as its owner or data2's)
-        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv;
+        // an XFER that sends takes src = FZ in its start cycle (as its owner or data2's), unless it
+        // makes a bus exit there
+        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv & ~bus_x;
         tk_x  <= step_end & (c_kind == K_XFER) & ~nodst;
         tk_c  <= step_end & (c_kind == K_COND) & ~c_do;
         if (step_end) tk_m <= to_set ? 16'hFFFF : clamp16(m);
