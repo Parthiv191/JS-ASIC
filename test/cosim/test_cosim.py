@@ -455,7 +455,7 @@ async def test_dmx512_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
-LIN_IDS, LIN_DATA = [0x3C, 0x01], [0xA4, 0x00, 0xFF, 0x3C]   # two frames of 2 bytes; 4: TX's depth
+LIN_IDS, LIN_DATA = [0x3D, 0x01], [0xA4, 0x00, 0xFF, 0x3C]   # a classic, then an enhanced checksum; 4: TX's depth
 
 
 @cocotb.test()

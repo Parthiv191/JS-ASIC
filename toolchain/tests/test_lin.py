@@ -20,7 +20,7 @@ from emu.protocols.lin import ERR, checksum, expect, pid
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 P = 64
-IDS = [0x3C, 0x10, 0x01]
+IDS = [0x3D, 0x10, 0x01]   # 0x3D (a diagnostic response) has the classic checksum
 DATA = [0x11, 0xA4, 0x00, 0xFF, 0x80, 0x7F]
 
 
@@ -38,10 +38,27 @@ def assert_clean(t, perm, ids, data, data_bytes=2):
 
 
 def test_pid_and_checksum_match_the_spec():
-    """LIN 2.x: ID 0x3C (a diagnostic request) keeps PID 0x3C, 0x00 becomes 0x80, 0x01 0xC1, 0x3F 0xBF. The
-    spec's checksum example: 0x4A, 0x55, 0x93, 0xE5 sum with carry to 0x19, inverted 0xE6."""
+    """LIN 2.x: ID 0x3C (a diagnostic request) keeps PID 0x3C, 0x00 becomes 0x80, 0x01 0xC1, 0x3F 0xBF.
+    The spec's classic checksum example, for a diagnostic ID (the data alone): 0x4A, 0x55, 0x93,
+    0xE5 sum with carry to 0x19, inverted 0xE6. Enhanced, by hand: PID 0x80 then 0x55, 0x93, 0xE5
+    sum to 0xD5, 0x69, 0x4F, inverted 0xB0."""
     assert [pid(i) for i in (0x3C, 0x00, 0x01, 0x3F)] == [0x3C, 0x80, 0xC1, 0xBF]
-    assert checksum(0x4A, [0x55, 0x93, 0xE5]) == 0xE6
+    assert checksum(pid(0x3C), [0x4A, 0x55, 0x93, 0xE5]) == 0xE6
+    assert checksum(pid(0x3D), [0x4A, 0x55, 0x93, 0xE5]) == 0xE6
+    assert checksum(0x80, [0x55, 0x93, 0xE5]) == 0xB0
+
+
+def test_slow_rising_edges_log_nothing():
+    """A real LIN bus's rising edges are slow (a pull-up into the bus's capacitance), and its
+    duty-cycle limits let a recessive bit come out ~20% short. Here every rise on the wire comes
+    15% of a bit late: the receivers sample at each bit's middle and log nothing."""
+    perm = (Role.P0, Role.P1, Role.MON)
+    desc = get("lin").build(bit_cycles=P)
+    clean = run_roles(desc, perm, {"cmd": IDS, "resp": DATA})
+    rises = clean.wire_edges[0][1::2]          # the line idles high: its edges fall, then rise
+    late = [Glitch(0, r, P * 15 // 100, 0) for r in rises]
+    t = run_roles(desc, perm, {"cmd": IDS, "resp": DATA}, glitches=late)
+    assert_clean(t, perm, IDS, DATA)
 
 
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))

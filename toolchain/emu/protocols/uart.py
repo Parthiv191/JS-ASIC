@@ -5,6 +5,12 @@ The transmitter owns the line; the receiver and a monitor follow it. The start e
 unbounded COND, so idle time between frames is free, and a framing error (low stop bit,
 or a short start bit) aborts back to the frame start to wait for the next start edge.
 
+With two stop bits the transmitter sends both, but the receivers check only the first, at its
+middle, and then wait for the next start edge, as real UARTs do: so they also take frames sent
+with one stop bit, back to back at bit periods an 8N1 image accepts. The second is a RAW DELAY
+in the transmitter's role block before its next frame (so also before its first), which nobody
+follows; the receivers' steps are 8N1's.
+
 With parity, the transmitter computes the parity bit in its role block, and the receiver and a
 monitor push the data bits with the parity bit above them (bit `data_bits`), straight from the
 XFER; `parity_ok` checks such a word. Checking it on the chip would cost the receivers ~30 cycles
@@ -49,10 +55,12 @@ def build(bit_cycles: int = 20, data_bits: int = 8, tolerance_ppm: int = 20000, 
     d = Description("uart", parties=("tx", "rx"), tolerance_ppm=tolerance_ppm)
     line = d.line("line", owner="tx", idle=1)
     bit = d.profile("BIT", nom=P, min=P - s, max=P + s)
-    stop = bit if stop_bits == 1 else d.profile("STOP", nom=2 * P)
     d.abort_to("frame")
     d.label("frame")
     with d.only("tx"):
+        if stop_bits == 2:
+            for k in range(0, P, 4095):
+                d.raw_delay(min(4095, P - k))   # the last frame's second stop bit, the line high
         d.pop("r0")
         if parity != "none":
             # r1 := r0's data bits with the parity bit above them
@@ -67,7 +75,7 @@ def build(bit_cycles: int = 20, data_bits: int = 8, tolerance_ppm: int = 20000, 
     d.cond("fall", line, owner="tx")
     d.hold(line, 0, owner="tx", prof=bit, abort=True)
     d.xfer(n, line, owner="tx", prof=bit, src="r0" if parity == "none" else "r1", dst="fifo", check=True)
-    d.hold(line, 1, owner="tx", prof=stop, abort=True)
+    d.hold(line, 1, owner="tx", prof=bit, abort=True)   # the (first) stop bit
     d.br("frame")
     return d
 

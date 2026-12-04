@@ -15,9 +15,12 @@ bits of `bit_cycles` cycles (160: 4 µs at the 40 MHz sign-off clock).
 - They log EARLY for a BREAK shorter than 88 µs or a MARK AFTER BREAK shorter than 8 µs, and
   LEVEL for a low stop bit.
 
-Limits: the receivers expect exactly `slots` slots per packet. A console that sends more puts its
-extra slots where they wait for a BREAK; a slot's start bit then looks like a short BREAK (EARLY),
-and they stay off by a packet until the counts agree again.
+Limits: the receivers count slots and don't resynchronize on a BREAK. They must start in step
+with the console (before a packet's BREAK) and see exactly `slots` slots in every packet. A
+packet of another length (fewer slots, which E1.11 allows, or an RDM packet's 24-257), or a
+fixture started mid-packet, puts them out of step for good: they push nothing, or wrong values
+once a 0 slot is taken for a start code. So a fixture follows a console that sends packets of
+one length from before the fixture starts.
 """
 from __future__ import annotations
 

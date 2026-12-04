@@ -10,7 +10,7 @@ import pytest
 
 from emu.compiler import CompileError, compile_desc
 from emu.isa import Role
-from emu.model.system import Glitch
+from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.uart import parity_bit, parity_ok, wire_word
 
@@ -89,7 +89,7 @@ def shortest_bit(**fmt):
     raise AssertionError("no bit period compiles")
 
 
-SHORTEST = {("even", 1): 16, ("odd", 1): 16, ("none", 2): 14, ("even", 2): 14, ("odd", 2): 14}
+SHORTEST = {("even", 1): 16, ("odd", 1): 16, ("none", 2): 14, ("even", 2): 16, ("odd", 2): 16}
 
 
 @pytest.mark.parametrize("fmt", FORMATS, ids=fmt_id)
@@ -97,7 +97,7 @@ SHORTEST = {("even", 1): 16, ("odd", 1): 16, ("none", 2): 14, ("even", 2): 14, (
 def test_shortest_bit_runs_clean_at_2pct(perm, fmt):
     """Rule cross-check: the shortest bit the compiler accepts at 2% for each format (T5-watch:
     the receivers' branch back before the next start edge, which the transmitter's parity
-    computation delays) runs clean with the full drift at every sub-cycle phase, in every role."""
+    computation, or its second stop bit, delays) runs clean with the full drift at every sub-cycle phase, in every role."""
     parity, stop = fmt
     p = shortest_bit(parity=parity, stop_bits=stop)
     assert p == SHORTEST[fmt]
@@ -132,18 +132,42 @@ def test_a_flipped_bit_fails_the_parity_check():
 
 
 def test_two_stop_bits_framing_error():
-    """With two stop bits the receivers check the line in the middle of the stop time: pulled low
-    there it is a framing error, and they abort and resync on the next start edge."""
+    """With two stop bits the receivers check the first in its middle, as real UARTs do: pulled
+    low there it is a framing error, and they abort and resync on the next start edge. The
+    second isn't checked."""
     data = [0x11, 0x22, 0x33]
     perm = (Role.P0, Role.P1, Role.MON)
     desc = get("uart").build(bit_cycles=P, stop_bits=2)
     clean = run_roles(desc, perm, {"tx": data})
-    mid_stop = start_edge(clean, 1) + (1 + 8) * P + P   # frame 1, the stop time's middle
-    t = run_roles(desc, perm, {"tx": data}, glitches=[Glitch(0, mid_stop - 4, 8, 0)])
+    stop1 = start_edge(clean, 1) + (1 + 8) * P + P // 2   # frame 1, the first stop bit's middle
+    t = run_roles(desc, perm, {"tx": data}, glitches=[Glitch(0, stop1 - 4, 8, 0)])
     assert not t.engines[0].events
     for i in (1, 2):
         assert [e.kind for e in t.engines[i].events] == ["LEVEL", "ABORT"]
         assert t.engines[i].rx == data
+    stop2 = stop1 + P                                      # the second stop bit's middle
+    t = run_roles(desc, perm, {"tx": data}, glitches=[Glitch(0, stop2 - 4, 8, 0)])
+    for i in (0, 1, 2):
+        assert not t.engines[i].events
+    assert t.engines[1].rx == t.engines[2].rx == data
+
+
+@pytest.mark.parametrize("parity", ["none", "even"])
+def test_a_two_stop_bit_receiver_takes_one_stop_bit_frames_back_to_back(parity):
+    """A transmitter with one stop bit, sending back to back, into a receiver and a monitor built
+    for two (separate images): they check the first stop bit only and take every frame, as a
+    real UART set to two stop bits does. The transmitter is 2% fast or slow."""
+    data = words(n=8, seed=3)
+    one = compile_desc(get("uart").build(bit_cycles=P, parity=parity, stop_bits=1))
+    two = compile_desc(get("uart").build(bit_cycles=P, parity=parity, stop_bits=2))
+    for tx_clock in (BASE, SLOW, (2549, 10000)):
+        s = System([EngineSpec(one, Role.P0, clock=tx_clock), EngineSpec(two, Role.P1, clock=BASE),
+                    EngineSpec(two, Role.MON, clock=BASE)])
+        s.host_push(0, data)
+        t = s.run(400_000)
+        for i in (1, 2):
+            assert not t.engines[i].events, (tx_clock, t.engines[i].events)
+            assert t.engines[i].rx == [wire_word(w, parity=parity) for w in data], tx_clock
 
 
 def test_the_default_is_still_8n1():

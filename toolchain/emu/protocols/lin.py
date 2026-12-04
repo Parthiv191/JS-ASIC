@@ -4,8 +4,9 @@ The bus is one open-drain line (dominant 0). A frame is:
 - the commander's header: a BREAK (13 bits low), a BREAK DELIMITER (1 bit high), the SYNC byte
   0x55, and the protected identifier (PID): a 6-bit ID with two parity bits,
   P0 = ID0 ^ ID1 ^ ID2 ^ ID4 and P1 = ~(ID1 ^ ID3 ^ ID4 ^ ID5);
-- the responder's response: `data_bytes` bytes, then the enhanced checksum, the inverted
-  8-bit sum with carry of the PID and the data.
+- the responder's response: `data_bytes` bytes, then the checksum, the inverted 8-bit sum with
+  carry of the PID and the data (enhanced), or of the data alone (classic) for the diagnostic
+  IDs 0x3C and 0x3D, as LIN 2.x has it.
 Each byte is a UART 8N1 frame, LSB first. Times are in bits of `bit_cycles` cycles (2083: 19200
 baud at the 40 MHz sign-off clock).
 
@@ -16,12 +17,19 @@ baud at the 40 MHz sign-off clock).
 - The commander and a monitor push the PID, the data bytes, then the checksum with `ERR` (0x100)
   added when the sum with carry over PID, data and checksum isn't 0xFF. The responder pushes the
   PID it heard.
-- The receivers log EARLY for a BREAK under 11 bits (a responder must accept 11) and LEVEL for a
-  low stop bit.
+- The receivers sample each bit at its middle and log LEVEL for a low stop bit, and EARLY for a
+  BREAK under 11 bits (a responder must accept 11). They don't check edge times within a byte: a
+  LIN bus's slow rising edges, which its duty-cycle limits allow, would fail that.
 
-Limits: the responder answers every header, whatever the ID, with `data_bytes` bytes; there is no
-response timeout (a commander waits for a missing responder for ever), no classic checksum, and no
-wake-up or sleep.
+Limits:
+- The responder answers every header, whatever the ID, with `data_bytes` bytes, so on a real bus
+  it would collide with the commander's own response to 0x3C (master request). It answers a
+  BREAK under 11 bits too, with EARLY logged, where a real responder ignores it.
+- No resynchronizing on a BREAK: every party counts bytes, so a header nobody answers (normal on
+  a real bus: event-triggered frames, an empty 0x3D) puts a monitor out of step for a few frames.
+- There's no response timeout (a commander waits for a missing responder for ever), the PID's
+  parity and the SYNC byte aren't checked, LIN 1.x's classic checksum for every ID isn't an
+  option, and there's no wake-up or sleep.
 """
 from __future__ import annotations
 
@@ -42,8 +50,9 @@ def pid(ident: int) -> int:
 
 
 def checksum(pid_byte: int, data: list[int]) -> int:
-    """LIN 2.x's enhanced checksum: the inverted 8-bit sum with carry of the PID and the data."""
-    s = pid_byte
+    """LIN 2.x's checksum: the inverted 8-bit sum with carry of the PID and the data (enhanced),
+    or of the data alone (classic) for the diagnostic IDs 0x3C and 0x3D."""
+    s = 0 if pid_byte & 0x3E == 0x3C else pid_byte
     for b in data:
         s += b
         if s > 0xFF:
@@ -66,7 +75,7 @@ def build(bit_cycles: int = 2083, data_bytes: int = 2, tolerance_ppm: int = 2000
         """One 8N1 byte from `owner`'s `src`; every role reads it into r3."""
         d.cond("fall", line, owner=owner, prof=fall)
         d.hold(line, 0, owner=owner, prof=bit)
-        d.xfer(8, line, owner=owner, prof=bit, src=src, dst="r3", check=True)
+        d.xfer(8, line, owner=owner, prof=bit, src=src, dst="r3")
         d.hold(line, 1, owner=owner, prof=bit)
 
     def add(acc: str, tmp: str) -> None:
@@ -107,12 +116,14 @@ def build(bit_cycles: int = 2083, data_bytes: int = 2, tolerance_ppm: int = 2000
     d.cond("rise", line, owner="cmd", prof=brk)
     byte("cmd", "r0", fall=delim)                        # SYNC, after the BREAK DELIMITER
     byte("cmd", "r1")                                    # the PID
-    with d.only("cmd", "mon"):
-        d.push("r3")
-        d.alu("or", "r5", "r3", 0)                       # the sum starts with the PID
-    with d.only("resp"):
-        d.push("r3")
-        d.alu("or", "r5", "r3", 0)
+    for roles in (("cmd", "mon"), ("resp",)):
+        with d.only(*roles):
+            d.push("r3")
+            # the sum starts with the PID, or with 0 for 0x3C and 0x3D (the classic checksum)
+            d.alu("and", "r5", "r3", 0x3E)
+            d.alu("eq", "r5", "r5", 0x3C)
+            d.alu("sub", "r5", "r5", 1)
+            d.alu("and", "r5", "r5", "r3")
     # the response
     for _ in range(data_bytes):
         with d.only("resp"):

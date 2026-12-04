@@ -107,8 +107,9 @@ def test_250k_at_40mhz_a_full_universe():
 
 
 def test_another_start_code_is_ignored():
-    """A packet with start code 0xCC (RDM) carries no dimmer data: a fixture waiting for 0 pushes
-    nothing from it, and one built for 0xCC takes it."""
+    """A packet with start code 0xCC (RDM's, at the dimmer packets' length here: a real RDM
+    packet's other length puts the receivers out of step, as their Limits say) carries no dimmer
+    data: a fixture waiting for 0 pushes nothing from it, and one built for 0xCC takes it."""
     vals = values()
     t = mixed(get("dmx512").build(bit_cycles=P, start_code=0xCC, **WIN), get("dmx512").build(bit_cycles=P, **WIN), vals)
     assert t.quiescent and all(not et.rx and not et.events for et in t.engines)
