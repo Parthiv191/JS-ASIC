@@ -460,15 +460,15 @@ MDIO_HOST = {  # the STA's host words: frames to the library PHY (1) and to one 
     "write": [write_header(1, 4), 0xBEEF, write_header(5, 4), 0x1234],
 }
 MDIO_RX = {  # what each role pushes into RX
-    "read": {Role.P0: [0x1622, 0xFFFF, 0x1622], Role.P1: [2, 3],
+    "read": {Role.P0: [0x1622, 0xFFFF, 0x1622], Role.P1: [read_header(1, 2), read_header(1, 3)],
              Role.MON: [read_header(1, 2), 0x1622, read_header(2, 3), 0xFFFF, read_header(1, 3), 0x1622]},
-    "write": {Role.P0: [], Role.P1: [4, 0xBEEF],
+    "write": {Role.P0: [], Role.P1: [write_header(1, 4), 0xBEEF],
               Role.MON: [write_header(1, 4), 0xBEEF, write_header(5, 4), 0x1234]},
 }
 
 
 def mdio(op, role, peers=True):
-    img = compile_desc(get("mdio").build(op=op, half_cycles=21))
+    img = compile_desc(get("mdio").build(op=op, half_cycles=17))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: MDIO_HOST[op]})
 
 
@@ -476,9 +476,10 @@ def mdio(op, role, peers=True):
 @cocotb.parametrize(op=["read", "write"], role=[Role.P0, Role.P1, Role.MON])
 async def test_mdio_protocol(dut, op, role):
     """The library MDIO (emu/protocols/mdio.py), Clause 22 frames at the shortest half period the
-    compiler accepts at 2% (21), as sta, phy and mon, against peers 2% slow: a cpol 0, cpha 1 lane
-    on one shared OD line for both directions, the PHY's turnaround and its answer computed in
-    its role block, and frames to another PHY that nobody answers (read 0xFFFF)."""
+    compiler accepts at 2% (17), as sta, phy and mon, against peers 2% slow: a cpol 0, cpha 0 lane
+    on one shared OD line for both directions, the PHY's work spread over the gaps before its
+    turnaround (a cpha 0 data owner's first bit goes out at its step's start), and frames to
+    another PHY that nobody answers (read 0xFFFF)."""
     rep = mdio(op, role)
     et = rep.trace.engines[0]
     assert et.rx == MDIO_RX[op][role] and et.tx_left == 0 and not et.events

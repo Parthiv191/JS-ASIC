@@ -20,9 +20,16 @@ T5-stall). The target's IDCODE is compiled into the image (`idcode`), as `i2c_re
 a target can't POP in time for a clock it doesn't drive. The controller and a monitor push the
 IDCODE, and the target pushes the TDI bits, each as two 16-bit words, low first.
 
-Limits: the target answers with its IDCODE whatever the controller does: it follows a fixed
-script, not a TAP state machine, so it supports no instruction register scans (IR) and no other
-data registers. A chain of several devices isn't modelled.
+Limits:
+- The controller works with a real TAP whose data register after Test-Logic-Reset is a 32-bit
+  IDCODE (one device on the chain).
+- The target and a monitor don't run a TAP state machine: they count TCK rises and expect
+  exactly this transaction, 43 rises. A controller that walks the TAP any other way (more idle
+  clocks, an instruction register scan, a DR scan longer than 32 bits, as OpenOCD's chain
+  detection makes) puts them out of step for good. So the target answers this library's
+  controller, or a debugger scripted to do the same.
+- The target drives TDO (high) outside Shift-DR, where a real TAP leaves it floating, so it can't
+  share TDO with another device. A chain of several devices isn't modelled.
 """
 from __future__ import annotations
 

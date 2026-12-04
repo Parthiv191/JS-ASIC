@@ -1,11 +1,10 @@
 """The MDIO library protocol (emu/protocols/mdio.py): Clause 22 register reads and writes, in every
-role assignment, at 2% drift, to absent and other PHYs, and checked on the wire as a real device
-samples it (on MDC's rise).
+role assignment, at 2% drift, to absent and other PHYs, and decoded off the wire as Clause 22
+says a device samples it: on MDC's rise.
 
-A read: the STA's host pushes the 14 header bits; the PHY answers with the turnaround and its
-register value. A write: the header with its turnaround, then the data. The STA pushes what it
-read, the PHY (when addressed) the register number and any written data, a monitor the header
-and the data."""
+A read: the STA's host pushes the 14-bit header; the PHY answers with the turnaround and its
+register value. A write: the header, then the data. The STA pushes what it read, the PHY (when
+addressed) the header and any written data, a monitor the header and the data."""
 import bisect
 import itertools
 import random
@@ -13,14 +12,15 @@ import random
 import pytest
 
 from emu.compiler import CompileError, compile_desc
-from emu.isa import Role
+from emu.isa import EDGE_LAT, Role
 from emu.protocols import get, run_roles
-from emu.protocols.mdio import build, read_header, write_header
+from emu.protocols.mdio import build, header
 
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
+TICKS = 4                                  # ticks per engine cycle at BASE
 MDC, MDIO = 0, 1                           # line indices
-H = 21                                     # the shortest half period the compiler accepts at 2%
+H = 17                                     # the shortest half period the compiler accepts at 2%
 PHY, VALUE = 1, 0x1622                     # the library PHY's defaults
 
 
@@ -35,19 +35,18 @@ def frames(op, n=4, seed=1):
 
 
 def host_words(op, fr):
-    return [w for phy, reg, v in fr
-            for w in ([read_header(phy, reg)] if op == "read" else [write_header(phy, reg), v])]
+    return [w for phy, reg, v in fr for w in [header(op, phy, reg)] + ([v] if op == "write" else [])]
 
 
 def rx_of(role, op, fr, present=True):
     out = []
     for phy, reg, v in fr:
-        mine = present and phy == PHY
+        mine, h = present and phy == PHY, header(op, phy, reg)
         if op == "read":
             data = VALUE if mine else 0xFFFF
-            out += {Role.P0: [data], Role.P1: [reg] if mine else [], Role.MON: [read_header(phy, reg), data]}[role]
+            out += {Role.P0: [data], Role.P1: [h] if mine else [], Role.MON: [h, data]}[role]
         else:
-            out += {Role.P0: [], Role.P1: [reg, v] if mine else [], Role.MON: [write_header(phy, reg), v]}[role]
+            out += {Role.P0: [], Role.P1: [h, v] if mine else [], Role.MON: [h, v]}[role]
     return out
 
 
@@ -63,45 +62,70 @@ def run(op, perm, fr, h=H, **kw):
 
 
 # ---------------------------------------------------------------- the wire, as a device samples it
-def wire_frames(t, hold=1):
-    """MDIO decoded from the wire: each bit as it reads at MDC's fall. Every MDIO edge must come
-    at least `hold` ticks after a rise and before the fall that follows it, so MDIO holds each bit
-    from that fall through the next rise, where a real device samples it. Returns the frames,
-    split at idle gaps longer than a bit, as bit lists."""
-    lv = lambda line, tick: 1 ^ (bisect.bisect_right(t.wire_edges[line], tick) & 1)  # undriven: 1
-    rises = [e for e in t.wire_edges[MDC] if lv(MDC, e) == 1]
-    # MDC's falls after its first rise: before RUN the pin reads 1 (undriven), and its first edge
-    # is the start-up drive to idle (isa §2), not a bit
-    falls = [e for e in t.wire_edges[MDC] if lv(MDC, e) == 0 and e > rises[0]]
-    for e in t.wire_edges[MDIO]:
-        k = bisect.bisect_right(rises, e) - 1
-        assert k >= 0, f"an MDIO edge at {e} before the first MDC rise"
-        nxt = falls[bisect.bisect_right(falls, rises[k])] if bisect.bisect_right(falls, rises[k]) < len(falls) else None
-        assert e >= rises[k] + hold and (nxt is None or e < nxt), \
-            f"MDIO moves at {e}: not between {hold} tick(s) after the rise at {rises[k]} and the next fall"
-    out, last = [], None
-    for f in falls:
-        if last is None or f - last > 4 * max(1, (falls[1] - falls[0]) if len(falls) > 1 else 1):
-            out.append([])
-        out[-1].append(lv(MDIO, f))
-        last = f
+def level(t, line, tick):
+    return 1 ^ (bisect.bisect_right(t.wire_edges[line], tick) & 1)   # undriven: 1
+
+
+def clause22(t, guard=TICKS):
+    """Clause 22 frames decoded off the wire, written from the standard and not from the library:
+    MDIO sampled on each MDC rise, where it must not move for `guard` ticks either side (setup and
+    hold: Clause 22 asks 10 ns, a quarter of a 40 MHz cycle); a frame is 32 or more 1s, then ST
+    01. Returns (op bits, PHY address, register, turnaround bits, data) for each frame."""
+    rises = [e for e in t.wire_edges[MDC] if level(t, MDC, e) == 1]
+    for r in rises:
+        near = [e for e in t.wire_edges[MDIO] if r - guard <= e <= r + guard]
+        assert not near, f"MDIO moves at {near}, within {guard} ticks of the MDC rise at {r}"
+    bits = [level(t, MDIO, r) for r in rises]
+    num = lambda bs: sum(b << (len(bs) - 1 - k) for k, b in enumerate(bs))
+    out, ones, i = [], 0, 0
+    while i < len(bits):
+        if bits[i]:
+            ones, i = ones + 1, i + 1
+            continue
+        assert ones >= 32 and i + 32 <= len(bits) and bits[i + 1] == 1, f"no preamble and ST at rise {i}"
+        f = bits[i:i + 32]
+        out.append((f[2:4], num(f[4:9]), num(f[9:14]), f[14:16], num(f[16:32])))
+        ones, i = 0, i + 32
     return out
 
 
-def bits(v, n):
-    return [(v >> (n - 1 - k)) & 1 for k in range(n)]
+def expected_frames(op, fr, present=True):
+    want = []
+    for phy, reg, v in fr:
+        if op == "write":
+            want.append(([0, 1], phy, reg, [1, 0], v))
+        elif present and phy == PHY:
+            want.append(([1, 0], phy, reg, [1, 0], VALUE))   # the turnaround: released, then 0
+        else:
+            want.append(([1, 0], phy, reg, [1, 1], 0xFFFF))  # nobody answers: MDIO stays released
+    return want
 
 
-def test_on_the_wire_a_read_and_a_write_look_as_clause_22_says():
-    """Preamble, ST, OP, addresses, turnaround and data, MSB first, bit by bit on the wire."""
-    for op, v in (("read", VALUE), ("write", 0xBEEF)):
-        fr = [(PHY, 3, v)]
-        t = run(op, (Role.P0, Role.P1, Role.MON), fr, h=25)
-        (got,) = wire_frames(t)
-        op_bits = [1, 0] if op == "read" else [0, 1]
-        want = [1] * 32 + [0, 1] + op_bits + bits(PHY, 5) + bits(3, 5)
-        want += ([1, 0] if op == "read" else [1, 0]) + bits(v, 16)   # the turnaround: Z 0, or 1 0
-        assert got == want, op
+@pytest.mark.parametrize("op", ["read", "write"])
+def test_on_the_wire_frames_are_clause_22_sampled_on_mdc_rises(op):
+    """Preamble, ST, OP, addresses, turnaround and data, MSB first, as a real PHY or STA reads
+    them on MDC's rises: what the STA sends, the library PHY's answer, and a released MDIO for a
+    PHY nobody answers."""
+    fr = frames(op)
+    t = run(op, (Role.P0, Role.P1, Role.MON), fr, h=25)
+    assert clause22(t) == expected_frames(op, fr)
+    assert len([e for e in t.wire_edges[MDC] if level(t, MDC, e) == 1]) == 64 * len(fr)
+
+
+@pytest.mark.parametrize("ldelay", [0, 2, 12])
+def test_the_phy_answers_after_the_fall(ldelay):
+    """The library PHY's turnaround 0 goes out max(EDGE_LAT, ldelay) cycles after MDC falls, the
+    delay its Limits give: in time for an STA that samples on the next rise, not within the
+    300 ns of the rise Clause 22 asks of a PHY."""
+    fr = [(PHY, 3, 0)]
+    t = run_roles(get("mdio").build(op="read", half_cycles=25, ldelay=ldelay), (Role.P0, Role.P1),
+                  {"sta": host_words("read", fr)}, clocks={0: BASE, 1: BASE})
+    assert clause22(t) == expected_frames("read", fr)
+    # MDC's falls, after its start-up drive to idle: falls[k] follows rise k + 1
+    falls = [e for e in t.wire_edges[MDC] if level(t, MDC, e) == 0][1:]
+    released = falls[46]                 # the 47th rise's fall: the turnaround's released bit
+    ta0 = next(e for e in t.wire_edges[MDIO] if e > released and level(t, MDIO, e) == 0)
+    assert ta0 - released == max(EDGE_LAT, ldelay) * TICKS
 
 
 @pytest.mark.parametrize("op", ["read", "write"])
@@ -123,6 +147,7 @@ def test_mdio_drift_within_tolerance(sta_fast, phase, op):
     fr = frames(op, seed=phase)
     t = run(op, perm, fr, clocks=clocks, phases={1: phase, 2: phase})
     assert_clean(t, perm, op, fr)
+    assert clause22(t) == expected_frames(op, fr)
 
 
 def shortest_half(op, ppm):
@@ -138,10 +163,11 @@ def shortest_half(op, ppm):
 @pytest.mark.parametrize("op", ["read", "write"])
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
 def test_mdio_at_tolerance_edge_min_half_period(perm, op):
-    """Rule cross-check: at 2% the compiler accepts MDC half periods from 21 cycles for a read and
-    a write (T5-watch: the PHY decodes the header between two XFERs, and pushes at the frame's
-    end, before the next preamble's first edge), and they run clean with the full 2% drift at
-    every sub-cycle phase, in every role assignment."""
+    """Rule cross-check: at 2% the compiler accepts MDC half periods from 17 cycles for a read and
+    a write (T5-watch: the PHY and a monitor push at a frame's end, before the next preamble's
+    first edge; and in a read T3-latency: the PHY's first data bit goes out at its XFER's start,
+    after the work between the turnaround and the data), and they run clean with the full 2%
+    drift at every sub-cycle phase, in every role assignment."""
     h = shortest_half(op, 20000)
     assert h == H
     sta = perm.index(Role.P0)
@@ -177,6 +203,7 @@ def test_mdio_at_a_real_clock_rate():
         fr = frames(op, n=2)
         t = run(op, perm, fr, h=25, clocks={1: (49, 50), 2: (49, 50)}, phases={1: 1, 2: 1})
         assert_clean(t, perm, op, fr)
+        assert clause22(t, guard=1) == expected_frames(op, fr)
 
 
 def test_bad_parameters():

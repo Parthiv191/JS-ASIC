@@ -78,6 +78,7 @@ def tap_walk(t, idcode=DEFAULT_IDCODE, setup=2, hold=2):
             dr = idcode
             scans.append(([], []))
         if state == "ShiftDR":
+            assert tdo == dr & 1, f"TDO at the rise at {r} isn't the DR's bit 0"
             scans[-1][0].append(tdo)
             scans[-1][1].append(tdi)
             dr = (dr >> 1) | (tdi << 31)
