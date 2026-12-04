@@ -577,7 +577,7 @@ async def test_fuzz_read_before_next(dut, clear, mode):
     """src = FZ before the first fz.next after FZ_CTRL.clear reads 0, as the model's fresh unit
     does (bus-fuzzer §2.1: garbage SRAM never reaches the wire). After a clear, staging is column
     2's spare buffer, which no clear writes: here it holds nonzero bytes, and every slot is a seed,
-    so the clear's last key read is nonzero too.
+    so the key word the unit read last (the scan after SLOT_META) is nonzero too.
     - "first": the first clear after reset (until one, the unit is off);
     - "again": a clear after an iteration that sent 2 of its 8 bytes."""
     cfg = FuzzConfig(seed=0x1D, length=8, length_mode=mode, bitmap_bits=BM_BITS)
