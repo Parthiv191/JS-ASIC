@@ -233,11 +233,11 @@ module engine #(
   // Every register write lands one cycle late through wq_*; the read ports bypass it, so an
   // instruction that starts the cycle after a step completes still sees the new value.
   wire [15:0] a = (wq_v && wq_rd == ra) ? wq_val : r[ra];
-  // One write port: the host's (only while not running) or a pending write landing (only while RUN,
-  // past s0). Both at once needs a stale write left by a RUN clear landing in engine 1's first RUN
-  // cycle as a host REG_DATA write commits there, which the SPI host can't do; the host would win.
+  // One write port: the host's (only while not running) or a pending write landing (any cycle but
+  // s0). A write pending when RUN falls lands in the first stopped cycle, so a stop keeps every
+  // write of the instructions that ran; a host REG_DATA write comes an SPI frame later (else it wins).
   wire        r_hw = reg_we & ~running;
-  wire        r_we = r_hw | (wq_v & run & ~s0);
+  wire        r_we = r_hw | (wq_v & ~s0);
   wire [2:0]  r_wa = r_hw ? reg_sel : wq_rd;
   wire [15:0] r_wd = r_hw ? reg_wdata : wq_val;
   // one read port serves the ALU's rb and XFER's src (their index fields differ)
@@ -980,11 +980,11 @@ module engine #(
   wire        tx_pop   = (pop_st & tx_ne) | pop_done | take;
   wire        ill  = start & illegal;
   wire [10:0] evs  = ev | {ill, 10'h0} | ((u_push && rx_full) ? 11'h080 : 11'h0);
-  // evt (isa §4.1): bits set this cycle, and RAW EVT's clear mask (it reads evt before clearing)
-  wire [5:0]  evt_set = {evs[UNDERRUN], evs[OVERFLOW],
-                         (busy && (ev[LEVEL] || ev[EDGE] || ev[CLK_PHASE])) ||
-                         (evq_st && (ev_q[LEVEL] || ev_q[EDGE])),
-                         (busy && ev[TIMEOUT]) || (evq_st && ev_q[TIMEOUT]), conf & conf_stp, conf & ~conf_stp};
+  // evt (isa §4.1): bits set this cycle, and RAW EVT's clear mask (it reads evt before clearing).
+  // A start cycle's LEVEL, EDGE and TIMEOUT come a cycle late (ev_q), so in a first stopped cycle too.
+  wire [5:0]  evt_late = {2'b00, evq_st && (ev_q[LEVEL] || ev_q[EDGE]), evq_st && ev_q[TIMEOUT], 2'b00};
+  wire [5:0]  evt_set = {evs[UNDERRUN], evs[OVERFLOW], busy && (ev[LEVEL] || ev[EDGE] || ev[CLK_PHASE]),
+                         busy && ev[TIMEOUT], conf & conf_stp, conf & ~conf_stp} | evt_late;
   wire        gate_cl  = abort_now | (start & stop_op) | sel_stop;   // abort_now includes a bus exit
   wire        gate_eff = (gate_on | st) & ~gate_cl;
   wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;   // a shut this cycle releases after the drives
@@ -1222,6 +1222,9 @@ module engine #(
         acc_clrq <= 1'b0;
         start_age <= 24'sd1;
         stop_age  <= 24'sd1;
+        // what the last running cycle did lands now: its register write (r_we) and late evt bits
+        wq_v     <= 1'b0;
+        evt      <= evt | evt_late;
       end else if (s0) begin
         lg_v1    <= 1'b0;
         lg_v2    <= 1'b0;
