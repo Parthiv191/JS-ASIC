@@ -87,7 +87,8 @@ jobs:
   cosim_gl:
     needs: gds
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # main's took 44-55 min by 12-03 (co-sim grew to 142 cases); the fuzz unit's netlist ran past 60
+    timeout-minutes: 120
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
