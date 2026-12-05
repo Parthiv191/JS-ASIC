@@ -169,6 +169,12 @@ module engine #(
   reg  [2:0]  pop_rd;
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
+  // The engine acts only while RUN is 1. Every effect comes from a start (running) or from the step
+  // block (c_on = st | busy & live): a step still busy when RUN falls stops there, and nothing it
+  // would do in the first stopped cycle happens (what the last running cycle did is in flops and
+  // still lands). busy implies started and not halted. live is RUN alone, a flop: SOFT_RESET is a
+  // host decode, too deep for the head of the step block, and its branch wins at every flop.
+  wire live  = run;
   wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
   wire start = bound & ~dbg_halt;
   wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
@@ -233,11 +239,11 @@ module engine #(
   // Every register write lands one cycle late through wq_*; the read ports bypass it, so an
   // instruction that starts the cycle after a step completes still sees the new value.
   wire [15:0] a = (wq_v && wq_rd == ra) ? wq_val : r[ra];
-  // One write port: the host's (only while not running) or a pending write landing (only while RUN,
-  // past s0). Both at once needs a stale write left by a RUN clear landing in engine 1's first RUN
-  // cycle as a host REG_DATA write commits there, which the SPI host can't do; the host would win.
+  // One write port: the host's (only while not running) or a pending write landing (any cycle but
+  // s0). A write pending when RUN falls lands in the first stopped cycle, so a stop keeps every
+  // write of the instructions that ran; a host REG_DATA write comes an SPI frame later (else it wins).
   wire        r_hw = reg_we & ~running;
-  wire        r_we = r_hw | (wq_v & run & ~s0);
+  wire        r_we = r_hw | (wq_v & ~s0);
   wire [2:0]  r_wa = r_hw ? reg_sel : wq_rd;
   wire [15:0] r_wd = r_hw ? reg_wdata : wq_val;
   // one read port serves the ALU's rb and XFER's src (their index fields differ)
@@ -430,7 +436,7 @@ module engine #(
   // In the start cycle the fields come from pf; after it, from the latched s_*. Selecting on
   // busy (a flop) instead of st keeps the instruction decode off every datapath.
   wire        sel     = ~busy;
-  wire        c_on    = st | busy;
+  wire        c_on    = st | (busy & live);
   wire [1:0]  c_kind  = sel ? (op == OP_COND ? K_COND : op == OP_HOLD ? K_HOLD : K_XFER) : s_kind;
   wire        c_do    = sel ? t_does : s_do;
   wire [2:0]  c_line  = sel ? st_line : s_line;
@@ -488,6 +494,14 @@ module engine #(
   // (a clock owner's clocked XFER re-bases by its own rule from the raw tb_age instead, so the
   // lane stays off tbx: every timed step's start-cycle arithmetic starts from it)
   wire        rebase    = (st & stalled & t_does) | take_late;
+  // Bus exit (isa §4.7): a timed step with ABORT, except a followed COND START/STOP, sees a bus flag
+  // (set now or earlier) at its start or in any later cycle, before it acts; or a followed STOP
+  // sees START (and no STOP, which would complete it). From flops and decode only, so it is known
+  // before the step acts: the step block then runs the exit instead of the step, and nothing the
+  // step would do this cycle can happen. It also gates the pops (tx_pop, the fuzz unit's pop_q),
+  // not take, which selects c_v on the drive path.
+  wire        c_bstep   = (c_kind == K_COND) & c_bus & ~c_do;   // a followed COND START/STOP
+  wire        bus_x     = c_abort & ((~c_bstep & (evt[0] | evt[1])) | (c_bstep & c_level & evt[0] & ~evt[1]));
   wire [15:0] c_v     = take ? tx_head : sel ? st_v : s_v;
   wire [15:0] c_rx    = sel ? 16'h0 : s_rx;
   wire [3:0]  c_k     = sel ? 4'd0 : s_k;
@@ -595,7 +609,6 @@ module engine #(
   reg                wa, wb, wa_s, wb_l, ba, bb, val_rx;
   reg  [3:0]         ia, kb;
   reg                bus_clr;        // a followed START/STOP completes: clear both bus flags
-  reg                bus_ev;         // a followed STOP saw START, with ABORT: a bus exit
   reg                nodst;         // a clocked timeout: no dst, no push
   reg                ck_ev, lead, launch, lp_nx;
   reg  [3:0]         lcnt_nx, ldly;
@@ -622,11 +635,16 @@ module engine #(
     ck_en = 1'b0; ck_v = 1'b0; nodst = 1'b0; ck_ev = 1'b0; lead = 1'b0; launch = 1'b0;
     lp_nx = c_lp; lcnt_nx = c_lcnt; e_nx = c_e; sr_nx = {c_sr[1:0], 1'b0}; ldly = 4'd0; et = 24'sd0;
     drv2_en = 1'b0; sample_tr2 = 1'b0; wt_nx = c_wt; wt_end = 1'b0; dv_nx = c_dv;
-    lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0; bus_ev = 1'b0;
+    lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0;
     n4 = c_n1 + 4'd1;
     wa = 1'b0; wb = 1'b0; wa_s = 1'b0; wb_l = 1'b0; ia = pos_j; kb = pos_j; ba = inp; bb = inp2; val_rx = 1'b0;
 
-    if (c_on) begin
+    if (c_on && bus_x) begin
+      // a bus exit is normal: a BUS record only (no ABORT, no VIOL bit), and the step does nothing
+      // this cycle; then as an abort (release, tb := now, abort_pc)
+      ev[BUS] = 1'b1; abort_now = 1'b1; done = 1'b1;
+      tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
+    end else if (c_on) begin
       case (c_kind)
         // COND FALL/RISE (isa §4.2)
         K_COND:
@@ -679,7 +697,7 @@ module engine #(
           end else begin
             // FALL/RISE: the edge, anchored at e = detect - E. START/STOP (isa §4.2): its bus flag,
             // set now or before the step, anchored at start_e / stop_e; it clears both flags. A
-            // followed STOP that sees START is a bus event: a bus exit with ABORT (below), else it
+            // followed STOP that sees START is a bus event: a bus exit with ABORT (bus_x), else it
             // keeps waiting. The timeout adds bus_confirm.
             if (c_bus ? (c_level ? evt[1] : evt[0]) : (edg && inp == c_level)) begin   // wins over a timeout
               et = c_bus ? (c_level ? stop_age : start_age) : EDGE_LAT;   // now - anchor
@@ -690,8 +708,6 @@ module engine #(
               tb_upd = 1'b1; tb_nx = c_bus ? (c_level ? stop_p1 : start_p1) : EDGE_LAT + 24'sd1; anc_upd = 1'b1;   // et + 1
               acc_clr = 1'b1; bus_clr = c_bus;
               done = 1'b1;
-            end else if (c_bus && c_level && evt[0] && c_abort) begin
-              bus_ev = 1'b1;
             end else if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin
               ev[TIMEOUT] = 1'b1;
               if (c_abort) abort_now = 1'b1;
@@ -946,17 +962,6 @@ module engine #(
         wr_en = 1'b0;
       end
 
-      // Bus exit (isa §4.7): a timed step with ABORT, except a followed COND START/STOP, sees a
-      // bus flag (set now or earlier) at its start or in any later cycle, before it acts; or a
-      // followed STOP sees START. It is normal: a BUS record only (no ABORT, no VIOL bit), the
-      // step does nothing this cycle; then as an abort (release, tb := now, abort_pc).
-      if ((c_abort && (evt[0] || evt[1]) && !(c_kind == K_COND && c_bus && !c_do)) || bus_ev) begin
-        ev = 11'h0; ev[BUS] = 1'b1;
-        abort_now = 1'b1; done = 1'b1;
-        drv_en = 1'b0; drv2_en = 1'b0; ck_en = 1'b0; wr_en = 1'b0; fpush = 1'b0; to_set = 1'b0;
-        lg_reg = 1'b0; bus_clr = 1'b0; k_inc = 1'b0; j_inc = 1'b0;
-        tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1; acc_add = 1'b0;
-      end
     end
   end
 
@@ -977,14 +982,14 @@ module engine #(
   wire        u_push   = start & (op == OP_PUSH);
   wire        rx_push  = u_push | fpush;
   wire [15:0] rx_wval  = u_push ? a : value;
-  wire        tx_pop   = (pop_st & tx_ne) | pop_done | take;
+  wire        tx_pop   = (pop_st & tx_ne) | pop_done | (take & ~bus_x);
   wire        ill  = start & illegal;
   wire [10:0] evs  = ev | {ill, 10'h0} | ((u_push && rx_full) ? 11'h080 : 11'h0);
-  // evt (isa §4.1): bits set this cycle, and RAW EVT's clear mask (it reads evt before clearing)
-  wire [5:0]  evt_set = {evs[UNDERRUN], evs[OVERFLOW],
-                         (busy && (ev[LEVEL] || ev[EDGE] || ev[CLK_PHASE])) ||
-                         (evq_st && (ev_q[LEVEL] || ev_q[EDGE])),
-                         (busy && ev[TIMEOUT]) || (evq_st && ev_q[TIMEOUT]), conf & conf_stp, conf & ~conf_stp};
+  // evt (isa §4.1): bits set this cycle, and RAW EVT's clear mask (it reads evt before clearing).
+  // A start cycle's LEVEL, EDGE and TIMEOUT come a cycle late (ev_q), so in a first stopped cycle too.
+  wire [5:0]  evt_late = {2'b00, evq_st && (ev_q[LEVEL] || ev_q[EDGE]), evq_st && ev_q[TIMEOUT], 2'b00};
+  wire [5:0]  evt_set = {evs[UNDERRUN], evs[OVERFLOW], busy && (ev[LEVEL] || ev[EDGE] || ev[CLK_PHASE]),
+                         busy && ev[TIMEOUT], conf & conf_stp, conf & ~conf_stp} | evt_late;
   wire        gate_cl  = abort_now | (start & stop_op) | sel_stop;   // abort_now includes a bus exit
   wire        gate_eff = (gate_on | st) & ~gate_cl;
   wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;   // a shut this cycle releases after the drives
@@ -1222,6 +1227,9 @@ module engine #(
         acc_clrq <= 1'b0;
         start_age <= 24'sd1;
         stop_age  <= 24'sd1;
+        // what the last running cycle did lands now: its register write (r_we) and late evt bits
+        wq_v     <= 1'b0;
+        evt      <= evt | evt_late;
       end else if (s0) begin
         lg_v1    <= 1'b0;
         lg_v2    <= 1'b0;
@@ -1411,7 +1419,8 @@ module engine #(
       cap_bus  <= conf;
       cap_stop <= conf_stp;
       viol_k <= (viol_k & ~viol_clr[10:0]) | ev_q;
-      if (fv_any && !fv_valid) begin
+      // a clear that empties VIOL re-arms it in its own cycle: a kind logged then is the first
+      if (fv_any && (!fv_valid || (viol & ~viol_clr) == 16'h0)) begin
         fv_pc    <= xpc;
         fv_kind  <= fv_new;
         fv_valid <= 1'b1;
@@ -1472,12 +1481,14 @@ module engine #(
         cmd_v_q <= 1'b0; cmd_q <= 2'd0; tok_q <= 8'h0; rd_q <= 3'd0; pop_q <= 1'b0;
         tk_x <= 1'b0; tk_c <= 1'b0; tk_m <= 16'h0;
       end else begin
-        cmd_v_q <= start & fz & running;
+        // SOFT_RESET clears the strobes, as every other engine flop: nothing reaches the unit
+        cmd_v_q <= start & fz & running & ~soft_reset;
         if (start & fz) begin cmd_q <= sub[1:0]; tok_q <= a[7:0]; rd_q <= rd; end
-        // an XFER that sends takes src = FZ in its start cycle (as its owner or data2's)
-        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv;
-        tk_x  <= step_end & (c_kind == K_XFER) & ~nodst;
-        tk_c  <= step_end & (c_kind == K_COND) & ~c_do;
+        // an XFER that sends takes src = FZ in its start cycle (as its owner or data2's), unless it
+        // makes a bus exit there
+        pop_q <= st & (op == OP_XFER) & (x_src == SRC_FZ) & c_drv & ~bus_x & ~soft_reset;
+        tk_x  <= step_end & (c_kind == K_XFER) & ~nodst & ~soft_reset;
+        tk_c  <= step_end & (c_kind == K_COND) & ~c_do & ~soft_reset;
         if (step_end) tk_m <= to_set ? 16'hFFFF : clamp16(m);
       end
     end
