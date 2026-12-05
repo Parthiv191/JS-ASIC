@@ -11,10 +11,17 @@ for the peripheral, back to the frame start, where it waits for the next START. 
 takes its TX word when a byte starts, so a frame cut short (or a CS pulse with no clocks) drops
 that word: its later replies shift by one.
 
-Limits: the peripheral changes MISO `EDGE_LAT` + `ldelay` cycles after the shifting edge it sees
-(75-100 ns at 40 MHz), where a part like the 25LC256 is valid in 50 ns: so it serves controllers
-whose SCK half period leaves that and their setup time, about 4 MHz and slower (the held-out
-decoder flags it at every rate, tests/test_heldout.py).
+Limits (found with held-out controllers and decoders, tests/test_heldout.py):
+- The peripheral changes MISO `EDGE_LAT` + `ldelay` cycles after the shifting edge it sees
+  (75-100 ns at 40 MHz), where a part like the 25LC256 is valid in 50 ns: so it serves
+  controllers whose SCK half period leaves that and their setup time, about 4 MHz and slower (the
+  held-out decoder flags it at every rate).
+- CS: the peripheral needs 8 cycles (200 ns at 40 MHz) from CS's fall to the first SCK edge in
+  modes 0 and 2, where the first bit is out before that edge, and 4 (100 ns) in modes 1 and 3;
+  and CS high for 6 cycles (150 ns) between frames, as it leaves a frame on CS's rise and has to
+  be back at the frame start for the next fall. A real 25LC256 needs less (at its fastest, a
+  lead of 50-150 ns and 50 ns high), so a controller timed to the part's minimums loses frames;
+  MCU drivers that set CS in software leave microseconds.
 """
 from __future__ import annotations
 

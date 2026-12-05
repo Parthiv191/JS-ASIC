@@ -20,7 +20,8 @@ PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 TICKS = 4                                  # ticks per engine cycle at BASE
 MDC, MDIO = 0, 1                           # line indices
-H = 17                                     # the shortest half period the compiler accepts at 2%
+SHORTEST = {"read": 19, "write": 17}       # the shortest half periods the compiler accepts at 2%
+H = SHORTEST["read"]
 PHY, VALUE = 1, 0x1622                     # the library PHY's defaults
 
 
@@ -163,13 +164,14 @@ def shortest_half(op, ppm):
 @pytest.mark.parametrize("op", ["read", "write"])
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
 def test_mdio_at_tolerance_edge_min_half_period(perm, op):
-    """Rule cross-check: at 2% the compiler accepts MDC half periods from 17 cycles for a read and
-    a write (T5-watch: the PHY and a monitor push at a frame's end, before the next preamble's
-    first edge; and in a read T3-latency: the PHY's first data bit goes out at its XFER's start,
-    after the work between the turnaround and the data), and they run clean with the full 2%
-    drift at every sub-cycle phase, in every role assignment."""
+    """Rule cross-check: at 2% the compiler accepts MDC half periods from 19 cycles for a read and
+    17 for a write (T5-watch: the PHY and a monitor push at a frame's end, before the next
+    preamble's first edge, which this library's STA makes a half period after the last frame's
+    last one; a read has more to push there, as the gaps between the STA's XFERs hold only the
+    PHY's own work, for a 2.5 MHz STA's sake, tests/test_heldout.py), and they run clean with the
+    full 2% drift at every sub-cycle phase, in every role assignment."""
     h = shortest_half(op, 20000)
-    assert h == H
+    assert h == SHORTEST[op]
     sta = perm.index(Role.P0)
     for sta_fast, phase in itertools.product((True, False), range(4)):
         fast, slow = (BASE, SLOW) if sta_fast else (SLOW, BASE)

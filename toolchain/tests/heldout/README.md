@@ -13,8 +13,11 @@ equal SCL halves; 1-Wire's read slot has a 0.5 µs high between the controller's
 device's 0; SPI's MISO changes 75-100 ns after the edge). The modules are kept as their authors
 wrote them; their own self-tests (`test_heldout*_self.py`) run with the suite.
 
-Not yet: their controllers' drives into our targets for the bidirectional protocols (set 2's
-`drives()`), where a target's answers can be checked against their decoder on the combined wire.
+**Direction B (12-05).** Set 2's controller drives (`drives()["controller"]`) forced onto the
+library's lines, with the library's target and a monitor alone on them and the oracle decoding the
+wire they share. It found the MDIO PHY too slow for a 2.5 MHz MAC (fixed) and a model run that
+ended before its last forced low did (fixed), and three limits, now documented: SPI's CS lead and
+CS high times, JTAG's TCK up to 909 kHz, and a 1-Wire monitor's read sample at 12.5 µs.
 
 
 ## Set 1 (UART, DMX512, LIN, PS/2, WS2812, HD44780)

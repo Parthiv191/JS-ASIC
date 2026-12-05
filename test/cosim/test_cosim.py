@@ -527,8 +527,11 @@ MDIO_RX = {  # what each role pushes into RX
 }
 
 
+MDIO_H = {"read": 19, "write": 17}   # the shortest half periods the compiler accepts at 2%
+
+
 def mdio(op, role, peers=True):
-    img = compile_desc(get("mdio").build(op=op, half_cycles=17))
+    img = compile_desc(get("mdio").build(op=op, half_cycles=MDIO_H[op]))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: MDIO_HOST[op]})
 
 
@@ -536,10 +539,11 @@ def mdio(op, role, peers=True):
 @cocotb.parametrize(op=["read", "write"], role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_mdio_protocol(dut, op, role):
     """The library MDIO (emu/protocols/mdio.py), Clause 22 frames at the shortest half period the
-    compiler accepts at 2% (17), as sta, phy and mon, against peers 2% slow: a cpol 0, cpha 0 lane
-    on one shared OD line for both directions, the PHY's work spread over the gaps before its
-    turnaround (a cpha 0 data owner's first bit goes out at its step's start), and frames to
-    another PHY that nobody answers (read 0xFFFF)."""
+    compiler accepts at 2% (19 for a read, 17 for a write), as sta, phy and mon, against peers 2%
+    slow: a cpol 0, cpha 0 lane on one shared OD line for both directions, the PHY's work done in
+    the gaps before the register's and the turnaround's XFERs (a cpha 0 data owner's first bit
+    goes out at its step's start) and every push at the frame's end, and frames to another PHY
+    that nobody answers (read 0xFFFF)."""
     rep = mdio(op, role)
     et = rep.trace.engines[0]
     assert et.rx == MDIO_RX[op][role] and et.tx_left == 0 and not et.events

@@ -2,18 +2,27 @@
 
 `tests/heldout/` holds senders and decoders for the library's protocols, written by agents that
 saw only the public standards, datasheets and real drivers' sources, never this repository
-(heldout/README.md). Two directions, at the 40 MHz sign-off clock:
+(heldout/README.md). Three directions, at the 40 MHz sign-off clock:
 - **their wire into our receivers:** an oracle's waveform for a named sender (the spec's fastest
   and slowest, real chips and libraries), with jitter, forced onto the line; the library's
   receiving roles run alone on it and must push exactly the data, with nothing logged;
 - **our wire into their decoders:** the library in every role, and its wire must decode to the
-  data with no spec violation, or only the ones its module documents.
+  data with no spec violation, or only the ones its module documents;
+- **their controllers into our targets** (set 2, 12-05): an oracle's controller drive for a named
+  controller forced onto the lines, the library's target and a monitor alone on them, and the
+  wire they share decoded by the oracle: the target's answers must come out right, and both must
+  push what the controller sent. The controller waits for nobody, as a real one doesn't, so this
+  checks a target against clocks our own controller never makes: the compiler checks a target
+  only against our controller, whose own instructions between steps give the target time.
 
 What the round found is fixed in the library (UART's second stop bit, PS/2's start bit and its
-wait before sending, DMX512's BREAK to BREAK). What it confirmed as documented limits is pinned
-here as such, so a fix shows up too: `xfail(strict=True)` where the library can't take a sender,
-and the exact set of violations where its wire breaks a rule on purpose or for a known reason.
+wait before sending, DMX512's BREAK to BREAK, the MDIO PHY too slow for a 2.5 MHz MAC) and the
+model (a run stopped before the last forced low ended). What it confirmed as documented limits
+is pinned here as such, so a fix shows up too: `xfail(strict=True)` where the library can't take
+a sender, and the exact set of violations where its wire breaks a rule on purpose or for a known
+reason.
 """
+import functools
 import os
 import random
 import sys
@@ -41,7 +50,9 @@ from emu.model.system import EngineSpec, Glitch, System  # noqa: E402
 from emu.protocols import get, run_roles  # noqa: E402
 from emu.protocols.dmx512 import window  # noqa: E402
 from emu.protocols.hd44780 import NIBBLE  # noqa: E402
+from emu.protocols.i2c_reg import values_for  # noqa: E402
 from emu.protocols.lin import expect  # noqa: E402
+from emu.protocols.mdio import header as mdio_header  # noqa: E402
 from emu.protocols.onewire import default_rom  # noqa: E402
 from emu.protocols.uart import parity_ok  # noqa: E402
 
@@ -78,12 +89,14 @@ def receive(img, roles, waves, names, tail):
 
 def wire(trace, img, names, start=4):
     """The library's wire as an oracle takes it: per oracle line, (tick, level) changes from
-    `start` (after the start-up drives), shifted to begin at 0. Every wire starts released (1)."""
+    `start` (after the start-up drives), shifted to begin at 0. A wire starts released (1), or low
+    where a forced low starts at tick 0."""
     idx = {ln.name: i for i, ln in enumerate(img.lines)}
     out = {}
     for hname, lname in names.items():
         edges = trace.wire_edges[idx[lname]]
-        level = 1 ^ (sum(1 for t in edges if t <= start) & 1)
+        low = any(g.wire == idx[lname] and g.start == 0 and g.value == 0 for g in trace.glitches)
+        level = (0 if low else 1) ^ (sum(1 for t in edges if t <= start) & 1)
         ch = [(0, level)]
         for t in edges:
             if t > start:
@@ -342,3 +355,220 @@ def test_onewire_our_bus_into_their_decoder():
     pay, (frames, viol) = library_wire(HO, "onewire", {}, {"dq": "dq"})
     assert [f["rom"] for f in frames] == [bytes(default_rom())] * 3
     assert not viol
+
+
+# ---------------------------------------------------------------- set 2: their controllers into our targets
+TARGET = (Role.P1, Role.MON)   # every set-2 library protocol has its controller as P0
+
+
+def serve(oracle, frames, profile, desc, names, host=(), tail=40_000, **dec):
+    """An oracle's controller drive for `frames` (Z read as released) forced onto the library's
+    lines from OFFSET, the library's target (P1, pushed `host`) and a monitor alone on them; the
+    trace and what the oracle decodes off the wire they share."""
+    drv = oracle.drives(frames, profile, CLK)["controller"]
+    waves = {k: [(t, 1 if lv < 0 else lv) for t, lv in ch] for k, ch in drv.items()}
+    img = compile_desc(desc)
+    end = max(c[-1][0] for c in waves.values()) + OFFSET
+    s = System([EngineSpec(img, r) for r in TARGET], glitches=glitches(waves, img, names, 10 * end + tail))
+    s.host_push(0, list(host))
+    t = s.run(end + tail)
+    return t, oracle.decode(wire(t, img, names, OFFSET), CLK, **dec)
+
+
+def pushed(t):
+    """What the target and the monitor pushed; neither logged anything."""
+    for et in t.engines:
+        assert not et.events, f"{et.name}: {et.events}"
+    return [et.rx for et in t.engines]
+
+
+SPI_NAMES = {"cs": "cs", "sclk": "sck", "mosi": "mosi", "miso": "miso"}
+SPI_LATE = "MISO changed  ns after the shifting edge > t_v  ns"   # spi.py's documented limit
+SPI_MODE = "mode  is not supported by the part (modes (, ))"     # the 25LC256 has modes 0 and 3
+SPI_LIMITS = {   # spi.py's docstring
+    "25lc256_5v_fastest": "SCK halves of 50 ns: MISO changes 75-100 ns after the shifting edge",
+    "25lc256_2v5_fastest": "a CS lead of 100 ns and CS high for 50 ns: the peripheral needs 200 (or 100) and 150",
+    "25lc256_1v8_fastest": "a CS lead of 150 ns and CS high for 50 ns: the peripheral needs 200 (or 100) and 150",
+}
+
+
+def spi_run(profile, mode, n=3, words=2, **timing):
+    """Their controller on our peripheral, `n` CS frames of `words` bytes each way: whether the
+    wire decodes to the frames, whether both pushed (MISO << 8) | MOSI per byte, the trace and the
+    violations."""
+    rng = random.Random(5 + mode)
+    p = dict(HS.PROFILES[profile], **timing)
+    mosi = [bytes(rng.randrange(256) for _ in range(words)) for _ in range(n)]
+    miso = [bytes(rng.randrange(256) for _ in range(words)) for _ in range(n)]
+    frames = [{"mosi": a, "miso": b, "mode": mode} for a, b in zip(mosi, miso)]
+    desc = get("spi").build(half_cycles=10, cpol=mode >> 1, cpha=mode & 1, words=words)
+    t, (got, viol) = serve(HS, frames, p, desc, SPI_NAMES, host=b"".join(miso), mode=mode, limits=p["limits"])
+    want = [(b << 8) | a for x, y in zip(mosi, miso) for a, b in zip(x, y)]
+    return got == HS.canonical(frames), [et.rx for et in t.engines] == [want, want], t, viol
+
+
+# w25q64jv_50mhz isn't here: its 10 ns SCK halves need finer ticks than a 40 MHz clock's
+@pytest.mark.parametrize("mode", [0, 1, 2, 3])
+@pytest.mark.parametrize("profile", [pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                                                              reason=SPI_LIMITS[n]))
+                                     if n in SPI_LIMITS else n for n in HS.PROFILES if n != "w25q64jv_50mhz"])
+def test_spi_their_controllers_into_our_peripheral(profile, mode):
+    """Our peripheral answers with its host's bytes and pushes what the controller sent, as does a
+    monitor; the decoder flags only MISO late against the part's 50 ns output valid time."""
+    frames_ok, rx_ok, t, viol = spi_run(profile, mode)
+    pushed(t)
+    assert frames_ok and rx_ok
+    assert kinds(viol) <= {SPI_LATE, SPI_MODE}
+
+
+@pytest.mark.parametrize("mode, lead", [(0, 200), (1, 100), (2, 200), (3, 100)])
+def test_spi_peripheral_cs_timing(mode, lead):
+    """The CS times our peripheral needs, found with this oracle (spi.py's docstring): from CS's
+    fall to the first SCK edge, 200 ns in modes 0 and 2 (the first bit is out before that edge)
+    and 100 ns in 1 and 3, after CS high for 150 ns (it leaves a frame on CS's rise). 25 ns less
+    of either breaks a frame. SCK halves of 150 ns, the 25LC256's at 1.8 V."""
+    ok = lambda **kw: all(spi_run("25lc256_1v8_fastest", mode, **kw)[:2])  # noqa: E731
+    assert ok(t_lead=lead, t_idle=150)
+    assert not ok(t_lead=lead - 25, t_idle=150)
+    assert not ok(t_lead=lead, t_idle=125)
+
+
+@pytest.mark.parametrize("profile", list(HI.PROFILES))
+def test_i2c_their_controllers_into_our_target(profile):
+    """Writes: our target ACKs its address and every byte and pushes the bytes, as does a monitor.
+    Fast mode at its fastest too, whose SCL halves (1.3 and 1.2 µs) aren't equal."""
+    rng = random.Random(6)
+    data = [bytes(rng.randrange(256) for _ in range(2)) for _ in range(2)]
+    frames = [[{"addr": 0x5A, "read": False, "data": d}] for d in data]
+    t, (got, viol) = serve(HI, frames, profile, get("i2c").build(half_cycles=200, data_bytes=2),
+                           {"sda": "sda", "scl": "scl"}, mode=HI.PROFILES[profile]["mode"])
+    assert got == HI.canonical(frames) and not viol
+    assert pushed(t) == [list(b"".join(data))] * 2
+
+
+@pytest.mark.parametrize("profile", list(HI.PROFILES))
+def test_i2c_reg_their_controllers_into_our_target(profile):
+    """Register reads with a repeated START: our target serves its values and takes the
+    controller's NACK on the last byte; it pushes the register number, a monitor the number and
+    the bytes."""
+    regs, vals = [0x0F, 0x75], values_for(2)
+    frames = [[{"addr": 0x5A, "read": False, "data": bytes([r])}, {"addr": 0x5A, "read": True, "data": bytes(vals)}]
+              for r in regs]
+    t, (got, viol) = serve(HI, frames, profile, get("i2c_reg").build(half_cycles=200, data_bytes=2),
+                           {"sda": "sda", "scl": "scl"}, mode=HI.PROFILES[profile]["mode"])
+    assert got == HI.canonical(frames) and not viol
+    assert pushed(t) == [regs, [w for r in regs for w in [r] + vals]]
+
+
+ONEWIRE_LIMITS = {   # onewire.py's docstring
+    "spec_fastest": "slots 61 µs apart: the device and a monitor follow 64 µs and more",
+    "arduino_onewire": "the controller lets go 3 µs into a read slot and our device pulls its 0 at 3.5 µs: the "
+                       "0.5 µs high reads as two slots to a spec observer (the Arduino itself, sampling at 13 µs, "
+                       "reads the bit right)",
+    "spec_slowest": "the controller holds a read slot low for 13 µs, past a monitor's sample at 12.5 µs",
+}
+
+
+@functools.lru_cache(maxsize=None)
+def onewire_run(profile):
+    """Read ROM from their controller: the transactions, the ROM, whether the wire decodes to them
+    with no violation, and what the device and a monitor pushed."""
+    rom = bytes(default_rom())
+    n = 1 if profile == "spec_slowest" else 2   # its slots are up to 400 µs: one transaction
+    frames = [{"presence": True, "rom_cmd": 0x33, "rom": rom, "data": b"", "dirs": ""}] * n
+    t, (got, viol) = serve(HO, frames, profile, get("onewire").build(), {"dq": "dq"})
+    return n, rom, got == HO.canonical(frames) and not viol, [et.rx for et in t.engines], [et.events for et in t.engines]
+
+
+def onewire_xfail(names):
+    return [pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=ONEWIRE_LIMITS[n]))
+            if n in names else n for n in HO.PROFILES]
+
+
+@pytest.mark.parametrize("profile", onewire_xfail(("spec_fastest", "arduino_onewire")))
+def test_onewire_their_controllers_into_our_device(profile):
+    """Read ROM: our device answers the reset and sends its ROM, and pushes the command."""
+    n, _, ok, (dev, _), (events, _) = onewire_run(profile)
+    assert ok and dev == [0x33] * n and not events
+
+
+@pytest.mark.parametrize("profile", onewire_xfail(("spec_fastest", "spec_slowest")))
+def test_onewire_their_controllers_past_our_monitor(profile):
+    """A monitor on the same wire pushes the command and the ROM."""
+    n, rom, _, (_, mon), (_, events) = onewire_run(profile)
+    assert mon == ([0x33] + list(rom)) * n and not events
+
+
+JTAG_NAMES = {"tck": "tck", "tms": "tms", "tdi": "tdi", "tdo": "tdo"}
+
+
+def jtag_run(profile, n=2, **timing):
+    """IDCODE reads after a Test-Logic-Reset from their controller: whether the wire decodes to
+    them with no violation, the target pushed the TDI bits and a monitor the IDCODE."""
+    rng = random.Random(8)
+    idcode = get("jtag").defaults["idcode"]
+    tdis = [rng.randrange(1 << 32) for _ in range(n)]
+    frames = [f for x in tdis for f in ({"op": "reset"}, {"op": "dr", "len": 32, "tdi": x, "tdo": idcode})]
+    t, (got, viol) = serve(HJ, frames, dict(HJ.PROFILES[profile], **timing), get("jtag").build(), JTAG_NAMES)
+    tdi_words = [w for x in tdis for w in (x & 0xFFFF, x >> 16)]
+    return got == HJ.canonical(frames) and not viol and pushed(t) == [tdi_words, [idcode & 0xFFFF, idcode >> 16] * n]
+
+
+# ftdi_mpsse_30mhz isn't here: its 17 ns TCK halves need finer ticks than a 40 MHz clock's
+@pytest.mark.parametrize("profile", [
+    pytest.param(n, marks=pytest.mark.xfail(strict=True, reason="TCK at 1 MHz: the target serves up to 909 kHz"))
+    if n == "adapter_1mhz" else n for n in HJ.PROFILES
+    if n != "ftdi_mpsse_30mhz" and (n != "static_slowest_1khz" or os.environ.get("HELDOUT_LONG") == "1")])  # 1 kHz: 45 s
+def test_jtag_their_controllers_into_our_target(profile):
+    """An IDCODE read after a Test-Logic-Reset: our target shifts the IDCODE out and pushes the
+    TDI bits; a monitor pushes the IDCODE."""
+    assert jtag_run(profile)
+
+
+def test_jtag_target_tck_limit():
+    """The fastest TCK our target serves, found with this oracle (jtag.py's docstring): halves of
+    550 ns, 22 cycles at 40 MHz (909 kHz). Its work between XFERs, which it starts after TCK's
+    fall, fits one half period; our own controller does the same work there, so the compiler,
+    which checks the target against it, accepts halves of 23 cycles."""
+    assert jtag_run("adapter_1mhz", n=1, t_period=1100, t_high=550, t_low=550)
+    assert not jtag_run("adapter_1mhz", n=1, t_period=1050, t_high=525, t_low=525)
+
+
+MDIO_LATE = "PHY-driven MDIO changed  ns after MDC rose >  ns"   # mdio.py's documented limit
+
+
+@pytest.mark.parametrize("op", ["read", "write"])
+@pytest.mark.parametrize("profile", [
+    pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                            reason="an MDC clock between frames, which the PHY counts as the next "
+                                                   "frame's (it counts 64 rises to a frame)"))
+    if n == "slow_10khz" else n for n in HM.PROFILES])
+def test_mdio_their_stas_into_our_phy(profile, op):
+    """Our PHY answers reads at Clause 22's 2.5 MHz and at Linux's bit-banged rate, and takes
+    writes; it pushes the header (and a write's data), a monitor the header and the data."""
+    regs = [29, 3, 17][:2 if profile == "slow_10khz" else 3]   # 6 ms frames: two will do
+    value = get("mdio").defaults["value"]
+    data = ([value] * 3 if op == "read" else [0xA55A, 0x0001, 0xFFFE])[:len(regs)]
+    frames = [{"op": op, "phyad": 1, "regad": r, "data": v} for r, v in zip(regs, data)]
+    t, (got, viol) = serve(HM, frames, profile, get("mdio").build(op=op), {"mdc": "mdc", "mdio": "mdio"})
+    assert got == HM.canonical(frames)
+    assert kinds(viol) <= ({MDIO_LATE} if op == "read" else set())
+    heads = [mdio_header(op, 1, r) for r in regs]
+    both = [w for h, v in zip(heads, data) for w in (h, v)]
+    assert pushed(t) == [heads if op == "read" else both, both]
+
+
+def test_mdio_phy_at_2_5_mhz():
+    """The fastest MDC our PHY serves in a read (mdio.py's docstring): halves of 180 ns, past
+    Clause 22's 200, with MDC resting 250 ns between frames for the pushes at a frame's end."""
+    value = get("mdio").defaults["value"]
+
+    def ok(half, rest):
+        p = dict(HM.PROFILES["spec_fastest"], t_low=half, t_high=half, t_high_rd=half, t_sta=half // 2, t_gap=rest)
+        regs = [29, 3, 17]
+        frames = [{"op": "read", "phyad": 1, "regad": r, "data": value} for r in regs]
+        t, (got, _) = serve(HM, frames, p, get("mdio").build(op="read"), {"mdc": "mdc", "mdio": "mdio"})
+        heads = [mdio_header("read", 1, r) for r in regs]
+        return got == HM.canonical(frames) and pushed(t) == [heads, [w for h in heads for w in (h, value)]]
+    assert ok(180, 250) and ok(200, 250)
+    assert not ok(170, 250) and not ok(200, 200)
