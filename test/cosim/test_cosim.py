@@ -5,7 +5,9 @@ names (an event happens, a value changes, a flag changes what is compared), so n
 without testing it."""
 import os
 import random
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import cocotb
 
@@ -951,3 +953,119 @@ async def expect_gap(dut, rep, role, gap):
         if e.mismatch is None or not gap(e.mismatch):
             raise RuntimeError(f"failed for another reason than its gap:\n{e}") from e
         raise
+
+
+# ---------------------------------------------------------------- held-out controllers into our targets
+# toolchain/tests/heldout: oracles written apart from the repository (its README). Their controller
+# drives the RTL's target or monitor through forced lows, as in toolchain/tests/test_heldout.py,
+# here on the RTL: timing our own controller never makes (other half periods, CS leads, MDC at
+# 2.5 MHz), compared step by step with the model.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "toolchain" / "tests" / "heldout"))
+import i2c as HI  # noqa: E402
+import jtag as HJ  # noqa: E402
+import mdio as HM  # noqa: E402
+import onewire as HO  # noqa: E402
+import spi as HS  # noqa: E402
+
+HELD_OFFSET = 400   # ticks before the controller's tick 0: the RTL's engine starts first
+
+
+HELD_CLOCKS = {"sclk", "scl", "mdc", "tck"}   # the oracles' clock lines
+
+
+def their_glitches(img, drive, names, hold=2000):
+    """A controller's drive (Z released) as forced lows from HELD_OFFSET. A line that ends low stays
+    low past the drive's last change, then reads its pull-up's 1: a data line `hold` // 2 ticks
+    after it, a clock `hold`. The followers sample those lines at the clock's edge (MDIO's and
+    JTAG's do, after every frame), so no data line changes in the tick of a clock edge."""
+    idx = {ln.name: i for i, ln in enumerate(img.lines)}
+    last = max(c[-1][0] for c in drive.values()) + HELD_OFFSET
+    out = []
+    for name, changes in drive.items():
+        if name not in names:
+            continue
+        end = last + (hold if name in HELD_CLOCKS else hold // 2)
+        lv = lambda v: 1 if v < 0 else v  # noqa: E731
+        segs = [(0, lv(changes[0][1]))] + [(t + HELD_OFFSET, lv(v)) for t, v in changes]
+        for (t0, v), nxt in zip(segs, segs[1:] + [None]):
+            t1 = nxt[0] if nxt is not None else end
+            if v == 0 and t1 > t0:
+                out.append(Glitch(idx[names[name]], t0, t1 - t0, 0))
+    return out
+
+
+def held_case(case):
+    """(image, the controller's forced lows, the target's host words, RX per role, max ticks)."""
+    if case.startswith("spi"):
+        mode = int(case[-1])
+        mosi, miso = [0x82, 0xB7, 0x0E, 0xEE], [0x50, 0x39, 0xBE, 0xF0]   # TX_DEPTH words, written before RUN
+        frames = [{"mosi": bytes(mosi[k:k + 2]), "miso": bytes(miso[k:k + 2]), "mode": mode} for k in (0, 2)]
+        img = compile_desc(get("spi").build(half_cycles=10, cpol=mode >> 1, cpha=mode & 1, words=2))
+        drive = HS.drives(frames, "arduino_avr_4mhz", 40_000_000)["controller"]
+        names = {"cs": "cs", "sclk": "sck", "mosi": "mosi"}
+        rx = [(b << 8) | a for a, b in zip(mosi, miso)]
+        return img, their_glitches(img, drive, names), miso, {Role.P1: rx, Role.MON: rx}, 50_000
+    if case in ("i2c", "i2c_reg"):
+        if case == "i2c":
+            frames = [[{"addr": 0x5A, "read": False, "data": bytes([0x12, 0x34])}],
+                      [{"addr": 0x5A, "read": False, "data": bytes([0xA5, 0x0F])}]]
+            rx = {Role.P1: [0x12, 0x34, 0xA5, 0x0F], Role.MON: [0x12, 0x34, 0xA5, 0x0F]}
+        else:
+            from emu.protocols.i2c_reg import values_for
+            vals = values_for(2)
+            frames = [[{"addr": 0x5A, "read": False, "data": bytes([r])}, {"addr": 0x5A, "read": True, "data": bytes(vals)}]
+                      for r in (0x0F, 0x75)]
+            rx = {Role.P1: [0x0F, 0x75], Role.MON: [0x0F] + vals + [0x75] + vals}
+        img = compile_desc(get(case).build(half_cycles=200, data_bytes=2))
+        drive = HI.drives(frames, "fast_fastest", 40_000_000)["controller"]
+        return img, their_glitches(img, drive, {"sda": "sda", "scl": "scl"}), [], rx, 50_000
+    if case.startswith("mdio"):
+        op = case.split("_")[1]
+        regs, value = [29, 3, 17], get("mdio").defaults["value"]
+        data = [value] * 3 if op == "read" else [0xA55A, 0x0001, 0xFFFE]
+        frames = [{"op": op, "phyad": 1, "regad": r, "data": v} for r, v in zip(regs, data)]
+        img = compile_desc(get("mdio").build(op=op))
+        drive = HM.drives(frames, "spec_fastest", 40_000_000)["controller"]
+        heads = [(read_header if op == "read" else write_header)(1, r) for r in regs]
+        both = [w for h, v in zip(heads, data) for w in (h, v)]
+        rx = {Role.P1: heads if op == "read" else both, Role.MON: both}
+        return img, their_glitches(img, drive, {"mdc": "mdc", "mdio": "mdio"}), [], rx, 50_000
+    if case == "jtag":
+        tdi = 0x13579BDF
+        frames = [{"op": "reset"}, {"op": "dr", "len": 32, "tdi": tdi, "tdo": DEFAULT_IDCODE}]
+        img = compile_desc(get("jtag").build())
+        drive = HJ.drives(frames, "bitbang_100khz_late_data", 40_000_000)["controller"]
+        names = {"tck": "tck", "tms": "tms", "tdi": "tdi"}
+        rx = {Role.P1: [tdi & 0xFFFF, tdi >> 16], Role.MON: [DEFAULT_IDCODE & 0xFFFF, DEFAULT_IDCODE >> 16]}
+        return img, their_glitches(img, drive, names), [], rx, 100_000
+    assert case == "onewire"
+    rom = bytes(default_rom())
+    frames = [{"presence": True, "rom_cmd": READ_ROM, "rom": rom, "data": b"", "dirs": ""}]
+    img = compile_desc(get("onewire").build())
+    drive = HO.drives(frames, "an126_standard", 40_000_000)["controller"]
+    rx = {Role.P1: [READ_ROM], Role.MON: [READ_ROM] + list(rom)}
+    return img, their_glitches(img, drive, {"dq": "dq"}), [], rx, 400_000
+
+
+HELD_CASES = ["spi_mode0", "spi_mode3", "i2c", "i2c_reg", "mdio_read", "mdio_write", "jtag", "onewire"]
+# a 1-Wire monitor pushes 9 words, past RX_DEPTH, and the harness reads RX after the run
+HELD = [(c, r) for c in HELD_CASES for r in (Role.P1, Role.MON) if (c, r) != ("onewire", Role.MON)]
+# gate level: three short targets (the rest take cosim_gl 10 minutes more; AN126's 1-Wire alone 7)
+HELD_GL = [("spi_mode0", Role.P1), ("i2c", Role.P1), ("mdio_read", Role.P1)]
+
+
+@cocotb.test()
+@cocotb.parametrize(cr=HELD_GL if GATES else HELD)
+async def test_their_controllers_into_our_targets(dut, cr):
+    """A held-out controller (Arduino's 4 MHz SPI, fast mode I2C at its fastest, MDIO at Clause
+    22's 2.5 MHz, a 100 kHz bit-banged JTAG, AN126's 1-Wire) drives the RTL's target, or its
+    monitor with the model's target beside it, and no controller of ours: the RTL must push what
+    the controller sent, with nothing logged, and match the model step by step."""
+    case, role = cr
+    img, gl, words, rx, ticks = held_case(case)
+    specs = [EngineSpec(img, role)] + ([EngineSpec(img, Role.P1)] if role == Role.MON else [])
+    rep = replay(specs, 0, glitches=gl, tx={0 if role == Role.P1 else 1: words}, max_ticks=ticks)
+    et = rep.trace.engines[0]
+    assert et.rx == rx[role] and not et.events, (et.rx, et.events)
+    await cosim(dut, rep, role, sample2=case.startswith(("spi", "jtag")))   # a duplex MON samples data2 too
+
