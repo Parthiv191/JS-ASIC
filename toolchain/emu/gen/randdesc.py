@@ -10,7 +10,9 @@ split so that R2 holds by construction:
 Everything else is left to chance, and the compiler's timing rules and R2-edge decide what is
 accepted.
 
-Two families. `random_recipe` draws UART-style frames and clocked XFERs on point-to-point lines.
+Three families. `random_recipe` draws UART-style frames and clocked XFERs on point-to-point lines;
+`random_fz_recipe` adds the fuzzer to them (isa §4.6): FZ ops in one party's prep blocks and
+`src = FZ` in some of its frames.
 `random_bus_recipe` draws an I2C bus, where the controller a owns SCL: transactions (START, bytes
 and ACKs, a STOP or a repeated START) built from clocked XFERs and from plain COND, HOLD and RAW
 drives on SDA, SCL and a spare line, with random drives and edits mixed in and HALTs in role
@@ -57,10 +59,11 @@ class Frame:
     owner: str                     # the step owner (the data line's owner)
     line: int                      # the data line (index into Recipe.lines)
     n: int
-    src: str                       # "zero" | "ones" | "fifo" (clocked only) | a register
+    src: str                       # "zero" | "ones" | "fifo" (clocked only) | "fz" (the fuzzing party's) | a register
     dst: str                       # "discard" | "fifo" | a register
     msb: bool = False
-    prep: tuple[tuple, ...] = ()   # ("li", rd, imm) | ("pop", rd) | ("alu", op, rd, imm) | ("delay", n), in only(owner)
+    prep: tuple[tuple, ...] = ()   # ("li", rd, imm) | ("pop", rd) | ("alu", op, rd, imm) | ("delay", n), in only(owner);
+    #                                ("fz_next", rd) | ("fz_tok", ra) | ("fz_end", rd), the fuzzing party's only
     skip_on: str | None = None     # a wire register: BR NZ over this frame
     wait: tuple[int, int] | None = None  # a COND's (nom, min), max INF (None: the default profile); a HOLD's nom
     edge: str | None = None        # "cond": "fall" | "rise"
@@ -69,6 +72,7 @@ class Frame:
     abort: bool = False            # the step has ABORT (a lead block's successor, or a step in its exit)
     on: str | None = None          # "lead": the register its exit is taken on (r7: once; r0: an ACK)
     body: tuple = ()               # "lead": the exit's frames, a bus COND last
+    fzprep: tuple[tuple, ...] = () # FZ ops in only(the fuzzing party), after `prep`: before a frame it may only follow
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,7 @@ class Recipe:
     abort: int | None = None       # abort_pc's frame (len(frames): the final HALT), with lead blocks
     order: tuple[int, ...] | None = None  # the order the lines are declared in, so line k of the image
     #                                       is lines[order[k]] (None: as listed); frames name lines by index
+    fz: str | None = None          # the fuzzing party (its FZ ops need engine 0, isa §4.6), or none
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -102,11 +107,13 @@ class Recipe:
     def from_json(d: dict) -> "Recipe":
         def frame(f: dict) -> Frame:
             return Frame(**{**f, "prep": tuple(tuple(p) for p in f["prep"]),
+                            "fzprep": tuple(tuple(p) for p in f.get("fzprep", ())),
                             "wait": tuple(f["wait"]) if f.get("wait") else None,
                             "body": tuple(frame(g) for g in f.get("body", ()))})
         return Recipe(d["seed"], tuple(Line(**ln) for ln in d["lines"]), tuple(frame(f) for f in d["frames"]),
                       d["P"], d["H"], Lane(**d["lane"]) if d["lane"] else None, d["ppm"], d.get("loops", 1),
-                      d.get("bus"), d.get("abort"), tuple(d["order"]) if d.get("order") else None)
+                      d.get("bus"), d.get("abort"), tuple(d["order"]) if d.get("order") else None,
+                      d.get("fz"))
 
 
 def random_recipe(seed: int) -> Recipe:
@@ -152,6 +159,63 @@ def random_recipe(seed: int) -> Recipe:
             written.append(dst)
     return Recipe(seed, tuple(lines), tuple(frames), P=P, H=rng.randint(6, 25), lane=lane,
                   ppm=rng.choice((20000, 20000, 20000, 5000, 0)), loops=rng.choice((1, 1, 1, 2, 3)))
+
+
+FZ_P = 0.5     # a fuzzing party's frame sends src = FZ
+
+
+def random_fz_recipe(seed: int) -> Recipe:
+    """A `random_recipe` with the fuzzer added, drawn from a second stream so the lines family's
+    recipes stay as they were. The fuzzing party is one that owns a frame. Its first frame starts
+    with fz.next (usually) and its last ends its prep with fz.end (usually); between them FZ ops
+    come at random, so fz.next while armed, fz.end while disarmed and fz.tok either way all occur.
+    Some go before the other party's frames too (`fzprep`), which the fuzzing party only follows:
+    there the compiler must count an op's cycles (isa §4.6) for it to watch the edge in time.
+    fz.tok queues a register some frame or prep wrote, when there is one, and recipes loop more
+    often than the lines family's, so a run has several fz.next / fz.end pairs. Results go to prep
+    registers."""
+    base = random_recipe(seed)
+    rng = random.Random(seed * 2654435761 + 7)
+    base = replace(base, loops=rng.choice((base.loops, 2, 3, 4)))
+    owners = sorted({f.owner for f in base.frames})
+    fz = rng.choice(owners)
+    mine = [i for i, f in enumerate(base.frames) if f.owner == fz]
+    frames = list(base.frames)
+    written: list[str] = []        # registers the fuzzing party holds values in: wire dsts, its prep's
+    for f in base.frames:
+        written += [f.dst] if f.dst in WIRE_REGS else []
+        if f.owner == fz:
+            written += [p[2] if p[0] == "alu" else p[1] for p in f.prep if p[0] in ("li", "pop", "alu")]
+
+    def tok_reg() -> str:
+        return rng.choice(written) if written and rng.random() < 0.8 else rng.choice(PREP_REGS + WIRE_REGS)
+
+    for k, i in enumerate(mine):
+        f = frames[i]
+        prep = list(f.prep)
+        for _ in range(rng.choice((0, 0, 1, 2))):
+            op = rng.choice(("fz_next", "fz_tok", "fz_tok", "fz_end"))
+            reg = tok_reg() if op == "fz_tok" else rng.choice(PREP_REGS)
+            prep.insert(rng.randint(0, len(prep)), (op, reg))
+        if k == 0 and rng.random() < 0.85:
+            prep.insert(0, ("fz_next", rng.choice(PREP_REGS)))
+        if k == len(mine) - 1 and rng.random() < 0.7:
+            prep.append(("fz_end", rng.choice(PREP_REGS)))
+        src = "fz" if rng.random() < FZ_P else f.src
+        frames[i] = replace(f, prep=tuple(prep), src=src)
+    for i, f in enumerate(frames):
+        if f.owner != fz and rng.random() < 0.4:
+            op = rng.choice(("fz_next", "fz_tok", "fz_end"))
+            # a wait whose min is near its nom, so the run's edge comes about where the compiler's
+            # worst case puts it, and an op's cycles decide whether the fuzzing party is in time
+            nom = rng.randint(1, 3 * base.P) + (48 if op == "fz_next" else 40 if op == "fz_end" else 0)
+            wait = (nom, max(0, nom - rng.randint(0, 6))) if f.kind == "uart" and rng.random() < 0.7 else f.wait
+            frames[i] = replace(f, fzprep=((op, tok_reg() if op == "fz_tok" else rng.choice(PREP_REGS)),), wait=wait)
+    if not any(p[0].startswith("fz") for f in frames for p in f.prep + f.fzprep):
+        # R3-fz names the fuzzing party by its FZ ops: src = FZ alone has none
+        f = frames[mine[0]]
+        frames[mine[0]] = replace(f, prep=(("fz_tok", rng.choice(PREP_REGS)),) + f.prep)
+    return replace(base, frames=tuple(frames), fz=fz)
 
 
 SDA, SCL, X = 0, 1, 2   # the bus family's lines: SDA (OD, shared), SCL (OD, a's) and x (push-pull)
@@ -479,6 +543,10 @@ def build(r: Recipe) -> Description:
                 steps_of(f)
         elif in_block:
             steps_of(f)
+        if f.fzprep:
+            with d.only(r.fz):
+                for op, reg in f.fzprep:
+                    getattr(d, op)(reg)
         if f.kind == "uart":
             ln = refs[f.line]
             idle = r.lines[f.line].idle
@@ -520,6 +588,8 @@ def build(r: Recipe) -> Description:
                 d.pop(p[1])
             elif p[0] == "alu":
                 d.alu(p[1], p[2], p[2], p[3])
+            elif p[0] in ("fz_next", "fz_tok", "fz_end"):
+                getattr(d, p[0])(p[1])
             else:
                 d.raw_delay(p[1])
         if f.kind == "raw" and f.level is None:
@@ -573,7 +643,8 @@ def _alu(op: str, a: int, b: int) -> int:
 
 def expected_values(r: Recipe, words: dict[str, list[int]]) -> list[int]:
     """Each XFER's value, in program order, from the recipe alone: the reference the model's
-    records must match (the `value` oracle). `words` are each party's host words."""
+    records must match (the `value` oracle). `words` are each party's host words. With FZ, for a
+    run with no fuzz unit (isa §4.6): fz.next and fz.end write 0, and src = FZ reads 0."""
     wire = {reg: 0 for reg in WIRE_REGS}
     prep = {p: {reg: 0 for reg in PREP_REGS} for p in PARTIES}
     queue = {p: deque(words[p]) for p in PARTIES}
@@ -582,6 +653,9 @@ def expected_values(r: Recipe, words: dict[str, list[int]]) -> list[int]:
         for f in r.frames:
             if f.skip_on is not None and wire[f.skip_on]:
                 continue
+            for op, reg in f.fzprep:
+                if op != "fz_tok":
+                    prep[r.fz][reg] = 0
             regs = prep.get(f.owner)   # (a SHARED HOLD has no prep)
             for p in f.prep:
                 if p[0] == "li":
@@ -590,12 +664,14 @@ def expected_values(r: Recipe, words: dict[str, list[int]]) -> list[int]:
                     regs[p[1]] = queue[f.owner].popleft() & MASK16
                 elif p[0] == "alu":
                     regs[p[2]] = _alu(p[1], regs[p[2]], p[3])
+                elif p[0] in ("fz_next", "fz_end"):
+                    regs[p[1]] = 0
             if f.kind == "li":
                 wire[f.dst] = f.imm & MASK16
             if f.kind not in ("uart", "clocked"):
                 continue
             mask = (1 << f.n) - 1
-            if f.src == "zero":
+            if f.src in ("zero", "fz"):
                 v = 0
             elif f.src == "ones":
                 v = mask

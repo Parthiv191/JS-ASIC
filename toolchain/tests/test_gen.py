@@ -141,6 +141,30 @@ def test_a_pop_that_doesnt_wait_fails_only_with_a_late_host(monkeypatch):
     assert campaign(seed=5, iters=120, envs=3).failures == []
 
 
+# ---- the fuzzer family: the lines family with FZ ops and src = FZ (emu/gen/randdesc.py)
+def test_fz_programs_pass_the_oracles():
+    """With no fuzz unit (isa §4.6) fz.next and fz.end write 0 and src = FZ reads 0, so the value
+    oracle stays exact; either party fuzzes, on engine 0; the FZ ops' cycles are in the compiler's
+    timing rules. Co-sim runs the family with the unit on."""
+    from emu.gen.randdesc import random_fz_recipe
+    rep = campaign(seed=3, iters=150, family="fz")
+    assert rep.accepted >= 60 and rep.structural == []
+    assert [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+    drawn = [random_fz_recipe(s) for s in range(60)]
+    assert {r.fz for r in drawn} == {"a", "b"}
+    ops = {p[0] for r in drawn for f in r.frames for p in f.prep + f.fzprep}
+    assert {"fz_next", "fz_tok", "fz_end"} <= ops and any(f.src == "fz" for r in drawn for f in r.frames)
+
+
+def test_a_planted_fz_cost_bug_fails_the_fz_campaign(monkeypatch):
+    """fz.tok taking 14 cycles on the model, not 2 (isa §4.6): before a frame the fuzzing party
+    only follows, it starts watching too late."""
+    from emu.isa import FzOp
+    monkeypatch.setitem(engine.FZ_COST, FzOp.TOK, engine.FZ_COST[FzOp.TOK] + 12)
+    rep = campaign(seed=7, iters=200, family="fz")
+    assert rep.failures, "the planted bug went unseen"
+
+
 # ---- the bus family: I2C programs with plain drives and HALTs (emu/gen/randdesc.py)
 def test_bus_recipes_are_deterministic_and_round_trip():
     import random
