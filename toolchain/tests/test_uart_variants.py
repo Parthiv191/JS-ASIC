@@ -134,7 +134,10 @@ def test_a_flipped_bit_fails_the_parity_check():
 def test_two_stop_bits_framing_error():
     """With two stop bits the receivers check the first in its middle, as real UARTs do: pulled
     low there it is a framing error, and they abort and resync on the next start edge. The
-    second isn't checked."""
+    second isn't checked: a glitch early in it looks like a start edge, which they reject at the
+    start bit's middle (LEVEL, ABORT), as a real UART rejects a false start, in time for the
+    next frame's start edge. (Until 12-04 the transmitter sent one stop bit, so this glitch fell
+    in the next start bit and the test passed without testing anything.)"""
     data = [0x11, 0x22, 0x33]
     perm = (Role.P0, Role.P1, Role.MON)
     desc = get("uart").build(bit_cycles=P, stop_bits=2)
@@ -145,11 +148,13 @@ def test_two_stop_bits_framing_error():
     for i in (1, 2):
         assert [e.kind for e in t.engines[i].events] == ["LEVEL", "ABORT"]
         assert t.engines[i].rx == data
-    stop2 = stop1 + P                                      # the second stop bit's middle
+    assert start_edge(clean, 2) - start_edge(clean, 1) == 11 * P   # 1 + 8 + 2 bits
+    stop2 = stop1 + 3 * P // 4                             # a quarter into the second stop bit
     t = run_roles(desc, perm, {"tx": data}, glitches=[Glitch(0, stop2 - 4, 8, 0)])
-    for i in (0, 1, 2):
-        assert not t.engines[i].events
-    assert t.engines[1].rx == t.engines[2].rx == data
+    assert not t.engines[0].events
+    for i in (1, 2):
+        assert [e.kind for e in t.engines[i].events] == ["LEVEL", "ABORT"]
+        assert t.engines[i].rx == data
 
 
 @pytest.mark.parametrize("parity", ["none", "even"])
