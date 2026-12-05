@@ -11,9 +11,10 @@ saw only the public standards, datasheets and real drivers' sources, never this 
 - **their controllers into our targets** (set 2, 12-05): an oracle's controller drive for a named
   controller forced onto the lines, the library's target and a monitor alone on them, and the
   wire they share decoded by the oracle: the target's answers must come out right, and both must
-  push what the controller sent. The controller waits for nobody, as a real one doesn't, so this
-  checks a target against clocks our own controller never makes: the compiler checks a target
-  only against our controller, whose own instructions between steps give the target time.
+  push what the controller sent. This checks a target at other controllers' timing: the
+  compiler checks it only at the timing its description names, which our own controller keeps
+  (half periods of `half_cycles`, a CS lead of one, MDIO frames back to back), and the library
+  builds at slower rates than the protocols allow (MDIO at 800 kHz, Clause 22 up to 2.5 MHz).
 
 What the round found is fixed in the library (UART's second stop bit, PS/2's start bit and its
 wait before sending, DMX512's BREAK to BREAK, the MDIO PHY too slow for a 2.5 MHz MAC) and the
@@ -531,8 +532,8 @@ def test_jtag_their_controllers_into_our_target(profile):
 def test_jtag_target_tck_limit():
     """The fastest TCK our target serves, found with this oracle (jtag.py's docstring): halves of
     550 ns, 22 cycles at 40 MHz (909 kHz). Its work between XFERs, which it starts after TCK's
-    fall, fits one half period; our own controller does the same work there, so the compiler,
-    which checks the target against it, accepts halves of 23 cycles."""
+    fall, fits one half period; the compiler, which checks a free-running TCK at the description's
+    half period with 2% drift, accepts halves of 23 cycles."""
     assert jtag_run("adapter_1mhz", n=1, t_period=1100, t_high=550, t_low=550)
     assert not jtag_run("adapter_1mhz", n=1, t_period=1050, t_high=525, t_low=525)
 

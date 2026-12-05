@@ -33,9 +33,9 @@ Limits:
 - Speed: the target serves TCK up to 909 kHz (half periods from 22 cycles, 550 ns at 40 MHz;
   tests/test_heldout.py, with a held-out controller). Between XFERs it unpacks the bits it read
   (up to 7 ALUs and a ROLE_IF), which it starts after TCK's fall, and its next TDO bit goes out
-  only then: one half period has to hold that. Our own controller does the same work between
-  the same XFERs, so the compiler, which checks the target against it, accepts 23 cycles; a
-  debugger's adapter that runs TCK freely at 1 MHz or more gets bit 31 wrong.
+  only then: one half period has to hold that. The compiler, which checks a free-running TCK at
+  the description's half period with 2% drift, accepts 23 cycles; a debugger's adapter at 1 MHz
+  or more gets bit 31 wrong.
 """
 from __future__ import annotations
 
