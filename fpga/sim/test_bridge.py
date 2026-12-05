@@ -304,3 +304,78 @@ async def test_loopback_layer_as_bringup_runs_it(dut):
     w.cancel()
     assert any(oe[n:]), "without LOOPBACK the transmitter drives its pad"
     assert [r[0] for r in res] == [r[1] for r in res], "through the pads the frame arrives too"
+
+
+@cocotb.test()
+async def test_random_layer_as_bringup_runs_it(dut):
+    """Layer 6's random programs with host/bringup.py's own code (layer_random through emu_host
+    and the bridge): the first program from each of emu/gen's two families, both parties on the
+    chip under LOOPBACK, each engine's RX, r0-r7, FIFO counts, HALTED and VIOL against the model.
+    No pad is driven. The board runs a thousand of them."""
+    from itertools import count
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    oe = []
+
+    async def watch():
+        while True:
+            await ClockCycles(dut.clk, 1)
+            oe.append(int(dut.u_chip.uio_oe.value))
+    w = cocotb.start_soon(watch())
+    chip = Chip(Bridge(SimPort(dut)))
+    for fam in bringup.FAMILIES:
+        seed = next(s for s in count(bringup.RANDOM_SEED)
+                    if bringup.FAMILIES[s % 2] == fam and bringup.random_case(s, fam) is not None)
+        tally = await bridge(bringup.layer_random)(chip, 1, seed)
+        assert tally["programs"] == 1
+    w.cancel()
+    assert oe and not any(oe), "a pad was driven under LOOPBACK"
+
+
+@cocotb.test()
+async def test_library_layer_as_bringup_runs_it(dut):
+    """Layer 6's library cases with host/bringup.py's own code (layer_library through emu_host and
+    the bridge), on one of them: LIN, where both parties have host words, both ways. The board
+    runs all 15 (co-sim's two-engine cases)."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    await bridge(bringup.layer_library)(chip, ("lin",))
+
+
+@cocotb.test()
+async def test_fuzz_layer_as_bringup_runs_it(dut):
+    """Layer 6's fz programs with host/bringup.py's own code (layer_fuzz through emu_host and the
+    bridge), on the first two, back to back as on the board: the unit set up over the host port
+    (FZ_CTRL's clear and reset, the configuration, the seed slots), both engines under LOOPBACK,
+    then each engine's end state and the unit's (findings, LFSR, status, staged message, corpus,
+    bitmap) against the model. The first logs a finding, so the second fails unless the reset
+    clears it."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    tally = await bridge(bringup.layer_fuzz)(chip, 2)
+    assert tally["programs"] == 2 and tally["findings"] > 0
+
+
+@cocotb.test(expect_fail=True)
+async def test_src_fz_before_fz_next_reads_0_after_another_program(dut):
+    """isa §4.6 (#116): before the first fz.next after FZ_CTRL.clear nothing is staged, so src = FZ
+    reads 0. fz program 60086 sends src = FZ in its first frame; run after 60085 with no chip reset
+    between (as the board runs them), the RTL sends 60085's last prefetched byte instead, since
+    neither FZ_CTRL bit resets the stream: both engines' r4 read 33, the model's 0. Found on the
+    board (verification.md §5.8); co-sim can't see it, as every co-sim run starts from a chip
+    reset. Expected to fail until devOps's fix: then drop expect_fail."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    for s in (60085, 60086):
+        img, roles, words, t, cfg, seeds, unit = bringup.fuzz_case(s)
+        d = await bridge(bringup.both_run)(chip, img, roles, words, t,
+                                           before_load=lambda c, cfg=cfg, seeds=seeds: bringup.fz_setup(c, cfg, seeds))
+        d += await bridge(bringup.fz_compare)(chip, unit)
+        assert d == [], f"fz program {s}: {d}"

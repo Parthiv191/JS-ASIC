@@ -15,6 +15,7 @@ import time
 
 ENG0 = 0x2000
 E_ROLE, E_STATUS, E_FIFO_COUNTS, E_PC, E_VIOL = 0x00, 0x02, 0x03, 0x04, 0x06
+E_FV_PC, E_FV_KIND, E_NOW = 0x0C, 0x0E, 0x1A
 E_REG_SEL, E_REG_DATA, E_TXDATA, E_RXDATA = 0x12, 0x14, 0x30, 0x32
 ID, VERSION, SCRATCH, STATUS, RUN, SOFT_RESET = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05
 CHUNK = 4096   # bytes per write frame; the address advances between frames
@@ -125,3 +126,13 @@ class Chip:
         (st,) = self.read(base + E_STATUS, 1)
         return {"running": st & 1, "halted": st >> 1 & 1, "pc": self.read16(base + E_PC),
                 "viol": self.read16(base + E_VIOL)}
+
+    def first_viol(self, engine: int) -> tuple[int, int]:
+        """(FIRST_VIOL_PC, FIRST_VIOL_KIND): the first violation's PC and kind (isa §7)."""
+        base = ENG0 + 0x100 * engine
+        return self.read16(base + E_FV_PC), self.read(base + E_FV_KIND, 1)[0]
+
+    def now(self, engine: int) -> int:
+        """NOW, the engine's 24-bit cycle counter (architecture §4)."""
+        b = self.read(ENG0 + 0x100 * engine + E_NOW, 3)
+        return b[0] | b[1] << 8 | b[2] << 16

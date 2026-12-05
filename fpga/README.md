@@ -55,6 +55,9 @@ All switches down.
 | 4 program SRAM | `... sram` | 2048 random bytes read back |
 | 5 one engine | `... engine` | engine 0 halts with r0–r2 = 0x1234, 0x0FF0, 0x1DC4 |
 | 6 LOOPBACK | nothing on Pmod JB (unplug any device: nothing there is driven, and none is needed); `... loopback`, then `... loopback --repeat 100` | `STATUS.loopback` 1, then for each of 15 cases (UART 115200 and 2.1 Mbaud, SPI modes 0–3 at 0.8 and 2 MHz, I2C write at 100 kHz, 385 kHz and 1 MHz, I2C register read with ACK and with NACK) and each way (`engine 0 -> 1`, `engine 1 -> 0`) an `ok` line for RX (engine 0, engine 1), matching the model's run of the same roles, and one for VIOL [0, 0]: 61 `ok` lines, then `all checks passed`. A `FAIL` line names the case, the way and what each engine received |
+| 6 library | as 6; `... library` (`all` runs it too) | co-sim's 15 two-engine cases (every library protocol: UART 8N1 and 8O2, SPI modes 0 and 3, I2C write and register read, PS/2, 1-Wire, WS2812, HD44780, JTAG, MDIO read and write, DMX512, LIN), each way: an `ok` line with nothing differing from the model in what the host reads after the run (each engine's RX, r0–r7, TX words left, HALTED, VIOL and FIRST_VIOL) |
+| 6 random | as 6; `... random --programs 1000` (`--seed` to start elsewhere; 50000 by default) | emu/gen's random two-party programs (the lines and bus families in turn), both parties on the chip: the same end state, and for an engine that halts its NOW, which stops at the HALT, so the HALT's cycle to the clk. A progress count, then the tally |
+| 6 fuzz | as 6; `... fuzz --programs 200` (seeds from 60000) | emu/gen's fz-family programs, the fuzzing party on engine 0 and the unit set up over the host port (a drawn configuration and seed slots): the same end state, and the unit's findings, LFSR, status, staged message, corpus and bitmap against the model's unit. On `main`'s RTL of 12-05 it fails until devOps fixes the two fuzz unit bugs it found (`docs/design/verification.md` §5.8) |
 | 7a UART to a device (M1) | the microcontroller's UART RX on JB pin 1 at 115200 8N1 (3.3 V), ground shared; `... uart-tx` | it prints "Hello from the JS-ASIC engine"; TX drains, no violations, the engine waits on POP |
 | 7b UART from a device | the microcontroller's UART TX on JB pin 1 instead; `... uart-rx`, then send 4 bytes | the bytes arrive in RX, no violations |
 | 7c I2C read (demo step 8) | an I2C EEPROM or sensor: SDA on JB pin 1, SCL on JB pin 2, 3.3 V, ground, 2.2–4.7 kΩ pull-ups on both (breakouts usually have them); `... i2c-read --addr 0x50 --reg 0x00 --n 2` (a sensor: its address and WHO_AM_I register) | the bytes, no NACK (0x100), no violations; 100 kHz with a repeated START, the last byte NACKed |
@@ -63,6 +66,8 @@ All switches down.
 Layers 1–7b also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
 the board points at the board, the pins or the build, not the sequence. Layer 6 runs there with
 `bringup.py`'s own code (`layer_loopback` through `emu_host` and the bridge, in a cocotb bridge
-thread) on 4 of its 15 cases, both ways, and checks that no pad is driven. 7c and 7d don't yet; the
+thread) on 4 of its 15 cases, both ways, and checks that no pad is driven; the library, random and
+fuzz layers run there on one case each (LIN both ways, a program from each random family, one fz
+program). 7c and 7d don't yet; the
 engine side of each runs in co-sim (`test/cosim`: the library I2C register read and SPI in every
 role), so for them the bridge and the pads are what's untested off the board.

@@ -184,3 +184,162 @@ def test_spi_jedec_layer_sends_9f_and_decodes_miso():
     assert port.tx == [0, 0x9F, 0, 0, 0]
     assert port.mem[ENG0] == 0 and port.mem[0x04] == 0b01
 
+
+
+class ModelChip:
+    """A stand-in for Chip that answers the host reads both_run makes with the model's own end
+    state, as a chip that matches it would; `bad` overrides one engine's reply."""
+
+    def __init__(self, trace, img, bad=None):
+        from emu.cosim import status
+        self.t, self.img, self.bad, self.status_of = trace, img, bad or {}, status
+        self.writes = []
+
+    def write(self, addr, data, pair=False):
+        self.writes.append((addr, list(data)))
+
+    def load(self, img):
+        self.writes.append(("load", img))
+
+    def set_role(self, e, r):
+        self.writes.append(("role", e, int(r)))
+
+    def tx_push(self, e, words):
+        self.writes.append(("tx", e, list(words)))
+
+    def run(self, mask):
+        self.writes.append(("run", mask))
+
+    def now(self, e):
+        h = self.t.engines[e].halt_cycle
+        return self._get(e, "now", self.t.ticks + 1000 if h is None else h)
+
+    def _get(self, e, k, v):
+        return self.bad.get((e, k), v)
+
+    def status(self, e):
+        et = self.t.engines[e]
+        return {"running": 1, "halted": self._get(e, "halted", int(et.halted)), "pc": 0,
+                "viol": self._get(e, "viol", self.status_of(self.t, e, self.img).viol)}
+
+    def fifo_counts(self, e):
+        return self._get(e, "tx_left", self.t.engines[e].tx_left), len(self.rx_pop(e, 0))
+
+    def rx_pop(self, e, n):
+        return self._get(e, "rx", list(self.t.engines[e].rx))
+
+    def regs(self, e):
+        return self._get(e, "regs", list(self.t.engines[e].regs))
+
+    def first_viol(self, e):
+        return self._get(e, "first", self.status_of(self.t, e, self.img).first)
+
+
+def random_cases(n):
+    import bringup
+    seeds = range(bringup.RANDOM_SEED, bringup.RANDOM_SEED + 200)
+    got = [(s, c) for s in seeds if (c := bringup.random_case(s, bringup.FAMILIES[s % 2])) is not None]
+    return got[:n]
+
+
+def test_random_layer_draws_settled_two_party_programs_from_both_families_both_ways():
+    """Layer 6's random programs: both of emu/gen's two-party families, P0 on either engine, every
+    party's words in TXDATA before RUN, the lines on distinct pins, and a model run that settles."""
+    from emu.isa import Role
+    from emu_host import TX_DEPTH
+    cases = random_cases(60)
+    assert len(cases) == 60
+    assert {s % 2 for s, _ in cases} == {0, 1}
+    assert {roles[0] for _, (_, roles, _, _) in cases} == {Role.P0, Role.P1}
+    for _, (img, roles, words, t) in cases:
+        assert t.quiescent and sorted(roles) == [Role.P0, Role.P1]
+        assert [len(w) for w in words] == [TX_DEPTH, TX_DEPTH]
+        assert len({ln.pin for ln in img.lines}) == len(img.lines)
+
+
+def test_random_run_loads_both_engines_under_loopback_and_finds_nothing_on_a_matching_chip():
+    import bringup
+    from bringup import PIN_CTRL
+    from emu_host import SOFT_RESET
+    _, (img, roles, words, t) = random_cases(1)[0]
+    chip = ModelChip(t, img)
+    assert bringup.both_run(chip, img, roles, words, t) == []
+    w = chip.writes
+    assert w[0] == (SOFT_RESET, [0b11]) and w[1] == ("load", img)
+    assert w.index((PIN_CTRL, [0b10])) < w.index(("run", 0b11)) < w.index((PIN_CTRL, [0b00]))
+    assert ("tx", 0, words[0]) in w and ("tx", 1, words[1]) in w
+    assert ("role", 0, int(roles[0])) in w and ("role", 1, int(roles[1])) in w
+
+
+@pytest.mark.parametrize("bad, what", [
+    ({(1, "regs"): [0xDEAD] * 8}, "engine 1 r0-r7"),
+    ({(0, "rx"): [0x1234]}, "engine 0 RX"),
+    ({(1, "viol"): 1}, "engine 1 VIOL"),
+    ({(0, "halted"): 2}, "engine 0 HALTED"),
+    ({(0, "now"): 0xFFFFFF}, "engine 0 NOW at HALT"),   # the HALT a clk off would do
+    ({(1, "tx_left"): 3}, "engine 1 TX left"),
+])
+def test_random_run_names_what_differs(bad, what):
+    import bringup
+    _, (img, roles, words, t) = random_cases(1)[0]
+    assert t.engines[0].halt_cycle is not None
+    diffs = bringup.both_run(ModelChip(t, img, bad), img, roles, words, t)
+    assert len(diffs) == 1 and diffs[0].startswith(what)
+
+
+def test_library_layer_runs_every_two_engine_case_both_ways_and_each_settles():
+    """co-sim's 15 two-engine cases (TWO_CASES), each both ways: every party's words fit TXDATA and
+    the model's run settles, so both_run's reads see the end state."""
+    import bringup
+    from emu.isa import Role
+    from emu_host import TX_DEPTH
+    assert len(bringup.library_cases()) == 15
+    for case in bringup.library_cases():
+        for first in (Role.P0, Role.P1):
+            img, roles, words, t = bringup.library_case(case, first)
+            assert roles[0] == first and sorted(roles) == [Role.P0, Role.P1]
+            assert all(len(w) <= TX_DEPTH for w in words)
+            assert t.quiescent, case
+            assert bringup.both_run(ModelChip(t, img), img, roles, words, t) == []
+
+
+def test_fuzz_layer_draws_fz_programs_with_the_fuzzing_party_on_engine_0():
+    """Layer 6's fz programs: the fuzzing party on engine 0, the only one with the unit (isa §4.6),
+    either role; both parties' words in TXDATA; every run settles and steps the unit (fz.next)."""
+    import bringup
+    from emu.isa import Role
+    from emu_host import TX_DEPTH
+    cases = [c for s in range(bringup.FUZZ_SEED, bringup.FUZZ_SEED + 60) if (c := bringup.fuzz_case(s))]
+    assert len(cases) >= 20
+    assert {c[1][0] for c in cases} == {Role.P0, Role.P1}
+    assert sum(c[6].findings_count for c in cases) > 0
+    for img, roles, words, t, cfg, seeds, unit in cases:
+        assert t.quiescent and unit.stats.iterations > 0
+        assert [len(w) for w in words] == [TX_DEPTH, TX_DEPTH]
+
+
+def test_the_model_reads_rx_after_the_run_as_the_board_does():
+    """both_run reads RX only after the run, and RX holds 8 words (isa §4.9): the model's host must
+    too, so a program that pushes a 9th word expects OVERFLOW (seed 50270 pushes 9 into engine 1;
+    found on the board, where the chip logged OVERFLOW and the model, reading every tick, didn't)."""
+    import bringup
+    img, roles, words, t = bringup.random_case(50270, "lines")
+    et = t.engines[1]
+    assert len(et.rx) == 8 and any(ev.kind == "OVERFLOW" for ev in et.events)
+    for s in range(bringup.RANDOM_SEED, bringup.RANDOM_SEED + 300):
+        c = bringup.random_case(s, bringup.FAMILIES[s % 2])
+        assert c is None or all(len(e.rx) <= 8 for e in c[3].engines)
+
+
+def test_fz_setup_clears_and_resets_the_unit_and_waits_for_it():
+    """FZ_CTRL bits 0 and 1 (clear, reset): on the board the programs run back to back, and only the
+    reset clears the last one's findings, iteration count, token_lost, armed and IRQ."""
+    import bringup
+    from emu.fuzz.unit import FuzzConfig
+    port = FakeBridgePort()
+    port.mem[bringup.FZ + bringup.FZ_STATUS] = bringup.ST_READY      # ready, not busy
+    bringup.fz_setup(Chip(Bridge(port)), FuzzConfig(seed=0x1234, length=4, length_mode="fixed",
+                                                    mask=1, bitmap_bits=1024), {})
+    ctrl = [f for f in port.frames if f[0] == 0x00 and (f[1] << 8 | f[2]) == bringup.FZ + bringup.FZ_CTRL]
+    assert [f[3:] for f in ctrl] == [bytes([0b11])]
+    assert port.mem[bringup.FZ + bringup.LFSR_SEED] == 0x34 and port.mem[bringup.FZ + bringup.LFSR_SEED + 1] == 0x12
