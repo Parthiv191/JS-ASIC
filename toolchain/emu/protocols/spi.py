@@ -21,7 +21,8 @@ Limits (found with held-out controllers and decoders, tests/test_heldout.py):
   and CS high for 6 cycles (150 ns) between frames, as it leaves a frame on CS's rise and has to
   be back at the frame start for the next fall. A real 25LC256 needs less (at its fastest, a
   lead of 50-150 ns and 50 ns high), so a controller timed to the part's minimums loses frames;
-  MCU drivers that set CS in software leave microseconds.
+  MCU drivers that set CS in software leave microseconds. Measured with edges on cycle
+  boundaries: an asynchronous CS can need a cycle more.
 """
 from __future__ import annotations
 

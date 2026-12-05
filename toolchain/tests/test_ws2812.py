@@ -86,6 +86,8 @@ def waveform(data, t0h, t0l, t1h, t1l, reset_ns=50_000, byte_gap_ns=0):
         n = round(ns / NS)
         gl.append(Glitch(DIN, t, n, v))
         t += n
+    # DIN idles low: the last reset holds past any run (released, the line would read 1, a bit's rise)
+    gl[-1] = Glitch(DIN, gl[-1].start, gl[-1].length + 10 * t, 0)
     return gl, t
 
 

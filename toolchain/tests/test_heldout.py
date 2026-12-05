@@ -387,7 +387,8 @@ SPI_LATE = "MISO changed  ns after the shifting edge > t_v  ns"   # spi.py's doc
 SPI_MODE = "mode  is not supported by the part (modes (, ))"     # the 25LC256 has modes 0 and 3
 SPI_LIMITS = {   # spi.py's docstring
     "25lc256_5v_fastest": "SCK halves of 50 ns: MISO changes 75-100 ns after the shifting edge",
-    "25lc256_2v5_fastest": "a CS lead of 100 ns and CS high for 50 ns: the peripheral needs 200 (or 100) and 150",
+    "25lc256_2v5_fastest": "a CS lead of 100 ns and CS high for 50 ns: the peripheral needs 200 (or 100) and 150; "
+                           "and in modes 0 and 2, SCK halves of 100 ns, which MISO's 75-100 ns doesn't fit",
     "25lc256_1v8_fastest": "a CS lead of 150 ns and CS high for 50 ns: the peripheral needs 200 (or 100) and 150",
 }
 
@@ -426,7 +427,8 @@ def test_spi_peripheral_cs_timing(mode, lead):
     """The CS times our peripheral needs, found with this oracle (spi.py's docstring): from CS's
     fall to the first SCK edge, 200 ns in modes 0 and 2 (the first bit is out before that edge)
     and 100 ns in 1 and 3, after CS high for 150 ns (it leaves a frame on CS's rise). 25 ns less
-    of either breaks a frame. SCK halves of 150 ns, the 25LC256's at 1.8 V."""
+    of either breaks a frame. The 25LC256's fastest SCK at 1.8 V (334 ns periods: 7-tick halves at
+    40 MHz). The edges fall on cycle boundaries here; an asynchronous CS can need a cycle more."""
     ok = lambda **kw: all(spi_run("25lc256_1v8_fastest", mode, **kw)[:2])  # noqa: E731
     assert ok(t_lead=lead, t_idle=150)
     assert not ok(t_lead=lead - 25, t_idle=150)
@@ -516,7 +518,8 @@ def jtag_run(profile, n=2, **timing):
 
 # ftdi_mpsse_30mhz isn't here: its 17 ns TCK halves need finer ticks than a 40 MHz clock's
 @pytest.mark.parametrize("profile", [
-    pytest.param(n, marks=pytest.mark.xfail(strict=True, reason="TCK at 1 MHz: the target serves up to 909 kHz"))
+    pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+                                            reason="TCK at 1 MHz: the target serves up to 909 kHz"))
     if n == "adapter_1mhz" else n for n in HJ.PROFILES
     if n != "ftdi_mpsse_30mhz" and (n != "static_slowest_1khz" or os.environ.get("HELDOUT_LONG") == "1")])  # 1 kHz: 45 s
 def test_jtag_their_controllers_into_our_target(profile):
@@ -544,8 +547,10 @@ MDIO_LATE = "PHY-driven MDIO changed  ns after MDC rose >  ns"   # mdio.py's doc
                                                    "frame's (it counts 64 rises to a frame)"))
     if n == "slow_10khz" else n for n in HM.PROFILES])
 def test_mdio_their_stas_into_our_phy(profile, op):
-    """Our PHY answers reads at Clause 22's 2.5 MHz and at Linux's bit-banged rate, and takes
-    writes; it pushes the header (and a write's data), a monitor the header and the data."""
+    """Our PHY answers reads at Clause 22's 2.5 MHz (spec_edges: a 160 ns high and a 240 ns low)
+    and at Linux's bit-banged 2 MHz, and takes writes; it pushes the header (and a write's data),
+    a monitor the header and the data. Linux's extra clock after a write goes uncounted only
+    because it comes while the PHY finishes the frame (mdio.py's docstring)."""
     regs = [29, 3, 17][:2 if profile == "slow_10khz" else 3]   # 6 ms frames: two will do
     value = get("mdio").defaults["value"]
     data = ([value] * 3 if op == "read" else [0xA55A, 0x0001, 0xFFFE])[:len(regs)]
@@ -558,17 +563,22 @@ def test_mdio_their_stas_into_our_phy(profile, op):
     assert pushed(t) == [heads if op == "read" else both, both]
 
 
-def test_mdio_phy_at_2_5_mhz():
-    """The fastest MDC our PHY serves in a read (mdio.py's docstring): halves of 180 ns, past
-    Clause 22's 200, with MDC resting 250 ns between frames for the pushes at a frame's end."""
-    value = get("mdio").defaults["value"]
-
-    def ok(half, rest):
-        p = dict(HM.PROFILES["spec_fastest"], t_low=half, t_high=half, t_high_rd=half, t_sta=half // 2, t_gap=rest)
+@pytest.mark.parametrize("op, rest", [("read", 250), ("write", 200)])
+def test_mdio_phy_at_2_5_mhz(op, rest):
+    """What our PHY needs of a free-running MDC (mdio.py's docstring): a low half of 8 cycles,
+    200 ns at 40 MHz, so 2.5 MHz with even halves and no margin (7 cycles fail, and so does the
+    160 ns low Clause 22 allows with a 240 ns high), and MDC resting between frames, 250 ns after
+    a read and 200 after a write, for the pushes at a frame's end (25 ns less fails)."""
+    def ok(low, high, gap):
+        p = dict(HM.PROFILES["spec_fastest"], t_low=low, t_high=high, t_high_rd=high, t_sta=min(low, high) // 2,
+                 t_gap=gap)
         regs = [29, 3, 17]
-        frames = [{"op": "read", "phyad": 1, "regad": r, "data": value} for r in regs]
-        t, (got, _) = serve(HM, frames, p, get("mdio").build(op="read"), {"mdc": "mdc", "mdio": "mdio"})
-        heads = [mdio_header("read", 1, r) for r in regs]
-        return got == HM.canonical(frames) and pushed(t) == [heads, [w for h in heads for w in (h, value)]]
-    assert ok(180, 250) and ok(200, 250)
-    assert not ok(170, 250) and not ok(200, 200)
+        data = [get("mdio").defaults["value"]] * 3 if op == "read" else [0xA55A, 0x0001, 0xFFFE]
+        frames = [{"op": op, "phyad": 1, "regad": r, "data": v} for r, v in zip(regs, data)]
+        t, (got, _) = serve(HM, frames, p, get("mdio").build(op=op), {"mdc": "mdc", "mdio": "mdio"})
+        heads = [mdio_header(op, 1, r) for r in regs]
+        both = [w for h, v in zip(heads, data) for w in (h, v)]
+        return got == HM.canonical(frames) and [et.rx for et in t.engines] == [heads if op == "read" else both, both] \
+            and not any(et.events for et in t.engines)
+    assert ok(200, 200, rest) and ok(240, 160, rest)
+    assert not ok(175, 225, rest) and not ok(160, 240, rest) and not ok(200, 200, rest - 25)

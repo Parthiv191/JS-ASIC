@@ -27,19 +27,22 @@ Limits:
   writes leaves MDIO released in a read, so the STA reads 0xFFFF.
 - The PHY and a monitor count MDC rises from their start, 64 to a frame: they expect exactly 32
   preamble bits and no clocks between frames. A real PHY instead looks for ST after the preamble,
-  so it also takes a longer one.
+  so it also takes a longer one. Linux's mdio-bitbang clocks once more after a write: at its
+  250 ns that clock comes while the PHY is still finishing the frame and goes uncounted, which is
+  luck, not design; at 10 kHz it is counted (tests/test_heldout.py).
 - Clause 22 has a PHY change MDIO within 300 ns of MDC's rise. The library PHY changes it after
   MDC falls, when it sees the fall (`EDGE_LAT` cycles, 75 ns at 40 MHz, or `ldelay` if longer), so
   it is in time for an STA that samples on the next rise, as Clause 22 and MAC hardware do. An STA
   that reads soon after the fall, as Linux's mdio-bitbang does, may read each bit one clock late
   and miss the turnaround's 0.
-- Speed: the PHY serves an STA's MDC up to Clause 22's 2.5 MHz (half periods from 180 ns at
-  40 MHz, tests/test_heldout.py), its work fitted into the half period between the STA's XFERs:
+- Speed: the PHY needs MDC low for 8 cycles (200 ns at 40 MHz), which is a MAC's 2.5 MHz with
+  even halves and no margin: Clause 22 also allows a 160 ns low with a 240 ns high, which loses a
+  bit, as does a MAC running a little fast. Its work between the STA's XFERs fits that low half:
   it works out the turnaround and the data before the register's and the turnaround's XFERs, and
-  every party's pushes wait for the frame's end. In a read, MDC rests at least 250 ns between
-  frames for that end (MAC hardware stops it between frames); a write's frames may come back to
-  back. With this library's STA, which clocks frames back to back, a read needs `half_cycles`
-  19 (1.05 MHz) and a write 17.
+  every party's pushes wait for the frame's end, for which MDC rests 250 ns between read frames
+  and 200 ns between write frames (MAC hardware stops it between frames; tests/test_heldout.py).
+  With this library's STA, which clocks frames back to back, a read needs `half_cycles` 19
+  (1.05 MHz) and a write 17.
 - The PHY serves `value` for every register and keeps no written value; there's no Clause 45
   (indirect, 16-bit register addresses).
 """
@@ -83,11 +86,12 @@ def build(op: str = "read", half_cycles: int = 25, phy: int = 1, value: int = 0x
     # Registers. The STA: r0 the header, r3 its top 9 bits, r1 the data to write, r7 the write's
     # turnaround. Every party: r2 the top 9 bits read back, r5 the register read back, r6 the
     # data. The PHY: r4 1 when the frame is for it, r7 its register value, r3 its turnaround
-    # in a read. A data owner's first bit goes out at its step's start (cpha 0), so it has to
-    # start its turnaround before the turnaround's first rise. Against a STA whose clock runs
-    # on regardless (a MAC's, at 2.5 MHz), that leaves it one MDC period after the register's
-    # last rise, so between the two XFERs it only skips the monitor's block (one ROLE_IF); its
-    # work is done in the gaps before the register and after the turnaround.
+    # in a read. A follower's XFER ends when it sees MDC fall after its last bit, and the next one
+    # has to start before the next rise; a data owner's first bit goes out at its step's start
+    # (cpha 0). Against an STA whose clock runs on regardless (a MAC's), that leaves the PHY one
+    # low half between XFERs: three instructions at 2.5 MHz before the register's and the
+    # turnaround's XFERs (a ROLE_IF and two ALUs each), none between the turnaround and the data,
+    # and every push at the frame's end.
     def sta_takes(read: str | None = None) -> None:
         """The STA pushes the word it read (`read`), then takes the next frame's words: the last
         block of a frame, so that the STA, which clocks the next frame, gets to it last."""
