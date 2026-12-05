@@ -80,7 +80,7 @@ def test_ps2_at_tolerance_edge_min_half_period(dev_fast, perm):
     receivers' checks must end before the device's next falling edge) runs clean with the full
     2% drift at every sub-cycle phase, in every role assignment."""
     h = shortest_half(20000)
-    assert h == 18
+    assert h == 26
     dev = perm.index(Role.P0)
     fast, slow = (BASE, SLOW) if dev_fast else (SLOW, BASE)
     clocks = {i: fast if i == dev else slow for i in range(3)}
@@ -237,11 +237,11 @@ def test_ps2_without_a_gap_a_late_receiver_stays_out_of_step():
     assert t.engines[1].rx and all(w != d for w, d in zip(t.engines[1].rx, data[1:]))
 
 
-@pytest.mark.parametrize("half", [60, 1500])
+@pytest.mark.parametrize("half", [60, 1200, 1500, 2000])
 def test_ps2_data_falls_before_clk_even_after_a_wait(half):
-    """The start bit: DATA low before CLK's first fall for about a half period (PS/2 asks for 5 µs,
-    200 cycles at 40 MHz), also when the device's POP waited for its host: the fall's timeline
-    starts again where the wait ends (isa §6 T5-stall)."""
+    """The start bit: DATA low half a half period before CLK's first fall, inside PS/2's 5-25 µs
+    at its 30-50 µs halves, also when the device's POP waited for its host (12-04: the review
+    found 25.05 µs at 10 kHz with a whole half)."""
     from emu.compiler import compile_desc
     from emu.model.system import EngineSpec, System
     img = compile_desc(get("ps2").build(half_cycles=half))
@@ -249,5 +249,45 @@ def test_ps2_data_falls_before_clk_even_after_a_wait(half):
     s.host_push(0, [0x5A], at_tick=50_000)      # the device waits 50k cycles for its byte
     t = s.run(200_000)
     data_fall, clk_fall = t.wire_edges[DATA][0], t.wire_edges[CLK][0]
-    assert data_fall > 50_000 and clk_fall - data_fall >= min(half // 2, 200) - 1
+    setup = clk_fall - data_fall
+    assert data_fall > 50_000 and setup >= half // 2 - 3
+    if half >= 1200:                        # PS/2's 5-25 µs at 40 MHz, at 16.7-10 kHz
+        assert 200 <= setup <= 1000
     assert t.engines[1].rx == [0x5A] and not t.engines[1].events
+
+
+@pytest.mark.parametrize("half, gap", [(26, 0), (60, 0), (60, None), (1500, None), (1500, 40000)])
+def test_ps2_clk_is_high_at_least_h_plus_gap_between_frames(half, gap):
+    """The device's waits are its own RAW DELAYs, sized with PREP, its role block's count: CLK
+    must stay high at least `H + gap_cycles` from a frame's last rise to the next fall (the
+    resync bound counts on it), and not much more."""
+    b = get("ps2").build(half_cycles=half, gap_cycles=gap)
+    g = resync_gap(half) if gap is None else gap
+    t = run_roles(b, (Role.P0, Role.P1), {"dev": [0x5A, 0x11, 0x00]})
+    edges = t.wire_edges[CLK]
+    highs = [edges[22 * k] - edges[22 * k - 1] for k in (1, 2)]   # 22 edges a frame: rise, then fall
+    assert all(half + g <= h <= half + g + 60 for h in highs), highs
+
+
+@pytest.mark.parametrize("ppm", [50000, 100000])
+@pytest.mark.parametrize("dev_fast", [True, False], ids=["dev-fast", "dev-slow"])
+def test_ps2_shortest_half_runs_clean_at_5_and_10_percent(ppm, dev_fast):
+    """Rule cross-check at wide tolerances. The device's wait before a frame is its own untimed
+    lead (RAW DELAYs, then a start fall with nom 0); until 12-04 T5-watch took no drift over it,
+    and at 5% and 10% the shortest half it accepted (18) misread frames (the review)."""
+    def shortest(p):
+        for h in range(2, 400):
+            try:
+                compile_desc(get("ps2").build(half_cycles=h, tolerance_ppm=p, gap_cycles=0))
+                return h
+            except CompileError:
+                pass
+    h = shortest(ppm)
+    slow = (1_000_000 - ppm, 1_000_000)
+    clocks = {0: (1, 1), 1: slow, 2: slow} if dev_fast else {0: slow, 1: (1, 1), 2: (1, 1)}
+    perm = (Role.P0, Role.P1, Role.MON)
+    for phase in range(3):
+        data = dev_bytes(n=5, seed=phase)
+        t = run_roles(get("ps2").build(half_cycles=h, tolerance_ppm=ppm, gap_cycles=0), perm, {"dev": data},
+                      clocks=clocks, phases={i: phase for i in (1, 2)} if dev_fast else {0: phase})
+        assert_clean(t, perm, data)

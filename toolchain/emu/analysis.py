@@ -1493,7 +1493,9 @@ def _pair_checks(s: _Step, st: dict[Role, tuple[int, int]], amax: int, ppm: int,
         if p.bounded and o_hi > (offset if offset > 0 else ISSUE):
             diags.add("T5-overrun", pc, f"owner starts at {o_hi}, after the planned action at {offset}")
         event = max(p.nom, o_lo)
-        dr = drift(ppm, amax + p.nom)
+        # drift over the time to the event: past nom when the owner's own untimed lead is longer
+        # (a COND with nom 0 after RAW DELAYs, say), which a follower's clock also drifts over
+        dr = drift(ppm, amax + event)
         # a followed START/STOP needs its follower waiting only by the confirm: the detector runs
         # every cycle and the flag is sticky (isa §4.7), so bus_wait = bus_confirm + 1 more
         seen_by = event + E + s.bus_wait

@@ -142,13 +142,16 @@ def test_ps2_their_devices_into_our_hosts(profile):
     clean(t, (0, 1), PS2)
 
 
-def test_ps2_our_device_into_their_host():
+@pytest.mark.parametrize("half", [1200, 1500, 1990])
+def test_ps2_our_device_into_their_host(half):
     """The data come through. What's left is the documented limit: DATA changes `ldelay` cycles
     after CLK rises (a lane launches at most 15 after its edge), where PS/2 asks 5 µs after the
     rise and 5-25 µs before the fall; hosts sample on the fall. Until 12-04 the start bit also held
-    DATA low through the whole gap, and frames came with CLK high under 50 µs."""
-    desc = get("ps2").build()
-    t = run_roles(desc, ALL, {"dev": PS2}, max_ticks=2_000_000)
+    DATA low through the whole gap, and frames came with CLK high under 50 µs; at 10 kHz (2000) its
+    setup was 25.05 µs, over the 25 (the review). At exactly 2000 the start bit's high runs 2
+    cycles long, 50.05 µs (ps2.py)."""
+    desc = get("ps2").build(half_cycles=half)
+    t = run_roles(desc, ALL, {"dev": PS2}, max_ticks=3_000_000)
     frames, viol = HP.decode(wire(t, compile_desc(desc), {"clk": "clk", "data": "data"}), CLK)
     assert frames == PS2
     assert kinds(viol) == {"DATA changed  us after CLK rise (>=  us)", "DATA changed  us before CLK fall (- us)"}
@@ -212,7 +215,7 @@ WS_LIMITS = {   # ws2812.py's docstring: what the library's sample at 500 ns can
 }
 
 
-@pytest.mark.parametrize("profile", [pytest.param(n, marks=pytest.mark.xfail(strict=True, reason=WS_LIMITS[n]))
+@pytest.mark.parametrize("profile", [pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=WS_LIMITS[n]))
                                      if n in WS_LIMITS else n for n in HW.PROFILES])
 def test_ws2812_their_controllers_into_our_leds(profile):
     img = compile_desc(get("ws2812").build(leds=2))
@@ -254,7 +257,7 @@ HD_LIMITS = {   # hd44780.py's docstring: E low 800 ns between nibbles, 1.7 µs 
 }
 
 
-@pytest.mark.parametrize("profile", [pytest.param(n, marks=pytest.mark.xfail(strict=True, reason=HD_LIMITS[n]))
+@pytest.mark.parametrize("profile", [pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=HD_LIMITS[n]))
                                      if n in HD_LIMITS else n for n in HD_PROFILES])
 def test_hd44780_their_controllers_into_our_lcds(profile):
     img = compile_desc(get("hd44780").build())
@@ -309,10 +312,12 @@ def test_i2c_our_bus_into_their_decoder_at_385k():
     assert len(frames) == 3 and not viol
 
 
-@pytest.mark.xfail(strict=True, reason="SCL's halves are equal: at 400 kHz its low is 1.25 µs, under fast mode's 1.3")
 def test_i2c_our_bus_into_their_decoder_at_400k():
-    _, (_, viol) = library_wire(HI, "i2c", dict(half_cycles=50, data_bytes=2), {"sda": "sda", "scl": "scl"}, mode="fast")
-    assert not viol
+    """The documented limit: SCL's halves are equal, so at 400 kHz its low and the bus-free time
+    are 1.25 µs, under fast mode's 1.3; the data still come through."""
+    pay, (frames, viol) = library_wire(HI, "i2c", dict(half_cycles=50, data_bytes=2), {"sda": "sda", "scl": "scl"}, mode="fast")
+    assert [b for t in frames for seg in t for b in seg["data"]] == [w for k, w in enumerate(pay["ctl"]) if k % 3]
+    assert kinds(viol) == {"SCL LOW  ns < t_low  ns", "bus free time  ns < t_buf  ns"}
 
 
 def test_jtag_our_bus_into_their_decoder():
@@ -331,7 +336,7 @@ def test_mdio_our_bus_into_their_decoder(op):
     assert kinds(viol) == ({"PHY-driven MDIO changed  ns after MDC rose >  ns"} if op == "read" else set())
 
 
-@pytest.mark.xfail(strict=True, reason="in a read slot our controller lets go at 3 µs and our device pulls its 0 at "
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="in a read slot our controller lets go at 3 µs and our device pulls its 0 at "
                                        "3.5 µs: the 0.5 µs high between them reads as two slots to a spec observer")
 def test_onewire_our_bus_into_their_decoder():
     pay, (frames, viol) = library_wire(HO, "onewire", {}, {"dq": "dq"})

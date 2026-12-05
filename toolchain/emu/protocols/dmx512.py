@@ -38,6 +38,15 @@ from ..isa import INF
 from . import ProtocolSpec, slack
 
 
+def below(d: Description, r: str, least: int) -> None:
+    """r := 1 if r < least, else 0. An immediate has 12 bits, so a larger `least` compares r and it
+    shifted right alike (a cycle or so of rounding)."""
+    k = max(0, least.bit_length() - 12)
+    if k:
+        d.alu("shr", r, r, k)
+    d.alu("lt", r, r, least >> k)
+
+
 def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4, start_code: int = 0,
           tolerance_ppm: int = 20000, break_bits: int = 44, mab_bits: int = 3, b2b_bits: int = 301) -> Description:
     """`break_bits` and `mab_bits` are what the console sends (176 µs and 12 µs): tests use
@@ -58,7 +67,8 @@ def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4,
     brk_rest = d.profile("BREAK_REST", nom=break_bits * P, min=0, max=INF)
     # E1.11 has a transmitter's BREAK-to-BREAK at least 1204 µs (301 bits): a short packet gets a
     # MARK BEFORE BREAK to make it up; the receivers take any (no minimum, no maximum)
-    mbb = d.profile("MBB", nom=max(0, b2b_bits - (break_bits + mab_bits + 11 * (slots + 1))) * P, min=0, max=INF)
+    pad = max(0, b2b_bits - (break_bits + mab_bits + 11 * (slots + 1))) * P
+    mbb = d.profile("MBB", nom=min(pad, 0xFFFF), min=0, max=INF)
     # What a receiver takes for a BREAK, as a UART does: a low longer than any frame's (9 bits, a
     # 0x00 slot's start and data bits), so 10 bits from the fall; or, after a low stop bit, a low
     # that lasts another bit (a framing error's glitch ends sooner). Shorter than 88 µs logs EARLY.
@@ -76,11 +86,16 @@ def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4,
     d.abort_to("resync")
     d.label("packet")
     with d.only("ctl"):
+        if pad > 0xFFFF:
+            # what the profile can't hold: from the last stop bit's start (its HOLD ends there),
+            # so its 2 bits count too; RAW DELAY n waits n cycles
+            for k in range(0, 2 * P + pad, 4094):
+                d.raw_delay(min(4094, 2 * P + pad - k))
         d.pop("r6")                                   # slot 1's value: with no data, no packet starts
     d.cond("fall", line, owner="ctl", prof=mbb)       # the BREAK starts, padded to BREAK-to-BREAK
     d.cond("rise", line, owner="ctl", prof=brk, meas="r7")
     with d.only("dev", "mon"):
-        d.alu("lt", "r7", "r7", brk_least)           # r7: low too short for a BREAK
+        below(d, "r7", brk_least)                    # r7: low too short for a BREAK
     d.br("mab")
     # A receiver that found a low stop bit waits here for the line to rise: no minimum, as it comes
     # in partway (isa §6 T5-abort). A BREAK has more than `rest_least` left by then; a shorter low
@@ -88,7 +103,7 @@ def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4,
     d.label("resync")
     d.cond("rise", line, owner="ctl", prof=brk_rest, meas="r7")
     with d.only("dev", "mon"):
-        d.alu("lt", "r7", "r7", rest_least)
+        below(d, "r7", rest_least)
     d.label("mab")
     with d.only("ctl"):
         d.li("r0", start_code)

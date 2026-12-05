@@ -5,7 +5,8 @@ bits, LSB first: a start bit (0), 8 data bits, odd parity, a stop bit (1). The d
 DATA while CLK is high, and the host reads it on CLK's falling edge: a cpol 1, cpha 0 lane, with
 `ldelay` cycles between CLK's rise and the next bit (data bit 0 changes when its XFER starts, 2
 cycles after the start bit's rise). A real device clocks at 10–16.7 kHz, a half
-period of 30–50 µs (1200–2000 cycles at the 40 MHz sign-off clock).
+period of 30–50 µs (1200–2000 cycles at the 40 MHz sign-off clock; up to 1996 here, as the
+high after the start bit runs 2 cycles long: 50.05 µs at 2000, the held-out decoder found).
 
 - The device's host pushes the data bytes. The device takes each with a POP in its own role
   block, computes the odd parity there, waits, and pulls DATA low for the start bit half a
@@ -48,7 +49,8 @@ from ..isa import EDGE_LAT, INF, QUANT, U
 from . import ProtocolSpec
 
 ERR = 0x100
-PREP = 30   # cycles of the device's role block before its RAW SET: a POP and 13 ALUs
+PREP = 30   # cycles of the device's role block before its first RAW DELAY: its ROLE_IF and the
+            # loop's BR before it, a POP and 12 ALUs (U each)
 
 
 def frame(byte: int) -> int:
@@ -90,7 +92,7 @@ def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap
     # the start bit's fall: whenever the device's host gives it a byte (no maximum), and no
     # minimum, as it is where the receivers start again after an abort (isa §6 T5-abort)
     start = d.profile("START", nom=0, min=0, max=INF)
-    setup = H // 2                              # DATA low before the start bit's fall
+    setup = max(1, H // 2 - 4)                  # DATA low before the start bit's fall: H//2 - 2 with the RAW SET
     half = d.profile("HALF", nom=H, min=0, max=timeout_halves * H)
     d.abort_to("frame")
     d.label("frame")
@@ -158,7 +160,8 @@ def payload(rng, n: int, **_) -> dict[str, list[int]]:
 SPEC = ProtocolSpec(
     name="ps2",
     build=build,
-    # 1500 is a 13.3 kHz clock at 40 MHz; 1200 and 2000 are the spec's 16.7 and 10 kHz
+    # 1500 is a 13.3 kHz clock at 40 MHz; 1200 and 2000 are the spec's 16.7 and 10 kHz (2000's
+    # start-bit high runs 2 cycles over the 50 µs)
     defaults=dict(half_cycles=1500, ldelay=4, timeout_halves=4, gap_cycles=None, tolerance_ppm=20000),
     space=dict(half_cycles=[49, 1200, 1500, 2000], ldelay=[0, 4, 15], timeout_halves=[2, 4, 8],
                gap_cycles=[0, 20000], tolerance_ppm=[0, 20000]),
