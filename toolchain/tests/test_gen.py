@@ -141,6 +141,52 @@ def test_a_pop_that_doesnt_wait_fails_only_with_a_late_host(monkeypatch):
     assert campaign(seed=5, iters=120, envs=3).failures == []
 
 
+# ---- CHK, RESYNC and the bit window on UART-style frames (emu/gen/randdesc.py, uart_checks)
+def test_uart_frames_draw_chk_resync_and_windows(monkeypatch):
+    """About a third of UART-style frames have CHK, a third RESYNC, and half the recipes a bit
+    window drawn from 0 to `slack` each side; no other frame has the flags. They come from a
+    stream of their own: without it every recipe is the same, but for them."""
+    import emu.gen.randdesc as rd
+    from dataclasses import replace
+    drawn = [random_recipe(s) for s in range(200)]
+    uart = [f for r in drawn for f in r.frames if f.kind == "uart"]
+    assert 0.25 < sum(f.check for f in uart) / len(uart) < 0.45
+    assert 0.25 < sum(f.resync for f in uart) / len(uart) < 0.45
+    assert not any(f.check or f.resync for r in drawn for f in r.frames if f.kind != "uart")
+    wins = [r.win for r in drawn if r.win is not None]
+    assert 70 < len(wins) < 130 and {0} <= {w[0] for w in wins} and any(w[0] != w[1] for w in wins)
+    monkeypatch.setattr(rd, "uart_checks", lambda r: r)
+    plain = [random_recipe(s) for s in range(200)]
+    assert [replace(r, win=None, frames=tuple(replace(f, check=False, resync=False) for f in r.frames))
+            for r in drawn] == plain
+
+
+def test_a_compiler_without_chk_windows_fails_the_campaign(monkeypatch):
+    """A planted compiler bug: T2-window's check of CHK's accumulated edge windows left out. The
+    drawn windows straddle it, so the compiler accepts frames whose windows don't hold the drift,
+    and at a tolerance corner their data edges fall outside: EDGE, and the violation oracle fails.
+    One shrinks to a single CHK frame. (A clean campaign of the same recipes is in the next test.)"""
+    import emu.analysis as analysis
+    orig = analysis._Diags.add
+
+    def add(self, rule, pc, msg):
+        if not (rule == "T2-window" and msg.startswith("edge window")):
+            orig(self, rule, pc, msg)
+    monkeypatch.setattr(analysis._Diags, "add", add)
+    rep = campaign(seed=7, iters=200, envs=3)
+    assert rep.failures and all("EDGE" in r.detail for _, r in rep.failures)
+    small = shrink(rep.failures[0][0])
+    assert [f.check for f in small.recipe.frames] == [True]
+
+
+def test_chk_and_resync_programs_pass_the_oracles():
+    """The same recipes with T2-window whole: every accepted one runs clean at a tolerance corner
+    and carries its values, CHK and RESYNC frames among them."""
+    rep = campaign(seed=7, iters=200, envs=3)
+    assert rep.structural == [] and [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+    assert rep.rejected.get("T2-window", 0) > 20
+
+
 # ---- the fuzzer family: the lines family with FZ ops and src = FZ (emu/gen/randdesc.py)
 def test_fz_programs_pass_the_oracles():
     """With no fuzz unit (isa §4.6) fz.next and fz.end write 0 and src = FZ reads 0, so the value
