@@ -305,17 +305,48 @@ def test_library_layer_runs_every_two_engine_case_both_ways_and_each_settles():
 
 def test_fuzz_layer_draws_fz_programs_with_the_fuzzing_party_on_engine_0():
     """Layer 6's fz programs: the fuzzing party on engine 0, the only one with the unit (isa §4.6),
-    either role; both parties' words in TXDATA; every run settles and steps the unit (fz.next)."""
+    either role; both parties' words in TXDATA; every run settles and steps the unit (fz.next).
+    About 3 seeds in 10 give a case: 17 of these 60, 60 of the first 200 (12-05, after #114)."""
     import bringup
     from emu.isa import Role
     from emu_host import TX_DEPTH
     cases = [c for s in range(bringup.FUZZ_SEED, bringup.FUZZ_SEED + 60) if (c := bringup.fuzz_case(s))]
-    assert len(cases) >= 20
+    assert len(cases) >= 12
     assert {c[1][0] for c in cases} == {Role.P0, Role.P1}
     assert sum(c[6].findings_count for c in cases) > 0
     for img, roles, words, t, cfg, seeds, unit in cases:
         assert t.quiescent and unit.stats.iterations > 0
         assert [len(w) for w in words] == [TX_DEPTH, TX_DEPTH]
+
+
+def test_fpga_sims_src_fz_pair_still_reads_src_fz_before_fz_next(monkeypatch):
+    """fpga/sim's test_src_fz_before_fz_next_reads_0_after_another_program runs fz program 60082,
+    then 60086. This checks that emu/gen still draws them back to back (60083-60085 give no case)
+    and that 60086's fuzzing party reads src = FZ before its first fz.next, so that test checks
+    what it says. Of seeds 60000-60199 only 60078 and 60086 do (12-05). #114 changed emu/gen
+    after the pair was picked, and the old first program, 60085, stopped being a case."""
+    import bringup
+    from emu.fuzz.unit import FuzzUnit
+    early = []
+    read, step = FuzzUnit.read_byte, FuzzUnit.next
+
+    def read_byte(self):
+        if not getattr(self, "_stepped", False):
+            early.append(self)
+        return read(self)
+
+    def next_(self):
+        self._stepped = True
+        return step(self)
+
+    monkeypatch.setattr(FuzzUnit, "read_byte", read_byte)
+    monkeypatch.setattr(FuzzUnit, "next", next_)
+    got = {}
+    for s in range(60082, 60087):
+        early.clear()
+        got[s] = (bringup.fuzz_case(s) is not None, bool(early))
+    assert [s for s, (case, _) in got.items() if case] == [60082, 60086]
+    assert got[60082] == (True, False) and got[60086] == (True, True)
 
 
 def test_the_model_reads_rx_after_the_run_as_the_board_does():

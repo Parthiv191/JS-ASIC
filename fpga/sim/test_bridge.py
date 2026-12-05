@@ -361,21 +361,33 @@ async def test_fuzz_layer_as_bringup_runs_it(dut):
     assert tally["programs"] == 2 and tally["findings"] > 0
 
 
+FZ_EARLY_PAIR = (60082, 60086)   # host/test_emu_host.py pins these against emu/gen
+
+
 @cocotb.test(expect_fail=True)
 async def test_src_fz_before_fz_next_reads_0_after_another_program(dut):
     """isa §4.6: before the first fz.next after FZ_CTRL.clear nothing is staged, so src = FZ
-    reads 0. fz program 60086 sends src = FZ in its first frame; run after 60085 with no chip reset
-    between (as the board runs them), the RTL sends 60085's last prefetched byte instead, since
-    neither FZ_CTRL bit resets the stream: both engines' r4 read 33, the model's 0. Found on the
-    board (verification.md §5.8); co-sim can't see it, as every co-sim run starts from a chip
-    reset. Expected to fail until devOps's fix: then drop expect_fail."""
+    reads 0. fz program 60086 sends src = FZ in its first frame. Run right after 60082, the case
+    before it as the board runs them, with no chip reset between, the RTL sends 60082's last
+    prefetched byte instead, since neither FZ_CTRL bit resets the stream. Found on the board
+    (verification.md §5.8); co-sim can't see it, as every co-sim run starts from a chip reset.
+    Expected to fail until devOps's fix (#108): then drop expect_fail.
+    Only the second program differing is the expected failure (an AssertionError). Anything else
+    raises RuntimeError, which expect_fail doesn't accept: the first program differing, or emu/gen
+    no longer drawing the pair (as after #114, when the first was 60085)."""
     from cocotb.task import bridge
     bringup, Bridge, Chip = host_modules()
     await start(dut)
     chip = Chip(Bridge(SimPort(dut)))
-    for s in (60085, 60086):
-        img, roles, words, t, cfg, seeds, unit = bringup.fuzz_case(s)
+    first, second = FZ_EARLY_PAIR
+    for s in (first, second):
+        case = bringup.fuzz_case(s)
+        if case is None:
+            raise RuntimeError(f"emu/gen no longer draws fz program {s}: pick a new pair")
+        img, roles, words, t, cfg, seeds, unit = case
         d = await bridge(bringup.both_run)(chip, img, roles, words, t,
                                            before_load=lambda c, cfg=cfg, seeds=seeds: bringup.fz_setup(c, cfg, seeds))
         d += await bridge(bringup.fz_compare)(chip, unit)
-        assert d == [], f"fz program {s}: {d}"
+        if s == first and d:
+            raise RuntimeError(f"fz program {s}, before the one under test, differs: {d}")
+    assert d == [], f"fz program {second}: {d}"
