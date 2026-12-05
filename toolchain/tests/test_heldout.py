@@ -16,8 +16,8 @@ saw only the public standards, datasheets and real drivers' sources, never this 
   (half periods of `half_cycles`, a CS lead of one, MDIO frames back to back), and the library
   builds at slower rates than the protocols allow (MDIO at 800 kHz, Clause 22 up to 2.5 MHz).
   The last tests turn that round: at the compiler's own limits, their controllers check the
-  timing rules (isa §6), which hold and are exact for clocked edges, and lean on our controller's
-  own pace for one wait (SPI's CS high).
+  timing rules (isa §6), which hold and are exact for clocked edges at the worse parity of our
+  clock, and lean on our controller's own pace for one wait (SPI's CS high).
 
 What the round found is fixed in the library (UART's second stop bit, PS/2's start bit and its
 wait before sending, DMX512's BREAK to BREAK, the MDIO PHY too slow for a 2.5 MHz MAC) and the
@@ -397,16 +397,16 @@ SPI_LIMITS = {   # spi.py's docstring
 }
 
 
-def spi_run(profile, mode, n=3, words=2, **timing):
-    """Their controller on our peripheral, `n` CS frames of `words` bytes each way: whether the
-    wire decodes to the frames, whether both pushed (MISO << 8) | MOSI per byte, the trace and the
-    violations."""
+def spi_run(profile, mode, n=3, words=2, desc=None, **timing):
+    """Their controller on our peripheral (`desc`, or the library's at a half period of 10), `n`
+    CS frames of `words` bytes each way: whether the wire decodes to the frames, whether both
+    pushed (MISO << 8) | MOSI per byte, the trace and the violations."""
     rng = random.Random(5 + mode)
     p = dict(HS.PROFILES[profile], **timing)
     mosi = [bytes(rng.randrange(256) for _ in range(words)) for _ in range(n)]
     miso = [bytes(rng.randrange(256) for _ in range(words)) for _ in range(n)]
     frames = [{"mosi": a, "miso": b, "mode": mode} for a, b in zip(mosi, miso)]
-    desc = get("spi").build(half_cycles=10, cpol=mode >> 1, cpha=mode & 1, words=words)
+    desc = desc or get("spi").build(half_cycles=10, cpol=mode >> 1, cpha=mode & 1, words=words)
     t, (got, viol) = serve(HS, frames, p, desc, SPI_NAMES, host=b"".join(miso), mode=mode, limits=p["limits"])
     want = [(b << 8) | a for x, y in zip(mosi, miso) for a, b in zip(x, y)]
     return got == HS.canonical(frames), [et.rx for et in t.engines] == [want, want], t, viol
@@ -508,14 +508,16 @@ def test_onewire_their_controllers_past_our_monitor(profile):
 JTAG_NAMES = {"tck": "tck", "tms": "tms", "tdi": "tdi", "tdo": "tdo"}
 
 
-def jtag_run(profile, n=2, **timing):
-    """IDCODE reads after a Test-Logic-Reset from their controller: whether the wire decodes to
-    them with no violation, the target pushed the TDI bits and a monitor the IDCODE."""
+def jtag_run(profile, n=2, desc=None, **timing):
+    """IDCODE reads after a Test-Logic-Reset from their controller (on `desc`, or the library's
+    target): whether the wire decodes to them with no violation, the target pushed the TDI bits
+    and a monitor the IDCODE."""
     rng = random.Random(8)
     idcode = get("jtag").defaults["idcode"]
     tdis = [rng.randrange(1 << 32) for _ in range(n)]
     frames = [f for x in tdis for f in ({"op": "reset"}, {"op": "dr", "len": 32, "tdi": x, "tdo": idcode})]
-    t, (got, viol) = serve(HJ, frames, dict(HJ.PROFILES[profile], **timing), get("jtag").build(), JTAG_NAMES)
+    t, (got, viol) = serve(HJ, frames, dict(HJ.PROFILES[profile], **timing), desc or get("jtag").build(),
+                           JTAG_NAMES)
     tdi_words = [w for x in tdis for w in (x & 0xFFFF, x >> 16)]
     return got == HJ.canonical(frames) and not viol and pushed(t) == [tdi_words, [idcode & 0xFFFF, idcode >> 16] * n]
 
@@ -605,31 +607,31 @@ def ns(cycles):
     return cycles * 1_000_000_000 // CLK
 
 
-def their_spi(mode, h):
-    """Their controller with SCK halves, CS lead, CS high and lag all h cycles."""
+def their_spi(desc, mode, h, high=None):
+    """Their controller with SCK halves, CS lead and lag all h cycles, and CS high `high` (h)."""
     t = ns(h)
-    return all(spi_run("25lc256_1v8_fastest", mode, t_period=2 * t, t_high=t, t_low=t, t_lead=t, t_idle=t, t_lag=t,
-                       t_tgt_out=10, t_tgt_dis=10)[:2])
+    return all(spi_run("25lc256_1v8_fastest", mode, desc=desc, t_period=2 * t, t_high=t, t_low=t, t_lead=t,
+                       t_idle=ns(high or h), t_lag=t, t_tgt_out=10, t_tgt_dis=10)[:2])
 
 
-def their_jtag(h):
-    return jtag_run("adapter_1mhz", n=1, t_period=2 * ns(h), t_high=ns(h), t_low=ns(h))
+def their_jtag(desc, h):
+    return jtag_run("adapter_1mhz", n=1, desc=desc, t_period=2 * ns(h), t_high=ns(h), t_low=ns(h))
 
 
-def their_mdio(op, h):
+def their_mdio(desc, op, h):
     """Their STA with MDC halves of h cycles, frames back to back, as this library's STA."""
     p = dict(HM.PROFILES["spec_fastest"], t_low=ns(h), t_high=ns(h), t_high_rd=ns(h), t_sta=ns(h) // 2, t_gap=0)
     regs = [29, 3, 17]
     data = [get("mdio").defaults["value"]] * 3 if op == "read" else [0xA55A, 0x0001, 0xFFFE]
     frames = [{"op": op, "phyad": 1, "regad": r, "data": v} for r, v in zip(regs, data)]
-    t, (got, _) = serve(HM, frames, p, get("mdio").build(op=op), {"mdc": "mdc", "mdio": "mdio"})
+    t, (got, _) = serve(HM, frames, p, desc, {"mdc": "mdc", "mdio": "mdio"})
     heads = [mdio_header(op, 1, r) for r in regs]
     both = [w for a, b in zip(heads, data) for w in (a, b)]
     return got == HM.canonical(frames) and [et.rx for et in t.engines] == [heads if op == "read" else both, both] \
         and not any(et.events for et in t.engines)
 
 
-def their_i2c(name, h):
+def their_i2c(desc, name, h):
     """Their controller with SCL halves and every START, STOP and bus-free time h cycles."""
     t = ns(h)
     p = dict(mode="fast", t_low=t, t_high=t, t_hd_sta=t, t_su_sta=t, t_su_sto=t, t_buf=t, t_dat=0, t_tgt_dat=300)
@@ -641,49 +643,60 @@ def their_i2c(name, h):
         frames = [[{"addr": 0x5A, "read": False, "data": bytes([r])}, {"addr": 0x5A, "read": True, "data": bytes(vals)}]
                   for r in (0x0F, 0x75)]
         want = [[0x0F, 0x75], [0x0F] + vals + [0x75] + vals]
-    t, (got, _) = serve(HI, frames, p, get(name).build(half_cycles=40, data_bytes=2), {"sda": "sda", "scl": "scl"})
+    t, (got, _) = serve(HI, frames, p, desc, {"sda": "sda", "scl": "scl"})
     return got == HI.canonical(frames) and [et.rx for et in t.engines] == want and not any(et.events for et in t.engines)
 
 
-LIMITS = [   # (name, build parameters, their controller at h cycles, cycles the compiler leaves to spare)
-    ("spi", dict(cpol=0, cpha=0, words=2), lambda h: their_spi(0, h), 1),
-    ("spi", dict(cpol=1, cpha=0, words=2), lambda h: their_spi(2, h), 1),
-    ("jtag", {}, their_jtag, 0),
-    ("mdio", dict(op="read"), lambda h: their_mdio("read", h), 0),
-    ("mdio", dict(op="write"), lambda h: their_mdio("write", h), 0),
-    ("i2c_reg", dict(data_bytes=2), lambda h: their_i2c("i2c_reg", h), 0),
-    ("i2c", dict(data_bytes=2), lambda h: their_i2c("i2c", h), 1),
+LIMITS = [   # (name, build parameters, their controller at h cycles on the target `desc`)
+    ("spi", dict(cpol=0, cpha=0, words=2), lambda desc, h: their_spi(desc, 0, h)),
+    ("spi", dict(cpol=1, cpha=0, words=2), lambda desc, h: their_spi(desc, 2, h)),
+    ("jtag", {}, their_jtag),
+    ("mdio", dict(op="read"), lambda desc, h: their_mdio(desc, "read", h)),
+    ("mdio", dict(op="write"), lambda desc, h: their_mdio(desc, "write", h)),
+    ("i2c_reg", dict(data_bytes=2), lambda desc, h: their_i2c(desc, "i2c_reg", h)),
+    ("i2c", dict(data_bytes=2), lambda desc, h: their_i2c(desc, "i2c", h)),
 ]
 
 
-@pytest.mark.parametrize("name, params, served, spare", LIMITS,
-                         ids=[f"{n}-{'-'.join(map(str, p.values()))}" if p else n for n, p, _, _ in LIMITS])
-def test_the_compilers_limit_is_what_their_controller_gets(name, params, served, spare):
-    """A cross-check of the timing rules (isa §6) against controllers written apart from them. At
-    the shortest half period the compiler accepts with no drift, their controller, with every
-    interval that long (and frames back to back), is served right; `spare` + 1 cycles less, it
-    isn't. So the rules hold for any controller at the description's timing, and are exact there
-    (SPI's modes 0 and 2 and I2C's write leave one cycle to spare). Modes 1 and 3 of SPI are the
-    exception, below."""
+def at_both_phases(monkeypatch, run):
+    """`run()` with their controller starting on each parity of our clock: engines issue on
+    2-cycle slots, and a real controller, free of our clock, meets both."""
+    got = []
+    for offset in (OFFSET, OFFSET + 1):
+        monkeypatch.setitem(globals(), "OFFSET", offset)
+        got.append(run())
+    return got
+
+
+@pytest.mark.parametrize("name, params, served", LIMITS,
+                         ids=[f"{n}-{'-'.join(map(str, p.values()))}" if p else n for n, p, _ in LIMITS])
+def test_the_compilers_limit_is_what_their_controller_gets(name, params, served, monkeypatch):
+    """A cross-check of the timing rules (isa §6) against controllers written apart from them. The
+    target is built at the shortest half period h the compiler accepts with no drift. Their
+    controller, with every interval h cycles long (and frames back to back), is served right on
+    either parity of our clock; a cycle faster, it isn't on one of them at least. So the rules
+    hold for any controller at the description's timing, and are exact there (at h - 1 some
+    targets are served on one parity, which a controller can't choose). Modes 1 and 3 of SPI are
+    the exception, below."""
     h = shortest_half(name, **params)
-    assert served(h)
-    assert not served(h - spare - 1)
+    desc = get(name).build(half_cycles=h, tolerance_ppm=0, **params)
+    assert at_both_phases(monkeypatch, lambda: served(desc, h)) == [True, True]
+    assert not all(at_both_phases(monkeypatch, lambda: served(desc, h - 1)))
 
 
 @pytest.mark.parametrize("mode", [1, 3])
-def test_spi_modes_1_and_3_lean_on_our_controllers_cs_high(mode):
+def test_spi_modes_1_and_3_lean_on_our_controllers_cs_high(mode, monkeypatch):
     """Where the rules lean on our own controller. A COND's event comes at its nominal time or,
     if the owner's own instructions before it take longer, then (isa §6 T5-watch): our SPI
     controller holds CS high for 8 cycles between frames, as it takes a frame token there, where
     the description names a half period. At the 4-cycle half period the compiler accepts for
-    modes 1 and 3, their controller with CS high for those 4 cycles loses frames, and with our 8
-    it doesn't: the peripheral needs 6 (spi.py's docstring). Clocked edges get no such credit:
-    the compiler takes them a half period apart whatever the clock owner does, which the cross-
-    check above confirms."""
-    h = shortest_half("spi", cpol=mode >> 1, cpha=mode & 1, words=2)
+    modes 1 and 3 with no drift, their controller with CS high for those 4 cycles loses frames,
+    and with our 8 it doesn't, on either parity of our clock: the peripheral needs 6 (spi.py's
+    docstring). Clocked edges get no such credit: the compiler takes them a half period apart
+    whatever the clock owner does, which the cross-check above confirms."""
+    params = dict(cpol=mode >> 1, cpha=mode & 1, words=2)
+    h = shortest_half("spi", **params)
     assert h == 4
-    t = ns(h)
-    run = lambda high: all(spi_run("25lc256_1v8_fastest", mode, t_period=2 * t, t_high=t, t_low=t, t_lead=t,  # noqa: E731
-                                   t_idle=ns(high), t_lag=t, t_tgt_out=10, t_tgt_dis=10)[:2])
-    assert run(8) and not run(4)
-
+    desc = get("spi").build(half_cycles=h, tolerance_ppm=0, **params)
+    assert at_both_phases(monkeypatch, lambda: their_spi(desc, mode, h, high=8)) == [True, True]
+    assert at_both_phases(monkeypatch, lambda: their_spi(desc, mode, h, high=4)) == [False, False]

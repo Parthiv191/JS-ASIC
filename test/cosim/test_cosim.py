@@ -970,16 +970,21 @@ import spi as HS  # noqa: E402
 HELD_OFFSET = 400   # ticks before the controller's tick 0: the RTL's engine starts first
 
 
+HELD_CLOCKS = {"sclk", "scl", "mdc", "tck"}   # the oracles' clock lines
+
+
 def their_glitches(img, drive, names, hold=2000):
     """A controller's drive (Z released) as forced lows from HELD_OFFSET. A line that ends low stays
-    low `hold` ticks past the drive's last change, then reads its pull-up's 1 (an edge that comes
-    after every frame, which the model and the RTL see alike)."""
+    low past the drive's last change, then reads its pull-up's 1: a data line `hold` // 2 ticks
+    after it, a clock `hold`. The followers sample those lines at the clock's edge (MDIO's and
+    JTAG's do, after every frame), so no data line changes in the tick of a clock edge."""
     idx = {ln.name: i for i, ln in enumerate(img.lines)}
-    end = max(c[-1][0] for c in drive.values()) + HELD_OFFSET + hold
+    last = max(c[-1][0] for c in drive.values()) + HELD_OFFSET
     out = []
     for name, changes in drive.items():
         if name not in names:
             continue
+        end = last + (hold if name in HELD_CLOCKS else hold // 2)
         lv = lambda v: 1 if v < 0 else v  # noqa: E731
         segs = [(0, lv(changes[0][1]))] + [(t + HELD_OFFSET, lv(v)) for t, v in changes]
         for (t0, v), nxt in zip(segs, segs[1:] + [None]):
