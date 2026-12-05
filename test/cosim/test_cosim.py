@@ -18,7 +18,7 @@ import fz   # after harness, which puts test/ (chip.py) on the path
 from emu.compiler import compile_desc
 from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
+from emu.isa import EDGE_LAT, F_IRQ, INF, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.hd44780 import NIBBLE as HD_NIBBLE, RS as HD_RS
@@ -627,6 +627,96 @@ async def test_lin_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+# ---------------------------------------------------------------- both engines: LOOPBACK's twin
+# The chip's two engines play a protocol's two parties against each other, as bring-up layer 6
+# (LOOPBACK, architecture §5) will on the FPGA: engine 1 a clk behind (isa §4.0), both compared
+# with the model step by step, the pins and ACT for the two together. Both ways round, as the
+# engines' phases differ; with engine 1 the controller, LOOPBACK is set and uio_in held at 0.
+TWO_CASES = ["uart", "uart_8o2", "spi_mode0", "spi_mode3", "i2c", "i2c_reg", "ps2", "onewire", "ws2812",
+             "hd44780", "jtag", "mdio_read", "mdio_write", "dmx512", "lin"]
+TWO_GL = [("i2c", Role.P0), ("spi_mode0", Role.P1)]   # gate level: one each way, one with LOOPBACK
+
+
+def two_engine_case(case):
+    """(image, host words per role): each library protocol as its own co-sim test above runs it."""
+    if case.startswith("uart"):
+        fmt = dict(parity="odd", stop_bits=2) if case == "uart_8o2" else {}
+        return compile_desc(get("uart").build(bit_cycles=P, **fmt)), {Role.P0: UART_WORDS}
+    if case.startswith("spi"):
+        mode = int(case[-1])
+        img = compile_desc(get("spi").build(cpol=mode >> 1, cpha=mode & 1, words=2))
+        return img, {Role.P0: SPI_CTL, Role.P1: SPI_PER}
+    if case == "i2c":
+        return compile_desc(get("i2c").build(data_bytes=2, ldelay=12)), {Role.P0: I2C_HOST["ack"]}
+    if case == "i2c_reg":
+        return compile_desc(get("i2c_reg").build(data_bytes=2)), {Role.P0: I2C_REG_HOST["ack"]}
+    if case == "ps2":
+        return compile_desc(get("ps2").build(half_cycles=49)), {Role.P0: PS2_DEV}
+    if case == "onewire":
+        return compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM))), {Role.P0: [READ_ROM]}
+    if case == "ws2812":
+        return compile_desc(get("ws2812").build(period=41, leds=1, reset=200)), {Role.P0: WS2812_CTL}
+    if case == "hd44780":
+        return compile_desc(get("hd44780").build(pulse=3, nibble=64, gap=200)), {Role.P0: HD44780_CTL}
+    if case == "jtag":
+        return compile_desc(get("jtag").build(half_cycles=23)), {Role.P0: JTAG_TDI}
+    if case.startswith("mdio"):
+        op = case.split("_")[1]
+        return compile_desc(get("mdio").build(op=op, half_cycles=MDIO_H[op])), {Role.P0: MDIO_HOST[op]}
+    if case == "dmx512":
+        return compile_desc(get("dmx512").build(bit_cycles=40, **DMX_WIN)), {Role.P0: DMX_VALUES}
+    assert case == "lin"
+    return compile_desc(get("lin").build(bit_cycles=64)), {Role.P0: LIN_IDS, Role.P1: LIN_DATA}
+
+
+def two_engines(case, first):
+    """Engine 0 plays `first` (P0 or P1), engine 1 the other party, a tick behind; nothing else
+    on the wire."""
+    img, host = two_engine_case(case)
+    second = Role.P1 if first == Role.P0 else Role.P0
+    specs = [EngineSpec(img, first), EngineSpec(img, second, phase=1, engine=1)]
+    rep = replay(specs, 0, engine1=1, tx={0: host.get(first, []), 1: host.get(second, [])})
+    for i, role in enumerate((first, second)):
+        et = rep.trace.engines[i]
+        want = model(img, role, host=host).trace.engines[0].rx   # the protocol's own test's run
+        assert et.rx == want and et.tx_left == 0 and not et.events, (case, role, et.rx, want, et.events)
+    assert rep.trace.engines[0].rx or rep.trace.engines[1].rx, f"{case}: nothing to compare"
+    return rep
+
+
+@cocotb.test()
+@cocotb.parametrize(cf=TWO_GL if GATES else [(c, f) for c in TWO_CASES for f in (Role.P0, Role.P1)])
+async def test_both_engines(dut, cf):
+    """The library's protocols with both of their parties on the chip, one per engine, started by
+    one RUN write (engine 1 a clk behind, isa §4.0): each engine's trace, r0-r7, FIFOs and status,
+    and the pins and ACT of the two together, match the model's. With engine 1 the controller,
+    LOOPBACK is set as the FPGA's first bring-up runs it (architecture §5): the pads are inputs
+    and ignored, uio_in held at 0, and uio_out shows the pull-lows."""
+    case, first = cf
+    rep = two_engines(case, first)
+    await cosim(dut, rep, first, sample2=case.startswith(("spi", "jtag")), loopback=first == Role.P1)
+
+
+@cocotb.test()
+async def test_both_engines_status(dut):
+    """Engine 0 (P0) halts at once; engine 1 (P1) runs on, raises an IRQ with a MARK, then runs an
+    FZ op, ILLEGAL on engine 1 (isa §4.6), and halts there. So ACT stays up for engine 1 alone,
+    the IRQ and ERR pins come from engine 1 alone, each engine's VIOL and IRQ_ID are its own (0
+    for engine 0), and engine 1's FIRST_VIOL is the ILLEGAL (the protocols above loop, so their
+    engines never halt and log nothing). Raw words: a description can't ask for IRQ."""
+    words = [Instr(Op.ROLE_IF, operand=role_if_operand(1 << int(Role.P0), 1)), Instr(Op.HALT),
+             Instr(Op.RAW, sub=int(RawOp.DELAY), operand=30), Instr(Op.MARK, flags=F_IRQ, operand=0x5A),
+             Instr(Op.FZ, ra=0, sub=int(FzOp.TOK)), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1, phase=1, engine=1)], 0, engine1=1)
+    e0, e1 = rep.trace.engines
+    assert e1.halt_cycle > e0.halt_cycle + 20, (e0.halt_cycle, e1.halt_cycle)
+    s0, s1 = status(rep.trace, 0, img), status(rep.trace, 1, img)
+    assert (s0.viol, s0.irq) == (0, False), s0
+    assert s1.irq and s1.irq_id == 0x5A and s1.first == (4, 10), s1   # ILLEGAL (code 10) at pc 4
+    await cosim(dut, rep, Role.P0)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=[Role.P0, Role.P1], ldelay=[1, 4])
 async def test_i2c_short_ldelay(dut, role, ldelay):
@@ -789,6 +879,7 @@ RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
 RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 # at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
 RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
+RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -830,6 +921,37 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 rep = model(img, role, peer, host=words, max_ticks=400_000)
                 if not lead or bus_exit(rep):
                     return r, rep, role
+        seed += 1
+
+
+def random_both_case(k: int):
+    """The k-th random program with both parties on the chip: the first recipe from seed 3000 + 100 k
+    (the lines family on even k, the bus family on odd k) that the compiler accepts and whose two
+    parties each need at most 4 host words, its lines declared in a drawn order and put on drawn
+    pins as in `random_case`. P0 is on engine 0 and P1 on engine 1 when k mod 4 < 2, swapped
+    otherwise; both run at the nominal clock, which every accepted recipe allows."""
+    from emu.gen.check import FAMILIES, compile_recipe
+    random_recipe = FAMILIES["i2c" if k % 2 else "lines"]
+    first, second = (Role.P0, Role.P1) if k % 4 < 2 else (Role.P1, Role.P0)
+
+    def words_needed(r, party) -> int:  # an upper bound: every frame runs, every loop
+        return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
+                             for f in r.frames if f.owner == party)
+    seed = 3000 + 100 * k
+    while True:
+        r = random_recipe(seed)
+        img, rejected = compile_recipe(r)
+        if rejected is None and max(words_needed(r, "a"), words_needed(r, "b")) <= 4:
+            rng = random.Random(seed)
+            r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+            img, rejected = compile_recipe(r)
+            assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+            img = replace(img, lines=[replace(ln, pin=p)
+                                      for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+            words = {p: [(seed * 7919 + 31 * i + int(p)) & 0xFFFF for i in range(4)] for p in (Role.P0, Role.P1)}
+            specs = [EngineSpec(img, first), EngineSpec(img, second, phase=1, engine=1)]
+            rep = replay(specs, 0, engine1=1, tx={0: words[first], 1: words[second]}, max_ticks=400_000)
+            return r, rep, first
         seed += 1
 
 
@@ -902,6 +1024,19 @@ async def test_random_fz_program(dut, k):
     st = unit.stats
     dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): {st.iterations} fz.next, {unit.findings_count} findings, "
                   f"{st.evictions} evictions, events {unit.events:#x}, {len(unit.tokens)} tokens last")
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_BOTH_RUNS)))
+async def test_random_program_both_engines(dut, k):
+    """A random program from the compiler with both of its parties on the chip, one per engine
+    (`random_both_case`), against the model's two engines: engine 1's paths through random
+    frames, branches and HALTs, and the pins of the two together. COSIM_RANDOM_BOTH sets the
+    count."""
+    r, rep, first = random_both_case(k)
+    assert rep.expected and rep.expected1, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, first)
 
 
 @cocotb.test()
