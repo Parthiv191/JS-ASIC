@@ -27,12 +27,23 @@ Limits:
   writes leaves MDIO released in a read, so the STA reads 0xFFFF.
 - The PHY and a monitor count MDC rises from their start, 64 to a frame: they expect exactly 32
   preamble bits and no clocks between frames. A real PHY instead looks for ST after the preamble,
-  so it also takes a longer one.
+  so it also takes a longer one. Linux's mdio-bitbang clocks once more after a write: at its
+  250 ns that clock comes while the PHY is still finishing the frame and goes uncounted, which is
+  luck, not design; at 10 kHz it is counted (tests/test_heldout.py).
 - Clause 22 has a PHY change MDIO within 300 ns of MDC's rise. The library PHY changes it after
   MDC falls, when it sees the fall (`EDGE_LAT` cycles, 75 ns at 40 MHz, or `ldelay` if longer), so
   it is in time for an STA that samples on the next rise, as Clause 22 and MAC hardware do. An STA
   that reads soon after the fall, as Linux's mdio-bitbang does, may read each bit one clock late
   and miss the turnaround's 0.
+- Speed: the PHY needs MDC low for 8 cycles (200 ns at 40 MHz), which is a MAC's 2.5 MHz with
+  even halves and no margin: Clause 22 also allows a 160 ns low with a 240 ns high, which loses a
+  bit, as does a MAC running a little fast. Its work between the STA's XFERs fits that low half:
+  it works out the turnaround and the data before the register's and the turnaround's XFERs, and
+  every party's pushes wait for the frame's end, for which MDC stays low 450 ns from a read
+  frame's last fall to the next frame's first rise, 400 ns after a write (MAC hardware stops it
+  between frames; tests/test_heldout.py).
+  With this library's STA, which clocks frames back to back, a read needs `half_cycles` 19
+  (1.05 MHz) and a write 17.
 - The PHY serves `value` for every register and keeps no written value; there's no Clause 45
   (indirect, 16-bit register addresses).
 """
@@ -75,57 +86,71 @@ def build(op: str = "read", half_cycles: int = 25, phy: int = 1, value: int = 0x
 
     # Registers. The STA: r0 the header, r3 its top 9 bits, r1 the data to write, r7 the write's
     # turnaround. Every party: r2 the top 9 bits read back, r5 the register read back, r6 the
-    # data. The PHY: r4 1 when the frame isn't for it, r7 its register value, r3 its turnaround
-    # in a read. A data owner's first bit goes out at its step's start (cpha 0), so the PHY's
-    # work is spread over the gaps between the XFERs before its own.
+    # data. The PHY: r4 1 when the frame is for it, r7 its register value, r3 its turnaround
+    # in a read. A follower's XFER ends when it sees MDC fall after its last bit, and the next one
+    # has to start before the next rise; a data owner's first bit goes out at its step's start
+    # (cpha 0). Against an STA whose clock runs on regardless (a MAC's), that leaves the PHY one
+    # low half between XFERs: three instructions at 2.5 MHz before the register's and the
+    # turnaround's XFERs (a ROLE_IF and two ALUs each), none between the turnaround and the data,
+    # and every push at the frame's end.
+    def sta_takes(read: str | None = None) -> None:
+        """The STA pushes the word it read (`read`), then takes the next frame's words: the last
+        block of a frame, so that the STA, which clocks the next frame, gets to it last."""
+        with d.only("sta"):
+            if read:
+                d.push(read)
+            d.pop("r0")
+            if op == "write":
+                d.pop("r1")
+                d.li("r7", TA_WRITE)
+            d.alu("shr", "r3", "r0", 5)
+
     with d.only("phy"):
         d.li("r7", value)
+    sta_takes()
     d.label("frame")
-    with d.only("sta"):
-        d.pop("r0")
-        if op == "write":
-            d.pop("r1")
-            d.li("r7", TA_WRITE)
-        d.alu("shr", "r3", "r0", 5)
     d.xfer(16, lane, owner="sta", prof=half, src="ones")
     d.xfer(16, lane, owner="sta", prof=half, src="ones")
     d.xfer(9, lane, owner="sta", prof=half, src="r3", dst="r2", msb_first=True)   # ST, OP, PHY
     with d.only("phy"):
         d.alu("eq", "r4", "r2", mine)
-        d.alu("xor", "r4", "r4", 1)
+        if op == "read":
+            d.alu("xor", "r3", "r4", 0b11)         # the turnaround: Z 0 for this PHY, else Z Z (released)
     d.xfer(5, lane, owner="sta", prof=half, src="r0", dst="r5", msb_first=True)   # register
-    with d.only("mon") if op == "read" else d.only("phy", "mon"):
-        d.alu("shl", "r2", "r2", 5)
-        d.alu("or", "r2", "r2", "r5")              # r2 := the header
     if op == "read":
         with d.only("phy"):
-            # the turnaround (Z 0, or Z Z: released) and the data (the value, or 0xFFFF released)
-            d.alu("or", "r3", "r4", 0b10)
-            d.li("r6", 0)
-        with d.only("mon"):
-            d.push("r2")
-        d.xfer(2, lane, owner="phy", prof=half, src="r3", msb_first=True)
-        with d.only("phy"):
-            d.alu("sub", "r6", "r6", "r4")
+            d.alu("sub", "r6", "r4", 1)            # the data: the value, or 0xFFFF (released)
             d.alu("or", "r6", "r6", "r7")
-        d.xfer(16, lane, owner="phy", prof=half, src="r6", dst="fifo", msb_first=True)
+        d.xfer(2, lane, owner="phy", prof=half, src="r3", msb_first=True)
+        d.xfer(16, lane, owner="phy", prof=half, src="r6", dst="r6", msb_first=True)
+        # the pushes wait for the frame's end, where MDC rests: none of them is in a gap above
+        with d.only("mon"):
+            d.alu("shl", "r2", "r2", 5)
+            d.alu("or", "r2", "r2", "r5")          # r2 := the header
+            d.push("r2")
+            d.push("r6")
         with d.only("phy"):
-            d.br("served", cond="nz", reg="r4")     # not this PHY: push nothing
+            d.br("served", cond="z", reg="r4")      # not this PHY: push nothing
             d.alu("shl", "r2", "r2", 5)
             d.alu("or", "r2", "r2", "r5")
             d.push("r2")
         d.label("served")
+        sta_takes("r6")
     else:
+        with d.only("phy", "mon"):
+            d.alu("shl", "r2", "r2", 5)
+            d.alu("or", "r2", "r2", "r5")          # r2 := the header
         d.xfer(2, lane, owner="sta", prof=half, src="r7", msb_first=True)
         d.xfer(16, lane, owner="sta", prof=half, src="r1", dst="r6", msb_first=True)
         with d.only("phy"):
-            d.br("written", cond="nz", reg="r4")    # not this PHY: push nothing
+            d.br("written", cond="z", reg="r4")     # not this PHY: push nothing
             d.push("r2")
             d.push("r6")
         d.label("written")
         with d.only("mon"):
             d.push("r2")
             d.push("r6")
+        sta_takes()
     d.br("frame")
     return d
 

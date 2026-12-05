@@ -1,6 +1,6 @@
 from emu.compiler import compile_desc
 from emu.desc import Description
-from emu.isa import Role
+from emu.isa import INF, Role
 from emu.model.system import EngineSpec, Glitch, System
 
 
@@ -130,6 +130,22 @@ def test_quiescence_waits_for_an_edge_in_flight():
     trace = System([EngineSpec(image, Role.P0), EngineSpec(image, Role.P1)]).run(10_000)
     assert trace.quiescent
     assert [e.kind for e in trace.engines[1].events] == ["MARK"]
+
+
+def test_quiescence_waits_for_the_last_glitch_to_end():
+    """A forced low that outlasts every engine's work: the run must put the line back on the tick
+    the low ends and let a follower that waits for the rise take it, not stop on that tick before
+    the wire changes (found by the held-out round, whose controllers end on such a release)."""
+    d = Description("t", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    d.cond("fall", ln, owner="a")
+    d.cond("rise", ln, owner="a", prof=d.profile("UP", nom=100, min=0, max=INF))
+    with d.only("b"):
+        d.mark(1)
+    d.halt()
+    trace = System([EngineSpec(compile_desc(d), Role.P1)], glitches=[Glitch(0, 10, 300, 0)]).run(10_000)
+    assert trace.quiescent and trace.wire_edges[0] == [10, 310]
+    assert [e.kind for e in trace.engines[0].events] == ["MARK"]
 
 
 def test_sub_cycle_phase_follower_sees_owner_edge_at_cycle_0():
