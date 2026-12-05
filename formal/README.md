@@ -9,6 +9,7 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
 | `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each SCK rise the host makes in a frame reaches host_spi as one rise with the host's MOSI bit, so the reference reads the bytes the host sent. Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, and in a read `addr` holds the next byte to fetch from its `rd` through the byte (project.v decodes it 4 clk after `rd`). `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
 | `fetch/` | Engine 0's fetch (isa §4.0) on the whole chip: column 1, its port shared with the host (`mem_port` in project.v), and the prefetch register. **F1:** engine 0 reads column 1 only on its own cycles (`ph` = 0). **F2:** every instruction starts with the word column 1 holds at its pc. **F3:** no instruction is skipped or repeated: each start's pc is 0 after RUN, `abort_pc` after an abort, or else the successor the last instruction presented, and a word is fetched between any two starts. This holds for every step timing and branch outcome, and with the host reading column 1 while the engine runs | proven (12-02) |
 | `bus/` | Engine 0's bus detector (isa §4.7) against a reference written from §4.7's table, for I2C and SELECT in every role. **B1:** the START and STOP flags are set in exactly the cycles the reference confirms. A candidate is an edge of `bus_a`, on I2C only while `bus_b` read 1 now and a cycle ago. It is confirmed when its window holds for the next `bus_confirm` cycles (I2C: `bus_b` stays 1; SELECT: `bus_a` keeps its level). A new edge replaces it, except in its confirm cycle. The master line's owner doesn't detect. **B2:** each anchor is the confirmed candidate's cycle less EDGE_LAT, as an age that clamps at 2^22 | proven (12-02) |
+| `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | **fails on `main`** (12-02): #83 fixed the RXDATA race, but its snapshot outlives its frame (below). #108 ports #94's follow-up patch: on its RTL (12-04), PDR finds no counterexample in 50 minutes (to frame 148) and every reach task fails as it must. The unbounded proof needs helper invariants |
 
 **What is assumed.** For host_spi:
 - **The host keeps §4's timing at its pins.**
@@ -100,7 +101,8 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
   cuts these out of `engine.v`:
   - the step timing (`busy`, `skip`, the POP stall);
   - the branch outcomes (`taken`, ROLE_IF's `in_role`, RAW JPIN's pin);
-  - aborts, at any cycle while running.
+  - aborts, in any cycle a timed step is in flight or starts (a bus exit may come in a step's
+    start cycle; nothing else aborts).
 
   So the fetch must be right for every timing and every target, not only those the rest of the
   engine makes.
@@ -113,7 +115,11 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
   nets above.
 - **The proof is k-induction (yices, depth 8), and takes seconds.** Helper invariants tie the
   prefetch register, the SRAM's output register and the reference's next pc together. They are
-  proven with the rest. PDR alone didn't converge.
+  proven with the rest. PDR alone didn't converge. Since #91 (DBG_HALT) and #100 (a fatal abort
+  while armed waits `FZ_HANG_CYCLES` before its fetch, longer than the depth), four more say what
+  the engine keeps apart: a pending abort has dropped the prefetch, and its pc is `abort_pc`; no
+  abort is pending under a HALT or a DBG_HALT; a DBG_HALT keeps its prefetch, with no fetch in
+  flight.
 - **Reach tasks**, each expected to fail, show that these cases happen:
   - an instruction starts at A;
   - the first start after an abort is at A;
@@ -134,6 +140,55 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
   - **Not clearing `pf_valid` at a start.** Every start fetches its successor (HALT and ILLEGAL
     halt instead), and the successor lands on the next, non-own clk.
 
+### host_fifo
+**What is assumed: almost nothing.**
+- **The host's pins are free.** Frames come in any shape and at any speed (a byte can take 16 clk,
+  where §4 asks for at least 64), and can be cut anywhere, CS glitches included. That covers every
+  host §4 allows, and more.
+- **Engine 0 pushes any word into RX at any cycle, and pops TX at any cycle when TX has a word.**
+  The last part holds by construction: each term of `engine.v`'s `tx_pop` includes `tx_ne`.
+- **The SRAM columns return anything.**
+
+**How it is built.**
+- **The whole chip, with cut points.** `read_slang` flattens the design. `cutpoint` makes engine 0's
+  FIFO requests (`rx_push`, `rx_wval`, `tx_pop`) and its other outputs free, so the rest of the
+  engine drops out and about 2,000 cells are left.
+- **What the host gets is read inside host_spi.** It is the byte host_spi loads at each byte
+  boundary, which formal/host_spi proves MISO then carries. The RXDATA check follows each byte the
+  host gets, and the RX count when that byte was fetched (a byte ahead).
+- **Following one word.** Each FIFO's order check follows one word, picked freely as it is pushed.
+  It counts the words ahead of it and asserts that it is the head when it pops.
+- **PDR, with no helper invariants.** Nothing in the check depends on how the RTL implements the
+  rule, so it can check devOps's fix as it is.
+- **Reach tasks**, each expected to fail, show that the free host and engine reach:
+  - a whole word reaching the host;
+  - a read that finds RX empty, with a push landing before the read ends;
+  - a second word in one pair-mode stream;
+  - a TXDATA word reaching the engine;
+  - a high-byte write while TX is full.
+
+**What it found** (12-02). Each trace came from PDR, starting at reset, within minutes:
+- **On the RTL before #83:**
+  - **A read that starts at RXDATA's high byte** (0x2033) returned the head's high byte, then
+    popped the whole word. Its low byte never reached the host.
+  - **A push during a read that found RX empty.** The host got 0x0000, but the high byte's end
+    popped the word anyway. The trace had reads starting at 0x2033 assumed away (`-D NO_HI_FIRST`).
+- **In the first version of #94's suggested patch:** a frame cut just after a fetch. The fetch's
+  capture, 4 clk later, set the patch's word-taken flag after the frame had ended. The next frame
+  then popped a word whose low byte it never sent.
+- **On `main` (#83's fix):** the same thing through `rx_snapped`, which no frame boundary clears.
+  A read cut after its fetch of 0x2032, or a read-ahead fetch of 0x2032 that is never sent, leaves
+  a valid snapshot behind. A later read starting at 0x2033 returns that word's high byte and pops
+  the head, even after a SOFT_RESET, so its low byte, or a whole newer word, never reaches the host.
+  #94 has a follow-up patch.
+
+**The AIG.** PDR reads an AIG, so `host_fifo.sby` bit-blasts the design itself.
+- **First, a register with no initial value becomes one with any initial value**
+  (`formalff -ff2anyinit`, sby's own order).
+- **No optimisation pass may run before that.** `opt_dff` folds a held register with no initial
+  value into an x, which a later `setundef` frees on every cycle. A symbolic constant then stops
+  being constant, and a proof can pass vacuously: in the fetch proof, a planted bug got through.
+
 ## Running
 Needs YosysHQ's OSS CAD Suite: yosys with its slang plugin, yosys-abc, sby, yices. On Windows,
 unpack a release at least two weeks old and put its `bin` and `lib` first on PATH. Then, from a
@@ -144,4 +199,19 @@ sby -f host_spi.sby            # every task; exit 0 when each ends as expected (
 sby -f host_spi.sby prove      # one task
 sby -f fetch.sby               # about a minute
 sby -f bus.sby                 # under a minute
+sby -f host_fifo.sby           # fails on main until #108; the proof doesn't converge (stop it)
+./check.sh                     # every proof and reach task (host_fifo's reach tasks only)
 ```
+
+## Keeping them current
+Nothing in CI runs these yet. On 12-04 two of the three proofs no longer elaborated: #91 changed
+engine.v's ports, #92 and #100 added `capture.v` and `fuzz.v`, and engine.v now uses two names
+before declaring them (slang needs `--allow-use-before-declare`). Repaired, they pass again on
+`main`, and no RTL bug was behind any of it: the harnesses had to learn the anchor ages that a
+stopped engine parks at 1 (#100), the RX push that lands a clk later (#92), and the helper
+invariants above. `check.sh` runs every proof and reach task but two: host_fifo's proof, which
+doesn't converge yet, and fetch's `reach_host` (a fetch that shares its cycle with a host read of
+column 1, then its start at A). That one was found in seconds on 12-02; since #91 refuses the
+host's column 1 reads while an engine runs (they still take the port, and lose), PDR has found
+no trace in 47 minutes (to frame 96). Open: whether the case is still reachable, and if not,
+which case the task should name now.
