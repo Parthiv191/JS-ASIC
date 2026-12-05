@@ -132,6 +132,8 @@
   "//": "slew repair margins 20/10 -> 40%: the SRAM's A_DIN[4:5] came out 15% over (25% after GRT wasn't enough), then a nor4_1 driving 6 loads 3% over (#51)",
   "//": "-> 60% with the fuzz unit: one a221oi_1 driving a single o21ai_1 over a long wire came out 21% over",
   "//": "(3.03 vs 2.51 ns, slow corner) after detailed routing at 40% (#100)",
+  "//": "TECH_CELLS: mem_port instantiates one or2 per A_BM pin of column 2 (see project.v); simulation, formal and the FPGA build leave it off",
+  "VERILOG_DEFINES": ["TECH_CELLS"],
   "DESIGN_REPAIR_MAX_SLEW_PCT": 60,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 60,
   "MAX_SLEW_VIOLATION_CORNERS": ["*"],

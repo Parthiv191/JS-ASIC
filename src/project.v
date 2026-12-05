@@ -696,10 +696,31 @@ module mem_port #(
     end
   end
 
+  // The bit mask: all ones unless the fuzz unit writes, then its byte enables. In the hardened
+  // build (TECH_CELLS) column 2 gets one gate per A_BM pin. Left to synthesis, a mask lane is one
+  // net with 8 SRAM pins on it (21 fF of pins, slew limit 0.595 ns where a cell's is 2.5), and the
+  // flow sized its driver by the cell limit: a buf_1 that came out at 0.64 ns (run 47439712532).
+  wire [31:0] bm;
+`ifdef TECH_CELLS
+  generate
+    if (PROG) begin : g_bm1
+      assign bm = 32'hFFFF_FFFF;
+    end else begin : g_bm
+      wire nue = ~ue;
+      genvar gi;
+      for (gi = 0; gi < 32; gi = gi + 1) begin : b
+        sg13cmos5l_or2_1 u_or (.A(u_be[gi/8]), .B(nue), .X(bm[gi]));
+      end
+    end
+  endgenerate
+`else
+  assign bm = {{8{u_be[3] | ~ue}}, {8{u_be[2] | ~ue}}, {8{u_be[1] | ~ue}}, {8{u_be[0] | ~ue}}};
+`endif
+
   prog_mem #(.AW(AW)) u_pm (
       .clk(clk), .en(fe | ue | en_q), .we(ue ? u_we : ~fe & we_q),
       .addr(fe ? f_addr : ue ? u_addr : addr_q),
-      .wdata(ue ? u_wdata : wdata_q), .bm({{8{u_be[3] | ~ue}}, {8{u_be[2] | ~ue}}, {8{u_be[1] | ~ue}}, {8{u_be[0] | ~ue}}}),
+      .wdata(ue ? u_wdata : wdata_q), .bm(bm),
       .rdata(dout)
   );
 
