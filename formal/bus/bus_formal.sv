@@ -37,13 +37,16 @@ module bus_formal (
   wire [8:0] fetch_addr;
   wire [7:0] drv_low, drv_high, evt_unused;
   engine #(.E(0)) dut (
-      .clk(clk), .rst_n(!init), .ph(ph), .run(run), .soft_reset(soft_reset), .role(role),
-      .line_cfg(line_cfg), .lane_cfg(96'h0), .prof_tab(336'h0), .abort_pc(9'd0), .bus_cfg(bus_cfg),
+      .clk(clk), .rst_n(!init), .ph(ph), .run(run), .soft_reset(soft_reset), .dbg_halt(1'b0), .role(role),
+      .line_cfg(line_cfg), .lane_cfg(96'h0), .prof_idx(), .prof_sh(48'h0), .abort_pc(9'd0), .bus_cfg(bus_cfg),
       .pin_in(pin_in), .fetch(), .fetch_addr(fetch_addr), .sram_dout(sram_dout),
       .drv_low(drv_low), .drv_high(drv_high), .reg_sel(3'd0), .reg_we(1'b0), .reg_wdata(16'h0),
       .reg_rdata(), .viol_clr(16'h0), .irq_clr(1'b0), .running(), .halted(), .viol(), .evt(),
-      .irq(), .irq_id(), .xpc(), .fv_pc(), .fv_kind(), .now_o(), .tb_o(), .tx_push(1'b0),
-      .tx_wdata(16'h0), .tx_count(), .rx_pop(1'b0), .rx_count(), .rx_head(), .rx_next());
+      .irq(), .irq_id(), .xpc(), .fv_pc(), .fv_kind(), .now_o(), .tb_age_o(), .tx_push(1'b0),
+      .tx_wdata(16'h0), .tx_count(), .rx_pop(1'b0), .rx_count(), .rx_head(), .rx_next(),
+      .cap_bus(), .cap_stop(), .cap_ev(), .cap_pc(), .cap_rec(), .cap_type(), .cap_val(),
+      .fz_cmd_v(), .fz_cmd(), .fz_tok(), .fz_pop(), .fz_tk_n(), .fz_tk0(), .fz_tk1(),
+      .fz_armed(1'b0), .fz_byte(8'h00), .fz_res_v(1'b0), .fz_res(6'd0));
 
   // ---------------------------------------------------------------- the reference (isa §4.7)
   localparam [7:0] E = 8'd3;                      // EDGE_LAT
@@ -84,13 +87,14 @@ module bus_formal (
     end
   end
 
-  // the anchors, as ages now - start_e and now - stop_e: 0 at reset, 1 the cycle after s0 (both
-  // anchors := 0 at now = 0), set on confirmation, else one more per tick up to the clamp
+  // the anchors, as ages now - start_e and now - stop_e: 0 at reset, 1 while stopped and the cycle
+  // after s0 (both anchors := 0 at now = 0; a stopped engine parks them there and SOFT_RESET leaves
+  // them, #100), set on confirmation, else one more per tick up to the clamp
   reg [23:0] start_age = 24'd0, stop_age = 24'd0;
   always @(posedge clk) begin
-    if (!live || soft_reset) begin start_age <= 24'd0; stop_age <= 24'd0; end
-    else if (!run) ;
-    else if (s0) begin start_age <= 24'd1; stop_age <= 24'd1; end
+    if (!live) begin start_age <= 24'd0; stop_age <= 24'd0; end
+    else if (soft_reset) ;                // it clears RUN, and !run sets them (#100)
+    else if (!run || s0) begin start_age <= 24'd1; stop_age <= 24'd1; end
     else begin
       start_age <= (conf && !stop) ? {15'h0, age} + 24'd1 : !tick ? start_age :
                    (start_age >= AGE_MAX) ? AGE_MAX : start_age + 24'd1;

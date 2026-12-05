@@ -36,8 +36,9 @@ module fetch_formal (
   wire [4:0]  B        = chip.u_col1.u_pm.u_sram.B;
   wire        V        = chip.u_col1.u_pm.u_sram.V;
 
-  // an abort comes from a running step
-  always @(*) if (abort) assume (chip.u_eng0.running);
+  // an abort comes from a timed step: one in flight (busy), or one starting (a bus exit may come
+  // in its start cycle); never from an untimed instruction, a HALT or a cycle with no instruction
+  always @(*) if (abort) assume (chip.u_eng0.running && (chip.u_eng0.busy || chip.u_eng0.st));
 
   // ---------------------------------------------------------------- the reference
   // The pc the next instruction must have: 0 after RUN rises (s0), abort_pc after an abort,
@@ -95,9 +96,21 @@ module fetch_formal (
       if (chip.u_eng0.pf_valid) assert (!chip.u_eng0.fetch_d);
       // H3: A written since the fetch means the engine isn't running (a restart goes through s0)
       if (chip.u_eng0.pf_valid && wr_a) assert (!chip.u_eng0.running);
-      if (chip.u_eng0.halted) assert (!chip.u_eng0.pf_valid && !chip.u_eng0.fetch_d);
+      if (chip.u_eng0.halt_r) assert (!chip.u_eng0.pf_valid && !chip.u_eng0.fetch_d);
+      // a DBG_HALT keeps its prefetch, which a resume drops and fetches again (#91)
+      if (chip.u_eng0.dbg_h) assert (!chip.u_eng0.fetch_d);
       // H4: outside an abort, fpc is the reference's next pc
       if (exp_v && chip.u_eng0.started && !chip.u_eng0.abort_pend) assert (fpc == exp_pc);
+      // H6: while an abort is pending, the reference's next pc is abort_pc. A fatal abort while
+      // armed waits FZ_HANG_CYCLES before its fetch (#100), longer than the induction depth
+      if (exp_v && chip.u_eng0.abort_pend) assert (exp_pc == chip.abort_pc);
+      // H7: DBG_HALT stops only at an instruction boundary, which an abort in flight isn't, and
+      // nothing aborts while stopped (#91)
+      if (chip.u_eng0.dbg_h) assert (!chip.u_eng0.abort_pend);
+      // H8: likewise a HALT starts only at a boundary, and no abort comes while halted
+      if (chip.u_eng0.halt_r) assert (!chip.u_eng0.abort_pend);
+      // H9: an abort drops the prefetch, and only its own fetch, after the hang wait, refills it
+      if (chip.u_eng0.abort_pend) assert (!chip.u_eng0.pf_valid);
       // H5: a valid prefetch was fetched since the last start
       if (chip.u_eng0.pf_valid || chip.u_eng0.fetch_d) assert (fresh);
     end
