@@ -22,7 +22,10 @@ Limits (found with held-out controllers and decoders, tests/test_heldout.py):
   be back at the frame start for the next fall. A real 25LC256 needs less (at its fastest, a
   lead of 50-150 ns and 50 ns high), so a controller timed to the part's minimums loses frames;
   MCU drivers that set CS in software leave microseconds. Measured with edges on cycle
-  boundaries: an asynchronous CS can need a cycle more.
+  boundaries: an asynchronous CS can need a cycle more. The compiler accepts modes 1 and 3 at a
+  half period of 4 cycles because this library's controller holds CS high for 8, taking its frame
+  token there (a COND's event comes no sooner than its owner's own instructions before it, isa §6
+  T5-watch); a controller that holds CS high for 4 loses frames.
 """
 from __future__ import annotations
 
