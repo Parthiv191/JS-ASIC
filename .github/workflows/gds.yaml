@@ -58,6 +58,11 @@ jobs:
           pdk: ihp-sg13cmos5l
           tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077  # tt-support-tools main, 12-01
 
+      # how close each sign-off check is to its limit; the flow's reports list violators only
+      - name: Sign-off headroom
+        if: success() || failure()
+        run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY" || true
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
