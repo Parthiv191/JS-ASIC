@@ -368,18 +368,19 @@ async def test_i2c_reg_protocol(dut, case, role, peer_clock):
 PS2_DEV = [0x00, 0xFF, 0x1C, 0xF0]  # 4: the TX FIFO's depth. No ones, all ones, 'A' pressed and released
 
 
-def ps2(role, glitches=()):
-    img = compile_desc(get("ps2").build(half_cycles=49))
+def ps2(role, glitches=(), **kw):
+    img = compile_desc(get("ps2").build(half_cycles=49, **kw))
     return model(img, role, (49, 50), glitches=glitches, host={Role.P0: PS2_DEV})
 
 
 @cocotb.test()
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_ps2_protocol(dut, role):
-    """The library PS/2 (emu/protocols/ps2.py) at the shortest half period the compiler accepts at
-    2% (49 cycles), as dev, host and mon, against peers 2% slow: an 11-bit OD lane (cpol 1,
-    cpha 0) the device clocks from a register, its parity and the receivers' start, stop and
-    parity checks in role blocks, and receivers waiting in an unbounded clocked XFER."""
+    """The library PS/2 (emu/protocols/ps2.py) at a half period of 49 cycles (the compiler takes
+    45 at 2%), as dev, host and mon, against peers 2% slow: the start bit's CLK fall, which the
+    receivers wait for unbounded and read DATA at with RAW GET, then a 10-bit OD lane (cpol 1,
+    cpha 0) the device clocks from a register, bounded with ABORT; the device's parity and the
+    receivers' start, stop and parity checks in role blocks."""
     rep = ps2(role)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else PS2_DEV) and et.tx_left == 0 and not et.events
@@ -394,6 +395,21 @@ async def test_ps2_parity_error(dut, role):
     falls = ps2(role).trace.wire_edges[1][0::2]   # CLK's falling edges, where the host samples
     rep = ps2(role, glitches=[Glitch(0, falls[11 * 1 + 9] - 24, 49, 0)])
     assert rep.trace.engines[0].rx == [0x00, ERR | 0xFF, 0x1C, 0xF0]
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_ps2_clock_stall_aborts(dut, role):
+    """CLK held high inside frame 1 for 6 half periods, past the receivers' 4-half-period timeout:
+    the receiver logs TIMEOUT and ABORT, goes back to wait for a start bit, aborts again in the
+    gap after the rest of frame 1, and gets frames 2 and 3. The RTL's timeout, abort and RAW GET
+    against the model's."""
+    gap = 6 * 49
+    falls = ps2(role, gap_cycles=gap).trace.wire_edges[1][0::2]
+    rep = ps2(role, glitches=[Glitch(1, falls[11 + 3] - 24, 6 * 49, 1)], gap_cycles=gap)
+    et = rep.trace.engines[0]
+    assert [e.kind for e in et.events].count("ABORT") == 2 and et.rx[0] == 0x00 and et.rx[-2:] == [0x1C, 0xF0]
     await cosim(dut, rep, role)
 
 
