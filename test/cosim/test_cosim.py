@@ -18,7 +18,7 @@ import fz   # after harness, which puts test/ (chip.py) on the path
 from emu.compiler import compile_desc
 from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
+from emu.isa import EDGE_LAT, F_IRQ, INF, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.hd44780 import NIBBLE as HD_NIBBLE, RS as HD_RS
@@ -695,6 +695,26 @@ async def test_both_engines(dut, cf):
     case, first = cf
     rep = two_engines(case, first)
     await cosim(dut, rep, first, sample2=case.startswith(("spi", "jtag")), loopback=first == Role.P1)
+
+
+@cocotb.test()
+async def test_both_engines_status(dut):
+    """Engine 0 (P0) halts at once; engine 1 (P1) runs on, raises an IRQ with a MARK, then runs an
+    FZ op, ILLEGAL on engine 1 (isa §4.6), and halts there. So ACT stays up for engine 1 alone,
+    the IRQ and ERR pins come from engine 1 alone, and each engine's VIOL, FIRST_VIOL and IRQ_ID
+    are its own (the protocols above loop, so their engines never halt and log nothing). Raw
+    words: a description can't ask for IRQ."""
+    words = [Instr(Op.ROLE_IF, operand=role_if_operand(1 << int(Role.P0), 1)), Instr(Op.HALT),
+             Instr(Op.RAW, sub=int(RawOp.DELAY), operand=30), Instr(Op.MARK, flags=F_IRQ, operand=0x5A),
+             Instr(Op.FZ, ra=0, sub=int(FzOp.TOK)), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1, phase=1, engine=1)], 0, engine1=1)
+    e0, e1 = rep.trace.engines
+    assert e1.halt_cycle > e0.halt_cycle + 20, (e0.halt_cycle, e1.halt_cycle)
+    s0, s1 = status(rep.trace, 0, img), status(rep.trace, 1, img)
+    assert (s0.viol, s0.irq) == (0, False), s0
+    assert s1.irq and s1.irq_id == 0x5A and s1.first == (4, 10), s1   # ILLEGAL (code 10) at pc 4
+    await cosim(dut, rep, Role.P0)
 
 
 @cocotb.test()
