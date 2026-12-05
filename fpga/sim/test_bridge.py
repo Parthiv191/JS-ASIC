@@ -363,7 +363,7 @@ async def test_fuzz_layer_as_bringup_runs_it(dut):
 
 @cocotb.test(expect_fail=True)
 async def test_src_fz_before_fz_next_reads_0_after_another_program(dut):
-    """isa §4.6 (#116): before the first fz.next after FZ_CTRL.clear nothing is staged, so src = FZ
+    """isa §4.6: before the first fz.next after FZ_CTRL.clear nothing is staged, so src = FZ
     reads 0. fz program 60086 sends src = FZ in its first frame; run after 60085 with no chip reset
     between (as the board runs them), the RTL sends 60085's last prefetched byte instead, since
     neither FZ_CTRL bit resets the stream: both engines' r4 read 33, the model's 0. Found on the
