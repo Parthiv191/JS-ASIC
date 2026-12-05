@@ -43,9 +43,11 @@ Limits:
 - The device answers every transaction the same way, whatever the command; there's no Search ROM
   (two read slots and a write per bit, three-way) or overdrive speed, and the reset's length
   isn't checked.
-- One device on the bus: the device pulls a read slot's 0 low 3.5 µs after the fall, so against
-  a controller whose low is shorter than 3 µs DQ rises in between, and another device on the bus
-  would take the second fall as a new slot.
+- One device on the bus: the device pulls a read slot's 0 low 3.5 µs after the fall, after the
+  controller has let go (at 3 µs, the library controller too), so DQ is high for about 0.5 µs in
+  between. A controller that samples at 12-15 µs reads the bit right, but a spec observer (the
+  held-out decoder, tests/test_heldout.py) sees two slots, and another device on the bus would
+  take the second fall as a new slot.
 """
 from __future__ import annotations
 

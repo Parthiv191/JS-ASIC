@@ -22,6 +22,8 @@ baud at the 40 MHz sign-off clock).
   LIN bus's slow rising edges, which its duty-cycle limits allow, would fail that.
 
 Limits:
+- The bit rate: from about 8.4 kbit/s up at 40 MHz. Below it a BREAK's 11 bits (the receivers'
+  least) don't fit a 16-bit profile, so LIN's 1-2.4 kbit/s don't build (tests/test_heldout.py).
 - The responder answers every header, whatever the ID, with `data_bytes` bytes, so on a real bus
   it would collide with the commander's own response to 0x3C (master request). It answers a
   BREAK under 11 bits too, with EARLY logged, where a real responder ignores it.
