@@ -627,6 +627,76 @@ async def test_lin_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+# ---------------------------------------------------------------- both engines: LOOPBACK's twin
+# The chip's two engines play a protocol's two parties against each other, as bring-up layer 6
+# (LOOPBACK, architecture §5) will on the FPGA: engine 1 a clk behind (isa §4.0), both compared
+# with the model step by step, the pins and ACT for the two together. Both ways round, as the
+# engines' phases differ; with engine 1 the controller, LOOPBACK is set and uio_in held at 0.
+TWO_CASES = ["uart", "uart_8o2", "spi_mode0", "spi_mode3", "i2c", "i2c_reg", "ps2", "onewire", "ws2812",
+             "hd44780", "jtag", "mdio_read", "mdio_write", "dmx512", "lin"]
+TWO_GL = [("i2c", Role.P0), ("spi_mode0", Role.P1)]   # gate level: one each way, one with LOOPBACK
+
+
+def two_engine_case(case):
+    """(image, host words per role): each library protocol as its own co-sim test above runs it."""
+    if case.startswith("uart"):
+        fmt = dict(parity="odd", stop_bits=2) if case == "uart_8o2" else {}
+        return compile_desc(get("uart").build(bit_cycles=P, **fmt)), {Role.P0: UART_WORDS}
+    if case.startswith("spi"):
+        mode = int(case[-1])
+        img = compile_desc(get("spi").build(cpol=mode >> 1, cpha=mode & 1, words=2))
+        return img, {Role.P0: SPI_CTL, Role.P1: SPI_PER}
+    if case == "i2c":
+        return compile_desc(get("i2c").build(data_bytes=2, ldelay=12)), {Role.P0: I2C_HOST["ack"]}
+    if case == "i2c_reg":
+        return compile_desc(get("i2c_reg").build(data_bytes=2)), {Role.P0: I2C_REG_HOST["ack"]}
+    if case == "ps2":
+        return compile_desc(get("ps2").build(half_cycles=49)), {Role.P0: PS2_DEV}
+    if case == "onewire":
+        return compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM))), {Role.P0: [READ_ROM]}
+    if case == "ws2812":
+        return compile_desc(get("ws2812").build(period=41, leds=1, reset=200)), {Role.P0: WS2812_CTL}
+    if case == "hd44780":
+        return compile_desc(get("hd44780").build(pulse=3, nibble=64, gap=200)), {Role.P0: HD44780_CTL}
+    if case == "jtag":
+        return compile_desc(get("jtag").build(half_cycles=23)), {Role.P0: JTAG_TDI}
+    if case.startswith("mdio"):
+        op = case.split("_")[1]
+        return compile_desc(get("mdio").build(op=op, half_cycles=MDIO_H[op])), {Role.P0: MDIO_HOST[op]}
+    if case == "dmx512":
+        return compile_desc(get("dmx512").build(bit_cycles=40, **DMX_WIN)), {Role.P0: DMX_VALUES}
+    assert case == "lin"
+    return compile_desc(get("lin").build(bit_cycles=64)), {Role.P0: LIN_IDS, Role.P1: LIN_DATA}
+
+
+def two_engines(case, first):
+    """Engine 0 plays `first` (P0 or P1), engine 1 the other party, a tick behind; nothing else
+    on the wire."""
+    img, host = two_engine_case(case)
+    second = Role.P1 if first == Role.P0 else Role.P0
+    specs = [EngineSpec(img, first), EngineSpec(img, second, phase=1, engine=1)]
+    rep = replay(specs, 0, engine1=1, tx={0: host.get(first, []), 1: host.get(second, [])})
+    for i, role in enumerate((first, second)):
+        et = rep.trace.engines[i]
+        want = model(img, role, host=host).trace.engines[0].rx   # the protocol's own test's run
+        assert et.rx == want and et.tx_left == 0 and not et.events, (case, role, et.rx, want, et.events)
+    assert rep.trace.engines[0].rx or rep.trace.engines[1].rx, f"{case}: nothing to compare"
+    return rep
+
+
+@cocotb.test()
+@cocotb.parametrize(cf=TWO_GL if GATES else [(c, f) for c in TWO_CASES for f in (Role.P0, Role.P1)])
+async def test_both_engines(dut, cf):
+    """The library's protocols with both of their parties on the chip, one per engine, started by
+    one RUN write (engine 1 a clk behind, isa §4.0): each engine's trace, r0-r7, FIFOs and status,
+    and the pins and ACT of the two together, match the model's. With engine 1 the controller,
+    LOOPBACK is set as the FPGA's first bring-up runs it (architecture §5): the pads are inputs
+    and ignored, uio_in held at 0, and uio_out shows the pull-lows."""
+    case, first = cf
+    rep = two_engines(case, first)
+    await cosim(dut, rep, first, sample2=case.startswith(("spi", "jtag")), loopback=first == Role.P1)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=[Role.P0, Role.P1], ldelay=[1, 4])
 async def test_i2c_short_ldelay(dut, role, ldelay):

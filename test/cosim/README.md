@@ -7,7 +7,8 @@ no trace port, so there the pins, ACT and r0–r7 are compared. Layer 3 of `docs
 
 ## 1. How it works
 
-The RTL has one engine today, so it plays one role. The model runs the whole protocol (every
+The RTL plays one role on engine 0, or two: engines 0 and 1 together, started by one RUN write,
+as LOOPBACK runs them (`replay(..., engine1=...)`). The model runs the whole protocol (every
 party, and MON), and the other parties' wire is **replayed** into the RTL's `uio_in` cycle by
 cycle. Up to the first mismatch the two runs see the same wire, so the replay is exact there, and
 the harness stops at the first mismatch anyway.
@@ -38,6 +39,14 @@ devOps's SPI host (`test/chip.py`) without editing it.
 **Rules the harness enforces** (it raises before simulating if one is broken):
 - The RTL's engine is model engine `e`, at clock `(1, 1)` and phase 0, so model tick = `now`.
   The other engines are external devices: any clock ratio or phase.
+- **Both engines** (`engine1`): the chip's engine 1 is another model engine at clock `(1, 1)`,
+  phase 1 and `engine=1`, as one RUN write starts it a clk behind (isa §4.0); its `now` is the
+  tick less 1. Each engine's pulses, r0-r7, FIFOs and status are compared on their own; the pins
+  are the two engines' drives together (`uio_oe` ORs them, `uio_out` is the NOR of their
+  pull-lows, architecture §2), and ACT, ERR and IRQ OR the two. Both `run` inputs rise at
+  `RUN_S0`. With `loopback` the harness sets PIN_CTRL.LOOPBACK: nothing off the chip may drive,
+  `uio_in` is held at 0 to show the pads are cut off, and every pin must read as an input with
+  `uio_out` still showing the pull-lows.
 - **Time is counted in clk**, because the gate-level netlist has no `tr_now`. Edge `k`, counted
   from just before the RUN write, ends the cycle with tick `k − RUN_S0`. `RUN_S0 = 263` comes from
   `chip.py`'s SPI timing and the RTL's RUN path. Every RTL run checks it: the engine's `run` input
@@ -178,16 +187,17 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | random bus program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_BUS` (12) random I2C programs from `emu/gen`'s bus family (plain drives on SDA and SCL by both parties, HALTs in role blocks), each the first accepted recipe from its seed. None has a lead block or an ABORT step: lead recipes compile about one in forty, so the first accepted one never is |
 | random lead program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_LEAD` (6) bus programs with lead blocks, each the first accepted recipe from seed 50000 + 1000 k whose run takes a bus exit to `abort_pc` (the RTL's role does; for ctl, which takes none, a peer). An RTL with no bus exits fails 4 of 6 (tgt and mon), and passes every random bus program |
 | random fz program | the fuzzing party (P0 or P1) | `COSIM_RANDOM_FZ` (12; 1 at gate level) random programs from `emu/gen`'s fz family, each the first accepted recipe from seed 7000 + 100 k whose fuzzing party needs at most 4 host words and that runs a fz.next, the RTL as that party with the fuzz unit on. Before RUN the host clears the unit and writes a configuration and seed slots drawn from the seed (`fz.py`: a 1K, 2K or 4K bitmap, most slots full, all 32 in a third of cases); most cases glitch a HOLD the RTL follows, so it logs events while armed. After the run the unit's findings (count and raw ring), the IRQ register's bit 2, FZ_STATUS, LFSR[31:16], staged message (once a fz.next has run), corpus (K's bits, lengths, data) and bitmap must match the model's `FuzzUnit`, and at RTL its whole LFSR and fingerprint. 48 pass; an RTL save that writes K's nonempty bit 0 fails 9 of 12 |
+| both engines | ctl and the other party on engines 0 and 1, both ways round | every library protocol (UART and 8O2, SPI modes 0 and 3, I2C write and register read, PS/2, 1-Wire, WS2812, HD44780, JTAG, MDIO read and write, DMX512, LIN) with both of its parties on the chip, nothing else on the wire: each engine's RX must be what its role pushes in the protocol's own test. With engine 1 the controller, LOOPBACK is set and `uio_in` held at 0. Gate level: I2C one way, SPI mode 0 the other with LOOPBACK. The simulation twin of bring-up layer 6 (architecture §5) |
 | rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Before devOps's RXDATA fix (#83), a push during a read of an empty RX tore the word or popped it unseen, and the host lost 4 of the 8 |
 
 Every test compares the pins, ACT and the status, at gate level too. The library protocol cases from PS/2 on run one role each at gate level (`gl_one`): RTL co-sim runs every role, and gate level looks for synthesis mismatches and X, which keeps `cosim_gl` inside its time. There, illegal and role branches check
 only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 
 **Later**, each its own PR:
-1. Engine 1: both engines on-chip with LOOPBACK, against a two-engine model.
-2. Random programs with aborts other than bus exits, duplex and more host words than TX holds (emu/gen's next slice).
-3. When ERR and IRQ rise, cycle by cycle (only their state after the run is compared).
-4. Host words during the run (more than 4 for the RTL's engine), timed as the model pushes them.
+1. Random programs with aborts other than bus exits, duplex and more host words than TX holds (emu/gen's next slice).
+2. When ERR and IRQ rise, cycle by cycle (only their state after the run is compared).
+3. Host words during the run (more than 4 for the RTL's engine), timed as the model pushes them.
+4. Random programs on both engines (emu/gen recipes with both parties on the chip).
 
 ## 5. Running
 

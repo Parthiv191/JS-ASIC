@@ -1,6 +1,7 @@
 """Co-simulation's model side (test/cosim/README.md): one model engine's records as trace-port
 pulses (architecture §5), the comparator that finds the first difference, and the replay of the
-other engines' wire into the RTL's uio_in."""
+other engines' wire into the RTL's uio_in. The RTL plays one model engine, or two: the chip's
+engines 0 and 1 together, as LOOPBACK runs them."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -99,10 +100,17 @@ def compare(expected: list[Pulse], observed: list[Pulse], context: int = 5) -> M
     return None
 
 
-def stimulus(trace: Trace, e: int) -> list[int]:
-    """Per tick, the `uio_in` byte the RTL must see while it plays engine `e`: the wire of every
-    other engine (undriven reads 1), with the run's glitches, line i on pin LINE[i].pin."""
-    others = [et.drives for i, et in enumerate(trace.engines) if i != e]
+def _chip(e: int | tuple[int, ...]) -> tuple[int, ...]:
+    """The model engines the RTL plays: one, or the chip's engines 0 and 1 in that order."""
+    return (e,) if isinstance(e, int) else tuple(e)
+
+
+def stimulus(trace: Trace, e: int | tuple[int, ...]) -> list[int]:
+    """Per tick, the `uio_in` byte the RTL must see while it plays engine `e` (or the engines in
+    `e`): the wire of every other engine (undriven reads 1), with the run's glitches, line i on
+    pin LINE[i].pin."""
+    chip = _chip(e)
+    others = [et.drives for i, et in enumerate(trace.engines) if i not in chip]
     pins = _pin_map(trace)
     out = []
     for t in range(trace.ticks):
@@ -122,12 +130,23 @@ def _pin_map(trace: Trace) -> list[int]:
     return [i if ln.pin is None else ln.pin for i, ln in enumerate(trace.lines)]
 
 
-def pins(trace: Trace, e: int, ticks: range) -> list[tuple[int, int]]:
-    """Per tick, the (uio_oe, uio_out) bytes model engine `e` puts on the pins: a driven line
-    sets its pin's oe bit and its out bit to the level; out is 0 where oe is 0 (it never reaches
-    the wire). Before RUN (tick < 0) every pin is an input; past the run the last drive holds.
-    Equal entries share one tuple, so a run of millions of ticks stays small."""
-    drives, pin = trace.engines[e].drives, _pin_map(trace)
+def _drive(ds: tuple[tuple[int | None, ...], ...]) -> tuple[int | None, ...]:
+    """The chip's engines' drives as its pins make them (architecture §2): a line is driven where
+    any engine drives it, to 0 where any drives 0 (uio_out is the NOR of the pull-low flops)."""
+    if len(ds) == 1:
+        return ds[0]
+    return tuple(0 if 0 in vs else None if all(v is None for v in vs) else 1 for vs in zip(*ds))
+
+
+def pins(trace: Trace, e: int | tuple[int, ...], ticks: range) -> list[tuple[int, int]]:
+    """Per tick, the (uio_oe, uio_out) bytes model engine `e` (or the engines in `e`, together)
+    puts on the pins: a driven line sets its pin's oe bit and its out bit to the level; out is 0
+    where oe is 0 (it never reaches the wire). Before RUN (tick < 0) every pin is an input; past
+    the run the last drive holds. Equal entries share one tuple, so a run of millions of ticks
+    stays small."""
+    per = [trace.engines[i].drives for i in _chip(e)]
+    n = min(len(d) for d in per)
+    drives, pin = [_drive(tuple(d[t] for d in per)) for t in range(n)], _pin_map(trace)
     seen: dict[tuple[int | None, ...], tuple[int, int]] = {}
 
     def byte(d: tuple[int | None, ...]) -> tuple[int, int]:
@@ -186,13 +205,20 @@ def status(trace: Trace, e: int, image: Image) -> Status:
     return Status(viol, first, bool(irqs), irqs[-1] if irqs else 0)
 
 
-def act(trace: Trace, e: int, ticks: range) -> list[int]:
-    """Per tick, the ACT pin (uo_out[7]) for model engine `e`: its running state through one
-    flop (architecture §8). It runs from now = 1 through its HALT's start cycle, so ACT reads 1
-    from now = 2 through that cycle + 1, and stays 1 if it never halts."""
-    h = trace.engines[e].halt_cycle
-    last = None if h is None else h + 1
-    return [int(t >= ACT_FROM and (last is None or t <= last)) for t in ticks]
+def act(trace: Trace, e: int | tuple[int, ...], ticks: range) -> list[int]:
+    """Per tick, the ACT pin (uo_out[7]) for model engine `e` (or the engines in `e`: any one
+    running): its running state through one flop (architecture §8). It runs from now = 1 through
+    its HALT's start cycle, so ACT reads 1 from now = 2 through that cycle + 1, and stays 1 if it
+    never halts. An engine's `now` is the tick less its phase (engine 1's is 1, isa §4.0)."""
+    out = [0] * len(ticks)
+    for i in _chip(e):
+        et = trace.engines[i]
+        phase = et.cycle_tick[0] if et.cycle_tick else 0
+        last = None if et.halt_cycle is None else et.halt_cycle + 1
+        for k, t in enumerate(ticks):
+            now = t - phase
+            out[k] |= int(now >= ACT_FROM and (last is None or now <= last))
+    return out
 
 
 def _pin_state(oe: int, out: int, p: int) -> str:
@@ -226,28 +252,47 @@ def compare_pins(expected: list[tuple[int, int]], observed: list[tuple[int, int]
 
 @dataclass
 class Replay:
-    """One model run, ready to replay into the RTL playing engine `engine`."""
+    """One model run, ready to replay into the RTL playing engine `engine` (and with `engine1`,
+    the chip's engine 1 playing that one)."""
     image: Image
     trace: Trace
     engine: int
     expected: list[Pulse]
     stimulus: list[int]  # uio_in per tick
     tx: list[int] = field(default_factory=list)  # the RTL engine's host words, written before RUN
+    engine1: int | None = None                   # the model engine the chip's engine 1 plays, or None
+    expected1: list[Pulse] = field(default_factory=list)
+    tx1: list[int] = field(default_factory=list)
+
+    @property
+    def chip(self) -> tuple[int, ...]:
+        """The model engines the RTL's engines play, engine 0's first."""
+        return (self.engine,) if self.engine1 is None else (self.engine, self.engine1)
 
 
 def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple = (),
-           tx: dict[int, list[int]] | None = None, max_ticks: int = 50_000) -> Replay:
-    """Run every party on the model; the RTL will play `specs[engine]`. Raises ValueError when
-    the run can't be replayed exactly (test/cosim/README.md §1)."""
+           tx: dict[int, list[int]] | None = None, max_ticks: int = 50_000,
+           engine1: int | None = None) -> Replay:
+    """Run every party on the model; the RTL's engine 0 will play `specs[engine]`, and with
+    `engine1` its engine 1 `specs[engine1]` (both on the chip: the others are the stimulus).
+    Raises ValueError when the run can't be replayed exactly (test/cosim/README.md §1)."""
     me = specs[engine]
-    if me.clock != (1, 1) or me.phase != 0:
-        raise ValueError(f"the RTL's engine must run at clock (1, 1) and phase 0, not {me.clock}, {me.phase}")
+    if me.clock != (1, 1) or me.phase != 0 or me.engine != 0:
+        raise ValueError(f"the RTL's engine 0 must run at clock (1, 1) and phase 0, not {me.clock}, {me.phase} "
+                         f"(engine {me.engine})")
+    if engine1 is not None:
+        e1 = specs[engine1]
+        if engine1 == engine or e1.clock != (1, 1) or e1.phase != 1 or e1.engine != 1:
+            raise ValueError(f"the RTL's engine 1 must be another spec at clock (1, 1), phase 1 and engine 1 "
+                             f"(isa §4.0), not {e1.clock}, {e1.phase}, engine {e1.engine}")
     if any(s.image != me.image for s in specs):
         raise ValueError("every engine must run the same image")
-    mine = list((tx or {}).get(engine, []))
-    if len(mine) > TX_DEPTH:
-        raise ValueError(f"the harness writes the RTL's host words before RUN: at most TX_DEPTH = {TX_DEPTH}, "
-                         f"got {len(mine)}")
+    chip = (engine,) if engine1 is None else (engine, engine1)
+    mine = {i: list((tx or {}).get(i, [])) for i in chip}
+    for i, w in mine.items():
+        if len(w) > TX_DEPTH:
+            raise ValueError(f"the harness writes the RTL's host words before RUN: at most TX_DEPTH = {TX_DEPTH}, "
+                             f"got {len(w)} for engine {chip.index(i)}")
     s = System(list(specs), glitches=glitches, host_reads_rx=False)  # the harness reads RX after the run
     for i, words in (tx or {}).items():
         s.host_push(i, words)
@@ -256,10 +301,14 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
         raise ValueError(f"the model run didn't settle within {max_ticks} ticks")
     if trace.contention:
         raise ValueError(f"push-pull contention in the model run: (tick, line) {trace.contention[:4]}")
-    own = trace.engines[engine].drives
-    for g in glitches:
-        od_pull = trace.lines[g.wire].kind == "od" and g.value == 0
-        for t in range(g.start, min(g.start + g.length, trace.ticks)):
-            if own[t][g.wire] is not None and not od_pull:
-                raise ValueError(f"glitch on line {g.wire} at tick {t} is over the RTL's own drive")
-    return Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, engine), mine)
+    for i in chip:
+        own = trace.engines[i].drives
+        for g in glitches:
+            od_pull = trace.lines[g.wire].kind == "od" and g.value == 0
+            for t in range(g.start, min(g.start + g.length, trace.ticks)):
+                if own[t][g.wire] is not None and not od_pull:
+                    raise ValueError(f"glitch on line {g.wire} at tick {t} is over the RTL's own drive")
+    rep = Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, chip), mine[engine])
+    if engine1 is not None:
+        rep.engine1, rep.expected1, rep.tx1 = engine1, expected(trace, engine1), mine[engine1]
+    return rep
