@@ -571,6 +571,23 @@ async def test_dmx512_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_dmx512_framing_error_resyncs(dut, role):
+    """Two 2-slot packets; packet 0's slot 1 has its stop bit pulled low for 8 cycles. The receiver
+    logs LEVEL and ABORT, measures the low after it (COND meas) as too short for a BREAK, pushes
+    nothing more from packet 0, and takes packet 1 clean: the RTL's abort, measurement and
+    resync against the model's."""
+    img = compile_desc(get("dmx512").build(bit_cycles=40, slots=2, first=1, count=2))
+    conds = [r.cycle for r in model(img, role, (49, 50), host={Role.P0: DMX_VALUES}).trace.engines[0].records
+             if r.op == "COND"]
+    stop1 = conds[3] + 1 + 10 * 40                   # slot 1's stop bit, its middle
+    rep = model(img, role, (49, 50), host={Role.P0: DMX_VALUES}, glitches=[Glitch(0, stop1 - 4, 8, 0)])
+    et = rep.trace.engines[0]
+    assert et.rx == [0x3C, 0xFF] and [e.kind for e in et.events][:2] == ["LEVEL", "ABORT"]
+    await cosim(dut, rep, role)
+
+
 LIN_IDS, LIN_DATA = [0x3D, 0x01], [0xA4, 0x00, 0xFF, 0x3C]   # a classic, then an enhanced checksum; 4: TX's depth
 
 

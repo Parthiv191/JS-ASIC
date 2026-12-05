@@ -129,9 +129,11 @@ def test_a_short_break_or_mark_after_break_is_early(what, short):
         assert et.rx == window(vals, **WIN)
 
 
-def test_a_low_stop_bit_is_logged():
-    """A stop bit pulled low: the receivers log LEVEL (a framing error) and stay in step."""
-    vals = values(packets=1)
+def test_a_low_stop_bit_drops_the_rest_of_the_packet():
+    """A stop bit pulled low for 8 cycles (a framing error): the receivers log LEVEL and ABORT and
+    wait for the line to rise. It rises at once, too soon for a BREAK, so they push nothing from
+    there to the next BREAK, and packet 2 arrives clean."""
+    vals = values(packets=2)
     perm = (Role.P0, Role.P1, Role.MON)
     desc = get("dmx512").build(bit_cycles=P, **WIN)
     clean = run_roles(desc, perm, {"ctl": vals})
@@ -139,8 +141,43 @@ def test_a_low_stop_bit_is_logged():
     stop3 = starts[2 + 3] + 1 + 9 * P + P            # slot 3's stop time, its middle
     t = run_roles(desc, perm, {"ctl": vals}, glitches=[Glitch(0, stop3 - 4, 8, 0)])
     for i in (1, 2):
-        assert [e.kind for e in t.engines[i].events] == ["LEVEL"]
-        assert t.engines[i].rx == window(vals, **WIN)
+        kinds = [e.kind for e in t.engines[i].events]
+        assert kinds[:2] == ["LEVEL", "ABORT"] and set(kinds) <= {"LEVEL", "ABORT", "EARLY"}, kinds
+        assert t.engines[i].rx == window(vals[8:], **WIN)
+
+
+# ---------------------------------------------------------------- resynchronizing on a BREAK
+@pytest.mark.parametrize("ctl_slots", [3, 5, 12])
+def test_packets_of_another_length(ctl_slots):
+    """A console sending `ctl_slots` slots to receivers built for 8 (E1.11 allows packets shorter
+    than 512; RDM's differ). A shorter packet's BREAK lands in a slot the receivers wait for: its
+    stop bit is low, they abort and resynchronize on that BREAK. A longer one leaves them waiting
+    for a BREAK while slots go by: they take a slot's start bit for one, find it too short, and
+    push nothing until the real BREAK lands in a stop bit. Either way each packet's window comes
+    through, and nothing else."""
+    vals = values(packets=3, slots=ctl_slots)
+    win = dict(first=1, count=3)
+    t = mixed(get("dmx512").build(bit_cycles=P, slots=ctl_slots, **win), get("dmx512").build(bit_cycles=P, slots=8, **win), vals)
+    want = window(vals, slots=ctl_slots, **win)
+    for i in (1, 2):
+        assert t.engines[i].rx == want, f"engine {i}: {t.engines[i].rx} != {want}"
+        assert {e.kind for e in t.engines[i].events} <= {"LEVEL", "ABORT", "EARLY"}
+
+
+@pytest.mark.parametrize("late", [0.1, 0.4, 0.7, 0.95])
+def test_a_fixture_started_mid_packet_resynchronizes(late):
+    """The fixture and the monitor start partway into packet 0: they push nothing until the BREAK
+    after it, and every packet after that arrives clean."""
+    vals = values(packets=3)
+    perm = (Role.P0, Role.P1, Role.MON)
+    desc = get("dmx512").build(bit_cycles=P, **WIN)
+    clean = run_roles(desc, perm, {"ctl": vals})
+    conds = [r.cycle for r in clean.engines[0].records if r.op == "COND"]
+    at = int(conds[0] + late * (conds[11] - conds[0]))        # within packet 0 (its 11 CONDs)
+    t = run_roles(desc, perm, {"ctl": vals}, phases={1: at, 2: at})
+    for i in (1, 2):
+        assert t.engines[i].rx == window(vals[8:], **WIN), f"engine {i}: {t.engines[i].rx}"
+        assert {e.kind for e in t.engines[i].events} <= {"LEVEL", "ABORT", "EARLY"}
 
 
 def test_every_dmx512_space_point_compiles():
@@ -148,3 +185,17 @@ def test_every_dmx512_space_point_compiles():
     keys = sorted(spec.space)
     for v in itertools.product(*(spec.space[k] for k in keys)):
         compile_desc(spec.build(**dict(zip(keys, v))))
+
+
+def test_a_slot_taken_for_a_break_pushes_nothing_after_it():
+    """Packets longer than the receivers count, of dimmer data that is mostly 0 (all channels off
+    but the first three): once a receiver has counted its 8 slots it waits for a BREAK, takes slot
+    9's start bit for one, and slot 10, a 0, for the start code. That BREAK was too short (slot 9's
+    low is 9 bits at most), so it pushes nothing from that false packet, not slots 11 and 12 as
+    channels 1 and 2."""
+    pkt = [10, 20, 30] + [0] * 9
+    vals = pkt * 3
+    win = dict(first=1, count=3)
+    t = mixed(get("dmx512").build(bit_cycles=P, slots=12, **win), get("dmx512").build(bit_cycles=P, slots=8, **win), vals)
+    for i in (1, 2):
+        assert t.engines[i].rx == [10, 20, 30] * 3, f"engine {i}: {t.engines[i].rx}"
