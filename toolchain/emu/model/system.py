@@ -165,7 +165,8 @@ class System:
                     self._cycle_tick[i].append(tick)
                     started[i] = True
             tick += 1
-            if (stop_when_quiescent and all(started) and not self._pushes and tick >= last_glitch
+            # `>`: the tick a glitch ends puts the line back, and the engines must see it
+            if (stop_when_quiescent and all(started) and not self._pushes and tick > last_glitch
                     and tick - last_edge > settle and all(e.idle for e in self.engines)):
                 quiescent = True
                 break

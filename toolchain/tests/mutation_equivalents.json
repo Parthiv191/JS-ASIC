@@ -17,8 +17,6 @@
   "why": "a timed-out COND logs its TIMEOUT last before its record, so it is the newest event; an older one can't be in the same cycle"},
  {"file": "emu/model/engine.py", "func": "Engine._xfer_clocked", "desc": "+ -> -", "code": "if self.now >= wait + EDGE_LAT and self.inp[clk] == 1:", "nth": 0,
   "why": "T4: a stretch lane has H >= EDGE_LAT + 2, so from the release until EDGE_LAT after it the owner reads its own low drive, never 1"},
- {"file": "emu/model/system.py", "func": "System.run", "desc": ">= -> >", "code": "if (stop_when_quiescent and all(started) and not self._pushes and tick >= last_glitch", "nth": 0,
-  "why": "the run stops one quiescent tick later: nothing changes in it but the tick count"},
  {"file": "emu/model/system.py", "func": "System.run", "desc": "> -> >=", "code": "and tick - last_edge > settle and all(e.idle for e in self.engines)):", "nth": 0,
   "why": "the settle has a spare cycle: a follower acts on an edge SYNC_LAT of its cycles after it, inside the shorter window too, and is no longer idle once it acts"},
  {"file": "emu/model/engine.py", "func": "<module>", "desc": "1 -> 2", "code": "BIG = 1 << 40  # upper edge of an accumulated window that contains an unbounded step", "nth": 0,

@@ -31,7 +31,13 @@ class Monitor:
         self.run_edge: int | None = None
         self.bad_now: tuple[int, int] | None = None   # (tick, tr_now)
         self.halted = False
+        self.stopped = False
         cocotb.start_soon(self._run())
+
+    def stop(self) -> None:
+        """Stop sampling, once the run's window is over: the readbacks after it move the host
+        port's pins, and column 2 words nothing wrote read as X in simulation."""
+        self.stopped = True
 
     @property
     def tick(self) -> int:
@@ -40,8 +46,10 @@ class Monitor:
 
     async def _run(self):
         d, last, seen = self.dut, len(self.stim) - 1, {}
-        while True:
+        while not self.stopped:
             await RisingEdge(d.clk)
+            if self.stopped:
+                return
             self.clk += 1
             tick = self.tick
             oe, out = int(d.uio_oe.value), int(d.uio_out.value)

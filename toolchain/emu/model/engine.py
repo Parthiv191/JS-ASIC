@@ -158,6 +158,7 @@ class Engine:
     def cycle(self, wire: list[int]) -> None:
         """Advance one engine cycle with the current (unsynchronized) wire values."""
         if self.halted:
+            self.idle = True   # its last drive (the HALT's release) was on the wire a cycle ago
             return
         w = list(wire[: len(self.lines)])
         self.now += 1
@@ -171,7 +172,8 @@ class Engine:
         self.prev_inp = self.inp
         self.inp = self._pipe.pop()
         self.idle = False
-        pre = list(self.drv) if self._letgo else None
+        drv0 = list(self.drv)
+        pre = drv0 if self._letgo else None
         if self._step is not None and self._exit_due(self._step):
             self._bus_exit()  # a flag set during a timed step with ABORT (isa §4.7)
         else:
@@ -181,10 +183,15 @@ class Engine:
                 self._bus_exit()
         if pre is not None:  # a let-go armed this cycle is taken the next one
             self._track_letgo(pre)
+        if self.idle and (self.drv != drv0 or self._letgo_due()):
+            # a drive made this cycle is on the wire only from the next one, and a let-go that
+            # releases on its own is an edge to come: neither waits on anyone else
+            self.idle = False
         if self._detects and (self._detect() or self._cand is not None):
             # a candidate being confirmed, or a flag just set, keeps the run going; but an engine
-            # that halted this cycle never confirms one (it detects nothing more)
-            self.idle = self.halted
+            # that halted this cycle never confirms one (it detects nothing more), so it is idle
+            # once its HALT's release, if it made one, is on the wire
+            self.idle = self.halted and self.drv == drv0
 
     def _detect(self) -> bool:
         """The START/STOP detector (isa §4.7), at the end of the cycle, so a flag set now is
@@ -287,6 +294,11 @@ class Engine:
                 del self._letgo[d]
             elif new:
                 self._letgo[d] = (lane, own, ld, min(at, self.now + 1), armed)
+
+    def _letgo_due(self) -> bool:
+        """A let-go that will release its line without anyone else's edge: one taken next cycle,
+        or one whose release cycle is set. One still waiting for a clock edge waits on others."""
+        return any(at is not None or armed >= self.now for (_, _, _, at, armed) in self._letgo.values())
 
     # ------------------------------------------------------------------ helpers
     def _close_gates(self) -> None:
@@ -1030,6 +1042,10 @@ class Engine:
                     pending.pop(0)
                 if ntrail == n:
                     break
+                # with no maximum and nothing left to launch, it waits for ever on the clock
+                # owner, as an unbounded followed COND does (cycle() keeps it busy in a cycle it
+                # drives, or while a let-go of its own is due)
+                self.idle = not pending and p.max == INF
                 yield
             self.tb = self.now - EDGE_LAT
         v = vals[0] if len(dl) == 1 else vals[1] << n | vals[0]

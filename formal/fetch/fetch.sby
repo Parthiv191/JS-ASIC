@@ -29,16 +29,19 @@ reach_run: abc pdr
 
 [script]
 plugin -i slang
-prove: read_slang project.v host_spi.v engine.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
-reach_a: read_slang -D REACH -D REACH_A project.v host_spi.v engine.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
-reach_abort: read_slang -D REACH -D REACH_ABORT project.v host_spi.v engine.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
-reach_host: read_slang -D REACH -D REACH_HOST project.v host_spi.v engine.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
-reach_branch: read_slang -D REACH -D REACH_BRANCH project.v host_spi.v engine.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
-reach_run: read_slang -D REACH -D REACH_RUN project.v host_spi.v engine.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+prove: read_slang --allow-use-before-declare project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_a: read_slang --allow-use-before-declare -D REACH -D REACH_A project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_abort: read_slang --allow-use-before-declare -D REACH -D REACH_ABORT project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_host: read_slang --allow-use-before-declare -D REACH -D REACH_HOST project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_branch: read_slang --allow-use-before-declare -D REACH -D REACH_BRANCH project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_run: read_slang --allow-use-before-declare -D REACH -D REACH_RUN project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 hierarchy -top fetch_formal
 proc
 # column 1's other words, and column 2, return anything
 setundef -undriven -anyseq
+# the capture writer and the fuzz unit: their outputs are free, so they drop out
+cutpoint w:chip.cap_we w:chip.cap_wdata w:chip.cap_count w:chip.cap_lost w:chip.cap_busy
+cutpoint w:chip.fz_armed w:chip.fz_byte w:chip.fz_res_v w:chip.fz_res w:chip.fz_hrd w:chip.fz_stage w:chip.fz_lane w:chip.fz_hc w:chip.fz_irq w:chip.fz_busy w:chip.fz_clearing w:chip.fz_on w:chip.fz_en w:chip.fz_we w:chip.fz_addr w:chip.fz_wd w:chip.fz_be
 # what decides when an instruction starts and where control goes is free
 cutpoint w:chip.u_eng0.busy w:chip.u_eng0.skip w:chip.u_eng0.pop_wait w:chip.u_eng0.abort_now
 cutpoint w:chip.u_eng0.taken w:chip.u_eng0.in_role w:chip.u_eng0.l_in
@@ -58,6 +61,8 @@ stat
 ../../src/project.v
 ../../src/host_spi.v
 ../../src/engine.v
+../../src/capture.v
+../../src/fuzz.v
 ../../src/prog_mem.v
 sram_sym.v
 fetch_formal.sv

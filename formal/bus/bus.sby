@@ -29,12 +29,12 @@ reach_drop: abc pdr
 
 [script]
 plugin -i slang
-prove: read_slang engine.v bus_formal.sv --top bus_formal
-reach_start: read_slang -D REACH -D REACH_START engine.v bus_formal.sv --top bus_formal
-reach_stop: read_slang -D REACH -D REACH_STOP engine.v bus_formal.sv --top bus_formal
-reach_window: read_slang -D REACH -D REACH_WINDOW engine.v bus_formal.sv --top bus_formal
-reach_both: read_slang -D REACH -D REACH_BOTH engine.v bus_formal.sv --top bus_formal
-reach_drop: read_slang -D REACH -D REACH_DROP engine.v bus_formal.sv --top bus_formal
+prove: read_slang --allow-use-before-declare engine.v bus_formal.sv --top bus_formal
+reach_start: read_slang --allow-use-before-declare -D REACH -D REACH_START engine.v bus_formal.sv --top bus_formal
+reach_stop: read_slang --allow-use-before-declare -D REACH -D REACH_STOP engine.v bus_formal.sv --top bus_formal
+reach_window: read_slang --allow-use-before-declare -D REACH -D REACH_WINDOW engine.v bus_formal.sv --top bus_formal
+reach_both: read_slang --allow-use-before-declare -D REACH -D REACH_BOTH engine.v bus_formal.sv --top bus_formal
+reach_drop: read_slang --allow-use-before-declare -D REACH -D REACH_DROP engine.v bus_formal.sv --top bus_formal
 hierarchy -top bus_formal
 proc
 # the time base is free: when RUN's first own cycle comes, whether the engine runs, and when time ticks

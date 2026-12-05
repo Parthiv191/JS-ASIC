@@ -5,28 +5,47 @@ names (an event happens, a value changes, a flag changes what is compared), so n
 without testing it."""
 import os
 import random
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import cocotb
 
 from harness import GATES, CosimMismatch, cosim
 
+import fz   # after harness, which puts test/ (chip.py) on the path
+
 from emu.compiler import compile_desc
 from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import F_IRQ, INF, Instr, Op, Role, decode, encode
+from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
+from emu.protocols.hd44780 import NIBBLE as HD_NIBBLE, RS as HD_RS
+from emu.protocols.jtag import DEFAULT_IDCODE
+from emu.protocols.mdio import read_header, write_header
+from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
+from emu.protocols.ps2 import ERR
+from emu.protocols.lin import expect as lin_expect
+from emu.protocols.uart import wire_word
 
 ALU_OPS = ("add", "sub", "and", "or", "xor", "shl", "shr", "eq", "ne", "lt")
 P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
 DATA = 0xA4   # reads 0x25 reversed, so the bit order shows on the wire (0xA5 and 0x5A read the same)
 
 
-def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000):
+def gl_one(roles):
+    """At gate level one role is enough for a protocol case: RTL co-sim runs every role, and gate
+    level looks for synthesis mismatches and X, which any role's run shows (cosim_gl's time)."""
+    return roles[:1] if GATES else roles
+
+
+def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
+          fuzz=None):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
-    `host` maps a party role to its host's TX words (the RTL's are written before RUN)."""
-    specs = [EngineSpec(img, role)]
+    `host` maps a party role to its host's TX words (the RTL's are written before RUN). `fuzz`:
+    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN."""
+    specs = [EngineSpec(img, role, fuzz=fuzz)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -348,6 +367,266 @@ async def test_i2c_reg_protocol(dut, case, role, peer_clock):
     await cosim(dut, rep, role)
 
 
+PS2_DEV = [0x00, 0xFF, 0x1C, 0xF0]  # 4: the TX FIFO's depth. No ones, all ones, 'A' pressed and released
+
+
+def ps2(role, glitches=(), **kw):
+    img = compile_desc(get("ps2").build(half_cycles=49, **kw))
+    return model(img, role, (49, 50), glitches=glitches, host={Role.P0: PS2_DEV})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_ps2_protocol(dut, role):
+    """The library PS/2 (emu/protocols/ps2.py) at a half period of 49 cycles (the compiler takes
+    18 at 2%), as dev, host and mon, against peers 2% slow: the start bit's CLK fall, which the
+    receivers wait for unbounded and read DATA at with RAW GET, then a 10-bit OD lane (cpol 1,
+    cpha 0) the device clocks from a register, bounded with ABORT; the device's parity and the
+    receivers' start, stop and parity checks in role blocks."""
+    rep = ps2(role)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else PS2_DEV) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_ps2_parity_error(dut, role):
+    """DATA pulled low around frame 1's parity bit (0xFF's is 1): the receiver pushes that byte
+    with ERR (0x100), and the frames after it arrive clean."""
+    falls = ps2(role).trace.wire_edges[1][0::2]   # CLK's falling edges, where the host samples
+    rep = ps2(role, glitches=[Glitch(0, falls[11 * 1 + 9] - 24, 49, 0)])
+    assert rep.trace.engines[0].rx == [0x00, ERR | 0xFF, 0x1C, 0xF0]
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_ps2_clock_stall_aborts(dut, role):
+    """CLK held high inside frame 1 for 6 half periods, past the receivers' 4-half-period timeout:
+    the receiver logs TIMEOUT and ABORT, goes back to wait for a start bit, aborts again in the
+    gap after the rest of frame 1, and gets frames 2 and 3. The RTL's timeout, abort and RAW GET
+    against the model's."""
+    gap = 6 * 49
+    falls = ps2(role, gap_cycles=gap).trace.wire_edges[1][0::2]
+    rep = ps2(role, glitches=[Glitch(1, falls[11 + 3] - 24, 6 * 49, 1)], gap_cycles=gap)
+    et = rep.trace.engines[0]
+    assert [e.kind for e in et.events].count("ABORT") == 2 and et.rx[0] == 0x00 and et.rx[-2:] == [0x1C, 0xF0]
+    await cosim(dut, rep, role)
+
+
+OW_US = 4   # cycles per µs: a slow clock keeps the run short (the compiler accepts 2 at 2%)
+# 7 of the ROM's 8 bytes: MON pushes the command too, and RX holds 8 words until the host reads it
+# after the run. The 7th byte still comes from r7, so the device's byte rotation is all used.
+OW_ROM = list(default_rom())[:7]
+OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
+
+
+def onewire(role, peers=True):
+    img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_onewire_protocol(dut, role):
+    """The library 1-Wire (emu/protocols/onewire.py), one Read ROM, as ctl, dev and mon, against
+    peers 2% slow: reset and presence on a shared OD line, write slots sent from a register, read
+    slots, unclocked XFERs of up to 5 sub-bits, the bit and byte loops, and the device's ROM
+    moving down a byte at a time."""
+    rep = onewire(role)
+    et = rep.trace.engines[0]
+    assert et.rx == OW_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_onewire_no_device(dut):
+    """The controller alone: nobody answers the reset, so it pushes NOPRES, and its read slots
+    read 0xFF, as on an empty bus."""
+    rep = onewire(Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [NOPRES] + [0xFF] * 7 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
+
+
+WS2812_CTL = [0xA5, 0x00, 0xFF]   # one LED's green, red and blue: mixed, no ones, all ones
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_ws2812_protocol(dut, role):
+    """The library WS2812 (emu/protocols/ws2812.py), one LED's three bytes at the shortest bit
+    the compiler accepts at 2% (41 cycles), as ctl, led and mon, against peers 2% slow: a COND
+    RISE starting every bit, one XFER from ONES sampled at its middle, the bit shaped by RAW
+    DELAYs and RAW SETs in the controller's role block, a COND RISE with a maximum and ABORT
+    inside a byte, and the reset as a RAW DELAY before the next frame."""
+    img = compile_desc(get("ws2812").build(period=41, leds=1, reset=200))
+    rep = model(img, role, (49, 50), host={Role.P0: WS2812_CTL})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else WS2812_CTL) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+# from power-on: function sets to 8 bits and to 4 as single nibbles, function set (2 lines), "H"
+HD44780_CTL = [HD_NIBBLE | 0x30, HD_NIBBLE | 0x20, 0x28, HD_RS | 0x48]
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_hd44780_protocol(dut, role):
+    """The library HD44780 (emu/protocols/hd44780.py), the 4-bit start-up, a command and a
+    character at the shortest E pulse and low the compiler accepts at 2% (3 and 64 cycles), as
+    ctl, lcd and mon, against peers 2% slow: six push-pull lines, RAW SETs behind branches in the
+    controller's role block, one E pulse a frame as COND RISE and FALL, and RAW GETs after E falls
+    into the LCD's 8-bit and 4-bit modes, with branches inside its role block."""
+    img = compile_desc(get("hd44780").build(pulse=3, nibble=64, gap=200))
+    rep = model(img, role, (49, 50), host={Role.P0: HD44780_CTL})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else HD44780_CTL) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+JTAG_TDI = [0xFFFF, 0xFFFF, 0x1234, 0xABCD]   # two reads: all 1s (as real tools send), then a pattern
+JTAG_ID = [DEFAULT_IDCODE & 0xFFFF, DEFAULT_IDCODE >> 16]
+
+
+def jtag(role, peers=True):
+    img = compile_desc(get("jtag").build(half_cycles=23))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: JTAG_TDI})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_jtag_protocol(dut, role):
+    """The library JTAG (emu/protocols/jtag.py), two IDCODE reads at the shortest half period the
+    compiler accepts at 2% (23), as ctl, tgt and mon, against peers 2% slow: a TMS lane and a
+    duplex TDI/TDO lane on one clock, a RAW SET of TMS between two XFERs, and 32-bit words built
+    from 8, 8, 8, 7 and 1-bit XFERs. ctl and mon push the IDCODE, tgt the TDI bits."""
+    rep = jtag(role)
+    et = rep.trace.engines[0]
+    assert et.rx == (JTAG_TDI if role == Role.P1 else JTAG_ID * 2) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role, sample2=True)   # MON samples TDO on tr_sample2
+
+
+@cocotb.test()
+async def test_jtag_no_target(dut):
+    """The controller alone: TDO floats high, so it reads an IDCODE of all 1s, as real tools do on
+    an empty chain."""
+    rep = jtag(Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [0xFFFF] * 4 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
+
+
+MDIO_HOST = {  # the STA's host words: frames to the library PHY (1) and to one nobody answers
+    "read": [read_header(1, 2), read_header(2, 3), read_header(1, 3)],
+    "write": [write_header(1, 4), 0xBEEF, write_header(5, 4), 0x1234],
+}
+MDIO_RX = {  # what each role pushes into RX
+    "read": {Role.P0: [0x1622, 0xFFFF, 0x1622], Role.P1: [read_header(1, 2), read_header(1, 3)],
+             Role.MON: [read_header(1, 2), 0x1622, read_header(2, 3), 0xFFFF, read_header(1, 3), 0x1622]},
+    "write": {Role.P0: [], Role.P1: [write_header(1, 4), 0xBEEF],
+              Role.MON: [write_header(1, 4), 0xBEEF, write_header(5, 4), 0x1234]},
+}
+
+
+MDIO_H = {"read": 19, "write": 17}   # the shortest half periods the compiler accepts at 2%
+
+
+def mdio(op, role, peers=True):
+    img = compile_desc(get("mdio").build(op=op, half_cycles=MDIO_H[op]))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: MDIO_HOST[op]})
+
+
+@cocotb.test()
+@cocotb.parametrize(op=["read", "write"], role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_mdio_protocol(dut, op, role):
+    """The library MDIO (emu/protocols/mdio.py), Clause 22 frames at the shortest half period the
+    compiler accepts at 2% (19 for a read, 17 for a write), as sta, phy and mon, against peers 2%
+    slow: a cpol 0, cpha 0 lane on one shared OD line for both directions, the PHY's work done in
+    the gaps before the register's and the turnaround's XFERs (a cpha 0 data owner's first bit
+    goes out at its step's start) and every push at the frame's end, and frames to another PHY
+    that nobody answers (read 0xFFFF)."""
+    rep = mdio(op, role)
+    et = rep.trace.engines[0]
+    assert et.rx == MDIO_RX[op][role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_mdio_no_phy(dut):
+    """The STA alone: MDIO stays released, so every read gets 0xFFFF."""
+    rep = mdio("read", Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [0xFFFF] * 3 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]), fmt=[("even", 1), ("odd", 2)])
+async def test_uart_parity_protocol(dut, role, fmt):
+    """The library UART with parity (8E1, 8O2), as tx, rx and mon against peers 2% slow: the
+    transmitter's parity fold in its role block, a 9-bit XFER, a two-bit stop HOLD. The receivers
+    push each word with its parity bit above it."""
+    parity, stop = fmt
+    img = compile_desc(get("uart").build(bit_cycles=P, parity=parity, stop_bits=stop))
+    rep = model(img, role, (49, 50), host={Role.P0: UART_WORDS})
+    et = rep.trace.engines[0]
+    want = [wire_word(w, parity=parity) for w in UART_WORDS]
+    assert any(w >> 8 for w in want) and any(not w >> 8 for w in want), "both parity bits occur"
+    assert et.rx == ([] if role == Role.P0 else want) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+DMX_WIN = dict(slots=4, first=2, count=2)
+DMX_VALUES = [0x11, 0xA4, 0x3C, 0xFF]   # 4: the TX FIFO's depth, one packet
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_dmx512_protocol(dut, role):
+    """The library DMX512 (emu/protocols/dmx512.py) at 40-cycle bits, one 4-slot packet, as
+    console, fixture and mon against peers 2% slow: BREAK and MARK AFTER BREAK as CONDs, the
+    start-code check and the channel window (2-3) in role blocks, the slot loop."""
+    img = compile_desc(get("dmx512").build(bit_cycles=40, **DMX_WIN))
+    rep = model(img, role, (49, 50), host={Role.P0: DMX_VALUES})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else [0xA4, 0x3C]) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_dmx512_framing_error_resyncs(dut, role):
+    """Two 2-slot packets; packet 0's slot 1 has its stop bit pulled low for 8 cycles. The receiver
+    logs LEVEL and ABORT, measures the low after it (COND meas) as too short for a BREAK, pushes
+    nothing more from packet 0, and takes packet 1 clean: the RTL's abort, measurement and
+    resync against the model's."""
+    img = compile_desc(get("dmx512").build(bit_cycles=40, slots=2, first=1, count=2))
+    conds = [r.cycle for r in model(img, role, (49, 50), host={Role.P0: DMX_VALUES}).trace.engines[0].records
+             if r.op == "COND"]
+    stop1 = conds[3] + 1 + 10 * 40                   # slot 1's stop bit, its middle
+    rep = model(img, role, (49, 50), host={Role.P0: DMX_VALUES}, glitches=[Glitch(0, stop1 - 4, 8, 0)])
+    et = rep.trace.engines[0]
+    assert et.rx == [0x3C, 0xFF] and [e.kind for e in et.events][:2] == ["LEVEL", "ABORT"]
+    await cosim(dut, rep, role)
+
+
+LIN_IDS, LIN_DATA = [0x3D, 0x01], [0xA4, 0x00, 0xFF, 0x3C]   # a classic, then an enhanced checksum; 4: TX's depth
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_lin_protocol(dut, role):
+    """The library LIN (emu/protocols/lin.py) at 64-cycle bits, two frames, as commander, responder
+    and mon against peers 2% slow: one shared OD line both parties drive in turn, the BREAK as
+    CONDs, the PID's parity bits and the enhanced checksum computed and checked in role blocks."""
+    img = compile_desc(get("lin").build(bit_cycles=64))
+    rep = model(img, role, (49, 50), host={Role.P0: LIN_IDS, Role.P1: LIN_DATA})
+    et = rep.trace.engines[0]
+    cmd, resp = lin_expect(LIN_IDS, LIN_DATA)
+    assert et.rx == (resp if role == Role.P1 else cmd) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=[Role.P0, Role.P1], ldelay=[1, 4])
 async def test_i2c_short_ldelay(dut, role, ldelay):
@@ -508,6 +787,8 @@ async def test_role_branches(dut):
 RANDOM_RUNS = int(os.environ.get("COSIM_RANDOM", "24"))
 RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
 RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
+# at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
+RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -550,6 +831,77 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 if not lead or bus_exit(rep):
                     return r, rep, role
         seed += 1
+
+
+def random_fz_case(k: int):
+    """The k-th random program with the fuzzer (emu/gen's fz family) for co-sim: the first recipe
+    from seed 7000 + 100 k that the compiler accepts, whose fuzzing party needs at most 4 host
+    words, and that runs a fz.next. The RTL is the fuzzing party (engine 0 has the unit), its
+    lines declared in a drawn order on drawn pins, the peers at a tolerance corner on odd k, and
+    the unit's configuration and seed slots drawn from the seed too (fz.draw). Most cases also
+    glitch one or two of the HOLDs the fuzzing party follows (a start or stop bit, at the wrong
+    level around its sample point), or else one of the other party's lines at random, so it logs
+    events while armed (the unit's event mask) and its tokens change."""
+    from emu.gen.check import compile_recipe
+    from emu.gen.randdesc import random_fz_recipe
+    seed = 7000 + 100 * k
+    while True:
+        r = random_fz_recipe(seed)
+        need = r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
+                             for f in r.frames if f.owner == r.fz)
+        img, rejected = compile_recipe(r)
+        if rejected is None and need <= 4:
+            role = Role.P0 if r.fz == "a" else Role.P1
+            rng = random.Random(seed)
+            r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+            img, rejected = compile_recipe(r)
+            assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+            img = replace(img, lines=[replace(ln, pin=p) for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+            lo = 1000 - r.ppm // 1000
+            peer = (lo, 1000) if k % 2 else (1, 1)
+            words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
+                     for p in (Role.P0, Role.P1)}
+            cfg, seeds = fz.draw(seed)
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=fz.model_unit(cfg, seeds))
+            theirs = [r.order.index(i) for i, ln in enumerate(r.lines) if ln.owner != r.fz]
+            instrs = img.instrs()
+            held = [rec for rec in rep.trace.engines[0].records if rec.mode == "follow" and rec.op == "HOLD"]
+            glitches = []
+            if held and rng.random() < 0.6:
+                # a followed HOLD (a start or stop bit) at the wrong level around its sample point:
+                # the follower samples in the cycle it completes, seeing the wire EDGE_LAT earlier
+                for rec in rng.sample(held, min(len(held), rng.randint(1, 2))):
+                    ins = instrs[rec.pc]
+                    glitches.append(Glitch(ins.line, rec.cycle - EDGE_LAT - r.P // 4, max(2, r.P // 2), 1 - (ins.operand & 1)))
+            elif theirs and rng.random() < 0.5:
+                t = rep.trace.ticks
+                line = rng.choice(theirs)
+                idle = r.lane.cpol if r.lane and r.order[line] == r.lane.clk else r.lines[r.order[line]].idle
+                glitches.append(Glitch(line, rng.randint(t // 10, max(t // 10, 9 * t // 10)),
+                                       rng.randint(1, max(2, r.P // 2)), 1 - idle))
+            unit = fz.model_unit(cfg, seeds)
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=unit, glitches=glitches)
+            if unit.stats.iterations:
+                return r, rep, role, cfg, seeds, unit
+        seed += 1
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_FZ_RUNS)))
+async def test_random_fz_program(dut, k):
+    """A random program with the fuzzer as the RTL's party, with the fuzz unit on and set up from
+    the seed: FZ ops amid timed steps (also before steps it only follows), src = FZ in its frames,
+    tokens from what it follows. On top of the usual checks, the unit after the run against the
+    model's: the findings, FZ_STATUS, the staged message, the corpus and the bitmap, and at RTL
+    the LFSR and the fingerprint. COSIM_RANDOM_FZ sets the count."""
+    r, rep, role, cfg, seeds, unit = random_fz_case(k)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, before_run=lambda host: fz.setup(host, cfg, seeds),
+                after_run=lambda host: fz.compare(dut, host, unit, GATES), fuzz_irq=unit.findings_count > 0)
+    st = unit.stats
+    dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): {st.iterations} fz.next, {unit.findings_count} findings, "
+                  f"{st.evictions} evictions, events {unit.events:#x}, {len(unit.tokens)} tokens last")
 
 
 @cocotb.test()
@@ -601,3 +953,119 @@ async def expect_gap(dut, rep, role, gap):
         if e.mismatch is None or not gap(e.mismatch):
             raise RuntimeError(f"failed for another reason than its gap:\n{e}") from e
         raise
+
+
+# ---------------------------------------------------------------- held-out controllers into our targets
+# toolchain/tests/heldout: oracles written apart from the repository (its README). Their controller
+# drives the RTL's target or monitor through forced lows, as in toolchain/tests/test_heldout.py,
+# here on the RTL: timing our own controller never makes (other half periods, CS leads, MDC at
+# 2.5 MHz), compared step by step with the model.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "toolchain" / "tests" / "heldout"))
+import i2c as HI  # noqa: E402
+import jtag as HJ  # noqa: E402
+import mdio as HM  # noqa: E402
+import onewire as HO  # noqa: E402
+import spi as HS  # noqa: E402
+
+HELD_OFFSET = 400   # ticks before the controller's tick 0: the RTL's engine starts first
+
+
+HELD_CLOCKS = {"sclk", "scl", "mdc", "tck"}   # the oracles' clock lines
+
+
+def their_glitches(img, drive, names, hold=2000):
+    """A controller's drive (Z released) as forced lows from HELD_OFFSET. A line that ends low stays
+    low past the drive's last change, then reads its pull-up's 1: a data line `hold` // 2 ticks
+    after it, a clock `hold`. The followers sample those lines at the clock's edge (MDIO's and
+    JTAG's do, after every frame), so no data line changes in the tick of a clock edge."""
+    idx = {ln.name: i for i, ln in enumerate(img.lines)}
+    last = max(c[-1][0] for c in drive.values()) + HELD_OFFSET
+    out = []
+    for name, changes in drive.items():
+        if name not in names:
+            continue
+        end = last + (hold if name in HELD_CLOCKS else hold // 2)
+        lv = lambda v: 1 if v < 0 else v  # noqa: E731
+        segs = [(0, lv(changes[0][1]))] + [(t + HELD_OFFSET, lv(v)) for t, v in changes]
+        for (t0, v), nxt in zip(segs, segs[1:] + [None]):
+            t1 = nxt[0] if nxt is not None else end
+            if v == 0 and t1 > t0:
+                out.append(Glitch(idx[names[name]], t0, t1 - t0, 0))
+    return out
+
+
+def held_case(case):
+    """(image, the controller's forced lows, the target's host words, RX per role, max ticks)."""
+    if case.startswith("spi"):
+        mode = int(case[-1])
+        mosi, miso = [0x82, 0xB7, 0x0E, 0xEE], [0x50, 0x39, 0xBE, 0xF0]   # TX_DEPTH words, written before RUN
+        frames = [{"mosi": bytes(mosi[k:k + 2]), "miso": bytes(miso[k:k + 2]), "mode": mode} for k in (0, 2)]
+        img = compile_desc(get("spi").build(half_cycles=10, cpol=mode >> 1, cpha=mode & 1, words=2))
+        drive = HS.drives(frames, "arduino_avr_4mhz", 40_000_000)["controller"]
+        names = {"cs": "cs", "sclk": "sck", "mosi": "mosi"}
+        rx = [(b << 8) | a for a, b in zip(mosi, miso)]
+        return img, their_glitches(img, drive, names), miso, {Role.P1: rx, Role.MON: rx}, 50_000
+    if case in ("i2c", "i2c_reg"):
+        if case == "i2c":
+            frames = [[{"addr": 0x5A, "read": False, "data": bytes([0x12, 0x34])}],
+                      [{"addr": 0x5A, "read": False, "data": bytes([0xA5, 0x0F])}]]
+            rx = {Role.P1: [0x12, 0x34, 0xA5, 0x0F], Role.MON: [0x12, 0x34, 0xA5, 0x0F]}
+        else:
+            from emu.protocols.i2c_reg import values_for
+            vals = values_for(2)
+            frames = [[{"addr": 0x5A, "read": False, "data": bytes([r])}, {"addr": 0x5A, "read": True, "data": bytes(vals)}]
+                      for r in (0x0F, 0x75)]
+            rx = {Role.P1: [0x0F, 0x75], Role.MON: [0x0F] + vals + [0x75] + vals}
+        img = compile_desc(get(case).build(half_cycles=200, data_bytes=2))
+        drive = HI.drives(frames, "fast_fastest", 40_000_000)["controller"]
+        return img, their_glitches(img, drive, {"sda": "sda", "scl": "scl"}), [], rx, 50_000
+    if case.startswith("mdio"):
+        op = case.split("_")[1]
+        regs, value = [29, 3, 17], get("mdio").defaults["value"]
+        data = [value] * 3 if op == "read" else [0xA55A, 0x0001, 0xFFFE]
+        frames = [{"op": op, "phyad": 1, "regad": r, "data": v} for r, v in zip(regs, data)]
+        img = compile_desc(get("mdio").build(op=op))
+        drive = HM.drives(frames, "spec_fastest", 40_000_000)["controller"]
+        heads = [(read_header if op == "read" else write_header)(1, r) for r in regs]
+        both = [w for h, v in zip(heads, data) for w in (h, v)]
+        rx = {Role.P1: heads if op == "read" else both, Role.MON: both}
+        return img, their_glitches(img, drive, {"mdc": "mdc", "mdio": "mdio"}), [], rx, 50_000
+    if case == "jtag":
+        tdi = 0x13579BDF
+        frames = [{"op": "reset"}, {"op": "dr", "len": 32, "tdi": tdi, "tdo": DEFAULT_IDCODE}]
+        img = compile_desc(get("jtag").build())
+        drive = HJ.drives(frames, "bitbang_100khz_late_data", 40_000_000)["controller"]
+        names = {"tck": "tck", "tms": "tms", "tdi": "tdi"}
+        rx = {Role.P1: [tdi & 0xFFFF, tdi >> 16], Role.MON: [DEFAULT_IDCODE & 0xFFFF, DEFAULT_IDCODE >> 16]}
+        return img, their_glitches(img, drive, names), [], rx, 100_000
+    assert case == "onewire"
+    rom = bytes(default_rom())
+    frames = [{"presence": True, "rom_cmd": READ_ROM, "rom": rom, "data": b"", "dirs": ""}]
+    img = compile_desc(get("onewire").build())
+    drive = HO.drives(frames, "an126_standard", 40_000_000)["controller"]
+    rx = {Role.P1: [READ_ROM], Role.MON: [READ_ROM] + list(rom)}
+    return img, their_glitches(img, drive, {"dq": "dq"}), [], rx, 400_000
+
+
+HELD_CASES = ["spi_mode0", "spi_mode3", "i2c", "i2c_reg", "mdio_read", "mdio_write", "jtag", "onewire"]
+# a 1-Wire monitor pushes 9 words, past RX_DEPTH, and the harness reads RX after the run
+HELD = [(c, r) for c in HELD_CASES for r in (Role.P1, Role.MON) if (c, r) != ("onewire", Role.MON)]
+# gate level: three short targets (the rest take cosim_gl 10 minutes more; AN126's 1-Wire alone 7)
+HELD_GL = [("spi_mode0", Role.P1), ("i2c", Role.P1), ("mdio_read", Role.P1)]
+
+
+@cocotb.test()
+@cocotb.parametrize(cr=HELD_GL if GATES else HELD)
+async def test_their_controllers_into_our_targets(dut, cr):
+    """A held-out controller (Arduino's 4 MHz SPI, fast mode I2C at its fastest, MDIO at Clause
+    22's 2.5 MHz, a 100 kHz bit-banged JTAG, AN126's 1-Wire) drives the RTL's target, or its
+    monitor with the model's target beside it, and no controller of ours: the RTL must push what
+    the controller sent, with nothing logged, and match the model step by step."""
+    case, role = cr
+    img, gl, words, rx, ticks = held_case(case)
+    specs = [EngineSpec(img, role)] + ([EngineSpec(img, Role.P1)] if role == Role.MON else [])
+    rep = replay(specs, 0, glitches=gl, tx={0 if role == Role.P1 else 1: words}, max_ticks=ticks)
+    et = rep.trace.engines[0]
+    assert et.rx == rx[role] and not et.events, (et.rx, et.events)
+    await cosim(dut, rep, role, sample2=case.startswith(("spi", "jtag")))   # a duplex MON samples data2 too
+
