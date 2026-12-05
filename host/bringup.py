@@ -121,9 +121,9 @@ def layer_uart_tx(chip: Chip, text: bytes = b"Hello from the JS-ASIC engine\r\n"
     print("     the microcontroller should have printed the text above")
 
 
-def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> None:
+def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> list[int]:
     """The library UART (115200 baud at 40 MHz) as rx on engine 0: line 0 is JB pin 0 (IO0).
-    Have the microcontroller send `n` bytes to IO0 (3.3 V, 8N1); they arrive in RX."""
+    Have the microcontroller send `n` bytes to IO0 (3.3 V, 8N1); they arrive in RX. Returns them."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -141,6 +141,7 @@ def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> None:
     st = chip.status(0)
     check("violations", st["viol"], 0)
     check("bytes received", len(words) >= n, True)
+    return words
 
 
 def wait_rx(chip: Chip, n: int, wait: float, done=lambda words: False, engine: int = 0) -> list[int]:
@@ -571,12 +572,12 @@ def layer_fuzz(chip: Chip, programs: int = 50, seed: int = FUZZ_SEED) -> dict:
     return tally
 
 
-def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wait: float = 2.0) -> None:
+def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wait: float = 2.0) -> list[int]:
     """The library I2C register read (100 kHz at 40 MHz) as the controller on engine 0: SDA is IO0
     (JB pin 1) and SCL is IO1 (JB pin 2), open drain, with 2.2-4.7 kOhm pull-ups to 3.3 V (most
     sensor breakouts have them; the FPGA's own are too weak). Reads `n` (1-4) bytes from register
     `reg` of the device at 7-bit address `addr`: an EEPROM (0x50) gives its data, a sensor its
-    WHO_AM_I (demo step 8). NACK (0x100) means no device answered that address."""
+    WHO_AM_I (demo step 8). NACK (0x100) means no device answered that address. Returns the bytes."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -590,13 +591,14 @@ def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wa
     check("violations", chip.status(0)["viol"], 0)
     check("the device ACKed", NACK not in words, True)
     check("bytes read", len(words), n)
+    return words
 
 
-def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> None:
+def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> list[int]:
     """The library SPI (mode 0, 1 MHz at 40 MHz) as the controller on engine 0: CS is IO0 (JB pin 1),
     SCK IO1 (pin 2), MOSI IO2 (pin 3), MISO IO3 (pin 4). Sends an SPI flash's JEDEC ID command
     (0x9F) and reads three bytes: manufacturer, memory type, capacity (demo step 10). Each RX
-    word is (MISO << 8) | MOSI."""
+    word is (MISO << 8) | MOSI. Returns the three ID bytes."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -610,6 +612,7 @@ def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> None:
     check("violations", chip.status(0)["viol"], 0)
     check("bytes read", len(words), 4)
     check("a manufacturer answered (not 00 or FF)", ident[0] not in (0x00, 0xFF), True)
+    return ident
 
 
 LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": layer_engine,

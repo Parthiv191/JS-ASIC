@@ -391,3 +391,189 @@ async def test_src_fz_before_fz_next_reads_0_after_another_program(dut):
         if s == first and d:
             raise RuntimeError(f"fz program {s}, before the one under test, differs: {d}")
     assert d == [], f"fz program {second}: {d}"
+
+
+# ------------------------------------------- layer 7 against device models on Pmod JB (7b, 7c, 7d)
+# A device drives a JB pin open drain through basys3_top's sim_dev_low (FPGA_SIM only), against the
+# harness's pull-ups, so a line reads 1 unless the chip or the device pulls it low.
+def jb(dut, pin):
+    return int(dut.JB.value) >> pin & 1
+
+
+def pull(dut, pin, low):
+    v = int(dut.sim_dev_low.value)
+    dut.sim_dev_low.value = v | 1 << pin if low else v & ~(1 << pin)
+
+
+async def uart_device(dut, pin, bit, data):
+    """A device's 8N1 frames on JB pin `pin`, `bit` clk per bit, once engine 0 runs."""
+    while not int(dut.u_chip.e0_running.value):
+        await ClockCycles(dut.clk, 10)
+    await ClockCycles(dut.clk, 20 * bit)
+    for byte in data:
+        for b in [0] + [(byte >> i) & 1 for i in range(8)] + [1]:
+            pull(dut, pin, b == 0)
+            await ClockCycles(dut.clk, bit)
+
+
+async def i2c_eeprom(dut, addr, mem, log, sda=0, scl=1):
+    """An I2C EEPROM at 7-bit `addr`: START, its address with W, the register (it ACKs both), a
+    repeated START, its address with R, then mem[register], mem[register + 1], ... until the
+    controller NACKs. Any other address it doesn't ACK. `log` gets ("reg", r) and ("read", r)."""
+    def pins():
+        v = int(dut.JB.value)
+        return v >> sda & 1, v >> scl & 1
+
+    async def tick():
+        await ClockCycles(dut.clk, 1)
+        return pins()
+
+    async def bit_in():
+        """SCL's next high: (SDA, None), or (None, "start"/"stop") if SDA moves while SCL is high."""
+        s, c = pins()
+        while c:
+            s, c = await tick()
+        while not c:
+            s, c = await tick()
+        b = s
+        while c:
+            s, c = await tick()
+            if c and s != b:
+                return None, "start" if s == 0 else "stop"
+        return b, None
+
+    async def byte_in():
+        v = 0
+        for _ in range(8):
+            b, ev = await bit_in()
+            if ev:
+                return None, ev
+            v = v << 1 | b
+        return v, None
+
+    async def ack():                      # SCL is low: hold SDA low through the ninth clock
+        pull(dut, sda, True)
+        s, c = pins()
+        while not c:
+            s, c = await tick()
+        while c:
+            s, c = await tick()
+        pull(dut, sda, False)
+
+    async def byte_out(v):                # SCL is low; returns whether the controller ACKed
+        for i in range(7, -1, -1):
+            pull(dut, sda, not v >> i & 1)
+            s, c = pins()
+            while not c:
+                s, c = await tick()
+            while c:
+                s, c = await tick()
+        pull(dut, sda, False)
+        b, _ = await bit_in()
+        return b == 0
+
+    ptr = 0
+    while True:
+        ps, pc = pins()
+        while True:                       # a START: SDA falls while SCL is high
+            s, c = await tick()
+            if pc and c and ps and not s:
+                break
+            ps, pc = s, c
+        while True:                       # after a START or a repeated START: an address byte
+            a, ev = await byte_in()
+            if ev == "start":
+                continue
+            if ev or a >> 1 != addr:
+                break
+            await ack()
+            if a & 1:
+                log.append(("read", ptr))
+                while await byte_out(mem[ptr % len(mem)]):
+                    ptr += 1
+                ptr += 1
+                break
+            r, ev = await byte_in()
+            if ev == "start":
+                continue
+            if ev:
+                break
+            await ack()
+            ptr = r
+            log.append(("reg", r))
+            _, ev = await byte_in()       # the repeated START (a write's data isn't modelled)
+            if ev != "start":
+                break
+
+
+async def spi_flash(dut, ident, log, cs=0, sck=1, mosi=2, miso=3):
+    """An SPI flash in mode 0: while CS is low the command byte shifts in on SCK's rising edges;
+    for 0x9F (JEDEC ID) it shifts `ident` out on MISO, each bit from a falling edge. MISO is let go
+    (1) otherwise. `log` gets each command byte."""
+    while True:
+        while jb(dut, cs):
+            await ClockCycles(dut.clk, 1)
+        cmd, n, out, prev = 0, 0, [], jb(dut, sck)
+        while not jb(dut, cs):
+            await ClockCycles(dut.clk, 1)
+            s = jb(dut, sck)
+            if s and not prev:
+                if n < 8:
+                    cmd = cmd << 1 | jb(dut, mosi)
+                n += 1
+                if n == 8:
+                    log.append(cmd)
+                    out = [b >> i & 1 for b in ident for i in range(7, -1, -1)] if cmd == 0x9F else []
+            elif prev and not s and n >= 8 and out:
+                pull(dut, miso, out.pop(0) == 0)
+            prev = s
+        pull(dut, miso, False)
+
+
+@cocotb.test()
+async def test_uart_rx_layer_receives_a_devices_bytes(dut):
+    """Layer 7b with host/bringup.py's own code (layer_uart_rx): a device sends 4 bytes at 115200
+    8N1 on IO0 (JB pin 1) once engine 0 runs, and they arrive in RX."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    data = [0x4A, 0x53, 0x00, 0xFF]
+    cocotb.start_soon(uart_device(dut, 0, 347, data))
+    assert await bridge(bringup.layer_uart_rx)(chip, 4, 600.0) == data
+
+
+@cocotb.test()
+async def test_i2c_read_layer_reads_an_eeprom(dut):
+    """Layer 7c (demo step 8) with host/bringup.py's own code (layer_i2c_read) against an EEPROM
+    at 0x50 on IO0 and IO1, open drain against the pull-ups: register 0x10, 2 bytes, with the
+    repeated START. Then address 0x51, which no device answers: NACK, and the layer's check fails."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    mem, log = [0xC3 ^ i for i in range(64)], []
+    cocotb.start_soon(i2c_eeprom(dut, 0x50, mem, log))
+    assert await bridge(bringup.layer_i2c_read)(chip, 0x50, 0x10, 2, 600.0) == mem[0x10:0x12]
+    assert log == [("reg", 0x10), ("read", 0x10)]
+    try:
+        await bridge(bringup.layer_i2c_read)(chip, 0x51, 0x10, 1, 600.0)
+    except AssertionError as e:
+        assert "the device ACKed" in str(e), e
+    else:
+        raise AssertionError("no device at 0x51, but layer_i2c_read passed")
+    assert log == [("reg", 0x10), ("read", 0x10)]
+
+
+@cocotb.test()
+async def test_spi_jedec_layer_reads_a_flashs_id(dut):
+    """Layer 7d (demo step 10) with host/bringup.py's own code (layer_spi_jedec) against an SPI
+    flash in mode 0 (CS IO0, SCK IO1, MOSI IO2, MISO IO3) answering a Winbond W25Q128's ID."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    log = []
+    cocotb.start_soon(spi_flash(dut, (0xEF, 0x40, 0x18), log))
+    assert await bridge(bringup.layer_spi_jedec)(chip, 600.0) == [0xEF, 0x40, 0x18]
+    assert log == [0x9F]
