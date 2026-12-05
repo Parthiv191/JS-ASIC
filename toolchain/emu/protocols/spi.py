@@ -10,6 +10,11 @@ peripheral with nothing to send sends ONES and logs UNDERRUN. CS rising mid-fram
 for the peripheral, back to the frame start, where it waits for the next START. The peripheral
 takes its TX word when a byte starts, so a frame cut short (or a CS pulse with no clocks) drops
 that word: its later replies shift by one.
+
+Limits: the peripheral changes MISO `EDGE_LAT` + `ldelay` cycles after the shifting edge it sees
+(75-100 ns at 40 MHz), where a part like the 25LC256 is valid in 50 ns: so it serves controllers
+whose SCK half period leaves that and their setup time, about 4 MHz and slower (the held-out
+decoder flags it at every rate, tests/test_heldout.py).
 """
 from __future__ import annotations
 
