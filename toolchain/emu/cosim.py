@@ -281,6 +281,8 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
         raise ValueError(f"the RTL's engine 0 must run at clock (1, 1) and phase 0, not {me.clock}, {me.phase} "
                          f"(engine {me.engine})")
     if engine1 is not None:
+        if not 0 <= engine1 < len(specs):
+            raise ValueError(f"engine1 = {engine1}: no such spec")
         e1 = specs[engine1]
         if engine1 == engine or e1.clock != (1, 1) or e1.phase != 1 or e1.engine != 1:
             raise ValueError(f"the RTL's engine 1 must be another spec at clock (1, 1), phase 1 and engine 1 "

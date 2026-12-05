@@ -701,9 +701,9 @@ async def test_both_engines(dut, cf):
 async def test_both_engines_status(dut):
     """Engine 0 (P0) halts at once; engine 1 (P1) runs on, raises an IRQ with a MARK, then runs an
     FZ op, ILLEGAL on engine 1 (isa §4.6), and halts there. So ACT stays up for engine 1 alone,
-    the IRQ and ERR pins come from engine 1 alone, and each engine's VIOL, FIRST_VIOL and IRQ_ID
-    are its own (the protocols above loop, so their engines never halt and log nothing). Raw
-    words: a description can't ask for IRQ."""
+    the IRQ and ERR pins come from engine 1 alone, each engine's VIOL and IRQ_ID are its own (0
+    for engine 0), and engine 1's FIRST_VIOL is the ILLEGAL (the protocols above loop, so their
+    engines never halt and log nothing). Raw words: a description can't ask for IRQ."""
     words = [Instr(Op.ROLE_IF, operand=role_if_operand(1 << int(Role.P0), 1)), Instr(Op.HALT),
              Instr(Op.RAW, sub=int(RawOp.DELAY), operand=30), Instr(Op.MARK, flags=F_IRQ, operand=0x5A),
              Instr(Op.FZ, ra=0, sub=int(FzOp.TOK)), Instr(Op.HALT)]
@@ -879,6 +879,7 @@ RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
 RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 # at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
 RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
+RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -920,6 +921,37 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 rep = model(img, role, peer, host=words, max_ticks=400_000)
                 if not lead or bus_exit(rep):
                     return r, rep, role
+        seed += 1
+
+
+def random_both_case(k: int):
+    """The k-th random program with both parties on the chip: the first recipe from seed 3000 + 100 k
+    (the lines family on even k, the bus family on odd k) that the compiler accepts and whose two
+    parties each need at most 4 host words, its lines declared in a drawn order and put on drawn
+    pins as in `random_case`. P0 is on engine 0 and P1 on engine 1 when k mod 4 < 2, swapped
+    otherwise; both run at the nominal clock, which every accepted recipe allows."""
+    from emu.gen.check import FAMILIES, compile_recipe
+    random_recipe = FAMILIES["i2c" if k % 2 else "lines"]
+    first, second = (Role.P0, Role.P1) if k % 4 < 2 else (Role.P1, Role.P0)
+
+    def words_needed(r, party) -> int:  # an upper bound: every frame runs, every loop
+        return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
+                             for f in r.frames if f.owner == party)
+    seed = 3000 + 100 * k
+    while True:
+        r = random_recipe(seed)
+        img, rejected = compile_recipe(r)
+        if rejected is None and max(words_needed(r, "a"), words_needed(r, "b")) <= 4:
+            rng = random.Random(seed)
+            r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+            img, rejected = compile_recipe(r)
+            assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+            img = replace(img, lines=[replace(ln, pin=p)
+                                      for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+            words = {p: [(seed * 7919 + 31 * i + int(p)) & 0xFFFF for i in range(4)] for p in (Role.P0, Role.P1)}
+            specs = [EngineSpec(img, first), EngineSpec(img, second, phase=1, engine=1)]
+            rep = replay(specs, 0, engine1=1, tx={0: words[first], 1: words[second]}, max_ticks=400_000)
+            return r, rep, first
         seed += 1
 
 
@@ -992,6 +1024,19 @@ async def test_random_fz_program(dut, k):
     st = unit.stats
     dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): {st.iterations} fz.next, {unit.findings_count} findings, "
                   f"{st.evictions} evictions, events {unit.events:#x}, {len(unit.tokens)} tokens last")
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_BOTH_RUNS)))
+async def test_random_program_both_engines(dut, k):
+    """A random program from the compiler with both of its parties on the chip, one per engine
+    (`random_both_case`), against the model's two engines: engine 1's paths through random
+    frames, branches and HALTs, and the pins of the two together. COSIM_RANDOM_BOTH sets the
+    count."""
+    r, rep, first = random_both_case(k)
+    assert rep.expected and rep.expected1, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, first)
 
 
 @cocotb.test()

@@ -306,6 +306,8 @@ def test_replay_runs_both_engines_on_the_chip():
     specs = [EngineSpec(img, Role.P1), EngineSpec(img, Role.MON, phase=1, engine=1), EngineSpec(img, Role.P0)]
     rep = replay(specs, 0, engine1=1)
     assert rep.stimulus[:7] == [0xFF] * 3 + [0xFE] * 2 + [0xFF] * 2   # P0 off it: test_stimulus_is_the_peer_wire
+    rep = replay([EngineSpec(img, Role.P1), EngineSpec(img, Role.P0, phase=1, engine=1)], 0, engine1=1)
+    assert any(d[0] == 0 for d in rep.trace.engines[1].drives) and set(rep.stimulus) == {0xFF}   # P0 on engine 1
 
 
 @pytest.mark.parametrize("spec", [dict(phase=0, engine=1), dict(phase=1, engine=0),

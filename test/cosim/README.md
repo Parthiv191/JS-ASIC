@@ -23,12 +23,12 @@ reset ─► load over host SPI ─► ROLE, RUN ─► drive uio_in by clk coun
 | Part | Where | Job |
 |---|---|---|
 | `expected(trace, e)` | `toolchain/emu/cosim.py` | model engine `e`'s records → pulses (§2) |
-| `stimulus(trace, e)` | same | per tick, the wire of every engine except `e`, with the model's glitches, mapped onto `uio_in` through `LINE.pin` |
+| `stimulus(trace, e)` | same | per tick, the wire of every engine except `e` (or the engines in `e`, both on the chip), with the model's glitches, mapped onto `uio_in` through `LINE.pin` |
 | `compare(expected, observed)` | same | the first mismatch, with context (§3), or None |
-| `pins(trace, e, ticks)`, `compare_pins` | same | per tick, the `(uio_oe, uio_out)` engine `e` must drive; the first tick and pins that differ (§2) |
+| `pins(trace, e, ticks)`, `compare_pins` | same | per tick, the `(uio_oe, uio_out)` engine `e` (or the engines in `e`, together) must drive; the first tick and pins that differ (§2) |
 | `act(trace, e, ticks)` | same | per tick, the ACT pin (architecture §8) |
 | per-tick drives | `toolchain/emu/model/system.py` | `System.run` records each engine's drives per tick, and the drive after the run, so the wire can be rebuilt without engine `e` |
-| monitor | `test/cosim/monitor.py` | every clk: records the pins and ACT, drives `uio_in`, and on RTL samples `tb.user_project.u_eng0.tr_*` into the same pulses |
+| monitor | `test/cosim/monitor.py` | every clk: records the pins and ACT, drives `uio_in`, and on RTL samples `tb.user_project.u_eng0.tr_*` (and with `both`, `u_eng1.tr_*`) into the same pulses |
 | `replay(specs, e, glitches)` | `toolchain/emu/cosim.py` | runs the model and checks the rules below; returns the expected pulses and the stimulus |
 | harness | `test/cosim/harness.py` | `cosim(dut, rep, role)`: reset, load, run, check the alignment, compare the pulses, the pins and ACT, then read back r0–r7 and the FIFOs. With `poll_rx=True` the host reads RXDATA throughout the run |
 | tests | `test/cosim/test_cosim.py` | §4 |
@@ -37,7 +37,7 @@ The model side is plain Python, so pytest checks it without a simulator. The coc
 devOps's SPI host (`test/chip.py`) without editing it.
 
 **Rules the harness enforces** (it raises before simulating if one is broken):
-- The RTL's engine is model engine `e`, at clock `(1, 1)` and phase 0, so model tick = `now`.
+- The RTL's engine is model engine `e`, at clock `(1, 1)`, phase 0 and `engine=0`, so model tick = `now`.
   The other engines are external devices: any clock ratio or phase.
 - **Both engines** (`engine1`): the chip's engine 1 is another model engine at clock `(1, 1)`,
   phase 1 and `engine=1`, as one RUN write starts it a clk behind (isa §4.0); its `now` is the
@@ -69,7 +69,9 @@ devOps's SPI host (`test/chip.py`) without editing it.
   After the run it compares the TX and RX counts at 0x03 and reads RX out over RXDATA.
 
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
-ROLE at `0x2000`, the RTL engine's host words to TXDATA, RUN = 1. Registers are 0 after reset, as in the model.
+ROLE at `0x2000`, the RTL engine's host words to TXDATA, RUN = 1. With both engines, engine 1's ROLE
+and host words too (at `0x2100`), PIN_CTRL.LOOPBACK with `loopback`, and RUN = 3. Registers are 0
+after reset, as in the model.
 
 ## 2. Pulses
 
@@ -183,6 +185,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | spi protocol | ctl, per, mon | the library SPI (`emu/protocols/spi.py`), a 2-byte frame in all four modes against peers 2% slow: the SELECT bus, the gated MISO, duplex XFERs from TXDATA to RXDATA; MON's MISO samples on `tr_sample2` (`sample2=True`) |
 | i2c protocol | ctl, tgt, mon | the library I2C write (`emu/protocols/i2c.py`) with two data bytes, against peers up to 2% slow: COND START and STOP, the OD lane and its lets-go, the lead blocks. ack: the target and MON push the bytes. nack: the controller pushes 1, and MON's speculative data byte ends in a bus exit |
 | i2c short ldelay | ctl, tgt | `ldelay` 1 and 4: the let-go counts down from the owner's edge, or `ldelay` − 3 from a detected one, down to 0 |
+| random program both engines | P0 and P1 on engines 0 and 1, swapped for k mod 4 >= 2 | `COSIM_RANDOM_BOTH` (12; 1 at gate level) random programs from `emu/gen`, the lines family on even k and the bus family on odd k, each the first accepted recipe from seed 3000 + 100 k whose parties each need at most 4 host words, its lines in a drawn order on drawn pins, both parties on the chip at the nominal clock: engine 1 through random frames, branches and HALTs, the engines halting at different times |
 | random program | ctl, per, mon (k mod 3) | `COSIM_RANDOM` (24) random programs from `emu/gen`, each the first accepted recipe from its seed whose RTL party needs at most 4 host words, against peers at a tolerance corner. Every random program here (bus and lead ones too) declares its lines in an order and puts them on pins both drawn from its seed, so the RTL's line indices and LINE pin map vary: an RTL that puts line i on pin i, whatever the map, passes all 24 with the identity map and fails 22 of 24 so. 60 pass; a model whose followers see edges a cycle early (EDGE_LAT − 1), which passes every oracle on the model, fails 10 of 12 |
 | random bus program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_BUS` (12) random I2C programs from `emu/gen`'s bus family (plain drives on SDA and SCL by both parties, HALTs in role blocks), each the first accepted recipe from its seed. None has a lead block or an ABORT step: lead recipes compile about one in forty, so the first accepted one never is |
 | random lead program | ctl, tgt, mon (k mod 3) | `COSIM_RANDOM_LEAD` (6) bus programs with lead blocks, each the first accepted recipe from seed 50000 + 1000 k whose run takes a bus exit to `abort_pc` (the RTL's role does; for ctl, which takes none, a peer). An RTL with no bus exits fails 4 of 6 (tgt and mon), and passes every random bus program |
@@ -198,7 +201,7 @@ only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 1. Random programs with aborts other than bus exits, duplex and more host words than TX holds (emu/gen's next slice).
 2. When ERR and IRQ rise, cycle by cycle (only their state after the run is compared).
 3. Host words during the run (more than 4 for the RTL's engine), timed as the model pushes them.
-4. Random programs on both engines (emu/gen recipes with both parties on the chip).
+4. Engine 1 alone (RUN = 2), so ACT's rise comes from engine 1: at gate level the only view of when engine 1 starts.
 
 ## 5. Running
 

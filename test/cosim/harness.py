@@ -130,7 +130,7 @@ async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False) -> None:
             errs.append(f"{who}VIOL {got_viol:#06x}, the model {want.viol:#06x}")
         if want.first is not None and got_first != want.first:
             errs.append(f"{who}FIRST_VIOL (pc, kind) {got_first}, the model {want.first}")
-        if want.irq and got_irq_id != want.irq_id:
+        if got_irq_id != want.irq_id:   # 0 with no IRQ
             errs.append(f"{who}IRQ_ID {got_irq_id:#05x}, the model {want.irq_id:#05x}")
     uo = int(dut.uo_out.value)
     got_pins = ((uo >> 2) & 1, (uo >> 1) & 1)
