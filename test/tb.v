@@ -35,4 +35,79 @@ module tb ();
       .rst_n  (rst_n)     // not reset
   );
 
+`ifndef GL_TEST
+  inv u_inv ();
+`endif
+
 endmodule
+
+`ifndef GL_TEST
+// Always-on invariants over the RTL (not the gate-level netlist). Each rule cites the clause it
+// comes from. A hit is counted and printed; nothing stops the simulation. test_inv.py, the last
+// test module, fails if the count is not 0, so every test before it is checked for free.
+//
+// code  rule
+//   1   RUN row (architecture §4): in a cycle RUN is 0 no step starts or runs
+//   2   RUN row: ... and nothing is pushed to RX
+//   3   RUN row: ... and nothing is popped from TX
+//   4   FIFO bounds: TX holds at most 4 words, RX at most 8
+//   5   a TX pop finds a word
+//   6   bus exit (isa §4.7): the exiting cycle pops no TX word
+//   7   SOFT_RESET: both FIFOs are empty and no step runs in the next cycle
+module inv_engine #(
+    parameter E = 0
+) (
+    input wire        clk,
+    input wire        rst_n,
+    input wire        run,
+    input wire        soft_reset,
+    input wire        c_on,
+    input wire        st,
+    input wire        busy,
+    input wire        bus_x,
+    input wire        rx_push,
+    input wire        tx_pop,
+    input wire        tx_in,
+    input wire [2:0]  tx_n,
+    input wire [3:0]  rx_n
+);
+  integer n = 0;
+  integer first_code = 0;
+  time    first_t = 0;
+  reg     sr_q = 1'b0;
+
+  task hit(input integer code);
+    begin
+      if (n == 0) begin first_code = code; first_t = $time; end
+      if (n < 20) $display("INV engine %0d code %0d at %0t", E, code, $time);
+      n = n + 1;
+    end
+  endtask
+
+  always @(posedge clk) begin
+    if (rst_n === 1'b1) begin
+      if (run === 1'b0 && (c_on === 1'b1 || st === 1'b1)) hit(1);
+      if (run === 1'b0 && rx_push === 1'b1) hit(2);
+      if (run === 1'b0 && tx_pop === 1'b1) hit(3);
+      if (tx_n > 3'd4 || rx_n > 4'd8) hit(4);
+      if (tx_pop === 1'b1 && tx_n == 3'd0) hit(5);
+      if (c_on === 1'b1 && bus_x === 1'b1 && tx_pop === 1'b1) hit(6);
+      if (sr_q && (tx_n != 3'd0 || rx_n != 4'd0 || busy === 1'b1)) hit(7);
+      sr_q <= (soft_reset === 1'b1);
+    end else begin
+      sr_q <= 1'b0;
+    end
+  end
+endmodule
+
+module inv ();
+`define INV_ENG(I, P) \
+  inv_engine #(.E(I)) u_e``I ( \
+      .clk(P.clk), .rst_n(P.rst_n), .run(P.run), .soft_reset(P.soft_reset), .c_on(P.c_on), .st(P.st), \
+      .busy(P.busy), .bus_x(P.bus_x), .rx_push(P.rx_push), .tx_pop(P.tx_pop), .tx_in(P.tx_in), \
+      .tx_n(P.tx_n), .rx_n(P.rx_n));
+  `INV_ENG(0, tb.user_project.u_eng0)
+  `INV_ENG(1, tb.user_project.u_eng1)
+  wire [31:0] total = u_e0.n + u_e1.n;
+endmodule
+`endif
