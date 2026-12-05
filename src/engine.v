@@ -1419,7 +1419,8 @@ module engine #(
       cap_bus  <= conf;
       cap_stop <= conf_stp;
       viol_k <= (viol_k & ~viol_clr[10:0]) | ev_q;
-      if (fv_any && !fv_valid) begin
+      // a clear that empties VIOL re-arms it in its own cycle: a kind logged then is the first
+      if (fv_any && (!fv_valid || (viol & ~viol_clr) == 16'h0)) begin
         fv_pc    <= xpc;
         fv_kind  <= fv_new;
         fv_valid <= 1'b1;
