@@ -15,7 +15,7 @@ run() {   # folder, sby file, tasks...
 }
 run host_spi host_spi.sby
 run bus bus.sby
-run fetch fetch.sby
+run fetch fetch.sby prove reach_a reach_abort reach_branch reach_run   # reach_host: open (README)
 run host_fifo host_fifo.sby reach_word reach_empty reach_stream reach_tx reach_full
 echo "logs: $logs"
 exit $fail

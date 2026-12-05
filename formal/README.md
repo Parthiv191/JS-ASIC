@@ -209,5 +209,9 @@ engine.v's ports, #92 and #100 added `capture.v` and `fuzz.v`, and engine.v now 
 before declaring them (slang needs `--allow-use-before-declare`). Repaired, they pass again on
 `main`, and no RTL bug was behind any of it: the harnesses had to learn the anchor ages that a
 stopped engine parks at 1 (#100), the RX push that lands a clk later (#92), and the helper
-invariants above. `check.sh` runs every proof and reach task (host_fifo's reach tasks only: its
-proof doesn't converge yet).
+invariants above. `check.sh` runs every proof and reach task but two: host_fifo's proof, which
+doesn't converge yet, and fetch's `reach_host` (a fetch that shares its cycle with a host read of
+column 1, then its start at A). That one was found in seconds on 12-02; since #91 refuses the
+host's column 1 reads while an engine runs (they still take the port, and lose), PDR has found
+no trace in 47 minutes (to frame 96). Open: whether the case is still reachable, and if not,
+which case the task should name now.
