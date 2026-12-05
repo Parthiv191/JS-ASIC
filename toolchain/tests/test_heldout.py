@@ -567,8 +567,9 @@ def test_mdio_their_stas_into_our_phy(profile, op):
 def test_mdio_phy_at_2_5_mhz(op, rest):
     """What our PHY needs of a free-running MDC (mdio.py's docstring): a low half of 8 cycles,
     200 ns at 40 MHz, so 2.5 MHz with even halves and no margin (7 cycles fail, and so does the
-    160 ns low Clause 22 allows with a 240 ns high), and MDC resting between frames, 250 ns after
-    a read and 200 after a write, for the pushes at a frame's end (25 ns less fails)."""
+    160 ns low Clause 22 allows with a 240 ns high), and MDC low from a frame's last fall to the
+    next frame's first rise for 450 ns after a read and 400 after a write (a low half and a rest
+    of 250 or 200 ns here), for the pushes at a frame's end; 25 ns less fails."""
     def ok(low, high, gap):
         p = dict(HM.PROFILES["spec_fastest"], t_low=low, t_high=high, t_high_rd=high, t_sta=min(low, high) // 2,
                  t_gap=gap)

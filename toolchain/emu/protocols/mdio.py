@@ -39,8 +39,9 @@ Limits:
   even halves and no margin: Clause 22 also allows a 160 ns low with a 240 ns high, which loses a
   bit, as does a MAC running a little fast. Its work between the STA's XFERs fits that low half:
   it works out the turnaround and the data before the register's and the turnaround's XFERs, and
-  every party's pushes wait for the frame's end, for which MDC rests 250 ns between read frames
-  and 200 ns between write frames (MAC hardware stops it between frames; tests/test_heldout.py).
+  every party's pushes wait for the frame's end, for which MDC stays low 450 ns from a read
+  frame's last fall to the next frame's first rise, 400 ns after a write (MAC hardware stops it
+  between frames; tests/test_heldout.py).
   With this library's STA, which clocks frames back to back, a read needs `half_cycles` 19
   (1.05 MHz) and a write 17.
 - The PHY serves `value` for every register and keeps no written value; there's no Clause 45
