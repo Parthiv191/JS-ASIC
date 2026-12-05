@@ -11,22 +11,28 @@ import cocotb
 
 from harness import GATES, CosimMismatch, cosim
 
+import fz   # after harness, which puts test/ (chip.py) on the path
+
 from emu.compiler import compile_desc
 from emu.cosim import Kind, pulse, replay, status
 from emu.desc import Description
-from emu.isa import F_IRQ, INF, Instr, Op, Role, decode, encode
+from emu.isa import EDGE_LAT, F_IRQ, INF, Instr, Op, Role, decode, encode
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
+from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
+from emu.protocols.ps2 import ERR
 
 ALU_OPS = ("add", "sub", "and", "or", "xor", "shl", "shr", "eq", "ne", "lt")
 P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
 DATA = 0xA4   # reads 0x25 reversed, so the bit order shows on the wire (0xA5 and 0x5A read the same)
 
 
-def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000):
+def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
+          fuzz=None):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
-    `host` maps a party role to its host's TX words (the RTL's are written before RUN)."""
-    specs = [EngineSpec(img, role)]
+    `host` maps a party role to its host's TX words (the RTL's are written before RUN). `fuzz`:
+    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN."""
+    specs = [EngineSpec(img, role, fuzz=fuzz)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -348,6 +354,72 @@ async def test_i2c_reg_protocol(dut, case, role, peer_clock):
     await cosim(dut, rep, role)
 
 
+PS2_DEV = [0x00, 0xFF, 0x1C, 0xF0]  # 4: the TX FIFO's depth. No ones, all ones, 'A' pressed and released
+
+
+def ps2(role, glitches=()):
+    img = compile_desc(get("ps2").build(half_cycles=49))
+    return model(img, role, (49, 50), glitches=glitches, host={Role.P0: PS2_DEV})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_ps2_protocol(dut, role):
+    """The library PS/2 (emu/protocols/ps2.py) at the shortest half period the compiler accepts at
+    2% (49 cycles), as dev, host and mon, against peers 2% slow: an 11-bit OD lane (cpol 1,
+    cpha 0) the device clocks from a register, its parity and the receivers' start, stop and
+    parity checks in role blocks, and receivers waiting in an unbounded clocked XFER."""
+    rep = ps2(role)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else PS2_DEV) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P1, Role.MON])
+async def test_ps2_parity_error(dut, role):
+    """DATA pulled low around frame 1's parity bit (0xFF's is 1): the receiver pushes that byte
+    with ERR (0x100), and the frames after it arrive clean."""
+    falls = ps2(role).trace.wire_edges[1][0::2]   # CLK's falling edges, where the host samples
+    rep = ps2(role, glitches=[Glitch(0, falls[11 * 1 + 9] - 24, 49, 0)])
+    assert rep.trace.engines[0].rx == [0x00, ERR | 0xFF, 0x1C, 0xF0]
+    await cosim(dut, rep, role)
+
+
+OW_US = 4   # cycles per µs: a slow clock keeps the run short (the compiler accepts 2 at 2%)
+# 7 of the ROM's 8 bytes: MON pushes the command too, and RX holds 8 words until the host reads it
+# after the run. The 7th byte still comes from r7, so the device's byte rotation is all used.
+OW_ROM = list(default_rom())[:7]
+OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
+
+
+def onewire(role, peers=True):
+    img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
+    return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_onewire_protocol(dut, role):
+    """The library 1-Wire (emu/protocols/onewire.py), one Read ROM, as ctl, dev and mon, against
+    peers 2% slow: reset and presence on a shared OD line, write slots sent from a register, read
+    slots, unclocked XFERs of up to 5 sub-bits, the bit and byte loops, and the device's ROM
+    moving down a byte at a time."""
+    rep = onewire(role)
+    et = rep.trace.engines[0]
+    assert et.rx == OW_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_onewire_no_device(dut):
+    """The controller alone: nobody answers the reset, so it pushes NOPRES, and its read slots
+    read 0xFF, as on an empty bus."""
+    rep = onewire(Role.P0, peers=False)
+    assert rep.trace.engines[0].rx == [NOPRES] + [0xFF] * 7 and not rep.trace.engines[0].events
+    await cosim(dut, rep, Role.P0)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=[Role.P0, Role.P1], ldelay=[1, 4])
 async def test_i2c_short_ldelay(dut, role, ldelay):
@@ -508,6 +580,8 @@ async def test_role_branches(dut):
 RANDOM_RUNS = int(os.environ.get("COSIM_RANDOM", "24"))
 RANDOM_BUS_RUNS = int(os.environ.get("COSIM_RANDOM_BUS", "12"))
 RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
+# at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
+RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -550,6 +624,77 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 if not lead or bus_exit(rep):
                     return r, rep, role
         seed += 1
+
+
+def random_fz_case(k: int):
+    """The k-th random program with the fuzzer (emu/gen's fz family) for co-sim: the first recipe
+    from seed 7000 + 100 k that the compiler accepts, whose fuzzing party needs at most 4 host
+    words, and that runs a fz.next. The RTL is the fuzzing party (engine 0 has the unit), its
+    lines declared in a drawn order on drawn pins, the peers at a tolerance corner on odd k, and
+    the unit's configuration and seed slots drawn from the seed too (fz.draw). Most cases also
+    glitch one or two of the HOLDs the fuzzing party follows (a start or stop bit, at the wrong
+    level around its sample point), or else one of the other party's lines at random, so it logs
+    events while armed (the unit's event mask) and its tokens change."""
+    from emu.gen.check import compile_recipe
+    from emu.gen.randdesc import random_fz_recipe
+    seed = 7000 + 100 * k
+    while True:
+        r = random_fz_recipe(seed)
+        need = r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
+                             for f in r.frames if f.owner == r.fz)
+        img, rejected = compile_recipe(r)
+        if rejected is None and need <= 4:
+            role = Role.P0 if r.fz == "a" else Role.P1
+            rng = random.Random(seed)
+            r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
+            img, rejected = compile_recipe(r)
+            assert rejected is None, f"recipe {seed}: the line order {r.order} changed the verdict"
+            img = replace(img, lines=[replace(ln, pin=p) for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+            lo = 1000 - r.ppm // 1000
+            peer = (lo, 1000) if k % 2 else (1, 1)
+            words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
+                     for p in (Role.P0, Role.P1)}
+            cfg, seeds = fz.draw(seed)
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=fz.model_unit(cfg, seeds))
+            theirs = [r.order.index(i) for i, ln in enumerate(r.lines) if ln.owner != r.fz]
+            instrs = img.instrs()
+            held = [rec for rec in rep.trace.engines[0].records if rec.mode == "follow" and rec.op == "HOLD"]
+            glitches = []
+            if held and rng.random() < 0.6:
+                # a followed HOLD (a start or stop bit) at the wrong level around its sample point:
+                # the follower samples in the cycle it completes, seeing the wire EDGE_LAT earlier
+                for rec in rng.sample(held, min(len(held), rng.randint(1, 2))):
+                    ins = instrs[rec.pc]
+                    glitches.append(Glitch(ins.line, rec.cycle - EDGE_LAT - r.P // 4, max(2, r.P // 2), 1 - (ins.operand & 1)))
+            elif theirs and rng.random() < 0.5:
+                t = rep.trace.ticks
+                line = rng.choice(theirs)
+                idle = r.lane.cpol if r.lane and r.order[line] == r.lane.clk else r.lines[r.order[line]].idle
+                glitches.append(Glitch(line, rng.randint(t // 10, max(t // 10, 9 * t // 10)),
+                                       rng.randint(1, max(2, r.P // 2)), 1 - idle))
+            unit = fz.model_unit(cfg, seeds)
+            rep = model(img, role, peer, host=words, max_ticks=400_000, fuzz=unit, glitches=glitches)
+            if unit.stats.iterations:
+                return r, rep, role, cfg, seeds, unit
+        seed += 1
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_FZ_RUNS)))
+async def test_random_fz_program(dut, k):
+    """A random program with the fuzzer as the RTL's party, with the fuzz unit on and set up from
+    the seed: FZ ops amid timed steps (also before steps it only follows), src = FZ in its frames,
+    tokens from what it follows. On top of the usual checks, the unit after the run against the
+    model's: the findings, FZ_STATUS, the staged message, the corpus and the bitmap, and at RTL
+    the LFSR and the fingerprint. COSIM_RANDOM_FZ sets the count."""
+    r, rep, role, cfg, seeds, unit = random_fz_case(k)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, before_run=lambda host: fz.setup(host, cfg, seeds),
+                after_run=lambda host: fz.compare(dut, host, unit, GATES), fuzz_irq=unit.findings_count > 0)
+    st = unit.stats
+    dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): {st.iterations} fz.next, {unit.findings_count} findings, "
+                  f"{st.evictions} evictions, events {unit.events:#x}, {len(unit.tokens)} tokens last")
 
 
 @cocotb.test()

@@ -599,6 +599,94 @@ def test_an_owner_waiting_on_an_empty_tx_is_idle(clocked):
     assert t.quiescent and t.ticks < 20_000 and not t.engines[0].halted
 
 
+@pytest.mark.parametrize("cpha", [0, 1])
+def test_a_clock_follower_waiting_for_its_first_edge_is_idle(cpha):
+    """isa §4.3: a clock follower with no maximum waits forever for the clock owner's first edge,
+    as an unbounded followed COND does. So a run whose clock owner stalls on POP before the XFER
+    ends quiescent rather than at its tick budget (the PS/2 receivers), the follower still in the
+    step."""
+    d = Description("q", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    clk = d.line("c", owner="a", idle=0)
+    with d.only("a"):
+        d.pop("r0")
+    d.xfer(4, d.lane("L", ln, clk=clk, cpha=cpha), owner="a", prof=d.profile("H", nom=4, min=0, max=INF),
+           src="r0", dst="discard")
+    d.halt()
+    t = run_sys(compile_desc(d, check_timing=False), roles=(Role.P0, Role.P1), max_ticks=20_000)
+    assert t.quiescent and t.ticks < 20_000
+    assert not any(et.halted for et in t.engines) and not any(et.records for et in t.engines)
+
+
+def _ends_like_the_full_run(img, tx=None, ticks=20_000):
+    """A run that stops when quiescent has every wire edge and final drive of one that doesn't."""
+    q = run_sys(img, roles=(Role.P0, Role.P1), tx=tx or {}, max_ticks=ticks)
+    s = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)])
+    for i, words in (tx or {}).items():
+        s.host_push(i, words)
+    full = s.run(ticks, stop_when_quiescent=False)
+    assert q.quiescent and q.ticks < ticks
+    assert q.wire_edges == full.wire_edges
+    assert [et.drives[-1] for et in q.engines] == [et.drives[-1] for et in full.engines]
+
+
+def test_a_follower_is_not_idle_in_the_cycle_it_launches():
+    """A cpha 0 data owner that doesn't own the clock launches bit 0 at max(start, tb) (isa §4.3).
+    Here its XFER starts ~200 cycles before tb, so the launch comes while it waits for the clock
+    owner, who stalls on POP for ever: the run may end only once that drive is on the wire."""
+    d = Description("p", parties=("a", "b"))
+    dl = d.line("d", "pp", owner="b", idle=1)
+    c = d.line("c", "pp", owner="a", idle=0)
+    lane = d.lane("L", dl, clk=c, cpha=0)
+    d.hold(dl, 0, owner="b", prof=d.profile("HP", nom=200))
+    with d.only("a"):
+        d.pop("r0")
+    d.xfer(4, lane, owner="b", prof=d.profile("H", nom=8, min=0, max=INF), src="ones")
+    d.halt()
+    _ends_like_the_full_run(compile_desc(d))
+
+
+@pytest.mark.parametrize("confirm", [4, 20])
+def test_an_engine_that_halts_with_a_bus_candidate_pending_is_not_idle_until_its_release(confirm):
+    """A follower with a bus detector (SELECT) holds an OD line low, then halts while the
+    master's START is still being confirmed. HALT releases the line, and the run may end only
+    once that release is on the wire, though the detector will confirm nothing more. The HALT
+    moves across the confirm window, one cycle at a time."""
+    for k in range(80, 120):
+        d = Description("hd", parties=("m", "s"))
+        cs = d.line("cs", "pp", owner="m", idle=1)
+        sp = d.line("sp", "od", owner="s", idle=1)
+        d.bus("select", cs, confirm=confirm)
+        pr = d.profile("P", nom=100)
+        d.nop()
+        d.hold(sp, 0, owner="s", prof=pr)
+        with d.only("s"):
+            for _ in range(k):
+                d.nop()
+            d.halt()
+        d.cond("start", owner="m", prof=pr)
+        d.cond("fall", sp, owner="s")           # the master then waits for ever
+        d.halt()
+        _ends_like_the_full_run(compile_desc(d, check_timing=False, check_levels=False), ticks=5000)
+
+
+@pytest.mark.parametrize("ld", [1, 15])
+def test_an_engine_is_not_idle_while_its_let_go_is_due(ld):
+    """An OD let-go (isa §4.3) with cpha 0 releases ldelay after the XFER's own last edge, while
+    the engine already waits in its next step (a src = FIFO XFER with TX empty, so the clock
+    owner waits for ever). The run may end only once the line is released."""
+    d = Description("lg", parties=("a", "b"))
+    dl = d.line("d", "od", owner="shared", idle=1)
+    c = d.line("c", "pp", owner="b", idle=1)
+    lane = d.lane("L", dl, clk=c, cpol=1, cpha=0, ldelay=ld)
+    h = d.profile("H", nom=20, min=0, max=INF)
+    d.label("top")
+    d.xfer(8, lane, owner="a", prof=h, src="zero", dst="r1")
+    d.xfer(8, lane, owner="b", prof=h, src="fifo", dst="r2")
+    d.br("top")
+    _ends_like_the_full_run(compile_desc(d), tx={1: [0xAA]})
+
+
 def late_xfer(kind, head):
     d = Description("x", parties=("a", "b"))
     ln = d.line("l", kind, owner="a", idle=1)

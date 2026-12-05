@@ -644,7 +644,9 @@ def test_the_clock_owner_lets_go_at_its_own_edge():
     t = run_sys(i2c([("a", 8, 0xA4), ("b", 1, 0)]))
     byte_end = xfers(t, 0)[0].tb
     lead = byte_end + HI2C                     # ACK clock: leading edge driven by the master
-    assert edges_of(t, 1, byte_end + 1, lead + 2 * HI2C) == [lead + LD + 1, lead + EDGE_LAT + 1]
+    halt = t.engines[1].halt_cycle             # then the slave's HALT releases its ACK (isa §4.1)
+    assert edges_of(t, 1, byte_end + 1, halt + 1) == [lead + LD + 1, lead + EDGE_LAT + 1]
+    assert edges_of(t, 1, halt + 1) == [halt + 1]
     assert [r.value for r in xfers(t, 1)] == [0xA4, 0]
 
 
@@ -1030,7 +1032,10 @@ def test_a_stretch_never_moves_sda_while_scl_is_high(cpha, k):
     if cpha == 1:
         scl_high = _high_ticks(t.wire_edges[0], t.ticks)
         moves = [x for x in t.wire_edges[1] if x - 1 in scl_high and x in scl_high]
-        assert not moves, moves
+        # after the XFER the master's HALT releases SDA with SCL high (isa §4.1): a STOP-like
+        # rise, but no launch; an I2C description can't do it (R1-bus), this one has no bus
+        halt = t.engines[0].halt_cycle
+        assert moves in ([], [halt + 1]), moves
 
 
 def stretch_cpha_desc(cpha, value):
