@@ -170,7 +170,10 @@
   "//": "the only horizontal layer); at 0.15 it routes with 0 DRC (local, 12-02).",
   "//": "0.10 with the capture writer: at 0.15 Metal3 overflowed by 17; at 0.10 and 0.12 it routes, and with",
   "//": "the RX FIFO write staged one clk after the push the slow corner closes (+0.14 ns, local, 12-03).",
-  "GRT_ADJUSTMENT": 0.10,
+  "//": "0.05 with the engine seam (12-05): at 0.10 Metal3, the only horizontal layer, overflowed by 6 down the",
+  "//": "die centre (200 overflow iterations left 5). At 0.05 the flow is clean: 0 DRC, detailed route done in 12",
+  "//": "iterations. One step is left before 0; the next lever is area (architecture §9).",
+  "GRT_ADJUSTMENT": 0.05,
 
   "FP_IO_HLENGTH": 2,
   "FP_IO_VLENGTH": 2,
