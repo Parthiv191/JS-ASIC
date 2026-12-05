@@ -233,6 +233,9 @@ class Replay:
     expected: list[Pulse]
     stimulus: list[int]  # uio_in per tick
     tx: list[int] = field(default_factory=list)  # the RTL engine's host words, written before RUN
+    specs: list[EngineSpec] = field(default_factory=list)       # to run the model again (`cut`)
+    glitches: list[Glitch] = field(default_factory=list)
+    host_tx: dict[int, list[int]] = field(default_factory=dict)  # every engine's host words
 
 
 def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple = (),
@@ -262,4 +265,30 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
         for t in range(g.start, min(g.start + g.length, trace.ticks)):
             if own[t][g.wire] is not None and not od_pull:
                 raise ValueError(f"glitch on line {g.wire} at tick {t} is over the RTL's own drive")
-    return Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, engine), mine)
+    return Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, engine), mine,
+                  list(specs), list(glitches), {i: list(w) for i, w in (tx or {}).items()})
+
+
+@dataclass
+class Cut:
+    """Engine `engine` of a model run cut after `ticks` ticks: what a RUN stop leaves when the last
+    cycle that ran was in tick `ticks - 1` (architecture §4's RUN row: all that cycle does lands,
+    and nothing after it runs)."""
+    trace: Trace
+    pc: int
+    now: int
+    tb: int
+
+
+def cut(rep: Replay, ticks: int) -> Cut:
+    """Run `rep`'s engines again, the same way, for `ticks` ticks only."""
+    if any(s.fuzz is not None for s in rep.specs):
+        raise ValueError("cut: a fuzz unit keeps its state from the first run; set up a fresh one")
+    if not 0 < ticks <= rep.trace.ticks:
+        raise ValueError(f"cut at {ticks}: the run has {rep.trace.ticks} ticks")
+    s = System(list(rep.specs), glitches=rep.glitches, host_reads_rx=False)
+    for i, words in rep.host_tx.items():
+        s.host_push(i, words)
+    trace = s.run(ticks, stop_when_quiescent=False)
+    e = s.engines[rep.engine]
+    return Cut(trace, e.pc, e.now, e.tb)
