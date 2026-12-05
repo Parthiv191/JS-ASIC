@@ -77,8 +77,9 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - It is busy while the unit's sequencer runs, and while the unit is on and engine 0 runs (the
     `src = FZ` prefetch may take the port; `FZ_STATUS.armed` shows a live iteration). The
     capture-mode rule applies: a host write sets `host_err` and a host read returns 0.
-- Column 2 powers up as random data. FZ_CTRL.clear wipes the bitmap, K and the findings ring and
-  puts slot k in buffer k (154 cycles). It must finish before a RUN that fuzzes; a RUN during the
+- Column 2 powers up as random data. FZ_CTRL.clear (154 cycles) wipes the bitmap, K and the
+  findings ring, puts slot k in buffer k and empties staging, so `src = FZ` reads 0 until the
+  next `fz.next` (`isa.md` §4.6). It must finish before a RUN that fuzzes; a RUN during the
   clear sets `host_err` and is ignored.
 - **Seeds**, after the clear: write slot k's bytes into buffer k, then its SLOT_META. A raw
   write to K or LP doesn't update the unit's choice of the slot to evict, so metadata goes
