@@ -3,30 +3,44 @@
 CLK and DATA are open-drain lines with pull-ups, and the device drives the clock. A frame is 11
 bits, LSB first: a start bit (0), 8 data bits, odd parity, a stop bit (1). The device changes
 DATA while CLK is high, and the host reads it on CLK's falling edge: a cpol 1, cpha 0 lane, with
-`ldelay` cycles between CLK's rise and the next bit. A real device clocks at 10–16.7 kHz, a half
+`ldelay` cycles between CLK's rise and the next bit (data bit 0 changes when its XFER starts, 2
+cycles after the start bit's rise). A real device clocks at 10–16.7 kHz, a half
 period of 30–50 µs (1200–2000 cycles at the 40 MHz sign-off clock).
 
 - The device's host pushes the data bytes. The device takes each with a POP in its own role
-  block, computes the odd parity there, and sends the frame from a register. The XFER's profile
-  has no maximum, so the host and a monitor wait for the device's first falling edge however
-  long its host takes (isa §6 T5-stall).
-- The host and a monitor receive the 11 bits, check the start bit, the stop bit and the parity,
-  and push the data byte into RX, with `ERR` (0x100, above any byte) added when a check fails.
+  block, computes the odd parity there, pulls DATA low for the start bit and makes CLK's first
+  fall `H + gap_cycles` after its last step, or after the POP if that waited. The receivers wait for that fall with no maximum, however long the device's host takes
+  (isa §6 T5-stall), and read the start bit there with RAW GET.
+- The rest of the frame (CLK's rise, then 10 bits: data, parity, stop) is followed with a
+  maximum of `timeout_halves` half periods (4 by default) between edges, and ABORT: a receiver
+  that sees CLK stop inside a frame logs TIMEOUT and ABORT, drops the frame and waits for the
+  next start bit, as a real host times out between bits.
+- The host and a monitor check the start bit, the stop bit and the parity, and push the data
+  byte into RX, with `ERR` (0x100, above any byte) added when a check fails.
+
+Resynchronizing: a receiver takes the first CLK fall it sees as a start bit, so one that starts
+mid-frame (a host reset during a keyboard's power-up 0xAA, say), or that a stray or missing edge
+puts out of step, misreads frames until CLK stays high past its timeout inside what it takes for
+a frame. It aborts there and waits for the next fall, and that fall must come after the abort
+has brought it back (about 8 cycles), at either end of the drift: CLK must stay high between
+frames for `resync_gap()` more than a half period. A real device leaves gaps between bytes. The
+library device leaves `gap_cycles` (0 by default: frames back to back, where a receiver out of
+step stays so); `build` rejects a gap that is longer than 0 but shorter than `resync_gap()`: CLK
+would stay high only just past the timeout, a receiver out of step would still be coming back
+from its abort at each start bit, and it would miss every one and push nothing.
 
 Limits: the host never inhibits the clock or sends a command (host to device: the host pulls CLK
-low, then DATA, and the device clocks the command in and ACKs it). The receivers count CLK's falls
-and never resynchronize: one missed or stray edge (or a host that starts mid-frame, during a
-keyboard's power-up 0xAA, say) misaligns every frame after it, each pushed with `ERR`. A real host
-times out between bits instead. The device doesn't wait for CLK to be high for 50 µs before a
-frame, or check for a host holding it low, so it suits hosts that only listen. DATA changes
-`ldelay` cycles (at most 15, 0.375 µs at 40 MHz) after CLK rises and so is stable for about a half
-period (30-50 µs) before the fall; the PS/2 spec asks for at least 5 µs after the rise and 5-25 µs
-before the fall, which a host sampling on the fall doesn't need.
+low, then DATA, and the device clocks the command in and ACKs it). The device doesn't wait for
+CLK to be high for 50 µs before a frame, or check for a host holding it low, so it suits hosts
+that only listen. DATA changes `ldelay` cycles (at most 15, 0.375 µs at 40 MHz) after CLK rises
+and so is stable for about a half period (30-50 µs) before the fall; the PS/2 spec asks for at
+least 5 µs after the rise and 5-25 µs before the fall, which a host sampling on the fall doesn't
+need.
 """
 from __future__ import annotations
 
 from ..desc import Description
-from ..isa import INF
+from ..isa import EDGE_LAT, INF, QUANT, U
 from . import ProtocolSpec
 
 ERR = 0x100
@@ -38,13 +52,39 @@ def frame(byte: int) -> int:
     return byte << 1 | parity << 9 | 1 << 10
 
 
-def build(half_cycles: int = 1500, ldelay: int = 4, tolerance_ppm: int = 20000) -> Description:
+def resync_gap(half_cycles: int, timeout_halves: int = 4, tolerance_ppm: int = 20000) -> int:
+    """The shortest `gap_cycles` after which a receiver out of step comes back: CLK, high for
+    `half_cycles + gap_cycles` between frames, stays high past the timeout (`timeout_halves` half
+    periods after the last rise, plus EDGE_LAT and QUANT) and the abort back to the start bit's
+    COND FALL (4 cycles and abort_pc's role block, U), with the device and the receiver each at
+    their end of the tolerance, and 2 cycles to spare."""
+    t = timeout_halves * half_cycles
+    drift = -(-2 * tolerance_ppm * t // 1_000_000)
+    return t - half_cycles + EDGE_LAT + QUANT + 4 + U + drift + 2
+
+
+def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap_cycles: int = 0,
+          tolerance_ppm: int = 20000) -> Description:
+    """`timeout_halves`: a receiver that sees no CLK edge for that many half periods inside a
+    frame aborts it and waits for the next start bit. `gap_cycles`: the device keeps CLK high that
+    much longer than a half period between frames: 0, or at least `resync_gap()`."""
     H = half_cycles
+    if timeout_halves < 2:
+        raise ValueError("timeout_halves must be at least 2: from the start bit's rise to data bit 0's fall "
+                         "is a half period and the device's own latency")
+    least = resync_gap(half_cycles, timeout_halves, tolerance_ppm)
+    if 0 < gap_cycles < least:
+        raise ValueError(f"gap_cycles {gap_cycles}: CLK would stay high only just past the receivers' timeout before each "
+                         f"start bit, so one out of step would miss every start bit; use 0 or at least {least}")
     d = Description("ps2", parties=("dev", "host"), tolerance_ppm=tolerance_ppm)
     data = d.line("data", "od", owner="dev", idle=1)
     clk = d.line("clk", "od", owner="dev", idle=1)
     lane = d.lane("L", data, clk=clk, cpol=1, cpha=0, ldelay=ldelay)
-    half = d.profile("HALF", nom=H, min=0, max=INF)
+    # the start bit's fall: whenever the device's host gives it a byte (no maximum), and no
+    # minimum, as it is where the receivers start again after an abort (isa §6 T5-abort)
+    start = d.profile("START", nom=H + gap_cycles, min=0, max=INF)
+    half = d.profile("HALF", nom=H, min=0, max=timeout_halves * H)
+    d.abort_to("frame")
     d.label("frame")
     with d.only("dev"):
         d.pop("r0")
@@ -57,17 +97,20 @@ def build(half_cycles: int = 1500, ldelay: int = 4, tolerance_ppm: int = 20000) 
         d.alu("shr", "r2", "r1", 1)
         d.alu("xor", "r1", "r1", "r2")
         d.alu("and", "r1", "r1", 1)
-        # the frame: odd parity is the even parity flipped
+        # the bits after the start bit: data, odd parity (the even parity flipped), stop
         d.alu("xor", "r1", "r1", 1)
-        d.alu("shl", "r1", "r1", 9)
-        d.alu("shl", "r2", "r0", 1)
-        d.alu("or", "r1", "r1", "r2")
-        d.alu("or", "r1", "r1", 1 << 10)
-    d.xfer(11, lane, owner="dev", prof=half, src="r1", dst="r3")
+        d.alu("shl", "r1", "r1", 8)
+        d.alu("or", "r1", "r1", "r0")
+        d.alu("or", "r1", "r1", 1 << 9)
+        d.raw_set(data, 0)                       # the start bit, before CLK falls
+    d.cond("fall", clk, owner="dev", prof=start)
+    with d.only("host", "mon"):
+        d.raw_get("r7", data)                    # the start bit, read on CLK's fall
+    d.cond("rise", clk, owner="dev", prof=half, abort=True)
+    d.xfer(10, lane, owner="dev", prof=half, src="r1", dst="r3", abort=True)
     with d.only("host", "mon"):
         # r4 := the parity of the 9 data and parity bits: 1 if it is odd, as it should be
-        d.alu("shr", "r4", "r3", 1)
-        d.alu("and", "r4", "r4", 0x1FF)
+        d.alu("and", "r4", "r3", 0x1FF)
         d.alu("shr", "r5", "r4", 8)
         d.alu("xor", "r4", "r4", "r5")
         d.alu("shr", "r5", "r4", 4)
@@ -77,15 +120,14 @@ def build(half_cycles: int = 1500, ldelay: int = 4, tolerance_ppm: int = 20000) 
         d.alu("shr", "r5", "r4", 1)
         d.alu("xor", "r4", "r4", "r5")
         # r6 := ERR unless start = 0, stop = 1 and the parity is odd: bit 0 of
-        # start | ~stop | ~parity, moved up to bit 8
-        d.alu("shr", "r6", "r3", 10)
+        # start | ~(stop & parity), moved up to bit 8
+        d.alu("shr", "r6", "r3", 9)
         d.alu("and", "r6", "r6", "r4")
         d.alu("xor", "r6", "r6", 1)
-        d.alu("or", "r6", "r6", "r3")
+        d.alu("or", "r6", "r6", "r7")
         d.alu("and", "r6", "r6", 1)
         d.alu("shl", "r6", "r6", 8)
-        d.alu("shr", "r5", "r3", 1)
-        d.alu("and", "r5", "r5", 0xFF)
+        d.alu("and", "r5", "r3", 0xFF)
         d.alu("or", "r5", "r5", "r6")
         d.push("r5")
     d.br("frame")
@@ -100,7 +142,8 @@ SPEC = ProtocolSpec(
     name="ps2",
     build=build,
     # 1500 is a 13.3 kHz clock at 40 MHz; 1200 and 2000 are the spec's 16.7 and 10 kHz
-    defaults=dict(half_cycles=1500, ldelay=4, tolerance_ppm=20000),
-    space=dict(half_cycles=[49, 1200, 1500, 2000], ldelay=[0, 4, 15], tolerance_ppm=[0, 20000]),
+    defaults=dict(half_cycles=1500, ldelay=4, timeout_halves=4, gap_cycles=0, tolerance_ppm=20000),
+    space=dict(half_cycles=[49, 1200, 1500, 2000], ldelay=[0, 4, 15], timeout_halves=[2, 4, 8],
+               gap_cycles=[0, 20000], tolerance_ppm=[0, 20000]),
     payload=payload,
 )
