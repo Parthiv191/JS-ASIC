@@ -37,7 +37,7 @@ def test_no_generated_program_breaks_a_structural_rule():
 
 def test_most_programs_are_accepted():
     accepted = sum(compile_recipe(random_recipe(s))[1] is None for s in range(300))
-    assert accepted >= 90  # about 45%: enough to exercise the oracles
+    assert accepted >= 90  # about 54% (72% before the drawn bit windows): enough to exercise the oracles
 
 
 def test_accepted_programs_pass_the_oracles():
@@ -164,8 +164,9 @@ def test_uart_frames_draw_chk_resync_and_windows(monkeypatch):
 def test_a_compiler_without_chk_windows_fails_the_campaign(monkeypatch):
     """A planted compiler bug: T2-window's check of CHK's accumulated edge windows left out. The
     drawn windows straddle it, so the compiler accepts frames whose windows don't hold the drift,
-    and at a tolerance corner their data edges fall outside: EDGE, and the violation oracle fails.
-    One shrinks to a single CHK frame. (A clean campaign of the same recipes is in the next test.)"""
+    and near a tolerance corner their data edges fall outside: EDGE, and the violation oracle fails
+    (about 2 runs in 200 recipes; two campaigns here). One shrinks to a single CHK frame. (A clean
+    campaign of the same recipes is in the next test.)"""
     import emu.analysis as analysis
     orig = analysis._Diags.add
 
@@ -173,18 +174,35 @@ def test_a_compiler_without_chk_windows_fails_the_campaign(monkeypatch):
         if not (rule == "T2-window" and msg.startswith("edge window")):
             orig(self, rule, pc, msg)
     monkeypatch.setattr(analysis._Diags, "add", add)
-    rep = campaign(seed=7, iters=200, envs=3)
-    assert rep.failures and all("EDGE" in r.detail for _, r in rep.failures)
-    small = shrink(rep.failures[0][0])
+    failures = [f for seed in (1, 7) for f in campaign(seed=seed, iters=200, envs=3).failures]
+    assert len(failures) >= 4 and all("EDGE" in r.detail for _, r in failures)
+    small = shrink(failures[0][0])
     assert [f.check for f in small.recipe.frames] == [True]
 
 
 def test_chk_and_resync_programs_pass_the_oracles():
-    """The same recipes with T2-window whole: every accepted one runs clean at a tolerance corner
+    """The same recipes with T2-window whole: every accepted one runs clean near a tolerance corner
     and carries its values, CHK and RESYNC frames among them."""
-    rep = campaign(seed=7, iters=200, envs=3)
-    assert rep.structural == [] and [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
-    assert rep.rejected.get("T2-window", 0) > 20
+    for seed in (1, 7):
+        rep = campaign(seed=seed, iters=200, envs=3)
+        assert rep.structural == [] and [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+        assert rep.rejected.get("T2-window", 0) > 20
+
+
+def test_drawn_windows_reach_t2_windows_boundary():
+    """Accepted CHK recipes whose drawn window sits right at T2-window's boundary (a cycle less on
+    one side is rejected), so the clean campaigns run programs the rule only just allows: 16 in
+    seeds 0-399, about 4%."""
+    from dataclasses import replace
+    at_edge = 0
+    for s in range(400):
+        r = random_recipe(s)
+        if r.win is None or not any(f.check for f in r.frames) or compile_recipe(r)[1] is not None:
+            continue
+        lo, hi = r.win
+        tighter = [replace(r, win=w) for w in ((lo - 1, hi), (lo, hi - 1)) if min(w) >= 0]
+        at_edge += any(compile_recipe(t)[1] is not None for t in tighter)
+    assert at_edge >= 10
 
 
 # ---- the fuzzer family: the lines family with FZ ops and src = FZ (emu/gen/randdesc.py)

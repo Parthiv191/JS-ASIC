@@ -171,9 +171,11 @@ def uart_checks(r: Recipe) -> Recipe:
     """CHK and RESYNC on UART-style frames, about one in three each, and on half the recipes a bit
     window drawn from 0 to `slack` below and above P, all from a stream of their own, so every
     seed's other draws stay as they were. The compiler's T2-window checks CHK's accumulated
-    windows, which the drawn ones straddle, and RESYNC moves the sampling anchor to each edge in
-    them: a program the compiler accepts must still run clean at a tolerance corner and carry its
-    values."""
+    windows, which the drawn ones straddle: a program it accepts must still run clean near a
+    tolerance corner and carry its values. RESYNC moves the sampling anchor to each edge in them,
+    but the compiler gives it no credit outside CODEC lanes, so every accepted program samples
+    right without it and the model's oracles can't tell whether it works: co-sim, which compares
+    the samples cycle by cycle, checks it on the RTL."""
     rng = random.Random(f"uart-flags-{r.seed}")
     frames = []
     for f in r.frames:
