@@ -10,7 +10,9 @@ split so that R2 holds by construction:
 Everything else is left to chance, and the compiler's timing rules and R2-edge decide what is
 accepted.
 
-Three families. `random_recipe` draws UART-style frames and clocked XFERs on point-to-point lines;
+Three families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
+(from a stream of their own, so every seed's other draws stay as they were), and clocked XFERs on
+point-to-point lines;
 `random_fz_recipe` adds the fuzzer to them (isa §4.6): FZ ops in one party's prep blocks and
 `src = FZ` in some of its frames.
 `random_bus_recipe` draws an I2C bus, where the controller a owns SCL: transactions (START, bytes
@@ -73,6 +75,8 @@ class Frame:
     on: str | None = None          # "lead": the register its exit is taken on (r7: once; r0: an ACK)
     body: tuple = ()               # "lead": the exit's frames, a bus COND last
     fzprep: tuple[tuple, ...] = () # FZ ops in only(the fuzzing party), after `prep`: before a frame it may only follow
+    check: bool = False            # "uart": the XFER has CHK (each data edge checked against its window, isa §4.2)
+    resync: bool = False           # "uart": the XFER has RESYNC (an in-window edge re-anchors the samples)
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,7 @@ class Recipe:
     order: tuple[int, ...] | None = None  # the order the lines are declared in, so line k of the image
     #                                       is lines[order[k]] (None: as listed); frames name lines by index
     fz: str | None = None          # the fuzzing party (its FZ ops need engine 0, isa §4.6), or none
+    win: tuple[int, int] | None = None  # the bit profile's window below and above P (None: `slack` each)
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -113,7 +118,7 @@ class Recipe:
         return Recipe(d["seed"], tuple(Line(**ln) for ln in d["lines"]), tuple(frame(f) for f in d["frames"]),
                       d["P"], d["H"], Lane(**d["lane"]) if d["lane"] else None, d["ppm"], d.get("loops", 1),
                       d.get("bus"), d.get("abort"), tuple(d["order"]) if d.get("order") else None,
-                      d.get("fz"))
+                      d.get("fz"), tuple(d["win"]) if d.get("win") else None)
 
 
 def random_recipe(seed: int) -> Recipe:
@@ -157,8 +162,28 @@ def random_recipe(seed: int) -> Recipe:
                             rng.random() < 0.5, tuple(prep), skip, wait))
         if dst in WIRE_REGS and dst not in written:
             written.append(dst)
-    return Recipe(seed, tuple(lines), tuple(frames), P=P, H=rng.randint(6, 25), lane=lane,
-                  ppm=rng.choice((20000, 20000, 20000, 5000, 0)), loops=rng.choice((1, 1, 1, 2, 3)))
+    r = Recipe(seed, tuple(lines), tuple(frames), P=P, H=rng.randint(6, 25), lane=lane,
+               ppm=rng.choice((20000, 20000, 20000, 5000, 0)), loops=rng.choice((1, 1, 1, 2, 3)))
+    return uart_checks(r)
+
+
+def uart_checks(r: Recipe) -> Recipe:
+    """CHK and RESYNC on UART-style frames, about one in three each, and on half the recipes a bit
+    window drawn from 0 to `slack` below and above P, all from a stream of their own, so every
+    seed's other draws stay as they were. The compiler's T2-window checks CHK's accumulated
+    windows, which the drawn ones straddle: a program it accepts must still run clean near a
+    tolerance corner and carry its values. RESYNC moves the sampling anchor to each edge in them,
+    but the compiler gives it no credit outside CODEC lanes, so every accepted program samples
+    right without it and the model's oracles can't tell whether it works: co-sim, which compares
+    the samples cycle by cycle, checks it on the RTL."""
+    rng = random.Random(f"uart-flags-{r.seed}")
+    frames = []
+    for f in r.frames:
+        chk, res = rng.random() < 0.35, rng.random() < 0.35
+        frames.append(replace(f, check=chk, resync=res) if f.kind == "uart" else f)
+    s = slack(r.P, r.ppm)
+    win = (rng.randint(0, s), rng.randint(0, s)) if rng.random() < 0.5 else None
+    return replace(r, frames=tuple(frames), win=win)
 
 
 FZ_P = 0.5     # a fuzzing party's frame sends src = FZ
@@ -514,7 +539,8 @@ def build(r: Recipe) -> Description:
     refs = [declared[i] for i in range(len(r.lines))]
     if r.bus is None:
         s = slack(r.P, r.ppm)
-        bit = d.profile("BIT", nom=r.P, min=r.P - s, max=r.P + s)
+        lo, hi = r.win or (s, s)
+        bit = d.profile("BIT", nom=r.P, min=r.P - lo, max=r.P + hi)
     else:
         d.bus(r.bus, refs[r.lane.data], refs[r.lane.clk])
     lane = half = None
@@ -553,7 +579,8 @@ def build(r: Recipe) -> Description:
             wait = d.profile(f"W{i}", nom=f.wait[0], min=f.wait[1], max=INF) if f.wait else None
             d.cond("fall" if idle else "rise", ln, owner=f.owner, **({"prof": wait} if wait else {}), **ab)
             d.hold(ln, 1 - idle, owner=f.owner, prof=bit)
-            d.xfer(f.n, ln, owner=f.owner, prof=bit, src=f.src, dst=f.dst, msb_first=f.msb)
+            d.xfer(f.n, ln, owner=f.owner, prof=bit, src=f.src, dst=f.dst, msb_first=f.msb, check=f.check,
+                   resync=f.resync)
             d.hold(ln, idle, owner=f.owner, prof=bit)
         elif f.kind == "clocked":
             d.xfer(f.n, lane, owner=f.owner, prof=half, src=f.src, dst=f.dst, msb_first=f.msb, **ab)
