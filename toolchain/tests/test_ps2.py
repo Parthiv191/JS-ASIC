@@ -80,7 +80,7 @@ def test_ps2_at_tolerance_edge_min_half_period(dev_fast, perm):
     receivers' checks must end before the device's next falling edge) runs clean with the full
     2% drift at every sub-cycle phase, in every role assignment."""
     h = shortest_half(20000)
-    assert h == 45
+    assert h == 18
     dev = perm.index(Role.P0)
     fast, slow = (BASE, SLOW) if dev_fast else (SLOW, BASE)
     clocks = {i: fast if i == dev else slow for i in range(3)}

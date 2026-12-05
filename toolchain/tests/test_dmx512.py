@@ -199,3 +199,14 @@ def test_a_slot_taken_for_a_break_pushes_nothing_after_it():
     t = mixed(get("dmx512").build(bit_cycles=P, slots=12, **win), get("dmx512").build(bit_cycles=P, slots=8, **win), vals)
     for i in (1, 2):
         assert t.engines[i].rx == [10, 20, 30] * 3, f"engine {i}: {t.engines[i].rx}"
+
+
+@pytest.mark.parametrize("slots", [1, 8, 30])
+def test_break_to_break_is_at_least_1204_us(slots):
+    """E1.11's transmitter keeps BREAK to BREAK at least 1204 µs (301 bits): a packet shorter than
+    that gets a MARK BEFORE BREAK. One of 30 slots (431 bits) needs none."""
+    vals = values(packets=3, slots=slots)
+    t = run_roles(get("dmx512").build(bit_cycles=P, slots=slots, first=1, count=1), (Role.P0, Role.P1), {"ctl": vals})
+    breaks = [r.cycle for r in t.engines[0].records if r.op == "COND"][0::slots + 3]   # each packet's BREAK fall
+    assert len(breaks) == 3 and min(b - a for a, b in zip(breaks, breaks[1:])) >= 301 * P
+    assert t.engines[1].rx == window(vals, slots=slots, first=1, count=1)

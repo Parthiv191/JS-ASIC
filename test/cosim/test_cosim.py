@@ -377,7 +377,7 @@ def ps2(role, glitches=(), **kw):
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_ps2_protocol(dut, role):
     """The library PS/2 (emu/protocols/ps2.py) at a half period of 49 cycles (the compiler takes
-    45 at 2%), as dev, host and mon, against peers 2% slow: the start bit's CLK fall, which the
+    18 at 2%), as dev, host and mon, against peers 2% slow: the start bit's CLK fall, which the
     receivers wait for unbounded and read DATA at with RAW GET, then a 10-bit OD lane (cpol 1,
     cpha 0) the device clocks from a register, bounded with ABORT; the device's parity and the
     receivers' start, stop and parity checks in role blocks."""

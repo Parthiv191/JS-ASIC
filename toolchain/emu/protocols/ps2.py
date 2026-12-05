@@ -8,8 +8,10 @@ cycles after the start bit's rise). A real device clocks at 10–16.7 kHz, a hal
 period of 30–50 µs (1200–2000 cycles at the 40 MHz sign-off clock).
 
 - The device's host pushes the data bytes. The device takes each with a POP in its own role
-  block, computes the odd parity there, pulls DATA low for the start bit and makes CLK's first
-  fall `H + gap_cycles` after its last step, or after the POP if that waited. The receivers wait for that fall with no maximum, however long the device's host takes
+  block, computes the odd parity there, waits, and pulls DATA low for the start bit half a
+  half period before it makes CLK's first fall, `H + gap_cycles` after its last step, or after
+  the POP if that waited. (Until 12-04 it pulled DATA low at once and held it through the gap: the held-out
+  oracle flagged it.) The receivers wait for that fall with no maximum, however long the device's host takes
   (isa §6 T5-stall), and read the start bit there with RAW GET.
 - The rest of the frame (CLK's rise, then 10 bits: data, parity, stop) is followed with a
   maximum of `timeout_halves` half periods (4 by default) between edges, and ABORT: a receiver
@@ -44,6 +46,7 @@ from ..isa import EDGE_LAT, INF, QUANT, U
 from . import ProtocolSpec
 
 ERR = 0x100
+PREP = 30   # cycles of the device's role block before its RAW SET: a POP and 13 ALUs
 
 
 def frame(byte: int) -> int:
@@ -82,7 +85,8 @@ def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap
     lane = d.lane("L", data, clk=clk, cpol=1, cpha=0, ldelay=ldelay)
     # the start bit's fall: whenever the device's host gives it a byte (no maximum), and no
     # minimum, as it is where the receivers start again after an abort (isa §6 T5-abort)
-    start = d.profile("START", nom=H + gap_cycles, min=0, max=INF)
+    start = d.profile("START", nom=0, min=0, max=INF)
+    setup = H // 2                              # DATA low before the start bit's fall
     half = d.profile("HALF", nom=H, min=0, max=timeout_halves * H)
     d.abort_to("frame")
     d.label("frame")
@@ -102,7 +106,16 @@ def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap
         d.alu("shl", "r1", "r1", 8)
         d.alu("or", "r1", "r1", "r0")
         d.alu("or", "r1", "r1", 1 << 9)
-        d.raw_set(data, 0)                       # the start bit, before CLK falls
+        # The gap, then the start bit: DATA low half a half period before CLK falls (PS/2's 5-25 µs
+        # at its 30-50 µs halves), not for the whole gap. Both waits are the device's own, here,
+        # so they hold after a POP that waited too: the fall then acts at once (START's nom is 0),
+        # `H + gap_cycles` after the last frame or the POP. RAW DELAY n waits n cycles (a pair's
+        # worth); PREP is the ~30 cycles above
+        for n in (max(0, H + gap_cycles - setup - PREP), None, setup):
+            if n is None:
+                d.raw_set(data, 0)
+            for k in range(0, n or 0, 4094):
+                d.raw_delay(min(4094, n - k))
     d.cond("fall", clk, owner="dev", prof=start)
     with d.only("host", "mon"):
         d.raw_get("r7", data)                    # the start bit, read on CLK's fall

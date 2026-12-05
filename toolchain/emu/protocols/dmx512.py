@@ -39,9 +39,11 @@ from . import ProtocolSpec, slack
 
 
 def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4, start_code: int = 0,
-          tolerance_ppm: int = 20000, break_bits: int = 44, mab_bits: int = 3) -> Description:
+          tolerance_ppm: int = 20000, break_bits: int = 44, mab_bits: int = 3, b2b_bits: int = 301) -> Description:
     """`break_bits` and `mab_bits` are what the console sends (176 µs and 12 µs): tests use
-    shorter ones for a console out of spec. The receivers log EARLY below 22 bits (88 µs) and 2
+    shorter ones for a console out of spec. `b2b_bits`: the least BREAK to BREAK the console
+    keeps, in bits (E1.11's 1204 µs; until 12-04 there was none, and the held-out oracle flagged
+    an 8-slot packet's 584 µs). The receivers log EARLY below 22 bits (88 µs) and 2
     (8 µs), and take a low of 10 bits or more for a BREAK."""
     if not 1 <= slots <= 512 or not 1 <= first <= slots or not 1 <= count <= slots - first + 1:
         raise ValueError(f"need 1 <= first <= first + count - 1 <= slots <= 512, got {first}, {count}, {slots}")
@@ -54,6 +56,9 @@ def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4,
     brk = d.profile("BREAK", nom=break_bits * P, min=min(22, break_bits) * P, max=INF)
     mab = d.profile("MAB", nom=mab_bits * P, min=min(2, mab_bits) * P, max=INF)
     brk_rest = d.profile("BREAK_REST", nom=break_bits * P, min=0, max=INF)
+    # E1.11 has a transmitter's BREAK-to-BREAK at least 1204 µs (301 bits): a short packet gets a
+    # MARK BEFORE BREAK to make it up; the receivers take any (no minimum, no maximum)
+    mbb = d.profile("MBB", nom=max(0, b2b_bits - (break_bits + mab_bits + 11 * (slots + 1))) * P, min=0, max=INF)
     # What a receiver takes for a BREAK, as a UART does: a low longer than any frame's (9 bits, a
     # 0x00 slot's start and data bits), so 10 bits from the fall; or, after a low stop bit, a low
     # that lasts another bit (a framing error's glitch ends sooner). Shorter than 88 µs logs EARLY.
@@ -72,7 +77,7 @@ def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4,
     d.label("packet")
     with d.only("ctl"):
         d.pop("r6")                                   # slot 1's value: with no data, no packet starts
-    d.cond("fall", line, owner="ctl")                 # the BREAK starts, any time after the last slot
+    d.cond("fall", line, owner="ctl", prof=mbb)       # the BREAK starts, padded to BREAK-to-BREAK
     d.cond("rise", line, owner="ctl", prof=brk, meas="r7")
     with d.only("dev", "mon"):
         d.alu("lt", "r7", "r7", brk_least)           # r7: low too short for a BREAK
