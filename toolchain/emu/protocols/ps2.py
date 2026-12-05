@@ -26,10 +26,12 @@ puts out of step, misreads frames until CLK stays high past its timeout inside w
 a frame. It aborts there and waits for the next fall, and that fall must come after the abort
 has brought it back (about 8 cycles), at either end of the drift: CLK must stay high between
 frames for `resync_gap()` more than a half period. A real device leaves gaps between bytes. The
-library device leaves `gap_cycles` (0 by default: frames back to back, where a receiver out of
-step stays so); `build` rejects a gap that is longer than 0 but shorter than `resync_gap()`: CLK
-would stay high only just past the timeout, a receiver out of step would still be coming back
-from its abort at each start bit, and it would miss every one and push nothing.
+library device leaves `gap_cycles`, by default `resync_gap()` (about 120 µs at 13.3 kHz, so CLK
+is high for 156 µs before each frame, past the 50 µs a device must see before it sends); 0
+sends frames back to back, where a receiver out of step stays so. `build` rejects a gap longer
+than 0 but shorter than `resync_gap()`: CLK would stay high only just past the timeout, a
+receiver out of step would still be coming back from its abort at each start bit, and it would
+miss every one and push nothing.
 
 Limits: the host never inhibits the clock or sends a command (host to device: the host pulls CLK
 low, then DATA, and the device clocks the command in and ACKs it). The device doesn't wait for
@@ -66,12 +68,14 @@ def resync_gap(half_cycles: int, timeout_halves: int = 4, tolerance_ppm: int = 2
     return t - half_cycles + EDGE_LAT + QUANT + 4 + U + drift + 2
 
 
-def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap_cycles: int = 0,
+def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap_cycles: int | None = None,
           tolerance_ppm: int = 20000) -> Description:
     """`timeout_halves`: a receiver that sees no CLK edge for that many half periods inside a
     frame aborts it and waits for the next start bit. `gap_cycles`: the device keeps CLK high that
-    much longer than a half period between frames: 0, or at least `resync_gap()`."""
+    much longer than a half period between frames: 0, or at least `resync_gap()`, the default."""
     H = half_cycles
+    if gap_cycles is None:
+        gap_cycles = resync_gap(half_cycles, timeout_halves, tolerance_ppm)
     if timeout_halves < 2:
         raise ValueError("timeout_halves must be at least 2: from the start bit's rise to data bit 0's fall "
                          "is a half period and the device's own latency")
@@ -155,7 +159,7 @@ SPEC = ProtocolSpec(
     name="ps2",
     build=build,
     # 1500 is a 13.3 kHz clock at 40 MHz; 1200 and 2000 are the spec's 16.7 and 10 kHz
-    defaults=dict(half_cycles=1500, ldelay=4, timeout_halves=4, gap_cycles=0, tolerance_ppm=20000),
+    defaults=dict(half_cycles=1500, ldelay=4, timeout_halves=4, gap_cycles=None, tolerance_ppm=20000),
     space=dict(half_cycles=[49, 1200, 1500, 2000], ldelay=[0, 4, 15], timeout_halves=[2, 4, 8],
                gap_cycles=[0, 20000], tolerance_ppm=[0, 20000]),
     payload=payload,

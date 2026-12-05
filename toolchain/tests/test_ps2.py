@@ -66,7 +66,7 @@ def test_ps2_drift_within_tolerance(dev_fast, phase):
 def shortest_half(ppm):
     for h in range(2, 200):
         try:
-            compile_desc(get("ps2").build(half_cycles=h, tolerance_ppm=ppm))
+            compile_desc(get("ps2").build(half_cycles=h, tolerance_ppm=ppm, gap_cycles=0))
             return h
         except CompileError:
             pass
@@ -76,7 +76,7 @@ def shortest_half(ppm):
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
 @pytest.mark.parametrize("dev_fast", [True, False], ids=["dev-fast", "dev-slow"])
 def test_ps2_at_tolerance_edge_min_half_period(dev_fast, perm):
-    """Rule cross-check: the shortest half period the compiler accepts at 2% (T5-watch: the
+    """Rule cross-check: the shortest half period the compiler accepts at 2%, frames back to back (T5-watch: the
     receivers' checks must end before the device's next falling edge) runs clean with the full
     2% drift at every sub-cycle phase, in every role assignment."""
     h = shortest_half(20000)
@@ -86,7 +86,7 @@ def test_ps2_at_tolerance_edge_min_half_period(dev_fast, perm):
     clocks = {i: fast if i == dev else slow for i in range(3)}
     for phase in range(4):
         data = dev_bytes(n=6, seed=phase)
-        t = run_roles(get("ps2").build(half_cycles=h), perm, {"dev": data}, clocks=clocks,
+        t = run_roles(get("ps2").build(half_cycles=h, gap_cycles=0), perm, {"dev": data}, clocks=clocks,
                       phases={i: phase for i in range(3) if i != dev})
         assert_clean(t, perm, data)
 
@@ -229,7 +229,7 @@ def test_ps2_without_a_gap_a_late_receiver_stays_out_of_step():
     a receiver that started mid-frame has nothing to resynchronize on, and every frame it pushes
     is misread."""
     data = [0x1C, 0xF0, 0x1C, 0x5A]
-    b = get("ps2").build(half_cycles=H)
+    b = get("ps2").build(half_cycles=H, gap_cycles=0)
     t0 = run_roles(b, (Role.P0, Role.P1, Role.MON), {"dev": data})
     falls = t0.wire_edges[CLK][0::2]
     at = int(falls[0] + 0.5 * (falls[10] - falls[0]))
