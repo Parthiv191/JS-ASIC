@@ -86,6 +86,9 @@ module basys3_top (
   );
 
   // ---- protocol pins: tristate per pin ----
+`ifdef FPGA_SIM
+  reg [7:0] sim_dev_low = 8'h00;   // fpga/sim's device models: a 1 pulls that JB pin low (open drain)
+`endif
   genvar i;
   generate
     for (i = 0; i < 8; i = i + 1) begin : g_uio
@@ -93,6 +96,7 @@ module basys3_top (
       assign uio_in[i] = JB[i];
 `ifdef FPGA_SIM
       pullup (JB[i]);                // the XDC's PULLUP on the board
+      assign JB[i] = sim_dev_low[i] ? 1'b0 : 1'bz;
 `endif
     end
   endgenerate

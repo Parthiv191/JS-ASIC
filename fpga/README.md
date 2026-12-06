@@ -62,8 +62,11 @@ All switches down.
 | 7b UART from a device | the microcontroller's UART TX on JB pin 1 instead; `... uart-rx`, then send 4 bytes | the bytes arrive in RX, no violations |
 | 7c I2C read (demo step 8) | an I2C EEPROM or sensor: SDA on JB pin 1, SCL on JB pin 2, 3.3 V, ground, 2.2–4.7 kΩ pull-ups on both (breakouts usually have them); `... i2c-read --addr 0x50 --reg 0x00 --n 2` (a sensor: its address and WHO_AM_I register) | the bytes, no NACK (0x100), no violations; 100 kHz with a repeated START, the last byte NACKed |
 | 7d SPI flash ID (demo step 10) | an SPI flash: CS on JB pin 1, SCK pin 2, MOSI (flash DI) pin 3, MISO (flash DO) pin 4, 3.3 V, ground, /WP and /HOLD high; `... spi-jedec` | three ID bytes, the first a manufacturer (EF Winbond, C2 Macronix, 20 Micron), no violations; mode 0 at 1 MHz |
+| 7e I2C target (F5) | a microcontroller as the I2C controller at 100 kHz: SDA on JB pin 1, SCL pin 2, pull-ups, 3.3 V, ground shared. `... i2c-target` while it writes 2 bytes to 0x5A; then `... i2c-target-read` while it reads 2 bytes from any register of 0x5A with a repeated START | the 2 bytes in RX; the microcontroller reads 68 A5 and the register number arrives in RX; no violations |
+| 7f SPI target (F7) | a microcontroller as the SPI controller, mode 0, 1 MHz or slower: CS on JB pin 1, SCK pin 2, MOSI pin 3, MISO pin 4; `... spi-target` while it sends one 4-byte frame | it reads 5E A5 3C 81 on MISO, and its MOSI bytes arrive in RX; no violations |
+| 7g Monitor (F8) | two other devices on a link, the chip on the same wires: UART on JB pin 1, SPI on pins 1-4 (as 7d), I2C on pins 1-2 (as 7c); `... monitor --link uart` (or `spi`, `i2c`; one transaction's words: 4, 4, 3) | the words the link carried (UART bytes; SPI (MISO << 8) \| MOSI; I2C the register number, then the bytes); the chip drives nothing |
 
-Layers 1–7b also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
+Layers 1–7g also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
 the board points at the board, the pins or the build, not the sequence. Layer 6 runs there with
 `bringup.py`'s own code (`layer_loopback` through `emu_host` and the bridge, in a cocotb bridge
 thread) on 4 of its 15 cases, both ways, and checks that no pad is driven; the library, random and
@@ -71,6 +74,22 @@ fuzz layers run there on a case or two each (LIN both ways, a program from each 
 fz programs back to back), plus the `src = FZ` repro (§5.8's second fuzz unit bug). CI runs neither
 `fpga/sim` nor `host/`'s tests, and both draw from `emu/gen`. After merging `main` into a branch,
 run `cd host && python -m pytest` (13 s): it checks that the drawn cases these tests use still
-exist. 7c and 7d don't yet; the
-engine side of each runs in co-sim (`test/cosim`: the library I2C register read and SPI in every
-role), so for them the bridge and the pads are what's untested off the board.
+exist.
+
+Layers 7b–7g run there with `bringup.py`'s own code against cocotb models of the other end:
+- 7b: a UART sender;
+- 7c: an I2C EEPROM at 0x50, which also checks that address 0x51 gives NACK and fails the layer;
+- 7d: an SPI flash answering JEDEC ID `EF 40 18`;
+- 7e: an I2C controller. It writes to 0x5A, gets no ACK at 0x5B, then reads a register with a
+  repeated START. Every ACK is checked, and that the chip never holds SCL low (isa §4.3);
+- 7f: an SPI controller in mode 0;
+- 7g: the chip listens while two models talk: the UART sender, the SPI controller with the flash,
+  and the I2C controller with the EEPROM. A watcher checks that the chip never drives a pin.
+
+Each model drives its JB pins open drain against the harness's pull-ups, through
+`basys3_top.v`'s `sim_dev_low`, which exists in simulation only (`FPGA_SIM`). Each model
+keeps its own pulls and the pin gets their AND, so two models on one I2C bus work. The board build
+doesn't have it. So the sequences, the IO line each signal uses (the XDC puts IO0–IO3 on JB pins
+1–4) and the bytes read are
+checked before any device is wired. What only real devices can show is their timing and the
+electrical side: pull-up strength, edges, 3.3 V levels.

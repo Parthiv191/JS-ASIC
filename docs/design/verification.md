@@ -98,12 +98,12 @@ ERR LED stays off, 100 times in a row. Devices are 3.3 V; I2C has 2.2–4.7 kΩ 
 |---|---|---|---|---|---|
 | F1 | Bring-up layers 1–5 (architecture §5): TESTMODE, host port, GPIO override, program SRAM, one engine | — | — | the board | 2–5 pass, 100 in a row; 1 is by hand |
 | F2 | LOOPBACK: engines 0 and 1 in opposite roles, both ways, on the library's UART, SPI (modes 0–3), I2C write and I2C register read (ACK and NACK) | P0 and P1 | UART 115200 and 2.1 Mbaud; SPI 0.8 and 2 MHz; I2C 100 kHz, 385 kHz and 1 MHz | the board | passes: all 15 cases both ways, 100 times in a row (`bringup.py loopback --repeat 100`, 20 minutes), each engine's RX against the model's run of the same roles; `fpga/sim` runs that code through the bridge on 4 of them, both ways, with no pad driven |
-| F3 | UART to and from a microcontroller (`bringup.py uart-tx`, `uart-rx`) | P0, P1 | 115200, 1 Mbaud | a microcontroller | not run |
-| F4 | I2C controller: a register read with a repeated START (`i2c-read`), a write, and a NACK from an absent address | P0 | 100, 400 kHz | an EEPROM or sensor | not run |
-| F5 | I2C target: a microcontroller writes and reads the chip as a device; the chip stretches SCL | P1 | 100, 400 kHz | a microcontroller | not run |
-| F6 | SPI controller with CS: a flash's JEDEC ID (`spi-jedec`) in modes 0 and 3 | P0 | 1, 2 MHz | an SPI flash | not run |
-| F7 | SPI target with CS: a microcontroller as the controller | P1 | 1 MHz | a microcontroller | not run |
-| F8 | Monitor: the chip follows F3–F7's links without driving, and reads the same bytes | MON | as the link | F3–F7's setups | not run |
+| F3 | UART to and from a microcontroller (`bringup.py uart-tx`, `uart-rx`) | P0, P1 | 115200, 1 Mbaud | a microcontroller | not run on the board; `fpga/sim` runs both, `uart-rx` against a UART sender model |
+| F4 | I2C controller: a register read with a repeated START (`i2c-read`), a write, and a NACK from an absent address | P0 | 100, 400 kHz | an EEPROM or sensor | not run on the board; `fpga/sim` runs `i2c-read` against an EEPROM model (ACK, and NACK at an absent address) |
+| F5 | I2C target: a microcontroller writes and reads the chip as a device; the chip never stretches SCL (isa §4.3) | P1 | 100, 400 kHz | a microcontroller | not run on the board; `fpga/sim` runs `i2c-target` and `i2c-target-read` at 100 kHz against an I2C controller model (a write, a NACK at another address, a register read with a repeated START), every ACK checked, SCL never held low |
+| F6 | SPI controller with CS: a flash's JEDEC ID (`spi-jedec`) in modes 0 and 3 | P0 | 1, 2 MHz | an SPI flash | not run on the board; `fpga/sim` runs `spi-jedec` in mode 0 against a flash model |
+| F7 | SPI target with CS: a microcontroller as the controller | P1 | 1 MHz | a microcontroller | not run on the board; `fpga/sim` runs `spi-target` against an SPI controller model |
+| F8 | Monitor: the chip follows F3–F7's links without driving, and reads the same bytes | MON | as the link | F3–F7's setups | not run on the board; `fpga/sim` runs `monitor` on a UART link from a sender model and on SPI and I2C links between two models, with the chip driving no pin |
 | F9 | MEASURE L1: COND MEAS of a microcontroller's pulse width and response latency, within the profile's tolerance | P1, MON | 1 µs to 1 ms | a microcontroller | not run |
 | F10 | Capture log, DBG_HALT and readback on an F3–F8 run | any | — | as that row | waits for D8 |
 | F11 | Beyond Core: LOOPBACK with what the host reads after the run against the model (`bringup.py library`, `random`): co-sim's 15 two-engine cases, and `emu/gen`'s random two-party programs (the lines and bus families) | P0 and P1 | the library's co-sim speeds; drawn | the board | passes: the 30 library runs; 1,000 random programs in a row (16,000 register values, 883 RX words, 1,995 HALT cycles, one RX OVERFLOW the model expects) |
@@ -279,7 +279,8 @@ finding was reproduced on the model or in simulation unless marked.
 | Formal host SPI proof weaker than claimed: MISO checked only at SCK rises (a 4-clk lag passed), a stale fetch address passed, bits lost before the synchronizers failed nothing | Two review rounds | [#88](https://github.com/Parthiv191/JS-ASIC/pull/88) |
 | Tests that couldn't fail: 0xA5 reads the same reversed (hid MSB bugs), CHK/RESYNC cases changed nothing, registers never compared, a glitch assertion always true, a stale setting could switch gate-level trace checks off | Reviews of the co-sim and clocked-XFER PRs | [#16](https://github.com/Parthiv191/JS-ASIC/pull/16), [#25](https://github.com/Parthiv191/JS-ASIC/pull/25), [#29](https://github.com/Parthiv191/JS-ASIC/pull/29) |
 | Planted RTL bugs in the pin map, line order and host-visible status survived every test; no random bus program actually had a lead block (a handoff said 4 did) | devOps's verification-depth review | [#84](https://github.com/Parthiv191/JS-ASIC/pull/84), [#89](https://github.com/Parthiv191/JS-ASIC/pull/89) |
-| The board's fuzz layer set the unit up with FZ_CTRL's clear only, not its reset, so one program's findings, iteration count and IRQ carried into the next (co-sim starts each run from a chip reset) | Review of the FPGA host layers | [#46](https://github.com/Parthiv191/JS-ASIC/pull/46) (open PR) |
+| The board's fuzz layer set the unit up with FZ_CTRL's clear only, not its reset, so one program's findings, iteration count and IRQ carried into the next (co-sim starts each run from a chip reset) | Review of the FPGA host layers | [#46](https://github.com/Parthiv191/JS-ASIC/pull/46) |
+| Layer 7's host layers loaded without SOFT_RESET, so one run's RX words and VIOL bits carried into the next (a stale word could pass `i2c-target-read` with no microcontroller); `fpga/sim`'s I2C controller model ignored data ACKs, so a chip that didn't ACK would pass where a real microcontroller stops; F5 said the chip stretches SCL, which isa §4.3 rules out | Review of the layer 7 host layers and models | [#118](https://github.com/Parthiv191/JS-ASIC/pull/118) |
 | S-end's first version missed the empty program and rejected valid programs (walked all roles at once) | Review of the S-end PR | [#65](https://github.com/Parthiv191/JS-ASIC/pull/65) |
 | A 65th seeded anchor state at `abort_pc` tripped the cap on a COND that re-anchors anyway (false rejection) | Review of the first analysis pass | [#68](https://github.com/Parthiv191/JS-ASIC/pull/68) |
 | Mutation runner: a dropped keyword default shifted `desc.py`'s defaults in every mutant, plus three splice bugs | Review of the runner fix (checked all 6938 mutants) | [#67](https://github.com/Parthiv191/JS-ASIC/pull/67) |
@@ -325,10 +326,10 @@ A row can hold several closely related holes (for example #78's ten), so these c
 | Gate level | 2 | 2 |
 | FPGA | 4 | 2 (the fuzz unit: one in the FPGA flow only) |
 | Mutation testing | 8 | 0 |
-| Fresh-context reviews | 35 | 2 (#83, #82) |
+| Fresh-context reviews | 36 | 2 (#83, #82) |
 | Held-out oracles | 5 | 0 |
 | Other checks | 8 | 5 |
-| **Total** | **88** | **14** |
+| **Total** | **89** | **14** |
 
 Most finds are compiler timing and level rules (programs the compiler accepted that hung or misread
 on the model), because the model and compiler were built and attacked first. The RTL bugs came from
