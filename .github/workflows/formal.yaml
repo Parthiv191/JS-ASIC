@@ -28,8 +28,13 @@ jobs:
           sby --version || true
           yosys -p 'plugin -i slang' -q && echo "slang plugin: ok"
 
-      # check.sh logs to a mktemp folder: put it in the workspace so the logs can be uploaded
+      # check.sh logs to a mktemp folder: put it in the workspace so the logs can be uploaded.
+      # MAKEFLAGS caps sby at 2 tasks at once: host_fifo's 5 reach tasks read the whole chip, one
+      # alone peaks at 7.4 GB, and all at once ran the 16 GB runner out of memory (ci-failures.md).
+      # 2 at once peaked at 12.1 GB locally (same tool build)
       - name: Proofs and reach tasks
+        env:
+          MAKEFLAGS: -j2
         run: |
           mkdir -p formal-logs
           set -o pipefail
