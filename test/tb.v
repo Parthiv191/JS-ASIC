@@ -56,7 +56,8 @@ endmodule
 //   7   SOFT_RESET: both FIFOs are empty and no step runs in the next cycle
 //   8   FIRST_VIOL (architecture §4): it is valid exactly while VIOL is not 0
 //   9   SOFT_RESET: the engine drives no pin in the next cycle
-//  10   no output pin is X or Z after reset (checked once for the chip, counted on engine 0)
+//  10   no output pin is X or Z after reset (checked once for the chip, counted on engine 0), except
+//       MISO: host reads fetch a byte ahead, and in the SRAM model an unwritten byte is X
 module inv_engine #(
     parameter E = 0
 ) (
@@ -117,7 +118,7 @@ module inv ();
       .clk(P.clk), .rst_n(P.rst_n), .run(P.run), .soft_reset(P.soft_reset), .c_on(P.c_on), .st(P.st), \
       .busy(P.busy), .bus_x(P.bus_x), .rx_push(P.rx_push), .tx_pop(P.tx_pop), .tx_in(P.tx_in), \
       .tx_n(P.tx_n), .rx_n(P.rx_n), .viol(P.viol), .fv_valid(P.fv_valid), .drv_low(P.drv_low), \
-      .drv_high(P.drv_high), .pads_x(I == 0 && (^{tb.uo_out, tb.uio_out, tb.uio_oe}) === 1'bx));
+      .drv_high(P.drv_high), .pads_x(I == 0 && (^{tb.uo_out[7:1], tb.uio_out, tb.uio_oe}) === 1'bx));
   `INV_ENG(0, tb.user_project.u_eng0)
   `INV_ENG(1, tb.user_project.u_eng1)
   wire [31:0] total = u_e0.n + u_e1.n;
