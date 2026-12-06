@@ -12,6 +12,10 @@
     python bringup.py --port COM5 uart-rx  # layer 7: the library UART receives from a device
     python bringup.py --port COM5 i2c-read --addr 0x50 --reg 0x00 --n 2   # demo step 8
     python bringup.py --port COM5 spi-jedec                               # demo step 10
+    python bringup.py --port COM5 i2c-target       # F5: a microcontroller writes 2 bytes to 0x5A
+    python bringup.py --port COM5 i2c-target-read  # F5: it reads 2 bytes from 0x5A: 68 A5
+    python bringup.py --port COM5 spi-target       # F7: it sends a 4-byte SPI frame; MISO 5E A5 3C 81
+    python bringup.py --port COM5 monitor --link uart   # F8: follow a link (uart, spi, i2c)
 
 Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
 first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
@@ -615,9 +619,109 @@ def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> list[int]:
     return ident
 
 
+I2C_TARGET_VALUES = (0x68, 0xA5)           # what i2c-target-read serves (0x68: a common WHO_AM_I)
+
+
+def layer_i2c_target(chip: Chip, addr: int = 0x5A, n: int = 2, wait: float = 10.0) -> list[int]:
+    """F5, the chip as an I2C target: the library I2C write's target (100 kHz at 40 MHz) on engine 0
+    at 7-bit address `addr`, SDA IO0 (JB pin 1) and SCL IO1 (pin 2), open drain, with 2.2-4.7 kOhm
+    pull-ups to 3.3 V. Have the microcontroller write `n` (1-4) bytes to `addr`: the chip ACKs, and
+    the bytes arrive in RX. Returns them."""
+    from emu.compiler import compile_desc
+    from emu.isa import Role
+    from emu.protocols import get
+    chip.load(compile_desc(get("i2c").build(half_cycles=200, data_bytes=n, address=addr)))
+    chip.set_role(0, Role.P1)
+    chip.run(0b01)
+    print(f"     waiting {wait:.0f} s for the microcontroller to write {n} bytes to 0x{addr:02X}...")
+    words = wait_rx(chip, n, wait)
+    print(f"     received {[hex(w) for w in words]}")
+    check("violations", chip.status(0)["viol"], 0)
+    check("bytes received", len(words), n)
+    return words
+
+
+def layer_i2c_target_read(chip: Chip, addr: int = 0x5A, wait: float = 10.0) -> int:
+    """F5, the chip as an I2C target that serves a register read: the library I2C register read's
+    target (100 kHz at 40 MHz) on engine 0 at `addr`, pins as `i2c-target`. Have the
+    microcontroller read 2 bytes from any register of `addr` with a repeated START: it should get
+    I2C_TARGET_VALUES (0x68, 0xA5). The chip may stretch SCL. The register number arrives in RX;
+    returns it."""
+    from emu.compiler import compile_desc
+    from emu.isa import Role
+    from emu.protocols import get
+    chip.load(compile_desc(get("i2c_reg").build(half_cycles=200, data_bytes=len(I2C_TARGET_VALUES),
+                                                address=addr, values=I2C_TARGET_VALUES)))
+    chip.set_role(0, Role.P1)
+    chip.run(0b01)
+    print(f"     waiting {wait:.0f} s for the microcontroller to read {len(I2C_TARGET_VALUES)} bytes "
+          f"from 0x{addr:02X}; it should get {[hex(v) for v in I2C_TARGET_VALUES]}...")
+    words = wait_rx(chip, 1, wait)
+    print(f"     register {[hex(w) for w in words]}")
+    check("violations", chip.status(0)["viol"], 0)
+    check("a register number arrived", len(words), 1)
+    return words[0]
+
+
+SPI_TARGET_REPLY = (0x5E, 0xA5, 0x3C, 0x81)   # what spi-target answers on MISO
+
+
+def layer_spi_target(chip: Chip, wait: float = 10.0) -> list[int]:
+    """F7, the chip as an SPI peripheral: the library SPI (mode 0) on engine 0, CS IO0 (JB pin 1),
+    SCK IO1 (pin 2), MOSI IO2 (pin 3), MISO IO3 (pin 4), MISO driven only while CS is low. Have the
+    microcontroller, as the controller at 1 MHz or slower, send one 4-byte frame: the chip answers
+    SPI_TARGET_REPLY (5E A5 3C 81) on MISO, and the MOSI bytes arrive in RX. Returns them."""
+    from emu.compiler import compile_desc
+    from emu.isa import Role
+    from emu.protocols import get
+    chip.load(compile_desc(get("spi").build(half_cycles=20, words=len(SPI_TARGET_REPLY))))
+    chip.set_role(0, Role.P1)
+    chip.tx_push(0, list(SPI_TARGET_REPLY))
+    chip.run(0b01)
+    print(f"     waiting {wait:.0f} s for a 4-byte frame from the microcontroller...")
+    words = wait_rx(chip, len(SPI_TARGET_REPLY), wait)
+    print(f"     MOSI {[hex(w & 0xFF) for w in words]}, MISO as sent {[hex(w >> 8) for w in words]}")
+    check("violations", chip.status(0)["viol"], 0)
+    check("bytes received", len(words), len(SPI_TARGET_REPLY))
+    check("MISO as the chip sent it", [w >> 8 for w in words], list(SPI_TARGET_REPLY))
+    return [w & 0xFF for w in words]
+
+
+# F8: what the chip monitors, as (library protocol, build parameters, the link)
+MONITOR_LINKS = {
+    "uart": ("uart", dict(bit_cycles=347), "UART 115200 8N1 on IO0 (JB pin 1)"),
+    "spi": ("spi", dict(half_cycles=20, words=4),
+            "SPI mode 0, 1 MHz, 4-byte frames: CS IO0, SCK IO1, MOSI IO2, MISO IO3 (JB pins 1-4)"),
+    "i2c": ("i2c_reg", dict(half_cycles=200, data_bytes=2),
+            "an I2C register read of 2 bytes at 100 kHz: SDA IO0, SCL IO1 (JB pins 1, 2)"),
+}
+
+
+def layer_monitor(chip: Chip, link: str = "uart", n: int = 4, wait: float = 10.0) -> list[int]:
+    """F8, the chip as a monitor (MON) on engine 0: it follows a link between two other devices
+    (MONITOR_LINKS) without driving it, and pushes what it sees into RX: UART bytes; SPI
+    (MISO << 8) | MOSI per byte; I2C the register number, then the bytes read. Returns the first
+    `n` words."""
+    from emu.compiler import compile_desc
+    from emu.isa import Role
+    from emu.protocols import get
+    name, params, what = MONITOR_LINKS[link]
+    chip.load(compile_desc(get(name).build(**params)))
+    chip.set_role(0, Role.MON)
+    chip.run(0b01)
+    print(f"     monitoring {what}: waiting {wait:.0f} s for {n} words...")
+    words = wait_rx(chip, n, wait)
+    print(f"     saw {[hex(w) for w in words]}")
+    check("violations", chip.status(0)["viol"], 0)
+    check("words seen", len(words), n)
+    return words
+
+
 LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": layer_engine,
           "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
-          "spi-jedec": layer_spi_jedec, "library": layer_library, "random": layer_random,
+          "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
+          "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
+          "library": layer_library, "random": layer_random,
           "fuzz": layer_fuzz}
 
 
@@ -626,9 +730,12 @@ def main() -> None:
     ap.add_argument("--port", required=True, help="the Basys 3's USB-UART, e.g. COM5")
     ap.add_argument("layer", choices=list(LAYERS) + ["all"])
     num = lambda x: int(x, 0)
-    ap.add_argument("--addr", type=num, default=0x50, help="i2c-read: the 7-bit device address")
+    ap.add_argument("--addr", type=num, default=None,
+                    help="i2c-read: the 7-bit device address (0x50); i2c-target, i2c-target-read: the chip's (0x5A)")
     ap.add_argument("--reg", type=num, default=0x00, help="i2c-read: the register")
-    ap.add_argument("--n", type=int, default=1, choices=range(1, 5), help="i2c-read: bytes to read")
+    ap.add_argument("--n", type=int, default=None, choices=range(1, 5),
+                    help="i2c-read: bytes to read (1); i2c-target: bytes written (2); monitor: words (4)")
+    ap.add_argument("--link", choices=list(MONITOR_LINKS), default="uart", help="monitor: the link")
     ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
     ap.add_argument("--seed", type=int, default=RANDOM_SEED, help="random: the first recipe seed")
@@ -643,7 +750,13 @@ def main() -> None:
             if not QUIET:
                 print(f"--- {name}")
             if name == "i2c-read":
-                LAYERS[name](chip, args.addr, args.reg, args.n)
+                LAYERS[name](chip, 0x50 if args.addr is None else args.addr, args.reg, args.n or 1)
+            elif name == "i2c-target":
+                LAYERS[name](chip, 0x5A if args.addr is None else args.addr, args.n or 2)
+            elif name == "i2c-target-read":
+                LAYERS[name](chip, 0x5A if args.addr is None else args.addr)
+            elif name == "monitor":
+                LAYERS[name](chip, args.link, args.n or 4)
             elif name == "random":
                 LAYERS[name](chip, args.programs, args.seed)
             elif name == "fuzz":

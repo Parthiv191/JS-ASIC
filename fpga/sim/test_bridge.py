@@ -16,6 +16,8 @@ async def start(dut, sw=0):
     cocotb.start_soon(Clock(dut.clk, 25, unit="ns").start())   # 40 MHz
     dut.RsRx.value = 1
     dut.sw.value = sw
+    DEV_LOW.clear()                         # no device pulls a JB pin
+    dut.sim_dev_low.value = 0
     dut.btnC.value = 1
     await ClockCycles(dut.clk, 10)
     dut.btnC.value = 0
@@ -400,19 +402,28 @@ def jb(dut, pin):
     return int(dut.JB.value) >> pin & 1
 
 
-def pull(dut, pin, low):
-    v = int(dut.sim_dev_low.value)
-    dut.sim_dev_low.value = v | 1 << pin if low else v & ~(1 << pin)
+DEV_LOW = {}   # each model's pulls, by model: sim_dev_low is their OR (a wired AND on the pin)
+
+
+def pull(dut, who, pin, low):
+    """Model `who` pulls JB pin `pin` low, or lets it go. Each model's pulls are its own, so one
+    letting go doesn't release another's (two on one I2C bus). They are kept here, not read
+    back: a write lands at the end of the time step, so two writes in one step would undo each
+    other."""
+    m = DEV_LOW.get(who, 0)
+    DEV_LOW[who] = m | 1 << pin if low else m & ~(1 << pin)
+    v = 0
+    for m in DEV_LOW.values():
+        v |= m
+    dut.sim_dev_low.value = v
 
 
 async def uart_device(dut, pin, bit, data):
     """A device's 8N1 frames on JB pin `pin`, `bit` clk per bit, once engine 0 runs."""
-    while not int(dut.u_chip.e0_running.value):
-        await ClockCycles(dut.clk, 10)
-    await ClockCycles(dut.clk, 20 * bit)
+    await engine0_runs(dut, 20 * bit)
     for byte in data:
         for b in [0] + [(byte >> i) & 1 for i in range(8)] + [1]:
-            pull(dut, pin, b == 0)
+            pull(dut, 'uart', pin, b == 0)
             await ClockCycles(dut.clk, bit)
 
 
@@ -452,23 +463,23 @@ async def i2c_eeprom(dut, addr, mem, log, sda=0, scl=1):
         return v, None
 
     async def ack():                      # SCL is low: hold SDA low through the ninth clock
-        pull(dut, sda, True)
+        pull(dut, 'eeprom', sda, True)
         s, c = pins()
         while not c:
             s, c = await tick()
         while c:
             s, c = await tick()
-        pull(dut, sda, False)
+        pull(dut, 'eeprom', sda, False)
 
     async def byte_out(v):                # SCL is low; returns whether the controller ACKed
         for i in range(7, -1, -1):
-            pull(dut, sda, not v >> i & 1)
+            pull(dut, 'eeprom', sda, not v >> i & 1)
             s, c = pins()
             while not c:
                 s, c = await tick()
             while c:
                 s, c = await tick()
-        pull(dut, sda, False)
+        pull(dut, 'eeprom', sda, False)
         b, _ = await bit_in()
         return b == 0
 
@@ -525,9 +536,9 @@ async def spi_flash(dut, ident, log, cs=0, sck=1, mosi=2, miso=3):
                     log.append(cmd)
                     out = [b >> i & 1 for b in ident for i in range(7, -1, -1)] if cmd == 0x9F else []
             elif prev and not s and n >= 8 and out:
-                pull(dut, miso, out.pop(0) == 0)
+                pull(dut, 'flash', miso, out.pop(0) == 0)
             prev = s
-        pull(dut, miso, False)
+        pull(dut, 'flash', miso, False)
 
 
 @cocotb.test()
@@ -577,3 +588,219 @@ async def test_spi_jedec_layer_reads_a_flashs_id(dut):
     cocotb.start_soon(spi_flash(dut, (0xEF, 0x40, 0x18), log))
     assert await bridge(bringup.layer_spi_jedec)(chip, 600.0) == [0xEF, 0x40, 0x18]
     assert log == [0x9F]
+
+
+# ------------------------------------- F5, F7 and F8: the chip as target and monitor, against models
+async def engine0_runs(dut, margin):
+    """Until engine 0 starts a run, then `margin` clk. If it is running, that is the next run:
+    a layer's load stops it first."""
+    while int(dut.u_chip.e0_running.value):
+        await ClockCycles(dut.clk, 10)
+    while not int(dut.u_chip.e0_running.value):
+        await ClockCycles(dut.clk, 10)
+    await ClockCycles(dut.clk, margin)
+
+
+async def i2c_controller(dut, ops, half=200, hold=12, sda=0, scl=1):
+    """An I2C controller (a microcontroller) at `half` clk per SCL half period, once engine 0 runs.
+    Each op is ("w", addr, data) or ("r", addr, reg, n), the read with a repeated START; returns
+    per op the address ACK and, for a read, the bytes. SDA moves `hold` clk after SCL falls. After
+    letting SCL go it waits for SCL to read 1, so a target may stretch it."""
+    stretched = [0]
+
+    async def wait(n):
+        await ClockCycles(dut.clk, n)
+
+    async def scl_up():
+        pull(dut, 'i2c ctl', scl, False)
+        await wait(1)
+        while not jb(dut, scl):
+            stretched[0] += 1
+            await wait(1)
+
+    async def bit_out(b):                 # SCL is low
+        await wait(hold)
+        pull(dut, 'i2c ctl', sda, not b)
+        await wait(half - hold)
+        await scl_up()
+        await wait(half)
+        pull(dut, 'i2c ctl', scl, True)
+
+    async def bit_in():
+        await wait(hold)
+        pull(dut, 'i2c ctl', sda, False)
+        await wait(half - hold)
+        await scl_up()
+        await wait(half // 2)
+        b = jb(dut, sda)
+        await wait(half - half // 2)
+        pull(dut, 'i2c ctl', scl, True)
+        return b
+
+    async def byte_out(v):
+        for i in range(7, -1, -1):
+            await bit_out(v >> i & 1)
+        return await bit_in() == 0
+
+    async def byte_in(ack):
+        v = 0
+        for _ in range(8):
+            v = v << 1 | await bit_in()
+        await bit_out(0 if ack else 1)
+        return v
+
+    async def start(repeated):
+        if repeated:                      # SCL is low: SDA up, then SCL up
+            await wait(hold)
+            pull(dut, 'i2c ctl', sda, False)
+            await wait(half - hold)
+            await scl_up()
+            await wait(half)
+        pull(dut, 'i2c ctl', sda, True)
+        await wait(half)
+        pull(dut, 'i2c ctl', scl, True)
+
+    async def stop():                     # SCL is low
+        await wait(hold)
+        pull(dut, 'i2c ctl', sda, True)
+        await wait(half - hold)
+        await scl_up()
+        await wait(half)
+        pull(dut, 'i2c ctl', sda, False)
+        await wait(4 * half)
+
+    await engine0_runs(dut, 20 * half)
+    out = []
+    for op in ops:
+        await start(False)
+        if op[0] == "w":
+            _, addr, data = op
+            ok = await byte_out(addr << 1)
+            if ok:
+                for b in data:
+                    await byte_out(b)
+            out.append((ok,))
+        else:
+            _, addr, reg, n = op
+            ok = await byte_out(addr << 1)
+            got = []
+            if ok:
+                await byte_out(reg)
+                await start(True)
+                ok = await byte_out(addr << 1 | 1)
+                if ok:
+                    got = [await byte_in(i < n - 1) for i in range(n)]
+            out.append((ok, got))
+        await stop()
+    dut._log.info(f"i2c_controller: SCL held low by a target for {stretched[0]} clk")
+    out.append(("stretched clk", stretched[0]))
+    return out
+
+
+async def spi_controller(dut, data, half=20, cs=0, sck=1, mosi=2, miso=3):
+    """An SPI controller in mode 0 at `half` clk per SCK half period: once engine 0 runs, one CS
+    frame of `data`; returns the MISO bytes. SCK is held low from the start (its idle level)."""
+    pull(dut, 'spi ctl', sck, True)
+    await engine0_runs(dut, 40 * half)
+    pull(dut, 'spi ctl', cs, True)
+    await ClockCycles(dut.clk, half)
+    got = []
+    for v in data:
+        r = 0
+        for i in range(7, -1, -1):
+            pull(dut, 'spi ctl', mosi, not v >> i & 1)
+            await ClockCycles(dut.clk, half)
+            pull(dut, 'spi ctl', sck, False)
+            r = r << 1 | jb(dut, miso)
+            await ClockCycles(dut.clk, half)
+            pull(dut, 'spi ctl', sck, True)
+        got.append(r)
+    await ClockCycles(dut.clk, half)
+    pull(dut, 'spi ctl', cs, False)
+    pull(dut, 'spi ctl', mosi, False)
+    return got
+
+
+async def watch_oe(dut, seen):
+    """Every uio_oe value other than 0 while the test runs: a monitor drives nothing."""
+    while True:
+        await ClockCycles(dut.clk, 2)
+        v = int(dut.uio_oe.value)
+        if v:
+            seen.add(v)
+
+
+@cocotb.test()
+async def test_i2c_target_layers_take_a_write_and_serve_a_register_read(dut):
+    """F5 with host/bringup.py's own code against an I2C controller model at 100 kHz that waits
+    out SCL stretching: i2c-target takes a 2-byte write to 0x5A (the bytes arrive in RX), and a
+    write to 0x5B isn't ACKed; then i2c-target-read serves a 2-byte read of register 0x0F with a
+    repeated START (the controller gets 68 A5, the register number arrives in RX)."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    ctl = cocotb.start_soon(i2c_controller(dut, [("w", 0x5B, [0x99, 0x98]), ("w", 0x5A, [0x12, 0x34])]))
+    assert await bridge(bringup.layer_i2c_target)(chip, 0x5A, 2, 600.0) == [0x12, 0x34]
+    assert (await ctl)[:2] == [(False,), (True,)]
+    ctl = cocotb.start_soon(i2c_controller(dut, [("r", 0x5A, 0x0F, 2)]))
+    assert await bridge(bringup.layer_i2c_target_read)(chip, 0x5A, 600.0) == 0x0F
+    got = await ctl
+    assert got[0] == (True, list(bringup.I2C_TARGET_VALUES)), got
+
+
+@cocotb.test()
+async def test_spi_target_layer_answers_a_frame(dut):
+    """F7 with host/bringup.py's own code against an SPI controller model (mode 0, 1 MHz): the chip
+    answers 5E A5 3C 81 on MISO, and the MOSI bytes arrive in RX."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    data = [0x9F, 0x01, 0x80, 0x7E]
+    ctl = cocotb.start_soon(spi_controller(dut, data))
+    assert await bridge(bringup.layer_spi_target)(chip, 600.0) == data
+    assert await ctl == list(bringup.SPI_TARGET_REPLY)
+
+
+async def monitor_case(dut, link, n, models):
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    oe = set()
+    cocotb.start_soon(watch_oe(dut, oe))
+    tasks = [cocotb.start_soon(m) for m in models]
+    words = await bridge(bringup.layer_monitor)(chip, link, n, 600.0)
+    assert oe == set(), f"the monitor drove JB: uio_oe {sorted(oe)}"
+    return words, tasks
+
+
+@cocotb.test()
+async def test_monitor_layer_follows_a_uart_link(dut):
+    """F8, UART: a device sends 4 bytes on IO0 and the chip, as MON, reads the same 4, driving nothing."""
+    data = [0x4A, 0x53, 0x00, 0xFF]
+    words, _ = await monitor_case(dut, "uart", 4, [uart_device(dut, 0, 347, data)])
+    assert words == data
+
+
+@cocotb.test()
+async def test_monitor_layer_follows_an_spi_link(dut):
+    """F8, SPI: a controller model reads a flash model's JEDEC ID and the chip, as MON, sees each
+    byte as (MISO << 8) | MOSI, driving nothing."""
+    log = []
+    words, (ctl, _) = await monitor_case(dut, "spi", 4, [spi_controller(dut, [0x9F, 0, 0, 0]),
+                                                         spi_flash(dut, (0xEF, 0x40, 0x18), log)])
+    assert await ctl == [0xFF, 0xEF, 0x40, 0x18] and log == [0x9F]
+    assert words == [0xFF9F, 0xEF00, 0x4000, 0x1800]
+
+
+@cocotb.test()
+async def test_monitor_layer_follows_an_i2c_register_read(dut):
+    """F8, I2C: a controller model reads 2 bytes of register 0x10 from an EEPROM model at 0x50 and
+    the chip, as MON, sees the register number and the two bytes, driving nothing."""
+    mem, log = [0xC3 ^ i for i in range(64)], []
+    words, (ctl, _) = await monitor_case(dut, "i2c", 3, [i2c_controller(dut, [("r", 0x50, 0x10, 2)]),
+                                                         i2c_eeprom(dut, 0x50, mem, log)])
+    assert (await ctl)[0] == (True, mem[0x10:0x12])
+    assert words == [0x10] + mem[0x10:0x12]
