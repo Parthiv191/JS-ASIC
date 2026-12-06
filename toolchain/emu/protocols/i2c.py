@@ -22,6 +22,11 @@ default 12 is I2C's 300 ns at the 40 MHz sign-off clock.
 - The STOP: a ZERO bit (SCL low, the target lets SDA go, isa §4.3 let-go, and SDA goes low
   `ldelay` later, the data hold; SCL high), then SDA rises while SCL is high. A target follows it
   like any bit.
+
+Limits: SCL's low and high halves are equal (`half_cycles` each), and fast mode asks a low of
+1.3 µs and a high of only 0.6 µs, so the controller keeps to fast mode up to about 385 kHz
+(`half_cycles` 52 at 40 MHz): at 400 kHz its low and bus-free times are 1.25 µs (the held-out
+decoder, tests/test_heldout.py).
 """
 from __future__ import annotations
 

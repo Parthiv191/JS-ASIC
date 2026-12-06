@@ -43,9 +43,15 @@ Limits:
 - The device answers every transaction the same way, whatever the command; there's no Search ROM
   (two read slots and a write per bit, three-way) or overdrive speed, and the reset's length
   isn't checked.
-- One device on the bus: the device pulls a read slot's 0 low 3.5 µs after the fall, so against
-  a controller whose low is shorter than 3 µs DQ rises in between, and another device on the bus
-  would take the second fall as a new slot.
+- One device on the bus: the device pulls a read slot's 0 low 3.5 µs after the fall, after the
+  controller has let go (at 3 µs, the library controller too), so DQ is high for about 0.5 µs in
+  between. A controller that samples at 12-15 µs reads the bit right, but a spec observer (the
+  held-out decoder, tests/test_heldout.py) sees two slots, and another device on the bus would
+  take the second fall as a new slot. Maxim's AN126 timing and Linux's w1 hold the low 6 µs, past
+  the device's pull, so they make one slot (tests/test_heldout.py).
+- A monitor reads a read slot 12.5 µs after the fall, so it reads a 1 as 0 from a controller that
+  holds the low longer (the standard allows up to 15 µs, as the held-out slowest controller's
+  13 µs does). The device isn't affected: it answers such a controller right.
 """
 from __future__ import annotations
 

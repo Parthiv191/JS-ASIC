@@ -14,3 +14,6 @@ This project includes third-party files, each under its own licence:
 - test/sram/*.v: the IHP Open PDK's SRAM behavioural models
   (https://github.com/IHP-GmbH/IHP-Open-PDK), unmodified, for simulation only.
   Apache-2.0, Copyright 2023 IHP PDK Authors.
+- fpga/basys3.xdc: the package pins and pin names of Digilent's Basys-3-Master.xdc
+  (https://github.com/Digilent/digilent-xdc), for the FPGA harness only.
+  MIT, Copyright (c) 2017 Digilent.

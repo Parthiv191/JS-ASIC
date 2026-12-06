@@ -352,9 +352,10 @@ def late_follower(nops: int, after_step: bool) -> Description:
 def test_pair_checks_start_both_parties_at_2_after_reset():
     """From reset both start at now = 2, and the ROLE_IF costs U = 2: a's COND starts at 4, so its
     event is at max(nom 0, 4) = 4, visible at 4 + EDGE_LAT = 7. b starts at 2 + 2 + 3·2 = 10. The
-    anchor distance at reset is 0, so the drift is ceil(d·0) = 0."""
+    anchor distance at reset is 0 and the event comes 4 after it, so the drift is ceil(d·4) = 1 at
+    2% (since 12-04 the drift runs to the event, not to nom: the owner's lead drifts too)."""
     assert msgs(late_follower(3, after_step=False), "T5-watch") == [
-        "pc 4: P1 starts watching at 10 but the event is visible at 7 (drift 0)"]
+        "pc 4: P1 starts watching at 10 but the event is visible at 7 (drift 1)"]
 
 
 def test_pair_checks_start_after_a_step_at_its_completion_plus_1_or_issue():
@@ -362,7 +363,7 @@ def test_pair_checks_start_after_a_step_at_its_completion_plus_1_or_issue():
     earliest 0 + 1 + 2 (the ROLE_IF), so its event is visible at 3 + 3 = 6; b's at the latest
     3 + ISSUE 2 + 2 + 3·2 = 13."""
     assert msgs(late_follower(3, after_step=True), "T5-watch") == [
-        "pc 5: P1 starts watching at 13 but the event is visible at 6 (drift 0)"]
+        "pc 5: P1 starts watching at 13 but the event is visible at 6 (drift 1)"]
 
 
 @pytest.mark.parametrize("nom,bad", [(0, False), (1, True), (2, False)])
@@ -503,7 +504,7 @@ def test_a_jpin_jumps_to_its_target_at_an_odd_pc():
     d.label("go")
     d.cond("rise", ln, owner="a", prof=d.profile("W", nom=0, min=0, max=INF))
     d.halt()
-    assert msgs(d, "T5-watch") == ["pc 8: P1 starts watching at 17 but the event is visible at 6 (drift 0)"]
+    assert msgs(d, "T5-watch") == ["pc 8: P1 starts watching at 17 but the event is visible at 6 (drift 1)"]
 
 
 def test_the_others_skip_a_role_block_that_halts():

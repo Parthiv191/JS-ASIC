@@ -37,7 +37,7 @@ def test_no_generated_program_breaks_a_structural_rule():
 
 def test_most_programs_are_accepted():
     accepted = sum(compile_recipe(random_recipe(s))[1] is None for s in range(300))
-    assert accepted >= 90  # about 45%: enough to exercise the oracles
+    assert accepted >= 90  # about 54% (72% before the drawn bit windows): enough to exercise the oracles
 
 
 def test_accepted_programs_pass_the_oracles():
@@ -141,6 +141,70 @@ def test_a_pop_that_doesnt_wait_fails_only_with_a_late_host(monkeypatch):
     assert campaign(seed=5, iters=120, envs=3).failures == []
 
 
+# ---- CHK, RESYNC and the bit window on UART-style frames (emu/gen/randdesc.py, uart_checks)
+def test_uart_frames_draw_chk_resync_and_windows(monkeypatch):
+    """About a third of UART-style frames have CHK, a third RESYNC, and half the recipes a bit
+    window drawn from 0 to `slack` each side; no other frame has the flags. They come from a
+    stream of their own: without it every recipe is the same, but for them."""
+    import emu.gen.randdesc as rd
+    from dataclasses import replace
+    drawn = [random_recipe(s) for s in range(200)]
+    uart = [f for r in drawn for f in r.frames if f.kind == "uart"]
+    assert 0.25 < sum(f.check for f in uart) / len(uart) < 0.45
+    assert 0.25 < sum(f.resync for f in uart) / len(uart) < 0.45
+    assert not any(f.check or f.resync for r in drawn for f in r.frames if f.kind != "uart")
+    wins = [r.win for r in drawn if r.win is not None]
+    assert 70 < len(wins) < 130 and {0} <= {w[0] for w in wins} and any(w[0] != w[1] for w in wins)
+    monkeypatch.setattr(rd, "uart_checks", lambda r: r)
+    plain = [random_recipe(s) for s in range(200)]
+    assert [replace(r, win=None, frames=tuple(replace(f, check=False, resync=False) for f in r.frames))
+            for r in drawn] == plain
+
+
+def test_a_compiler_without_chk_windows_fails_the_campaign(monkeypatch):
+    """A planted compiler bug: T2-window's check of CHK's accumulated edge windows left out. The
+    drawn windows straddle it, so the compiler accepts frames whose windows don't hold the drift,
+    and near a tolerance corner their data edges fall outside: EDGE, and the violation oracle fails
+    (about 2 runs in 200 recipes; two campaigns here). One shrinks to a single CHK frame. (A clean
+    campaign of the same recipes is in the next test.)"""
+    import emu.analysis as analysis
+    orig = analysis._Diags.add
+
+    def add(self, rule, pc, msg):
+        if not (rule == "T2-window" and msg.startswith("edge window")):
+            orig(self, rule, pc, msg)
+    monkeypatch.setattr(analysis._Diags, "add", add)
+    failures = [f for seed in (1, 7) for f in campaign(seed=seed, iters=200, envs=3).failures]
+    assert len(failures) >= 4 and all("EDGE" in r.detail for _, r in failures)
+    small = shrink(failures[0][0])
+    assert [f.check for f in small.recipe.frames] == [True]
+
+
+def test_chk_and_resync_programs_pass_the_oracles():
+    """The same recipes with T2-window whole: every accepted one runs clean near a tolerance corner
+    and carries its values, CHK and RESYNC frames among them."""
+    for seed in (1, 7):
+        rep = campaign(seed=seed, iters=200, envs=3)
+        assert rep.structural == [] and [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+        assert rep.rejected.get("T2-window", 0) > 20
+
+
+def test_drawn_windows_reach_t2_windows_boundary():
+    """Accepted CHK recipes whose drawn window sits right at T2-window's boundary (a cycle less on
+    one side is rejected), so the clean campaigns run programs the rule only just allows: 16 in
+    seeds 0-399, about 4%."""
+    from dataclasses import replace
+    at_edge = 0
+    for s in range(400):
+        r = random_recipe(s)
+        if r.win is None or not any(f.check for f in r.frames) or compile_recipe(r)[1] is not None:
+            continue
+        lo, hi = r.win
+        tighter = [replace(r, win=w) for w in ((lo - 1, hi), (lo, hi - 1)) if min(w) >= 0]
+        at_edge += any(compile_recipe(t)[1] is not None for t in tighter)
+    assert at_edge >= 10
+
+
 # ---- the fuzzer family: the lines family with FZ ops and src = FZ (emu/gen/randdesc.py)
 def test_fz_programs_pass_the_oracles():
     """With no fuzz unit (isa §4.6) fz.next and fz.end write 0 and src = FZ reads 0, so the value
@@ -148,7 +212,7 @@ def test_fz_programs_pass_the_oracles():
     timing rules. Co-sim runs the family with the unit on."""
     from emu.gen.randdesc import random_fz_recipe
     rep = campaign(seed=3, iters=150, family="fz")
-    assert rep.accepted >= 60 and rep.structural == []
+    assert rep.accepted >= 50 and rep.structural == []   # about 37%: drawn bit windows reject some CHK frames
     assert [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
     drawn = [random_fz_recipe(s) for s in range(60)]
     assert {r.fz for r in drawn} == {"a", "b"}

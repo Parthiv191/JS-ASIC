@@ -44,9 +44,10 @@ def run_roles(desc: Description, perm, payload: dict[str, list[int]], clocks=Non
     return s.run(max_ticks)
 
 
-from . import i2c, i2c_reg, onewire, ps2, spi, uart  # noqa: E402  (registers after the helpers it uses)
+from . import dmx512, hd44780, i2c, i2c_reg, jtag, lin, mdio, onewire, ps2, spi, uart, ws2812  # noqa: E402  (registers after the helpers it uses)
 
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC)}
+PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
+                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC)}
 
 
 def get(name: str) -> ProtocolSpec:
