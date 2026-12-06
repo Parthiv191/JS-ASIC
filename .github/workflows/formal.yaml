@@ -1,0 +1,48 @@
+name: formal
+on: [push, workflow_dispatch]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # verification's proofs and reach tasks (formal/README.md). Nothing ran them before, and two
+  # stopped elaborating unseen after #91, #92 and #100 (#111)
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      # sby, yosys with the slang plugin, yices and yosys-abc; a dated build so the tools can't
+      # change under the proofs
+      - name: Install the OSS CAD Suite
+        uses: YosysHQ/setup-oss-cad-suite@v4
+        with:
+          version: '2026-12-01'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tool versions
+        run: |
+          yosys -V
+          sby --version || true
+          yosys -p 'plugin -i slang' -q && echo "slang plugin: ok"
+
+      # check.sh logs to a mktemp folder: put it in the workspace so the logs can be uploaded
+      - name: Proofs and reach tasks
+        run: |
+          mkdir -p formal-logs
+          set -o pipefail
+          TMPDIR=$PWD/formal-logs bash formal/check.sh 2>&1 | tee formal-summary.txt
+
+      - name: Summary
+        if: success() || failure()
+        run: |
+          { echo '## Formal'; echo '```'; cat formal-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: formal-logs
+          path: formal-logs
