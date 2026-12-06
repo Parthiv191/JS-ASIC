@@ -54,6 +54,9 @@ endmodule
 //   5   a TX pop finds a word
 //   6   bus exit (isa §4.7): the exiting cycle pops no TX word
 //   7   SOFT_RESET: both FIFOs are empty and no step runs in the next cycle
+//   8   FIRST_VIOL (architecture §4): it is valid exactly while VIOL is not 0
+//   9   SOFT_RESET: the engine drives no pin in the next cycle
+//  10   no output pin is X or Z after reset (checked once for the chip, counted on engine 0)
 module inv_engine #(
     parameter E = 0
 ) (
@@ -69,7 +72,12 @@ module inv_engine #(
     input wire        tx_pop,
     input wire        tx_in,
     input wire [2:0]  tx_n,
-    input wire [3:0]  rx_n
+    input wire [3:0]  rx_n,
+    input wire [15:0] viol,
+    input wire        fv_valid,
+    input wire [7:0]  drv_low,
+    input wire [7:0]  drv_high,
+    input wire        pads_x
 );
   integer n = 0;
   integer first_code = 0;
@@ -93,6 +101,9 @@ module inv_engine #(
       if (tx_pop === 1'b1 && tx_n == 3'd0) hit(5);
       if (c_on === 1'b1 && bus_x === 1'b1 && tx_pop === 1'b1) hit(6);
       if (sr_q && (tx_n != 3'd0 || rx_n != 4'd0 || busy === 1'b1)) hit(7);
+      if (fv_valid !== (viol != 16'h0)) hit(8);
+      if (sr_q && (drv_low != 8'h0 || drv_high != 8'h0)) hit(9);
+      if (pads_x) hit(10);
       sr_q <= (soft_reset === 1'b1);
     end else begin
       sr_q <= 1'b0;
@@ -105,7 +116,8 @@ module inv ();
   inv_engine #(.E(I)) u_e``I ( \
       .clk(P.clk), .rst_n(P.rst_n), .run(P.run), .soft_reset(P.soft_reset), .c_on(P.c_on), .st(P.st), \
       .busy(P.busy), .bus_x(P.bus_x), .rx_push(P.rx_push), .tx_pop(P.tx_pop), .tx_in(P.tx_in), \
-      .tx_n(P.tx_n), .rx_n(P.rx_n));
+      .tx_n(P.tx_n), .rx_n(P.rx_n), .viol(P.viol), .fv_valid(P.fv_valid), .drv_low(P.drv_low), \
+      .drv_high(P.drv_high), .pads_x(I == 0 && (^{tb.uo_out, tb.uio_out, tb.uio_oe}) === 1'bx));
   `INV_ENG(0, tb.user_project.u_eng0)
   `INV_ENG(1, tb.user_project.u_eng1)
   wire [31:0] total = u_e0.n + u_e1.n;
