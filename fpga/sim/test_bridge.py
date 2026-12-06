@@ -603,9 +603,10 @@ async def engine0_runs(dut, margin):
 
 async def i2c_controller(dut, ops, half=200, hold=12, sda=0, scl=1):
     """An I2C controller (a microcontroller) at `half` clk per SCL half period, once engine 0 runs.
-    Each op is ("w", addr, data) or ("r", addr, reg, n), the read with a repeated START; returns
-    per op the address ACK and, for a read, the bytes. SDA moves `hold` clk after SCL falls. After
-    letting SCL go it waits for SCL to read 1, so a target may stretch it."""
+    Each op is ("w", addr, data) or ("r", addr, reg, n), the read with a repeated START. Returns
+    per op its ACKs (True for each ACK) and, for a read, the bytes; then ("stretched clk", k).
+    SDA moves `hold` clk after SCL falls. After letting SCL go it waits for SCL to read 1, as a
+    real controller waits out a stretching target, and counts those clk."""
     stretched = [0]
 
     async def wait(n):
@@ -675,22 +676,23 @@ async def i2c_controller(dut, ops, half=200, hold=12, sda=0, scl=1):
         await start(False)
         if op[0] == "w":
             _, addr, data = op
-            ok = await byte_out(addr << 1)
-            if ok:
+            acks = [await byte_out(addr << 1)]
+            if acks[0]:                   # a real controller stops at a NACK
                 for b in data:
-                    await byte_out(b)
-            out.append((ok,))
+                    acks.append(await byte_out(b))
+                    if not acks[-1]:
+                        break
+            out.append((acks,))
         else:
             _, addr, reg, n = op
-            ok = await byte_out(addr << 1)
-            got = []
-            if ok:
-                await byte_out(reg)
+            acks, got = [await byte_out(addr << 1)], []
+            if acks[0]:
+                acks.append(await byte_out(reg))
                 await start(True)
-                ok = await byte_out(addr << 1 | 1)
-                if ok:
+                acks.append(await byte_out(addr << 1 | 1))
+                if acks[-1]:
                     got = [await byte_in(i < n - 1) for i in range(n)]
-            out.append((ok, got))
+            out.append((acks, got))
         await stop()
     dut._log.info(f"i2c_controller: SCL held low by a target for {stretched[0]} clk")
     out.append(("stretched clk", stretched[0]))
@@ -724,7 +726,7 @@ async def spi_controller(dut, data, half=20, cs=0, sck=1, mosi=2, miso=3):
 async def watch_oe(dut, seen):
     """Every uio_oe value other than 0 while the test runs: a monitor drives nothing."""
     while True:
-        await ClockCycles(dut.clk, 2)
+        await ClockCycles(dut.clk, 1)
         v = int(dut.uio_oe.value)
         if v:
             seen.add(v)
@@ -732,21 +734,23 @@ async def watch_oe(dut, seen):
 
 @cocotb.test()
 async def test_i2c_target_layers_take_a_write_and_serve_a_register_read(dut):
-    """F5 with host/bringup.py's own code against an I2C controller model at 100 kHz that waits
-    out SCL stretching: i2c-target takes a 2-byte write to 0x5A (the bytes arrive in RX), and a
-    write to 0x5B isn't ACKed; then i2c-target-read serves a 2-byte read of register 0x0F with a
-    repeated START (the controller gets 68 A5, the register number arrives in RX)."""
+    """F5 with host/bringup.py's own code against an I2C controller model at 100 kHz:
+    i2c-target ACKs a 2-byte write to 0x5A, every byte, and the bytes arrive in RX; a write to 0x5B
+    isn't ACKed. Then i2c-target-read ACKs a read of register 0x0F with a repeated START and
+    serves 68 A5, and the register number arrives in RX. The chip never holds SCL low
+    (isa §4.3: it never stretches as a target)."""
     from cocotb.task import bridge
     bringup, Bridge, Chip = host_modules()
     await start(dut)
     chip = Chip(Bridge(SimPort(dut)))
     ctl = cocotb.start_soon(i2c_controller(dut, [("w", 0x5B, [0x99, 0x98]), ("w", 0x5A, [0x12, 0x34])]))
     assert await bridge(bringup.layer_i2c_target)(chip, 0x5A, 2, 600.0) == [0x12, 0x34]
-    assert (await ctl)[:2] == [(False,), (True,)]
+    got = await ctl
+    assert got == [([False],), ([True, True, True],), ("stretched clk", 0)], got
     ctl = cocotb.start_soon(i2c_controller(dut, [("r", 0x5A, 0x0F, 2)]))
     assert await bridge(bringup.layer_i2c_target_read)(chip, 0x5A, 600.0) == 0x0F
     got = await ctl
-    assert got[0] == (True, list(bringup.I2C_TARGET_VALUES)), got
+    assert got == [([True, True, True], list(bringup.I2C_TARGET_VALUES)), ("stretched clk", 0)], got
 
 
 @cocotb.test()
@@ -802,5 +806,5 @@ async def test_monitor_layer_follows_an_i2c_register_read(dut):
     mem, log = [0xC3 ^ i for i in range(64)], []
     words, (ctl, _) = await monitor_case(dut, "i2c", 3, [i2c_controller(dut, [("r", 0x50, 0x10, 2)]),
                                                          i2c_eeprom(dut, 0x50, mem, log)])
-    assert (await ctl)[0] == (True, mem[0x10:0x12])
+    assert (await ctl)[0] == ([True, True, True], mem[0x10:0x12])
     assert words == [0x10] + mem[0x10:0x12]
