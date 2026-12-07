@@ -51,19 +51,10 @@ jobs:
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
 
-      # verification's co-sim (test/cosim/README.md): the model against the RTL's trace, pins and registers
-      - name: Co-sim
-        run: |
-          cd test/cosim
-          make
-          python -m cocotb_tools.check_results results.xml
-
       - name: Test Summary
         uses: test-summary/action@v2.4
         with:
-          paths: |
-            test/results.xml
-            test/cosim/results.xml
+          paths: test/results.xml
         if: always()
 
       - name: upload waveform and test results
@@ -75,7 +66,6 @@ jobs:
             test/tb.fst
             test/results.xml
             test/output/*
-            test/cosim/results.xml
 
   # the fuzz unit at its other size (fuzz.v SLOTS = 16), draw for draw against the model: its own
   # job, since the test job's suites already take most of its 60 minutes
@@ -121,3 +111,55 @@ jobs:
         with:
           paths: test/results16.xml
         if: always()
+
+  # verification's co-sim (test/cosim/README.md): the model against the RTL's trace, pins and
+  # registers. Its own job, so neither suite eats the other's 60 minutes (#115)
+  cosim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
+      # then wait out a short outage before anything installs
+      - name: Make apt retry
+        shell: bash
+        run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+          for i in 1 2 3 4 5 6; do sudo apt-get update && break; echo "apt-get update failed ($i), retrying"; sleep 30; done
+
+      - name: Install iverilog
+        shell: bash
+        run: sudo apt-get install -y iverilog
+
+      # Set Python up and install cocotb
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        shell: bash
+        run: pip install -r test/requirements.txt
+
+      - name: Co-sim
+        run: |
+          cd test/cosim
+          make
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@v2.4
+        with:
+          paths: test/cosim/results.xml
+        if: always()
+
+      - name: upload test results
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosim-results
+          path: test/cosim/results.xml
