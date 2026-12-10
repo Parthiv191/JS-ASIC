@@ -1,17 +1,21 @@
 # The fuzz unit's FZ op cycle budgets, from any idle state; see fuzz_budget_formal.sv.
-# Run from this folder: sby -f fuzz_budget.sby. `next` and `end` must pass (BMC past the
-# budget); `next_cover` and `end_cover` must reach every cover (the slowest paths).
+# Run from this folder: sby -f fuzz_budget.sby. `next`, `end` and `hang` must pass (BMC past
+# each bound); `*_cover` must reach every cover (the slowest paths).
 [tasks]
 next
 end
+hang
 next_cover
 end_cover
+hang_cover
 
 [options]
 next: mode bmc
 end: mode bmc
+hang: mode bmc
 next_cover: mode cover
 end_cover: mode cover
+hang_cover: mode cover
 depth 66
 
 [engines]
@@ -22,6 +26,8 @@ next: read_verilog -formal fuzz.v fuzz_budget_formal.sv
 end: read_verilog -formal -D OP_END fuzz.v fuzz_budget_formal.sv
 next_cover: read_verilog -formal fuzz.v fuzz_budget_formal.sv
 end_cover: read_verilog -formal -D OP_END fuzz.v fuzz_budget_formal.sv
+hang: read_verilog -formal -D OP_HANG fuzz.v fuzz_budget_formal.sv
+hang_cover: read_verilog -formal -D OP_HANG fuzz.v fuzz_budget_formal.sv
 prep -top fuzz_budget_formal
 async2sync
 

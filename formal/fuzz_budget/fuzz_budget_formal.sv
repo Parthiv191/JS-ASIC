@@ -6,8 +6,12 @@
 // test/test_fuzz.py's budget_probe measures the unit's work on the paths its campaigns take; here
 // BMC tries every path.
 //
+// The same for a hang's save (a fatal abort while armed, `-D OP_HANG`): the engine fetches
+// abort_pc FZ_HANG_CYCLES later, and T5-abort keeps any FZ op after a timed step there; the save
+// must be idle in time for the earliest fz.next a legal program can start (bus-fuzzer §7.2 #17).
+//
 // The start state (t = 0): the sequencer idle (`busy` 0: S_IDLE, nothing pending), the unit on
-// (FZ_STATUS.ready, MEM2_MODE 0) and, for fz.end, armed. Every other register is anything: the
+// (FZ_STATUS.ready, MEM2_MODE 0) and, for fz.end and the hang, armed. Every other register is anything: the
 // LFSR, the mask, FZ_LEN 1-32 (read back at off 0x02), fixed or wire mode, the bitmap size, the
 // token queue. Column 2 answers every read with anything, except that an LP word's lengths and
 // buffers are at most 32 (all the unit and SLOT_META write there). So the corpus, the slot keys
@@ -16,21 +20,29 @@
 // Engine 0, before the op: it may pop src = FZ bytes at t < T0, at most one every 2 cycles. From
 // t = Q (by then the queue has drained whatever it held at t = 0) to T0 - 1 it may complete steps
 // with up to 2 auto-tokens each, at most every other cycle (its own cycles), with any events but
-// ABORT (a hang's save is test_fuzz_next_after_hang's). The op's command reaches the unit at
-// t = T0 (s = T0 - 1). During the op the engine runs nothing: no pops, tokens or events.
+// ABORT. The op's command, or the hang's ABORT (with any other events), reaches the unit at t = T0
+// (s = T0 - 1). After it the engine runs nothing: no pops, tokens or events.
 // (The engine's last step completes a cycle earlier than this allows, so fz.end's worst may be
 // one cycle less than found here.)
 //
-// k = t - s, as budget_probe counts it. Asserted (tasks next, end):
+// k = t - s, as budget_probe counts it. Asserted (tasks next, end, hang):
 //   fz.next: rd (res_v) by k = 47, idle by k = 48;
-//   fz.end:  rd by k = 39, idle by k = 41.
-// Covered (next_cover, end_cover): the slowest rd and the slowest first idle the BMC finds,
-//   fz.next k = 32 and 47, fz.end k = 9 and 24 (with -D RD_BY / IDLE_BY one lower, the asserts
+//   fz.end:  rd by k = 39, idle by k = 41;
+//   hang:    idle by k = 18, the measured save that #17's legal-path argument rests on.
+// Covered (*_cover): the slowest rd and the slowest first idle the BMC finds, fz.next k = 32
+//   and 47, fz.end k = 9 and 24, the hang 18 (with -D RD_BY / IDLE_BY one lower, the asserts
 //   fail). If a change to fuzz.v moves them, update WORST_* here and bus-fuzzer §7.2.
 module fuzz_budget_formal (input wire clk);
   localparam Q = 8, T0 = 14;
 
-`ifdef OP_END
+`ifdef OP_HANG
+  localparam [1:0] OP = 2'd0;
+  localparam WORST_RD = 0, WORST_IDLE = 18;
+`ifndef IDLE_BY
+  `define IDLE_BY 18
+`endif
+`define RD_BY 0
+`elsif OP_END
   localparam [1:0] OP = 2'd2;
   localparam WORST_RD = 9, WORST_IDLE = 24;
 `ifndef RD_BY
@@ -71,9 +83,14 @@ module fuzz_budget_formal (input wire clk);
   reg  tk_q = 1'b0;
   always @(posedge clk) tk_q <= (tk_n != 2'd0);
   always @* if (tk_q) assume (tk_n == 2'd0);
+`ifdef OP_HANG
+  // the hang: a fatal abort (event bit 6, ABORT) at T0 while armed; no op follows
+  wire [10:0] ev = (t >= Q && t < T0) ? (ev_f & ~11'h040) : (t == T0) ? (ev_f | 11'h040) : 11'd0;
+  wire cmd_v = 1'b0;
+`else
   wire [10:0] ev = (t >= Q && t < T0) ? (ev_f & ~11'h040) : 11'd0;   // bit 6: ABORT
-
   wire cmd_v = (t == T0);
+`endif
 
   wire        armed_o, res_v, busy, on, hc, irq, clearing;
   wire [7:0]  byte_o, hrd_b;
@@ -108,6 +125,9 @@ module fuzz_budget_formal (input wire clk);
 `ifdef OP_END
     assume (armed_o);
 `endif
+`ifdef OP_HANG
+    assume (armed_o);
+`endif
   end
 
   // rd: the first res_v from k = 1; idle: the first cycle from k = 2 with busy 0
@@ -120,11 +140,15 @@ module fuzz_budget_formal (input wire clk);
   wire idle_now = t > T0 && !busy && !idle_seen;
 
   always @* begin
+`ifndef OP_HANG
     if (t >= T0 && k == RD_BY) assert (rd_seen || res_v);
+`endif
     if (t >= T0 && k == IDLE_BY) assert (!busy);
   end
   always @* begin
+`ifndef OP_HANG
     cover (rd_now && k == WORST_RD);
+`endif
     cover (idle_now && k == WORST_IDLE);
   end
 endmodule
