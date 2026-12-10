@@ -247,6 +247,10 @@ def run(oracle: Oracle, iters: int, cfg: FuzzConfig, seeds: dict, on_iter=None,
     as the looping image drives it. `on_iter(it, unit, msg, seen)` after each, `it` counting from
     the campaign's start. `unit`: carry on with it for `iters` more (`cfg` and `seeds` unused), as
     the chip does when the image is run again without resetting the unit."""
+    if (cfg.length_mode, cfg.length) != ("fixed", oracle.dev.length):
+        raise ValueError(f"the loop sends {oracle.dev.length} bytes in fixed mode: FZ_LEN {cfg.length}, "
+                         f"{cfg.length_mode} mode would change what the device sees, which the oracle "
+                         "doesn't model")
     unit = unit or load(FuzzUnit(cfg), seeds)
     for _ in range(iters):
         unit.next()

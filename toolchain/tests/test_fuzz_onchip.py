@@ -78,23 +78,44 @@ def test_the_baseline_pins_the_seed_in_every_slot_so_nothing_is_saved():
     assert {f.kind for f in unit.history} == {"new", "hang not saved"}
 
 
+# bus-fuzzer.md §7.3's learning rows: per seed, (iteration the planted behaviour is first reached,
+# coverage at 30K)
+TABLE_7_3 = {
+    "unlock": {0x1D2C: (16005, 29), 0x5EED: (17016, 28), 0x7A3B: (7063, 28), 0xACE1: (9246, 30), 0xBEEF: (26858, 31)},
+    "hang": {0x1D2C: (631, 16), 0x5EED: (2014, 15), 0x7A3B: (5947, 15), 0xACE1: (3174, 15), 0xBEEF: (5187, 14)},
+    "magic": {s: (None, 1) for s in SEEDS},
+}
+TABLE_7_3["leak"] = TABLE_7_3["unlock"]
+
+
 @pytest.mark.skipif(not os.environ.get("FUZZ_LONG"), reason="~2 min: FUZZ_LONG=1")
-def test_on_the_chips_loop_learning_finds_what_the_baseline_does_not():
+def test_on_the_chips_loop_learning_gives_the_7_3_table_and_the_baseline_finds_nothing():
     """bus-fuzzer.md §7.3's gate condition on the image the chip runs: 30K iterations, stage 1's
-    seeds. Learning reaches the planted behaviour of each device with partial feedback in every
-    seed; the baseline (the seed in all 32 slots, pinned) in none; neither finds magic."""
+    seeds. Learning gives §7.3's learning rows cell for cell; the baseline the chip can run (the
+    seed in all 32 slots, pinned) reaches no planted behaviour."""
     for name in DEVICES:
         dev = DEVICES[name]()
         oracle = onchip.Oracle(dev)
         for baseline in (False, True):
-            hits = 0
             for s in SEEDS:
                 found = []
-                onchip.run(oracle, 30_000, onchip.config(dev, s), onchip.zero_seeds(dev, pinned=baseline),
-                           on_iter=lambda it, u, m, seen: found or not dev.reached(m) or found.append(it))
-                hits += bool(found)
-            want = 0 if baseline or name == "magic" else len(SEEDS)
-            assert hits == want, (name, baseline, hits)
+                u = onchip.run(oracle, 30_000, onchip.config(dev, s), onchip.zero_seeds(dev, pinned=baseline),
+                               on_iter=lambda it, u, m, seen: found or not dev.reached(m) or found.append(it))
+                got = (found[0] if found else None, u.coverage)
+                if baseline:
+                    assert got[0] is None, (name, hex(s), got)
+                else:
+                    assert got == TABLE_7_3[name][s], (name, hex(s), got)
+
+
+def test_the_oracle_refuses_what_it_does_not_model():
+    """It runs the loop's fixed-length messages: wire mode (src = FZ sends the length first) or
+    another FZ_LEN would change what the device sees."""
+    dev = DEVICES["unlock"]()
+    orc = onchip.Oracle(dev)
+    for cfg in (onchip.config(dev, 1, length_mode="wire"), onchip.FuzzConfig(seed=1, length=8)):
+        with pytest.raises(ValueError):
+            onchip.run(orc, 1, cfg, onchip.zero_seeds(dev))
 
 
 def test_a_campaign_in_chunks_is_the_campaign_whole():

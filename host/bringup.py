@@ -627,7 +627,9 @@ def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool 
     dev = DEVICES[device]()
     cfg = onchip.config(dev, seed)
     seeds = seeds or onchip.zero_seeds(dev, pinned=baseline)
-    oracle = _ORACLES.setdefault(device, onchip.Oracle(dev))
+    if device not in _ORACLES:
+        _ORACLES[device] = onchip.Oracle(dev)
+    oracle = _ORACLES[device]
     every = every or iters
     chunks = [every] * (iters // every) + ([iters % every] if iters % every else [])
     images = {n: onchip.compile_loop(dev, n) for n in set(chunks)}
@@ -884,7 +886,8 @@ def main() -> None:
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
     ap.add_argument("--seed", type=num, default=None,
                     help="random, fuzz: the first recipe seed; campaign: the LFSR seed (0xACE1)")
-    ap.add_argument("--device", default="unlock", help="campaign: unlock, leak, hang or magic")
+    ap.add_argument("--device", default="unlock",
+                    help="campaign: unlock, leak, hang or magic (campaign-table runs every device, both ways)")
     ap.add_argument("--iters", type=int, default=30_000, help="campaign, campaign-table: iterations per run")
     ap.add_argument("--baseline", action="store_true", help="campaign: every slot pinned, so nothing is learnt")
     ap.add_argument("--every", type=int, default=None,
