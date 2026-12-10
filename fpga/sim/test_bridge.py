@@ -407,6 +407,28 @@ async def test_measure_layer_times_a_sources_pulses(dut):
     got = await bridge(bringup.layer_measure)(chip, 3, [1, 10, 100], 600.0)
     assert got == widths, got
 
+
+@cocotb.test()
+async def test_campaign_external_layer_fuzzes_a_device_on_pmod_jb(dut):
+    """Demo step 13 against a device outside the chip, with host/bringup.py's own code
+    (campaign_external through the bridge): engine 0 alone runs the external loop image on JB
+    pins 1-4 and 7, against a model of fpga/arduino/fuzz_target playing the hang device. 3
+    iterations seeded so the second hangs: the device never moves RDY, engine 0 times out (1 ms),
+    the unit saves the message pinned and raises CS, and the third iteration runs. The chip's
+    corpus then holds the hang input, which reaches the hang device's planted state."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()   # puts the toolchain on the path
+    from emu.fuzz.devices import DEVICES
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    frames = []
+    cocotb.start_soon(fuzz_target(dut, DEVICES["hang"](), frames))
+    seeds = {0: (bytes(4), 15, False), 1: (bytes([0x5A, 0xC3, 0, 0]), 15, False)}
+    r = await bridge(bringup.campaign_external)(chip, "hang", 3, 0xEE, seeds=seeds)
+    assert r["halted"] and r["curve"][-1][0] == 3 and r["curve"][-1][3] == 3, r
+    assert [h for _, h in frames] == [False, True, False], frames
+    assert len(r["pinned"]) == 1 and set(r["pinned"]) <= set(r["planted"]), r
+
 FZ_EARLY_PAIR = (60082, 60086)   # host/test_emu_host.py pins these against emu/gen
 
 
@@ -583,7 +605,6 @@ async def spi_flash(dut, ident, log, cs=0, sck=1, mosi=2, miso=3):
         pull(dut, 'flash', miso, False)
 
 
-
 async def pulse_source(dut, widths, gap=2000, pin=0):
     """A pulse source on JB pin `pin`, held low, then high for each of `widths` clk in turn, `gap`
     clk apart, once engine 0 runs (a microcontroller's timer output, demo step 12)."""
@@ -594,6 +615,55 @@ async def pulse_source(dut, widths, gap=2000, pin=0):
         await ClockCycles(dut.clk, w)
         pull(dut, "pulse", pin, True)
         await ClockCycles(dut.clk, gap)
+
+
+async def fuzz_target(dut, dev, log, latency=200, sck=0, mosi=1, miso=2, cs=3, rdy=4):
+    """fpga/arduino/fuzz_target as the chip sees it: `dev`, a TableDevice of emu/fuzz/devices.py,
+    as an SPI peripheral in mode 0 with a ready line. Per byte: shift it in on SCK's rises, step
+    the state, put the reply's MSB on MISO, wait `latency` clk (plus the leak device's delay), and
+    move RDY (rise, fall, ...); then shift the reply out, a bit after each SCK fall. A hang state
+    never moves RDY again. CS rising ends the frame at once: state 0, RDY low, MISO let go.
+    `log` gets each frame's (bytes, hung)."""
+    leak = {1: 400, 2: 1200, 3: 2800}      # the sketch's 10, 30, 70 us at 40 MHz
+    pull(dut, "fz", rdy, True)
+    while True:
+        while jb(dut, cs):
+            await ClockCycles(dut.clk, 1)
+        st, i, got, hung, prev, n, b = 0, 0, [], False, jb(dut, sck), 0, 0
+        phase, wait, out = "in", 0, []
+        while not jb(dut, cs):
+            await ClockCycles(dut.clk, 1)
+            s = jb(dut, sck)
+            rise, fall = s and not prev, prev and not s
+            prev = s
+            if phase == "in" and rise:
+                b, n = b << 1 | jb(dut, mosi), n + 1
+                if n == 8:
+                    got.append(b)
+                    st = dev.rules.get(st, {}).get(b, dev.default.get(st, 0))
+                    if st in dev.halt:
+                        hung, phase = True, "dead"
+                    else:
+                        r = dev.reply.get(st, 0)
+                        out = [r >> k & 1 for k in range(7, -1, -1)]
+                        pull(dut, "fz", miso, out.pop(0) == 0)
+                        phase, wait = "ready", latency + (leak.get(st, 0) if dev.delay else 0)
+            elif phase == "ready":
+                wait -= 1
+                if wait <= 0:
+                    pull(dut, "fz", rdy, i % 2 == 1)        # rise for byte 0, fall for byte 1, ...
+                    phase, n = "out", 0
+            elif phase == "out":
+                if rise:
+                    n += 1
+                elif fall and out:
+                    pull(dut, "fz", miso, out.pop(0) == 0)
+                if n == 8 and fall:
+                    pull(dut, "fz", miso, False)
+                    i, n, b, phase = i + 1, 0, 0, "in"
+        pull(dut, "fz", rdy, True)
+        pull(dut, "fz", miso, False)
+        log.append((bytes(got), hung))
 
 @cocotb.test()
 async def test_uart_rx_layer_receives_a_devices_bytes(dut):

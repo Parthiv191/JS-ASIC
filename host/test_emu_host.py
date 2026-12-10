@@ -482,3 +482,15 @@ def test_campaign_in_chunks_reruns_the_image_and_compares_the_unit_after_each(mo
     r = bringup.campaign_run(chip, "unlock", 5, 0xACE1, every=2)
     assert units == [2, 4, 5] and [c[0] for c in r["curve"]] == [2, 4, 5]
     assert chip.ops.count("load") == 3 and chip.ops.count((bringup.FZ + bringup.FZ_CTRL, [0b11])) == 1
+
+
+def test_campaign_external_runs_engine_0_alone_on_the_pins_and_reads_what_it_found():
+    """The device is outside the chip: engine 0 only, no LOOPBACK, the external image (SCK 1 MHz,
+    a 1 ms RDY timeout); the result is read from the chip chunk by chunk, with no model."""
+    import bringup
+    chip = CampaignChip()
+    r = bringup.campaign_external(chip, "unlock", 5, 0xACE1, every=2)
+    assert r["halted"] and [c[0] for c in r["curve"]] == [2, 4, 5]
+    i = chip.ops.index("load")
+    assert chip.ops[i + 1:i + 4] == [("role", 0, 0), (bringup.PIN_CTRL, [0b00]), ("run", 0b01)]
+    assert not any(op == ("run", 0b11) or op == (bringup.PIN_CTRL, [0b10]) for op in chip.ops)

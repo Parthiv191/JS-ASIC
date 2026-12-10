@@ -128,3 +128,30 @@ def test_a_campaign_in_chunks_is_the_campaign_whole():
     for n in (100, 100, 50):
         u = onchip.run(orc, n, cfg, seeds, unit=u, on_iter=lambda it, *_: its.append(it))
     assert unit_state(u) == unit_state(whole) and its == list(range(1, 251))
+
+
+@pytest.mark.parametrize("name", list(DEVICES))
+def test_the_external_image_compiles_with_every_rule_and_times_out_at_1_ms(name):
+    """campaign-external: engine 0 alone, the device outside the chip (fpga/arduino/fuzz_target):
+    SCK 1 MHz and a 1 ms RDY timeout, every T rule on (the dev party is a stub that replies 0)."""
+    img = onchip.compile_loop(DEVICES[name](), 10, external=True)
+    prof = {p.name: p for p in img.profiles}
+    assert prof["HALF"].nom == onchip.EXT_HALF == 20 and prof["RDY"].max == onchip.EXT_RDY_MAX == 40_000
+    assert [ln.name for ln in img.lines] == ["sck", "mosi", "miso", "cs", "rdy"]   # IO0-IO4: JB 1-4, 7
+
+
+def test_the_external_image_fuzzes_a_device_that_answers_slower_than_the_chips():
+    """The external ctrl against the on-chip loop's device on engine 1 (another SCK, its own RDY
+    times) on the model: every iteration completes, nothing is logged on engine 0, and the unit
+    learns: new fingerprints are saved, among them a message two bytes into unlock's key."""
+    from emu.fuzz.unit import FuzzUnit
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    dev, n = DEVICES["unlock"](), 120
+    unit = onchip.load(FuzzUnit(onchip.config(dev, 0x1234)), near_seeds("unlock"))
+    s = System([EngineSpec(onchip.compile_loop(dev, n, external=True), Role.P0, fuzz=unit),
+                EngineSpec(onchip.compile_loop(dev, n), Role.P1, engine=1)])
+    tr = s.run(5_000 * n)
+    assert tr.quiescent and tr.engines[0].halted and unit.stats.iterations == n
+    assert not tr.engines[0].events and unit.stats.saves >= 3, (tr.engines[0].events, unit.stats)
+    assert any(2 in dev.path(m) for _, m, _, _ in unit.corpus())
