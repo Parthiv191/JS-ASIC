@@ -374,3 +374,22 @@ def test_fz_setup_clears_and_resets_the_unit_and_waits_for_it():
     ctrl = [f for f in port.frames if f[0] == 0x00 and (f[1] << 8 | f[2]) == bringup.FZ + bringup.FZ_CTRL]
     assert [f[3:] for f in ctrl] == [bytes([0b11])]
     assert port.mem[bringup.FZ + bringup.LFSR_SEED] == 0x34 and port.mem[bringup.FZ + bringup.LFSR_SEED + 1] == 0x12
+
+
+def test_debug_layers_programs_and_records_come_from_the_model():
+    """F10: the capture cases have records to check (the I2C target's BUS, DATA and MEAS), within
+    the first 3000 clk so no TIME_EXT is needed for the model's first record; the DBG_HALT program
+    counts to `iters` and halts."""
+    import bringup
+    from emu.capture import T_BUS, T_DATA, records
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    for case, eng in bringup.CAPTURE_CASES:
+        img, roles, words, t = bringup.library_case(case, Role.P0)
+        recs, lost = records(t, eng, img, roles[eng])
+        assert lost == 0 and len(recs) >= 4 and recs[0][1] is None
+        assert T_DATA in {r[0] for r in recs}
+        assert case != "i2c_reg" or T_BUS in {r[0] for r in recs}
+    img = bringup.count_image(5, delay=10)
+    et = System([EngineSpec(img, Role.P0)]).run(10_000).engines[0]
+    assert et.halted and et.regs[1] == 5

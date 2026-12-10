@@ -363,6 +363,19 @@ async def test_fuzz_layer_as_bringup_runs_it(dut):
     assert tally["programs"] == 2 and tally["findings"] > 0
 
 
+
+@cocotb.test()
+async def test_debug_layer_as_bringup_runs_it(dut):
+    """F10 with host/bringup.py's own code (layer_debug through the bridge): the capture log of
+    engine 1 on two LOOPBACK library runs (an I2C register read, a UART frame) against the model's
+    records; then DBG_HALT on a running engine, readback frozen, and the resumed run ending as the
+    model's, NOW at HALT included (100 rounds: the host's DBG_HALT lands within the run here)."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    await bridge(bringup.layer_debug)(chip, 100)
+
 FZ_EARLY_PAIR = (60082, 60086)   # host/test_emu_host.py pins these against emu/gen
 
 
