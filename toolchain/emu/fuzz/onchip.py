@@ -1,0 +1,268 @@
+"""The campaign on the chip (bus-fuzzer.md §4, demo step 13): engine 0 fuzzes engine 1, both
+running one looping image, with no host in the loop.
+
+Stage 1 (`campaign.py`) runs each iteration on a fresh model `System`, the TX FIFO standing in
+for `src = FZ`. Here the same devices run as the chip runs them:
+
+- **The loop.** ctrl (engine 0, the fuzzer) runs `fz.next`, sends the staged bytes with
+  `XFER src = FZ`, follows the device's RDY and replies (the auto-tokens), and runs `fz.end`; the
+  device (engine 1) answers from its state table. ctrl counts `iters` iterations in r6 and
+  halts; the device is left waiting for the next START.
+- **The bus.** SPI with a ready line, as stage 1, under SELECT (isa §4.7): CS rising is a STOP,
+  and every device step has ABORT, so a STOP mid-frame is a bus exit back to the frame start,
+  where the device waits for the next START: the reset prefix of §4.
+- **A hang.** A device state in `halt` makes the device stall (`Timing.hang` cycles) before RDY,
+  past ctrl's RDY timeout: ctrl's bounded RDY wait (with ABORT) times out, a fatal abort while
+  armed. At `abort_pc` ctrl waits out the stall and raises CS (a COND STOP); the device, waiting
+  for SCK by then, bus-exits to `abort_pc`, where the STOP's flag completes its COND STOP at once.
+
+`Oracle` runs one iteration of the image per distinct device `key` on the model (the fuzz unit
+replaced by a probe that stages the given message and records what reaches the unit), and
+`run` drives the model's `FuzzUnit` from it: the whole campaign at stage 1's speed. A test
+checks it against the looping image run whole on the model, with the real unit attached.
+"""
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+
+from ..compiler import compile_desc
+from ..desc import Description
+from ..image import Image
+from ..isa import INF, Role
+from ..model.system import EngineSpec, System
+from ..protocols import slack
+from .devices import DEVICES, H, LEAK_RDY_MAX, RDY_MAX, TableDevice
+from .unit import ENERGY_MAX, SLOTS, FuzzConfig, FuzzUnit
+
+ITER_REG = "r6"
+HANG_MARGIN = 64        # the stall past ctrl's RDY timeout, and ctrl's wait past the stall
+
+
+@dataclass(frozen=True)
+class Timing:
+    rdy_nom: int
+    rdy_max: int        # ctrl's RDY timeout (the profile's max)
+    hang: int           # the stalled device's delay before RDY
+    recover: int        # ctrl's wait at abort_pc before it raises CS
+
+
+def timing(dev: TableDevice) -> Timing:
+    if dev.delay:
+        nom, mx = H, LEAK_RDY_MAX
+    else:
+        nom = dev._rdy_nom()
+        mx = RDY_MAX * nom
+    hang = mx + HANG_MARGIN
+    return Timing(nom, mx, hang, hang + HANG_MARGIN)
+
+
+def build(dev: TableDevice, iters: int, ppm: int = 20000) -> Description:
+    """The looping campaign image for `dev`: `iters` iterations, then ctrl halts."""
+    if not 1 <= iters < 0xFFFF:
+        raise ValueError("iters must be 1..65534 (r6 counts them)")
+    t = timing(dev)
+    d = Description(f"{dev.name}_loop", parties=("ctrl", "dev"), tolerance_ppm=ppm)
+    sck = d.line("sck", owner="ctrl", idle=0)
+    mosi = d.line("mosi", owner="ctrl", idle=0)
+    miso = d.line("miso", owner="dev", idle=0)
+    cs = d.line("cs", owner="ctrl", idle=1)
+    rdy = d.line("rdy", owner="dev", idle=0)
+    d.bus("select", cs)
+    half = d.profile("HALF", nom=H, min=max(1, H - slack(H, ppm)), max=INF)
+    su = d.profile("CS_SU", nom=2 * H)
+    wait = d.profile("WAIT", nom=H, min=0, max=INF)
+    rp = d.profile("RDY", nom=t.rdy_nom, min=1, max=t.rdy_max)
+    out_l = d.lane("out", data=mosi, clk=sck)
+    in_l = d.lane("in", data=miso, clk=sck)
+    d.li(ITER_REG, iters)
+    d.br("frame")
+    # abort_pc. ctrl comes here after a hang, with CS still low: it waits out the stalled device
+    # and ends the frame. The device, in its next step by then, bus-exits here, and its COND STOP
+    # completes at once on the STOP flag that sent it (isa §4.7).
+    d.abort_to("cut")
+    d.label("cut")
+    with d.only("ctrl"):
+        d.raw_delay(t.recover)
+    d.cond("stop", owner="ctrl", prof=wait)
+    d.label("frame")
+    with d.only("dev"):
+        d.raw_set(rdy, 0)                # a bus exit may leave RDY high
+        d.li("r2", 0)
+    with d.only("ctrl"):                 # registers are tainted at abort_pc (R2-branch): ctrl counts alone
+        d.br("more", "nz", ITER_REG)
+        d.halt()
+        d.label("more")
+        d.alu("sub", ITER_REG, ITER_REG, 1)
+        d.fz_next("r0")
+    d.cond("start", owner="ctrl", prof=wait)
+    d.hold(cs, 0, owner="ctrl", prof=su)
+    for i in range(dev.length):
+        d.xfer(8, out_l, owner="ctrl", prof=half, src="fz", dst="r1", msb_first=True, abort=True)
+        with d.only("dev"):
+            dev._logic(d, i, stall=t.hang)
+        d.cond("rise" if i % 2 == 0 else "fall", rdy, owner="dev", prof=rp, abort=True)
+        d.xfer(8, in_l, owner="dev", prof=half, src="r4", dst="r5", msb_first=True, abort=True)
+    d.cond("stop", owner="ctrl", prof=wait)
+    with d.only("ctrl"):
+        d.fz_end("r1")
+    if dev.length % 2:
+        d.cond("fall", rdy, owner="dev", prof=wait)
+    d.br("frame")
+    return d
+
+
+def compile_loop(dev: TableDevice, iters: int, ppm: int = 20000) -> Image:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # a device that is late by design (delays, stalls) is compiled without the T rules, as
+        # in stage 1: they would rightly flag its OVERRUN
+        return compile_desc(build(dev, iters, ppm), check_timing=not (dev.delay or dev.halt))
+
+
+# ---- the model: the whole loop, and the oracle ------------------------------------------
+MAX_TICKS_PER_ITER = 20_000
+
+
+def load(unit: FuzzUnit, seeds: dict) -> FuzzUnit:
+    for slot, (data, energy, pinned) in seeds.items():
+        unit.load(slot, bytes(data), energy, pinned)
+    return unit
+
+
+def zero_seeds(dev: TableDevice, pinned: bool = False) -> dict:
+    """Stage 1's corpus: one all-zero seed in slot 0 at energy 15. `pinned` gives the baseline
+    the chip can run: the seed in all 32 slots, pinned, so nothing is ever saved or evicted and
+    every message is a mutation of the seed (bus-fuzzer.md §3: new with every slot pinned is
+    logged with no slot)."""
+    if pinned:
+        return {k: (bytes(dev.length), ENERGY_MAX, True) for k in range(SLOTS)}
+    return {0: (bytes(dev.length), ENERGY_MAX, False)}
+
+
+def config(dev: TableDevice, seed: int, **kw) -> FuzzConfig:
+    return FuzzConfig(seed=seed, length=dev.length, **kw)
+
+
+def run_model(dev: TableDevice, iters: int, cfg: FuzzConfig, seeds: dict, image: Image | None = None):
+    """The looping image run whole on the model, engine 0 with `cfg`'s unit loaded with `seeds`:
+    (the unit after the run, the trace)."""
+    img = image or compile_loop(dev, iters)
+    unit = load(FuzzUnit(cfg), seeds)
+    s = System([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1, engine=1)])
+    tr = s.run(MAX_TICKS_PER_ITER * (iters + 1))
+    if not tr.quiescent:
+        raise RuntimeError(f"{dev.name}: the loop did not settle in {MAX_TICKS_PER_ITER * (iters + 1)} ticks")
+    return unit, tr
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What one iteration gives the fuzz unit: its src = FZ reads, tokens, event kinds, and
+    whether it ended in a hang (a fatal abort while armed) instead of fz.end."""
+    reads: int
+    tokens: tuple[int, ...]
+    events: tuple[str, ...]
+    hang: bool
+
+
+class _Probe(FuzzUnit):
+    """Stands in for the unit for one iteration: fz.next stages `msg` as is; records the rest."""
+
+    def __init__(self, cfg: FuzzConfig, msg: bytes):
+        super().__init__(cfg)
+        self.msg, self.reads, self.toks, self.kinds, self.hung, self.ended = bytes(msg), 0, [], [], False, False
+
+    def next(self) -> int:
+        self.staging[:len(self.msg)] = self.msg
+        self.msg_len, self._rd, self.armed = len(self.msg), 0, True
+        self.stats.iterations += 1
+        return self.msg_len
+
+    def read_byte(self) -> int:
+        self.reads += 1
+        return super().read_byte()
+
+    def tok(self, b: int) -> None:
+        if self.armed:
+            self.toks.append(b & 0xFF)
+
+    def event(self, kind: str) -> None:
+        if self.armed:
+            self.kinds.append(kind)
+
+    def end(self) -> int:
+        self.ended, self.armed = self.armed or self.ended, False
+        return 0
+
+    def abort(self) -> None:
+        self.hung, self.armed = self.hung or self.armed, False
+
+
+def key(dev: TableDevice, msg: bytes) -> tuple:
+    """What the device's behaviour depends on, byte by byte: its state, and the rule byte that
+    matched (None for its default). The compare chain's length depends on that, which moves RDY
+    for a device that is late by design (`delay`). Ends at a halt (stall) state, after which
+    ctrl has aborted."""
+    s, out = 0, []
+    for b in msg[:dev.length]:
+        r = dev.rules.get(s, {})
+        out.append((s, b if b in r else None))
+        s = r.get(b, dev.default.get(s, 0))
+        if s in dev.halt:
+            break
+    return tuple(out)
+
+
+class Oracle:
+    """One iteration of the looping image per distinct `key`, on the model, cached."""
+
+    def __init__(self, dev: TableDevice, cfg: FuzzConfig | None = None, ppm: int = 20000):
+        self.dev, self.cfg = dev, cfg or config(dev, 1)
+        self.image = compile_loop(dev, 1, ppm)
+        self.cache: dict[tuple, Seen] = {}
+        self.runs = 0
+
+    def simulate(self, msg: bytes) -> Seen:
+        self.runs += 1
+        probe = _Probe(self.cfg, msg)
+        s = System([EngineSpec(self.image, Role.P0, fuzz=probe), EngineSpec(self.image, Role.P1, engine=1)])
+        tr = s.run(MAX_TICKS_PER_ITER * 2)
+        if not tr.quiescent or probe.hung == probe.ended:
+            raise RuntimeError(f"{self.dev.name}: {msg.hex()}: settled {tr.quiescent}, "
+                               f"hang {probe.hung}, fz.end {probe.ended}")
+        return Seen(probe.reads, tuple(probe.toks), tuple(probe.kinds), probe.hung)
+
+    def observe(self, msg: bytes) -> Seen:
+        k = key(self.dev, msg)
+        seen = self.cache.get(k)
+        if seen is None:
+            seen = self.cache[k] = self.simulate(msg)
+        return seen
+
+
+def run(oracle: Oracle, iters: int, cfg: FuzzConfig, seeds: dict, on_iter=None) -> FuzzUnit:
+    """The campaign at stage 1's speed: the model's unit driven by `oracle`, iteration by iteration,
+    as the looping image drives it. `on_iter(it, unit, msg, seen)` after each."""
+    unit = load(FuzzUnit(cfg), seeds)
+    for it in range(1, iters + 1):
+        unit.next()
+        msg = unit.staged()
+        seen = oracle.observe(msg)
+        for _ in range(seen.reads):
+            unit.read_byte()
+        for t in seen.tokens:
+            unit.tok(t)
+        for k in seen.events:
+            unit.event(k)
+        if seen.hang:
+            unit.abort()
+        else:
+            unit.end()
+        if on_iter is not None:
+            on_iter(it, unit, msg, seen)
+    return unit
+
+
+__all__ = ["build", "compile_loop", "timing", "Timing", "ITER_REG", "run_model", "Oracle", "Seen", "key", "run",
+           "config", "zero_seeds", "load"]

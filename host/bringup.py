@@ -8,6 +8,8 @@
     python bringup.py --port COM5 library  # layer 6: every library protocol in LOOPBACK, both ways
     python bringup.py --port COM5 random --programs 1000   # layer 6: random programs in LOOPBACK
     python bringup.py --port COM5 fuzz --programs 200      # layer 6: random programs with the fuzz unit
+    python bringup.py --port COM5 campaign --device unlock --iters 30000   # demo 13: a fuzz campaign
+    python bringup.py --port COM5 campaign-table           # demo 13: learning vs baseline, 5 seeds
     python bringup.py --port COM5 uart-tx  # layer 7: the library UART sends to a device (M1)
     python bringup.py --port COM5 uart-rx  # layer 7: the library UART receives from a device
     python bringup.py --port COM5 i2c-read --addr 0x50 --reg 0x00 --n 2   # demo step 8
@@ -592,6 +594,107 @@ def layer_fuzz(chip: Chip, programs: int = 50, seed: int = FUZZ_SEED) -> dict:
     return tally
 
 
+CAMPAIGN_SEEDS = (0xACE1, 0x5EED, 0x1D2C, 0xBEEF, 0x7A3B)   # stage 1's (emu/fuzz/campaign.py)
+_ORACLES: dict = {}
+
+
+def chip_corpus(chip: Chip) -> dict[int, bytes]:
+    """The fuzz unit's corpus as the chip holds it: slot -> message, for each nonempty slot."""
+    kb = bytes(chip.read(COL2 + 4 * K_BASE, NSLOTS))
+    lp = bytes(chip.read(COL2 + 4 * LP_BASE, 2 * NSLOTS))
+    out = {}
+    for k in range(NSLOTS):
+        ln, phys = lp[2 * k] & 0x3F, lp[2 * k + 1] & 0x3F
+        if kb[k] & 0x20 and ln:
+            out[k] = bytes(chip.read(COL2 + 4 * 8 * phys, ln))
+    return out
+
+
+def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool = False,
+                 wait: float = 120.0, polls: int = 1_000_000, seeds: dict | None = None) -> dict:
+    """One fuzz campaign on the chip (bus-fuzzer.md §4, demo step 13): emu/fuzz/onchip.py's looping
+    image, engine 0 the fuzzer and engine 1 the device under LOOPBACK, the unit set up as stage 1
+    sets it (one all-zero seed; `baseline`: that seed in all 32 slots, pinned, so the unit never
+    learns; or `seeds`, slot -> (data, energy, pinned)). Then the unit against the model's run of
+    the same campaign (fz_compare). Returns what it saw."""
+    from emu.fuzz import onchip
+    from emu.fuzz.devices import DEVICES
+    from emu.isa import Role
+    dev = DEVICES[device]()
+    cfg = onchip.config(dev, seed)
+    seeds = seeds or onchip.zero_seeds(dev, pinned=baseline)
+    img = onchip.compile_loop(dev, iters)
+    chip.write(SOFT_RESET, [0b11])
+    fz_setup(chip, cfg, seeds)
+    chip.load(img)
+    chip.set_role(0, Role.P0)
+    chip.set_role(1, Role.P1)
+    chip.write(PIN_CTRL, [0b10])
+    t0 = time.time()
+    chip.run(0b11)
+    for _ in range(polls):   # polls, not time: fpga/sim takes no simulated time to sleep
+        if chip.status(0)["halted"] or time.time() - t0 > wait:
+            break
+    secs = time.time() - t0
+    halted = chip.status(0)["halted"]
+    oracle = _ORACLES.setdefault(device, onchip.Oracle(dev))
+    found = []
+    unit = onchip.run(oracle, iters, cfg, seeds,
+                      on_iter=lambda it, u, msg, seen: found or not dev.reached(msg) or found.append(it))
+    diffs = [] if halted else [f"engine 0 still running after {secs:.0f} s"]
+    diffs += fz_compare(chip, unit)
+    corpus = chip_corpus(chip)
+    chip.run(0)
+    chip.write(PIN_CTRL, [0b00])
+    planted = {k: m for k, m in corpus.items() if dev.reached(m)}
+    return {"device": device, "seed": seed, "baseline": baseline, "iters": iters, "secs": secs,
+            "diffs": diffs, "found": found[0] if found else None, "planted": planted,
+            "coverage": unit.coverage, "saves": unit.stats.saves, "hangs": unit.stats.hangs,
+            "findings": unit.findings_count}
+
+
+def layer_campaign(chip: Chip, device: str = "unlock", iters: int = 30_000, seed: int = CAMPAIGN_SEEDS[0],
+                   baseline: bool = False) -> dict:
+    """Demo step 13 on the chip: one fuzz campaign against a device with a planted behaviour
+    (emu/fuzz/devices.py), its unit checked against the model after the run (corpus, bitmap,
+    findings, LFSR, staged message, status), and whether the corpus on the chip holds a message
+    that reaches the planted state."""
+    r = campaign_run(chip, device, iters, seed, baseline)
+    what = "baseline (every slot pinned)" if baseline else "learning"
+    print(f"     {device}, seed {seed:#06x}, {what}: {iters} iterations on the chip in {r['secs']:.2f} s")
+    check("the fuzz unit against the model's run (what differs)", r["diffs"], [])
+    print(f"     coverage {r['coverage']} fingerprints, {r['findings']} findings, {r['saves']} saves, "
+          f"{r['hangs']} hangs; the planted behaviour first reached at iteration {r['found']}")
+    if r["planted"]:
+        k, m = next(iter(r["planted"].items()))
+        print(f"ok   the corpus on the chip reaches it: slot {k}, {m.hex(' ')}")
+    else:
+        print(f"     no corpus slot on the chip reaches it")
+    return r
+
+
+def layer_campaign_table(chip: Chip, iters: int = 30_000, devices=None, seeds=CAMPAIGN_SEEDS) -> list[dict]:
+    """bus-fuzzer.md §7.3's table, run on the chip: per device and seed, learning against the
+    baseline. A cell is the iteration the planted behaviour was first reached (- if not), then the
+    coverage. Every run is also checked against the model, as layer_campaign checks one."""
+    from emu.fuzz.devices import DEVICES
+    rows = []
+    for device in devices or DEVICES:
+        for baseline in (False, True):
+            cells = []
+            for seed in seeds:
+                r = campaign_run(chip, device, iters, seed, baseline)
+                check(f"{device} {seed:#06x} {'baseline' if baseline else 'learning'}: what differs from the model",
+                      r["diffs"], [])
+                cells.append(r)
+                rows.append(r)
+            hit = sum(c["found"] is not None for c in cells)
+            print(f"| {device}, {'baseline' if baseline else 'learning'} | "
+                  + " | ".join(f"{c['found'] if c['found'] is not None else '–'} / {c['coverage']}" for c in cells)
+                  + f" | {hit}/{len(cells)} |")
+    return rows
+
+
 def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wait: float = 2.0) -> list[int]:
     """The library I2C register read (100 kHz at 40 MHz) as the controller on engine 0: SDA is IO0
     (JB pin 1) and SCL is IO1 (JB pin 2), open drain, with 2.2-4.7 kOhm pull-ups to 3.3 V (most
@@ -747,7 +850,7 @@ LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": laye
           "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
           "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
           "library": layer_library, "random": layer_random,
-          "fuzz": layer_fuzz}
+          "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table}
 
 
 def main() -> None:
@@ -763,7 +866,11 @@ def main() -> None:
     ap.add_argument("--link", choices=list(MONITOR_LINKS), default="uart", help="monitor: the link")
     ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
-    ap.add_argument("--seed", type=int, default=RANDOM_SEED, help="random: the first recipe seed")
+    ap.add_argument("--seed", type=num, default=None,
+                    help="random, fuzz: the first recipe seed; campaign: the LFSR seed (0xACE1)")
+    ap.add_argument("--device", default="unlock", help="campaign: unlock, leak, hang or magic")
+    ap.add_argument("--iters", type=int, default=30_000, help="campaign, campaign-table: iterations per run")
+    ap.add_argument("--baseline", action="store_true", help="campaign: every slot pinned, so nothing is learnt")
     args = ap.parse_args()
     chip = Chip.open(args.port)
     global QUIET
@@ -783,9 +890,14 @@ def main() -> None:
             elif name == "monitor":
                 LAYERS[name](chip, args.link, args.n)
             elif name == "random":
-                LAYERS[name](chip, args.programs, args.seed)
+                LAYERS[name](chip, args.programs, RANDOM_SEED if args.seed is None else args.seed)
             elif name == "fuzz":
-                LAYERS[name](chip, args.programs, FUZZ_SEED if args.seed == RANDOM_SEED else args.seed)
+                LAYERS[name](chip, args.programs, FUZZ_SEED if args.seed is None else args.seed)
+            elif name == "campaign":
+                LAYERS[name](chip, args.device, args.iters,
+                             CAMPAIGN_SEEDS[0] if args.seed is None else args.seed, args.baseline)
+            elif name == "campaign-table":
+                LAYERS[name](chip, args.iters)
             else:
                 LAYERS[name](chip)
     print(("\n" if args.repeat > 1 else "") + f"all checks passed ({args.repeat} run{'s' * (args.repeat > 1)})")
