@@ -284,3 +284,86 @@ def test_status_takes_viol_bits_first_viol_and_the_last_irq():
     quiet = status(SimpleNamespace(engines=[SimpleNamespace(events=[Event("BUS", 0, 1), Event("MARK", 1, 2, measured=9)])]),
                    0, img)
     assert (quiet.viol, quiet.first, quiet.irq, quiet.irq_id, quiet.err) == (0, None, False, 0, False)
+
+
+# ---------------------------------------------------------------- both of the chip's engines
+def _both(img, *more, **kw):
+    """The chip's engine 0 plays P0 and its engine 1 P1, a tick behind (isa §4.0); `more` run on
+    the model only."""
+    specs = [EngineSpec(img, Role.P0), EngineSpec(img, Role.P1, phase=1, engine=1), *more]
+    return replay(specs, 0, engine1=1, **kw)
+
+
+def test_replay_runs_both_engines_on_the_chip():
+    """With engine1 the RTL plays two model engines: each has its expected pulses in its own now
+    (engine 1's is the tick less 1), and the stimulus is the wire of every engine off the chip."""
+    img = _holds()
+    rep = _both(img)
+    t = rep.trace
+    assert rep.chip == (0, 1) and rep.expected == expected(t, 0) and rep.expected1 == expected(t, 1)
+    assert [et.cycle_tick[0] for et in t.engines] == [0, 1] and rep.expected1[0] == P(2, ISSUE, 0)
+    assert set(rep.stimulus) == {0xFF}   # P0 drives l, from the chip
+    specs = [EngineSpec(img, Role.P1), EngineSpec(img, Role.MON, phase=1, engine=1), EngineSpec(img, Role.P0)]
+    rep = replay(specs, 0, engine1=1)
+    assert rep.stimulus[:7] == [0xFF] * 3 + [0xFE] * 2 + [0xFF] * 2   # P0 off it: test_stimulus_is_the_peer_wire
+    rep = replay([EngineSpec(img, Role.P1), EngineSpec(img, Role.P0, phase=1, engine=1)], 0, engine1=1)
+    assert any(d[0] == 0 for d in rep.trace.engines[1].drives) and set(rep.stimulus) == {0xFF}   # P0 on engine 1
+
+
+@pytest.mark.parametrize("spec", [dict(phase=0, engine=1), dict(phase=1, engine=0),
+                                  dict(clock=(49, 50), phase=1, engine=1)])
+def test_replay_rejects_an_engine_1_not_a_tick_behind(spec):
+    """One RUN write starts engine 1 a clk after engine 0, on the same clock (isa §4.0)."""
+    img = _holds()
+    with pytest.raises(ValueError, match="engine 1"):
+        replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1, **spec)], 0, engine1=1)
+    with pytest.raises(ValueError, match="engine 1"):
+        replay([EngineSpec(img, Role.P0)], 0, engine1=0)
+
+
+def test_replay_rejects_engine_0_as_the_chips_engine_1():
+    with pytest.raises(ValueError, match="engine 0"):
+        replay([EngineSpec(_holds(), Role.P0, engine=1), EngineSpec(_holds(), Role.P1)], 0)
+
+
+def test_replay_takes_host_words_for_both_engines():
+    img = _holds()
+    rep = _both(img, tx={0: [1, 2], 1: [3, 4, 5, 6]})
+    assert (rep.tx, rep.tx1) == ([1, 2], [3, 4, 5, 6])
+    assert [et.tx_left for et in rep.trace.engines] == [2, 4]
+    with pytest.raises(ValueError, match="TX_DEPTH"):
+        _both(img, tx={1: [1, 2, 3, 4, 5]})
+
+
+def test_pins_of_both_engines_are_the_chips():
+    """architecture §2: uio_oe ORs the engines' drives and uio_out is the NOR of their pull-lows.
+    P0 (engine 0) pulls OD line l (pin 0) low on the wire at 3-4; P1 (engine 1) owns PP line m
+    (pin 1), idle 1 from its now 1 (tick 2), held 0 from 12, and pulls l low at 14-17."""
+    d = Description("t", parties=("a", "b"))
+    ln = d.line("l", "od", owner="shared", idle=1)
+    m = d.line("m", owner="b", idle=1)
+    p = d.profile("H", nom=4)
+    d.hold(ln, 0, owner="a", prof=p)
+    d.hold(ln, 1, owner="a", prof=p)
+    d.hold(m, 0, owner="b", prof=p)
+    d.hold(ln, 0, owner="b", prof=p)
+    d.hold(ln, 1, owner="b", prof=p)
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    t = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1, phase=1, engine=1)]).run(200)
+    assert pins(t, (0, 1), range(1, 19)) == ([(0, 0), (2, 2)] + [(3, 2)] * 2 + [(2, 2)] * 7 + [(2, 0)] * 2
+                                             + [(3, 0)] * 4 + [(2, 0)])
+
+
+def test_pins_two_pulls_on_one_line_read_0():
+    from emu.cosim import _drive
+    assert _drive(((0, None, None, 1), (0, 0, None, None))) == (0, 0, None, 1)
+    assert _drive(((None, 1),)) == (None, 1)
+
+
+def test_act_of_both_engines_is_either_running():
+    """ACT ORs the engines' running states (architecture §8); engine 1's come a tick later."""
+    t = _both(_holds()).trace
+    h0, h1 = t.engines[0].halt_cycle, t.engines[1].halt_cycle
+    assert h1 + 1 > h0 + 1   # engine 1 runs on past engine 0
+    assert act(t, (0, 1), range(-1, h1 + 6)) == [int(2 <= k <= h1 + 2) for k in range(-1, h1 + 6)]
