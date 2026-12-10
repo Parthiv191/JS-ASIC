@@ -1052,6 +1052,14 @@ module engine #(
       end
     end else if (lg_cnt == 4'd0) lg_rel = 1'b1;
     else lg_cnt_n = lg_cnt - 4'd1;
+    // DBG_HALT freezes the tracker with the engine's time (decisions 12-10): no release, and a
+    // pending count or edge wait carries on from where it stopped once the engine resumes. A new
+    // entry taken in the halt's cycle is registered, its release deferred.
+    if (dbg_h) begin
+      lg_rel = 1'b0;
+      if (!lg_rq) begin lg_wait_n = lg_wait; lg_cnt_n = lg_cnt; end
+      else if (lg_cmq && lg_c0q <= 4'd1) lg_cnt_n = 4'd0;   // it was due now: release on resume
+    end
   end
   // a drive of a held line this cycle cancels its release
   wire lg_x1 = (pd_en && c_pin == lg_p1) || (drv2_en && c_pin2 == lg_p1);
