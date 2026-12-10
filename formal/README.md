@@ -241,7 +241,7 @@ sby -f fuzz_budget.sby        # under a minute; needs no slang (YoWASP's yowasp-
 ```
 
 ## Keeping them current
-Nothing in CI runs these yet. On 12-04 two of the three proofs no longer elaborated: #91 changed
+CI's `formal` job runs `check.sh` on every push (#119). On 12-04 two of the three proofs no longer elaborated: #91 changed
 engine.v's ports, #92 and #100 added `capture.v` and `fuzz.v`, and engine.v now uses two names
 before declaring them (slang needs `--allow-use-before-declare`). Repaired, they pass again on
 `main`, and no RTL bug was behind any of it: the harnesses had to learn the anchor ages that a
