@@ -387,11 +387,12 @@ program sees.
   `fz.next` length of 0 means the unit is off.
 - `src = FZ` sends the next staged byte, one per XFER, taken when the step takes its source:
   an XFER with `n` < 8 sends its low `n` bits, and one with `n` > 8 sends the byte
-  zero-extended. In wire mode the length comes first. It reads 0 once the message is exhausted,
-  and always 0 without a unit (engine 1 included). The fuzzing party sends in every `src = FZ`
-  XFER (`R3-fz`): as its owner, or as the owner of a duplex lane's data2. Any other sender
-  reads 0. The unit serves a byte every 2 cycles, and an engine issues at most one step every
-  2 cycles (§4.0), so no program outruns it.
+  zero-extended. In wire mode the length comes first. It reads 0 once the message is exhausted;
+  before the first `fz.next` after power-up or FZ_CTRL.clear, when nothing is staged (not even
+  a length in wire mode); and always without a unit (engine 1 included). The fuzzing party sends
+  in every `src = FZ` XFER (`R3-fz`): as its owner, or as the owner of a duplex lane's data2.
+  Any other sender reads 0. The unit serves a byte every 2 cycles, and an engine issues at most
+  one step every 2 cycles (§4.0), so no program outruns it.
 - **While the unit is armed**, engine 0:
   - queues a step's tokens when it completes: what the engine received from the other party.
     - An XFER gives the bits of each data line the engine follows. On one data line that is

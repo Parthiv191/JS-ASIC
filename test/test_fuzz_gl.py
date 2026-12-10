@@ -10,6 +10,7 @@ co-sim's replay (pure Python):
   STAGE_DATA, the corpus and the bitmap;
 - test_fuzz_gl_reset: what FZ_CTRL bit 1 clears and keeps, then a campaign against the model;
 - test_fuzz_gl_reset_finding: FZ_CTRL bit 1 also clears FINDING[0..1];
+- test_fuzz_gl_read_before_next: src = FZ before the first fz.next after a clear reads 0;
 - test_fuzz_gl_slot_meta_mode1: a SLOT_META write while column 2 is the capture writer's;
 - test_fuzz_gl_read_busy: STAGE_DATA or FINDING read while the unit holds column 2: refused
   with host_err, and a retry reads it.
@@ -430,6 +431,28 @@ async def test_fuzz_gl_reset_finding(dut):
     assert unit.findings_count == 1, unit.log
     await check_unit(host, unit)
     assert (await fz_read(host, FINDING + 4, 4)) == [0] * 4, "FINDING[1] after the first finding past the reset"
+
+
+# ---------------------------------------------------------------- src = FZ before any fz.next
+@cocotb.test()
+async def test_fuzz_gl_read_before_next(dut):
+    """src = FZ before the first fz.next after FZ_CTRL.clear reads 0 (bus-fuzzer §7.2 #6), as the
+    model's fresh unit: ctl runs a disarmed fz.end (R3-fz wants an FZ op), then 6 src = FZ XFERs
+    into r2-r7. Staging after a clear is the spare buffer, written nonzero here, and the seed in
+    slot 29 makes the key word the unit read last (the scan after SLOT_META) nonzero too."""
+    cfg = FuzzConfig(seed=0x1D, length=8, bitmap_bits=1024)
+    host, unit = await echo_setup(dut, cfg, {29: (bytes(range(1, 9)), 15, False)})
+    await host.write_words(COL2 + 4 * 8 * 32, [int.from_bytes(bytes(0x80 | 4 * i + j for j in range(4)), "little")
+                                               for i in range(8)])
+    d = Description("fz_unstaged", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    with d.only("ctl"):
+        d.fz_end("r1")
+    for r in ("r2", "r3", "r4", "r5", "r6", "r7"):
+        d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst=r)
+    d.halt()
+    await run_owned(host, compile_desc(d, check_timing=False), unit)
 
 
 # ---------------------------------------------------------------- SLOT_META in MEM2_MODE 1

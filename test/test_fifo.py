@@ -13,9 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
 from emu.isa import CondKind, cond_operand
 
-from chip import (E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
-                  E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, SOFT_RESET,
-                  STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program,
+from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL,
+                  E_RXDATA, E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, MOSI, RUN, SCK,
+                  SOFT_RESET, STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program,
                   wait_halted, write_tables)
 
 HALT = Instr(Op.HALT)
@@ -51,15 +51,26 @@ async def tx_write(host, values):
     await host.write(ENG0 + E_TXDATA, data, pair=True)
 
 
-async def rx_read(host, n):
+async def rx_read(host, n, eng=0):
     """n words of RXDATA in one pair-mode frame; each pops once its high byte has shifted out."""
-    b = await host.read(ENG0 + E_RXDATA, 2 * n, pair=True)
+    b = await host.read(ENG0 + 0x100 * eng + E_RXDATA, 2 * n, pair=True)
     return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
 
 
-async def counts(host):
-    c = await eng_read(host, E_FIFO_COUNTS)
+async def counts(host, eng=0):
+    c = await eng_read(host, E_FIFO_COUNTS, 1, eng)
     return c & 0x0F, c >> 4   # (tx, rx)
+
+
+async def start_pushes(host, vals, run):
+    """Load a program that PUSHes `vals` and HALTs, and start the engines in `run` (RUN's bits).
+    Host writes only: no read frame touches RXDATA's snapshot."""
+    prog = []
+    for v in vals:
+        prog += [li(1, v), push(1)]
+    await host.write(RUN, [0])
+    await host.write_words(COL1, words(prog + [HALT]))
+    await host.write(RUN, [run])
 
 
 @cocotb.test()
@@ -295,3 +306,97 @@ async def test_rxdata_read_during_push(dut):
         if (lo, hi, left) not in ((0, 0, 1), (0xCD, 0xAB, 0)):
             bad.append((n, hex(lo), hex(hi), left))
     assert not bad, f"RXDATA (delay, lo, hi, RX count after): {bad}"
+
+
+@cocotb.parametrize(eng=[0, 1])
+async def test_rxdata_readahead_leaves_no_snapshot(dut, eng):
+    """A 1-byte read at 0x30 fetches 0x31 and 0x32 ahead and sends neither. RXDATA's low byte was
+    never sent, so a later frame starting at the high byte reads 0 and pops nothing (architecture
+    §4: read-ahead has no side effects). Whole reads still pop one word each, normal or paired."""
+    base = ENG0 + 0x100 * eng
+    await reset(dut)
+    host = Host(dut)
+    await start_pushes(host, [0x1234, 0x5678, 0x9ABC], 1 << eng)
+    await wait_halted(host, eng)
+    await host.read(base + 0x30, 1)
+    assert await host.read(base + E_RXDATA + 1, 1) == [0x00]
+    assert await counts(host, eng) == (0, 3)
+    assert await host.read(base + E_RXDATA, 2) == [0x34, 0x12]
+    assert await counts(host, eng) == (0, 2)
+    assert await rx_read(host, 2, eng) == [0x5678, 0x9ABC]
+    assert await counts(host, eng) == (0, 0)
+
+
+@cocotb.parametrize(eng=[0, 1])
+async def test_rxdata_cut_low_byte_then_soft_reset(dut, eng):
+    """A read of RXDATA cut right after its address, then SOFT_RESET and a new PUSH, with no read
+    in between (formal/host_fifo's trace, #94): a read starting at the high byte reads 0 and
+    leaves the new word for a whole read."""
+    base = ENG0 + 0x100 * eng
+    await reset(dut)
+    host = Host(dut)
+    await start_pushes(host, [0x1111], 1 << eng)
+    await wait_halted(host, eng)
+    await host.frame([0x80, base >> 8, E_RXDATA])
+    await host.write(SOFT_RESET, [1 << eng])
+    await start_pushes(host, [0xBEEF], 1 << eng)
+    await ClockCycles(dut.clk, 100)
+    assert await host.read(base + E_RXDATA + 1, 1) == [0x00]
+    assert await counts(host, eng) == (0, 1)
+    assert await host.read(base + E_RXDATA, 2) == [0xEF, 0xBE]
+    assert await counts(host, eng) == (0, 0)
+
+
+async def read_cut_early(host, addr, lead):
+    """A read's CMD and address, then CS_N up `lead` clk after the last SCK rise, for 4 clk. With
+    lead < half, CS rises while SCK is high, which architecture §4 forbids: the fetch's capture
+    then lands after CS has fallen again."""
+    clk, h = host.dut.clk, host.half
+    host._set(CS_N, 0)
+    await ClockCycles(clk, h)
+    bits = [(b >> i) & 1 for b in (0x80, addr >> 8, addr & 0xFF) for i in range(7, -1, -1)]
+    for k, bit in enumerate(bits):
+        host._set(MOSI, bit)
+        await ClockCycles(clk, h)
+        host._set(SCK, 1)
+        if k == len(bits) - 1:
+            break
+        await ClockCycles(clk, h)
+        host._set(SCK, 0)
+    await ClockCycles(clk, lead)
+    host._set(CS_N, 1)
+    host._set(SCK, 0)
+    await ClockCycles(clk, 4)
+
+
+@cocotb.test()
+async def test_rxdata_capture_after_cs_rise(dut):
+    """A low-byte fetch whose capture lands after its frame ended (CS high and low again) belongs
+    to no frame: the next frame, starting at the high byte, reads 0 and pops nothing."""
+    bad = []
+    for lead in (1, 2, 3):
+        await reset(dut)
+        host = Host(dut)
+        await start_pushes(host, [0x2468], 1)
+        await wait_halted(host)
+        await read_cut_early(host, ENG0 + E_RXDATA, lead)
+        hi = await host.read(ENG0 + E_RXDATA + 1, 1)
+        left = (await counts(host))[1]
+        if (hi, left) != ([0x00], 1):
+            bad.append((lead, hi, left))
+    assert not bad, f"(CS lead, high byte, RX count after): {bad}"
+
+
+@cocotb.test()
+async def test_rxdata_snapshot_stays_with_its_engine(dut):
+    """A check, not a repro: engine 0's RXDATA low-byte snapshot never serves engine 1's high
+    byte. Both engines hold one word; a read-ahead fetch of engine 0's low byte, then a read of
+    engine 1's high byte alone, reads 0 and pops neither."""
+    await reset(dut)
+    host = Host(dut)
+    await start_pushes(host, [0x7E57], 3)
+    await wait_halted(host, 0)
+    await wait_halted(host, 1)
+    await host.read(ENG0 + 0x30, 1)
+    assert await host.read(ENG0 + 0x100 + E_RXDATA + 1, 1) == [0x00]
+    assert (await counts(host, 0))[1] == 1 and (await counts(host, 1))[1] == 1

@@ -49,7 +49,7 @@ if not GL:
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
     emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
     from emu.isa import INF, Role  # noqa: E402
-    from emu.model.system import EngineSpec  # noqa: E402
+    from emu.model.system import EngineSpec, Glitch  # noqa: E402
     from emu.protocols import slack  # noqa: E402
 
 
@@ -537,6 +537,71 @@ async def test_fuzz_send(dut):
     assert all(it["tokens"][-2:] == [0xA5, 0x5A] for it in st["iters"]), [it["tokens"] for it in st["iters"]]
 
 
+def fz_reads(n, staged=True):
+    """ctl: n 8-bit src = FZ XFERs on tx, dev following, between fz.next and fz.end; with
+    `staged` False, after a lone fz.end instead (disarmed, it does nothing; R3-fz wants an FZ op)."""
+    d = Description("fz_reads", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    with d.only("ctl"):
+        if staged:
+            d.fz_next("r0")
+        else:
+            d.fz_end("r1")
+    for _ in range(n):
+        d.xfer(8, tx, owner="ctl", prof=b, src="fz", dst="r2")
+    if staged:
+        with d.only("ctl"):
+            d.fz_end("r1")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+def nonzero_seeds(length):
+    """Every slot a seed of nonzero bytes, so no pick is empty and a stray byte shows on the wire."""
+    return {k: (bytes((37 * k + 11 * i + 5) & 0xFF | 1 for i in range(length)), 15, False) for k in range(NSLOTS)}
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(mode=["fixed", "wire"], length=[8, 32])
+async def test_fuzz_long_read(dut, mode, length):
+    """100 src = FZ XFERs in one iteration (a fixed frame padded with zeros), more than a 6-bit
+    count of them holds: every byte past the message reads 0 (isa §4.6), however many follow."""
+    cfg = FuzzConfig(seed=0x1D, length=length, length_mode=mode, bitmap_bits=BM_BITS)
+    await campaign(dut, cfg, nonzero_seeds(length), 1, img=fz_reads(100))
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(clear=["first", "again"], mode=["fixed", "wire"])
+async def test_fuzz_read_before_next(dut, clear, mode):
+    """src = FZ before the first fz.next after FZ_CTRL.clear reads 0, as the model's fresh unit
+    does (bus-fuzzer §2.1: garbage SRAM never reaches the wire). After a clear, staging is column
+    2's spare buffer, which no clear writes: here it holds nonzero bytes, and every slot is a seed,
+    so the key word the unit read last (the scan after SLOT_META) is nonzero too.
+    - "first": the first clear after reset (until one, the unit is off);
+    - "again": a clear after an iteration that sent 2 of its 8 bytes."""
+    cfg = FuzzConfig(seed=0x1D, length=8, length_mode=mode, bitmap_bits=BM_BITS)
+    seeds = nonzero_seeds(8)
+    spare = [int.from_bytes(bytes(0x80 | 4 * i + j for j in range(4)), "little") for i in range(8)]
+    if clear == "first":
+        await reset(dut)
+        host = Host(dut)
+        await host.write_words(COL2 + 4 * 8 * NSLOTS, spare)
+        await fz_setup(host, cfg, seeds)
+    else:
+        await campaign(dut, cfg, seeds, 1, img=fz_reads(2))
+        host = Host(dut)
+        await host.write(RUN, [0])
+        await fz_setup(host, cfg, seeds)
+        await host.write_words(COL2 + 4 * 8 * NSLOTS, spare)
+    img = fz_reads(40, staged=False)
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    rep = replay([EngineSpec(img, Role.P0, fuzz=FuzzUnit(cfg)), EngineSpec(img, Role.P1)], 0)
+    assert await run_iteration(dut, host, rep), "the module's first RUN: misaligned"
+
+
 # ---------------------------------------------------------------- forced collisions on column 2
 # fuzz.v's sequencer states that use column 2 (S_SCAN yields to the src = FZ refill already):
 # S_IDLE (fz.next's first key read), the pick, the copy, the point ops and their writes (in S_OP
@@ -757,6 +822,72 @@ async def test_fuzz_bus_exit_armed(dut):
     exits = [it for it in st["iters"] if it["events"] & BUS_BIT]
     assert len(exits) >= 3 and st["s"].hangs == 0 and len(exits) < 10, (len(exits), st["s"])
 
+
+def fz_spi_exit():
+    """SELECT, duplex, t fuzzing: two bytes with src = FZ (t's MISO from the unit, m's MOSI 0),
+    an untimed gap between them; abort_pc: t sends one more src = FZ byte on MISO alone."""
+    d = Description("fz_exit", parties=("m", "t"))
+    cs = d.line("cs", owner="m", idle=1)
+    sck = d.line("sck", owner="m", idle=0)
+    mosi = d.line("mosi", owner="m", idle=1)
+    miso = d.line("miso", owner="t", idle=1)
+    d.bus("select", cs)
+    ln = d.lane("ln", mosi, clk=sck, cpol=0, cpha=1, data2=miso)
+    bit = d.profile("H", nom=12, min=12, max=0xFFFF)
+    cnd = d.profile("C", nom=12, min=4, max=0xFFFF)
+    setup = d.profile("SU", nom=20, min=10, max=0xFFFF)
+    d.abort_to("exit")
+    with d.only("t"):
+        d.fz_next("r6")
+    with d.only("m"):
+        d.raw_delay(120)   # past t's fz.next
+    d.cond("start", owner="m", prof=cnd)
+    d.hold(cs, 0, owner="m", prof=setup)
+    d.xfer(8, ln, owner="m", prof=bit, src="fz", dst="r1", abort=True)
+    d.raw_delay(60)
+    d.xfer(8, ln, owner="m", prof=bit, src="fz", dst="r2", abort=True)
+    d.cond("stop", owner="m", prof=cnd)
+    with d.only("t"):
+        d.fz_end("r7")
+    d.halt()
+    d.label("exit")
+    d.xfer(8, miso, owner="t", prof=bit, src="fz", dst="r3")
+    with d.only("t"):
+        d.fz_end("r7")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+FZ_EXIT_BYTE2 = 8   # ROLE_IF, fz.next, ROLE_IF, DELAY, COND START, HOLD, byte 1, DELAY, byte 2
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_bus_exit_no_pop(dut):
+    """CS glitched high in the gap: t's byte 2 exits in its start cycle (isa §4.7) and takes no
+    byte from the unit, so abort_pc's XFER sends staged byte 1 into r3, on the wire and in r3,
+    as the model does. Staged bytes 1 and 2 differ, so a byte taken by the exit shows."""
+    img = fz_spi_exit()
+    cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
+    seeds = {0: (bytes(4), 15, False)}
+    for _ in range(2):   # the first run calibrates the monitor's phase (run_iteration)
+        unit = FuzzUnit(cfg)
+        for slot, (data, energy, pinned) in seeds.items():
+            unit.load(slot, bytes(data), energy, pinned)
+        rep = replay([EngineSpec(img, Role.P1, fuzz=unit), EngineSpec(img, Role.P0)], 0,
+                     glitches=[Glitch(0, 380, 8, 1)])
+        e = rep.trace.engines[0]
+        assert [ev.cycle for ev in e.events if ev.kind == "BUS"] == [n for p, n in e.starts if p == FZ_EXIT_BYTE2]
+        staged = unit.staged()
+        assert staged[1] != staged[2] and e.regs[3] == staged[1], (staged.hex(), e.regs)
+        await reset(dut)
+        host = Host(dut)
+        await fz_setup(host, cfg, seeds)
+        for addr, data in img.host_writes():
+            await host.write(addr, data)
+        await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+        if await run_iteration(dut, host, rep):
+            return
+    raise AssertionError("the monitor stayed misaligned")
 
 # ---------------------------------------------------------------- token_lost
 def queue_kept(arrivals, depth=4):

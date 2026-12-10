@@ -202,6 +202,7 @@ module tt_um_prot_emu_SAP (
   reg        rx_snapped;   // the last engine fetch was RXDATA's low byte (snap holds its word)
   reg        rx_snap_es;   // ... of this engine
   reg        rx_pop_ok;    // the RXDATA high byte fetched last came from a valid word: pop it
+  reg        rx_cut;       // CS rose since the last fetch: its capture belongs to no frame
   wire e1_reg_we   = ewr1 & (off == 8'h15) & ~e1_running;
   // TXDATA (0x30, pair) pushes on its high byte; RXDATA (0x32, pair) pops once its high byte has
   // fully shifted out to the host (architecture §4), so read-ahead never pops
@@ -560,16 +561,19 @@ module tt_um_prot_emu_SAP (
       rx_snapped <= 1'b0;
       rx_snap_es <= 1'b0;
       rx_pop_ok  <= 1'b0;
+      rx_cut     <= 1'b1;
       hlost      <= 1'b0;
       tx_lost    <= 1'b0;
     end else begin
       rd_q <= {rd_q[2:0], hrd};
       if (hrd) tx_lost <= hlost;   // host_spi loads MISO's next byte from hrdata as it pulses rd
+      if (ui_s[2]) rx_cut <= 1'b1;
+      else if (hrd) rx_cut <= 1'b0;
       if (rd_q[3]) begin
         hlost <= in_fz & fz_hc & col2_lost;
-        rx_snapped <= in_eng && off == 8'h32;
+        rx_snapped <= in_eng && off == 8'h32 && !rx_cut;
         rx_snap_es <= es;
-        if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16];
+        if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16] & !rx_cut;
         if (in_glob && (off == 8'h12 || off == 8'h14))
           snap <= {8'h0, off[2] ? cap_lost : {6'h0, cap_count}};
         if (in_glob)
@@ -606,6 +610,8 @@ module tt_um_prot_emu_SAP (
         else if (in_col2) hrdata <= mem2_busy ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
       end
+      // CS high: no frame, so no RXDATA word carries over to the next one
+      if (ui_s[2]) begin rx_snapped <= 1'b0; rx_pop_ok <= 1'b0; end
     end
   end
 
@@ -690,10 +696,31 @@ module mem_port #(
     end
   end
 
+  // The bit mask: all ones unless the fuzz unit writes, then its byte enables. In the hardened
+  // build (TECH_CELLS) column 2 gets one gate per A_BM pin. Left to synthesis, a mask lane is one
+  // net with 8 SRAM pins on it (21 fF of pins, slew limit 0.595 ns where a cell's is 2.5), and the
+  // flow sized its driver by the cell limit: a buf_1 that came out at 0.64 ns (run 47439712532).
+  wire [31:0] bm;
+`ifdef TECH_CELLS
+  generate
+    if (PROG) begin : g_bm1
+      assign bm = 32'hFFFF_FFFF;
+    end else begin : g_bm
+      wire nue = ~ue;
+      genvar gi;
+      for (gi = 0; gi < 32; gi = gi + 1) begin : b
+        sg13cmos5l_or2_1 u_or (.A(u_be[gi/8]), .B(nue), .X(bm[gi]));
+      end
+    end
+  endgenerate
+`else
+  assign bm = {{8{u_be[3] | ~ue}}, {8{u_be[2] | ~ue}}, {8{u_be[1] | ~ue}}, {8{u_be[0] | ~ue}}};
+`endif
+
   prog_mem #(.AW(AW)) u_pm (
       .clk(clk), .en(fe | ue | en_q), .we(ue ? u_we : ~fe & we_q),
       .addr(fe ? f_addr : ue ? u_addr : addr_q),
-      .wdata(ue ? u_wdata : wdata_q), .bm({{8{u_be[3] | ~ue}}, {8{u_be[2] | ~ue}}, {8{u_be[1] | ~ue}}, {8{u_be[0] | ~ue}}}),
+      .wdata(ue ? u_wdata : wdata_q), .bm(bm),
       .rdata(dout)
   );
 

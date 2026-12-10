@@ -280,8 +280,9 @@ module fuzz #(
     input       w;
     ebyte = q - {5'd0, w};
   endfunction
-  wire [5:0] qb  = qf + 6'd1;
-  wire [5:0] qn  = (qf < 6'd40) ? qf + 6'd2 : qf;
+  // qf stops at 32: B is then element 33 or later, which reads 0 (n_q <= 32), however many reads follow
+  wire [5:0] qb  = qf + {5'd0, ~qf[5]};
+  wire [5:0] qn  = qf + 6'd2;
   wire [5:0] ib  = ebyte(qb, wire_m);
   wire [5:0] in2 = ebyte(qn, wire_m);
   wire       pf_cap = (rdq_tag == T_PF);
@@ -306,7 +307,7 @@ module fuzz #(
   wire        q_en  = pf_req | s_en;
   wire        q_we  = ~pf_req & s_we;
   wire [1:0]  q_rg  = pf_req ? RG_BUF : s_rg;
-  wire [8:0]  q_ix  = pf_req ? {{(9 - PB - 3){1'b0}}, rd_phys, in2[4:2]} : s_ix;
+  wire [8:0]  q_ix  = pf_req ? (9'd0 | {rd_phys, in2[4:2]}) : s_ix;
   wire [1:0]  q_tag = pf_req ? T_PF : s_tag;
   wire        q_flop = (SRAM_STORE == 0) &&
                        (q_rg == RG_K || q_rg == RG_LP || (q_rg == RG_BUF && q_ix[8:3] == SLOTS));
@@ -319,7 +320,7 @@ module fuzz #(
   assign m_be   = s_be;
   // the host's column 2 registers: STAGE_DATA (0x15), FINDING[0..1] (0x0C-0x13)
   assign hc      = (SRAM_STORE != 0) && (off == 8'h15 || (off >= 8'h0C && off <= 8'h13));
-  assign hc_addr = (off == 8'h15) ? {{(9 - PB - 3){1'b0}}, rd_phys, stage_sel[4:2]} : (FL_BASE | {8'd0, off[4]});
+  assign hc_addr = (off == 8'h15) ? (9'd0 | {rd_phys, stage_sel[4:2]}) : (FL_BASE | {8'd0, off[4]});
   assign hc_lane = (off == 8'h15) ? stage_sel[1:0] : off[1:0];
 
   // ---- SRAM_STORE 0: staging, K and LP as flop arrays behind the same port ----
@@ -462,7 +463,7 @@ module fuzz #(
       S_ST3: begin drw = 1'b1; st_n = (sop == SPLICE) ? S_ST4 : S_CP; end
       S_ST4: begin drw = 1'b1; st_n = S_CP; end   // rdq: the donor's LP; the count draw
       S_CP: begin   // R a, R b, W a, W b
-        s_ix = (cph[1] ? {{(9 - PB - 3){1'b0}}, stg_phys, cw_w} : {{(9 - PB - 3){1'b0}}, cw_src, cw_w});
+        s_ix = (cph[1] ? (9'd0 | {stg_phys, cw_w}) : (9'd0 | {cw_src, cw_w}));
         if (jx < njobs) begin
           s_en = 1'b1; s_we = cph[1];
           s_wd = cw_out;
@@ -475,7 +476,7 @@ module fuzz #(
       S_OP: begin drw = 1'b1; st_n = S_OO; end
       S_OO: begin
         drw = 1'b1;
-        if (msk_q) begin s_en = 1'b1; s_ix = {{(9 - PB - 3){1'b0}}, stg_phys, pos_q[4:2]}; end
+        if (msk_q) begin s_en = 1'b1; s_ix = (9'd0 | {stg_phys, pos_q[4:2]}); end
         st_n = (cnt == 2'd0) ? S_FIN : S_OT;
       end
       S_FIN: if (!ow1 && !ow2) st_n = S_IDLE;
@@ -504,7 +505,7 @@ module fuzz #(
       end
       // ---- save staging into v_slot: swap buffers (SRAM_STORE 1) or copy (0) ----
       S_SCP: begin   // SRAM_STORE 0: staging's 8 words into v_slot's buffer
-        s_en = 1'b1; s_we = 1'b1; s_ix = {{(9 - PB - 3){1'b0}}, 1'b0, v_slot, ci[2:0]};
+        s_en = 1'b1; s_we = 1'b1; s_ix = (9'd0 | {1'b0, v_slot, ci[2:0]});
         s_wd = stg_sv; s_be = 4'hF;
         if (ci[2:0] == 3'd7) st_n = S_SW;
       end
@@ -516,7 +517,7 @@ module fuzz #(
       end
       S_SW: begin   // the LP half: {staging's buffer, length}; rdq holds the old one (SRAM_STORE 1)
         s_en = 1'b1; s_we = 1'b1; s_rg = RG_LP; s_ix = v_slot >> 1;
-        s_wd = {2{2'b00, {(6 - PB){1'b0}}, stg_phys, 2'b00, n_q}};
+        s_wd = {2{{(8 - PB){1'b0}}, stg_phys, 2'b00, n_q}};
         s_be = v_slot[0] ? 4'b1100 : 4'b0011;
         st_n = S_SK;
       end
@@ -530,7 +531,7 @@ module fuzz #(
     endcase
     if (ow2) begin   // the point op's write, two cycles after its read: S_OT, S_OP, S_FIN leave the port free
       s_en = 1'b1; s_we = 1'b1; s_rg = RG_BUF; s_tag = T_SEQ;
-      s_ix = {{(9 - PB - 3){1'b0}}, stg_phys, pos_q[4:2]};
+      s_ix = (9'd0 | {stg_phys, pos_q[4:2]});
       s_wd = {4{op_new}}; s_be = 4'b0001 << pos_q[1:0];
     end
   end
@@ -664,6 +665,7 @@ module fuzz #(
           ci <= ci + 9'd1;
           if (st_n == S_SCAN) begin
             ci <= 9'd0; ready <= 1'b1; stg_phys <= SPARE; rd_phys <= SPARE;
+            qf <= 6'd32; pf_f <= 8'h00; pf_b <= 8'h00; pf_bv <= 1'b1;   // past the message: src = FZ reads 0 until fz.next
           end
         end
         S_SCAN: begin
