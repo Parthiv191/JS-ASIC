@@ -13,16 +13,22 @@ class Monitor:
 
     Every edge records the pins and ACT. On RTL it also records the trace-port pulses, the first
     edge with the engine's `run` input high (it ends s0), and the first running cycle whose
-    `tr_now` isn't its tick. The gate-level netlist has no trace port: `gates` skips all three."""
+    `tr_now` isn't its tick. The gate-level netlist has no trace port: `gates` skips all three.
+
+    `both` watches engine 1 too, into `pulses1`, `run_edge1`, `bad_now1` and `halted1`: its
+    `run` input rises with engine 0's, and its `now` is the tick less 1, as it starts 1 clk
+    behind (isa §4.0). `pulses_of`, `run_edges` and `bad_nows` list them per engine watched."""
 
     def __init__(self, dut, stim: list[int], run_s0: int, gates: bool, eng: int = 0,
-                 sample2: bool = False):
+                 sample2: bool = False, both: bool = False):
         self.dut, self.stim, self.run_s0, self.gates = dut, stim, run_s0, gates
-        self.eng = None if gates else getattr(dut.user_project, f"u_eng{eng}")
+        self.index = (0, 1) if both else (eng,)
+        self.engs = [] if gates else [getattr(dut.user_project, f"u_eng{i}") for i in self.index]
+        self.eng = self.engs[0] if self.engs else None
         # a duplex MON's data2 sample (architecture §5): opt-in while tests in test/ still drop
         # those pulses from the expected trace (README §2)
         self.sample2 = sample2 and self.eng is not None
-        if self.sample2 and not hasattr(self.eng, "tr_sample2"):
+        if self.sample2 and not all(hasattr(e, "tr_sample2") for e in self.engs):
             raise RuntimeError("sample2: this engine has no tr_sample2 (architecture §5)")
         self.clk = 0                                  # rising edges seen
         self.pins: list[tuple[int, int]] = []         # (uio_oe, uio_out) per edge
@@ -31,8 +37,24 @@ class Monitor:
         self.run_edge: int | None = None
         self.bad_now: tuple[int, int] | None = None   # (tick, tr_now)
         self.halted = False
+        self.pulses1: list[Pulse] = []                # engine 1's, with `both`
+        self.run_edge1: int | None = None
+        self.bad_now1: tuple[int, int] | None = None
+        self.halted1 = False
         self.stopped = False
         cocotb.start_soon(self._run())
+
+    @property
+    def pulses_of(self) -> list[list[Pulse]]:
+        return [self.pulses, self.pulses1][:len(self.index)]
+
+    @property
+    def run_edges(self) -> list[int | None]:
+        return [self.run_edge, self.run_edge1][:len(self.index)]
+
+    @property
+    def bad_nows(self) -> list[tuple[int, int] | None]:
+        return [self.bad_now, self.bad_now1][:len(self.index)]
 
     def stop(self) -> None:
         """Stop sampling, once the run's window is over: the readbacks after it move the host
@@ -61,14 +83,28 @@ class Monitor:
                 d.uio_in.value = self.stim[min(tick + 1, last)]
 
     def _trace(self, tick: int):
-        e, add = self.eng, self.pulses.append
+        self._trace_engine(self.eng, tick - self.index[0], 0)
+        if len(self.engs) > 1:
+            self._trace_engine(self.engs[1], tick - 1, 1)
+
+    def _trace_engine(self, e, mine: int, k: int):
+        """One engine's pulses in this cycle; `mine` is its now (the tick less its index), `k`
+        which of the watched engines it is."""
+        tick = mine + self.index[k]
+        add = (self.pulses if k == 0 else self.pulses1).append
         now, pc, halted = int(e.tr_now.value), int(e.tr_pc.value), int(e.tr_halted.value)
         if int(e.run.value):
-            if self.run_edge is None:
+            if k == 0 and self.run_edge is None:
                 self.run_edge = self.clk
-            # time freezes at a halt (architecture §5)
-            if not halted and self.bad_now is None and now != tick & MASK24:
-                self.bad_now = (tick, now)
+            elif k == 1 and self.run_edge1 is None:
+                self.run_edge1 = self.clk
+            # time freezes at a halt (architecture §5); engine 1 starts a cycle after its run input
+            bad = self.bad_now if k == 0 else self.bad_now1
+            if not halted and bad is None and mine >= 0 and now != mine & MASK24:
+                if k == 0:
+                    self.bad_now = (tick, now)
+                else:
+                    self.bad_now1 = (tick, now)
         if int(e.tr_issue.value):
             add(pulse(now, Kind.ISSUE, pc))
         if int(e.tr_step.value):
@@ -86,6 +122,9 @@ class Monitor:
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line.value)))
         if self.sample2 and int(e.tr_sample2.value):
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line2.value)))
-        if halted and not self.halted:
-            self.halted = True
+        if halted and not (self.halted if k == 0 else self.halted1):
+            if k == 0:
+                self.halted = True
+            else:
+                self.halted1 = True
             add(pulse(now, Kind.HALT, pc))
