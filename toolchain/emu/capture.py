@@ -9,8 +9,10 @@ The writer's choices (decisions.md, 12-02):
 - column 2 holds 512 records; later ones are dropped and counted.
 The first record's Δt counts from the CAP_CTRL write, so it is None here.
 
-Moved from test/test_capture.py (its `reference`), which checks it against the RTL, so the host's
-bring-up layer (host/bringup.py `debug`) can check the board against the same records.
+A copy of test/test_capture.py's `reference`, which that file checks against the RTL, so the
+host's bring-up layer (host/bringup.py `debug`) can check the board against the same records.
+`fpga/sim`'s debug-layer test checks this copy against the RTL. Making test_capture.py import it
+instead is a follow-up: any test/ change reruns gds.
 """
 from __future__ import annotations
 

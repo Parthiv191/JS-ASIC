@@ -13,6 +13,7 @@ The first record's Δt counts from the CAP_CTRL write, so it isn't checked."""
 
 import os
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import cocotb
@@ -38,9 +39,9 @@ if not GL:
     from harness import RUN_S0
     from monitor import Monitor
     from emu.compiler import compile_desc
-    from emu.capture import records
-    from emu.cosim import compare, replay
+    from emu.cosim import EVENT_CODES, compare, replay
     from emu.desc import Description
+    from emu.isa import unpack_cond
     from emu.model.system import EngineSpec, Glitch
     from test_bus import i2c_write, spi_select
 
@@ -198,10 +199,55 @@ async def test_engine_select(dut):
 
 # ---------------------------------------------------------------- protocol runs against the model
 
+def follows_data2(img, ins, role):
+    """A duplex XFER's data2, which the engine doesn't own (isa §4.3)."""
+    lane = img.lanes[ins.line]
+    return (lane.clk is not None and lane.data2 is not None and
+            (role == Role.MON or int(img.lines[lane.data2].owner) != int(role)))
+
+
 def reference(rep, role, shift=0):
-    """The records isa §7 makes from the model's trace of the RTL's engine, and CAP_LOST
-    (toolchain/emu/capture.py, which the board's bring-up checks against too)."""
-    return records(rep.trace, rep.engine, rep.image, role, shift)
+    """The records isa §7 makes from the model's trace of the RTL's engine, and CAP_LOST."""
+    et, ins = rep.trace.engines[rep.engine], rep.image.instrs()
+    by = defaultdict(list)   # cycle -> (order, type, value)
+    for t, kind in et.bus_events:
+        by[t].append((0, T_BUS, int(kind == "STOP")))
+    for ev in et.events:
+        if ev.kind == "MARK":
+            by[ev.cycle].append((20, T_MARK, ev.measured))
+        elif ev.kind != "BUS":            # a bus exit makes no record
+            k = EVENT_CODES[ev.kind]
+            by[ev.cycle].append((1 + k, T_EVENT, ev.pc << 4 | k))
+    for r in et.records:
+        i = ins[r.pc]
+        if r.op == "XFER" and r.value is not None and (r.mode == "follow" or follows_data2(rep.image, i, role)):
+            by[r.cycle].append((20, T_DATA, r.value))
+        elif r.op == "COND" and unpack_cond(i.operand)[1]:
+            by[r.cycle].append((20, T_MEAS, r.value))
+    out, lost, p, queued, hv, last = [], 0, None, 0, False, None
+    for t in sorted(by):
+        assert p is not None or t < 3000, "the first record would need a TIME_EXT"
+        hv = hv and t == last + 1           # the second entry moves on in the next cycle
+        dt = None if p is None else (t - p) >> shift
+        cands = [(ty, v) for _, ty, v in sorted(by[t])]
+        if dt is not None and dt >= 4096:
+            cands.insert(0, (T_TIME_EXT, min(dt >> 12, 0xFFFF)))
+        slots = min(1 if hv else 2, 512 - queued)
+        if cands[0][0] == T_TIME_EXT and slots < 2:
+            slots = 0
+        acc = cands[:slots]
+        lost += len(cands) - len(acc)
+        first = True
+        for ty, v in acc:
+            if ty == T_TIME_EXT:
+                out.append((ty, 0, v))
+            else:
+                out.append((ty, (None if dt is None else dt & 0xFFF) if first else 0, v))
+                first = False
+        if acc:
+            p, queued = t, queued + len(acc)
+        hv, last = len(acc) == 2 or (hv and len(acc) == 1), t
+    return out, lost
 
 
 def model(img, role, glitches=()):
