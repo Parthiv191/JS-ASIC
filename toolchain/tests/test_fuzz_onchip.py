@@ -95,3 +95,15 @@ def test_on_the_chips_loop_learning_finds_what_the_baseline_does_not():
                 hits += bool(found)
             want = 0 if baseline or name == "magic" else len(SEEDS)
             assert hits == want, (name, baseline, hits)
+
+
+def test_a_campaign_in_chunks_is_the_campaign_whole():
+    """bringup.py campaign --every reruns the image chunk by chunk without resetting the unit: the
+    oracle carried on from one chunk to the next must give the unit the one long run gives."""
+    dev = DEVICES["hang"]()
+    cfg, seeds, orc = onchip.config(dev, 0x1234), near_seeds("hang"), onchip.Oracle(dev)
+    whole = onchip.run(orc, 250, cfg, seeds)
+    its, u = [], None
+    for n in (100, 100, 50):
+        u = onchip.run(orc, n, cfg, seeds, unit=u, on_iter=lambda it, *_: its.append(it))
+    assert unit_state(u) == unit_state(whole) and its == list(range(1, 251))

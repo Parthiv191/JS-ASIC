@@ -241,12 +241,16 @@ class Oracle:
         return seen
 
 
-def run(oracle: Oracle, iters: int, cfg: FuzzConfig, seeds: dict, on_iter=None) -> FuzzUnit:
+def run(oracle: Oracle, iters: int, cfg: FuzzConfig, seeds: dict, on_iter=None,
+        unit: FuzzUnit | None = None) -> FuzzUnit:
     """The campaign at stage 1's speed: the model's unit driven by `oracle`, iteration by iteration,
-    as the looping image drives it. `on_iter(it, unit, msg, seen)` after each."""
-    unit = load(FuzzUnit(cfg), seeds)
-    for it in range(1, iters + 1):
+    as the looping image drives it. `on_iter(it, unit, msg, seen)` after each, `it` counting from
+    the campaign's start. `unit`: carry on with it for `iters` more (`cfg` and `seeds` unused), as
+    the chip does when the image is run again without resetting the unit."""
+    unit = unit or load(FuzzUnit(cfg), seeds)
+    for _ in range(iters):
         unit.next()
+        it = unit.stats.iterations
         msg = unit.staged()
         seen = oracle.observe(msg)
         for _ in range(seen.reads):

@@ -433,3 +433,14 @@ def test_campaign_layer_fails_on_what_differs_from_the_model(monkeypatch):
     monkeypatch.setattr(bringup, "chip_corpus", lambda chip: {})
     with pytest.raises(SystemExit):
         bringup.layer_campaign(CampaignChip(), "unlock", 2, 0xACE1)
+
+
+def test_campaign_in_chunks_reruns_the_image_and_compares_the_unit_after_each(monkeypatch):
+    import bringup
+    units = []
+    monkeypatch.setattr(bringup, "fz_compare", lambda chip, unit: units.append(unit.stats.iterations) or [])
+    monkeypatch.setattr(bringup, "chip_corpus", lambda chip: {})
+    chip = CampaignChip()
+    r = bringup.campaign_run(chip, "unlock", 5, 0xACE1, every=2)
+    assert units == [2, 4, 5] and [c[0] for c in r["curve"]] == [2, 4, 5]
+    assert chip.ops.count("load") == 3 and chip.ops.count((bringup.FZ + bringup.FZ_CTRL, [0b11])) == 1

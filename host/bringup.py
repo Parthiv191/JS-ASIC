@@ -611,38 +611,50 @@ def chip_corpus(chip: Chip) -> dict[int, bytes]:
 
 
 def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool = False,
-                 wait: float = 120.0, polls: int = 1_000_000, seeds: dict | None = None) -> dict:
+                 wait: float = 120.0, polls: int = 1_000_000, seeds: dict | None = None,
+                 every: int | None = None) -> dict:
     """One fuzz campaign on the chip (bus-fuzzer.md §4, demo step 13): emu/fuzz/onchip.py's looping
     image, engine 0 the fuzzer and engine 1 the device under LOOPBACK, the unit set up as stage 1
     sets it (one all-zero seed; `baseline`: that seed in all 32 slots, pinned, so the unit never
     learns; or `seeds`, slot -> (data, energy, pinned)). Then the unit against the model's run of
-    the same campaign (fz_compare). Returns what it saw."""
+    the same campaign (fz_compare). `every`: run it in chunks of that many iterations, the unit
+    carrying on from one to the next, and compare the whole unit after each, which gives the
+    coverage curve (`curve`: iteration, coverage, corpus slots, findings) as the chip measured it.
+    Returns what it saw; stops at the first chunk that differs."""
     from emu.fuzz import onchip
     from emu.fuzz.devices import DEVICES
     from emu.isa import Role
     dev = DEVICES[device]()
     cfg = onchip.config(dev, seed)
     seeds = seeds or onchip.zero_seeds(dev, pinned=baseline)
-    img = onchip.compile_loop(dev, iters)
+    oracle = _ORACLES.setdefault(device, onchip.Oracle(dev))
+    every = every or iters
+    chunks = [every] * (iters // every) + ([iters % every] if iters % every else [])
+    images = {n: onchip.compile_loop(dev, n) for n in set(chunks)}
     chip.write(SOFT_RESET, [0b11])
     fz_setup(chip, cfg, seeds)
-    chip.load(img)
-    chip.set_role(0, Role.P0)
-    chip.set_role(1, Role.P1)
-    chip.write(PIN_CTRL, [0b10])
-    t0 = time.time()
-    chip.run(0b11)
-    for _ in range(polls):   # polls, not time: fpga/sim takes no simulated time to sleep
-        if chip.status(0)["halted"] or time.time() - t0 > wait:
+    found, curve, diffs, unit, secs = [], [], [], None, 0.0
+    for n in chunks:
+        chip.write(SOFT_RESET, [0b11])      # both engines from pc 0; the unit carries on
+        chip.load(images[n])
+        chip.set_role(0, Role.P0)
+        chip.set_role(1, Role.P1)
+        chip.write(PIN_CTRL, [0b10])
+        t0 = time.time()
+        chip.run(0b11)
+        for _ in range(polls):   # polls, not time: fpga/sim takes no simulated time to sleep
+            if chip.status(0)["halted"] or time.time() - t0 > wait:
+                break
+        secs += time.time() - t0
+        halted = chip.status(0)["halted"]
+        chip.run(0)
+        unit = onchip.run(oracle, n, cfg, seeds, unit=unit,
+                          on_iter=lambda it, u, msg, seen: found or not dev.reached(msg) or found.append(it))
+        diffs = [] if halted else [f"engine 0 still running after {time.time() - t0:.0f} s"]
+        diffs += [f"after iteration {unit.stats.iterations}: {d}" for d in fz_compare(chip, unit)]
+        curve.append((unit.stats.iterations, unit.coverage, len(unit.corpus()), unit.findings_count))
+        if diffs:
             break
-    secs = time.time() - t0
-    halted = chip.status(0)["halted"]
-    oracle = _ORACLES.setdefault(device, onchip.Oracle(dev))
-    found = []
-    unit = onchip.run(oracle, iters, cfg, seeds,
-                      on_iter=lambda it, u, msg, seen: found or not dev.reached(msg) or found.append(it))
-    diffs = [] if halted else [f"engine 0 still running after {secs:.0f} s"]
-    diffs += fz_compare(chip, unit)
     corpus = chip_corpus(chip)
     chip.run(0)
     chip.write(PIN_CTRL, [0b00])
@@ -650,17 +662,21 @@ def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool 
     return {"device": device, "seed": seed, "baseline": baseline, "iters": iters, "secs": secs,
             "diffs": diffs, "found": found[0] if found else None, "planted": planted,
             "coverage": unit.coverage, "saves": unit.stats.saves, "hangs": unit.stats.hangs,
-            "findings": unit.findings_count}
+            "findings": unit.findings_count, "curve": curve}
 
 
 def layer_campaign(chip: Chip, device: str = "unlock", iters: int = 30_000, seed: int = CAMPAIGN_SEEDS[0],
-                   baseline: bool = False) -> dict:
+                   baseline: bool = False, every: int | None = None) -> dict:
     """Demo step 13 on the chip: one fuzz campaign against a device with a planted behaviour
     (emu/fuzz/devices.py), its unit checked against the model after the run (corpus, bitmap,
     findings, LFSR, staged message, status), and whether the corpus on the chip holds a message
     that reaches the planted state."""
-    r = campaign_run(chip, device, iters, seed, baseline)
+    r = campaign_run(chip, device, iters, seed, baseline, every=every)
     what = "baseline (every slot pinned)" if baseline else "learning"
+    if every:
+        print("     iteration  coverage  corpus  findings   (the chip, each matching the model)")
+        for it, cov, slots, nf in r["curve"]:
+            print(f"     {it:9}  {cov:8}  {slots:6}  {nf:8}")
     print(f"     {device}, seed {seed:#06x}, {what}: {iters} iterations on the chip in {r['secs']:.2f} s")
     check("the fuzz unit against the model's run (what differs)", r["diffs"], [])
     print(f"     coverage {r['coverage']} fingerprints, {r['findings']} findings, {r['saves']} saves, "
@@ -871,6 +887,8 @@ def main() -> None:
     ap.add_argument("--device", default="unlock", help="campaign: unlock, leak, hang or magic")
     ap.add_argument("--iters", type=int, default=30_000, help="campaign, campaign-table: iterations per run")
     ap.add_argument("--baseline", action="store_true", help="campaign: every slot pinned, so nothing is learnt")
+    ap.add_argument("--every", type=int, default=None,
+                    help="campaign: run in chunks this long, checking the unit and printing coverage after each")
     args = ap.parse_args()
     chip = Chip.open(args.port)
     global QUIET
@@ -895,7 +913,7 @@ def main() -> None:
                 LAYERS[name](chip, args.programs, FUZZ_SEED if args.seed is None else args.seed)
             elif name == "campaign":
                 LAYERS[name](chip, args.device, args.iters,
-                             CAMPAIGN_SEEDS[0] if args.seed is None else args.seed, args.baseline)
+                             CAMPAIGN_SEEDS[0] if args.seed is None else args.seed, args.baseline, args.every)
             elif name == "campaign-table":
                 LAYERS[name](chip, args.iters)
             else:
