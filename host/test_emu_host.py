@@ -393,3 +393,22 @@ def test_debug_layers_programs_and_records_come_from_the_model():
     img = bringup.count_image(5, delay=10)
     et = System([EngineSpec(img, Role.P0)]).run(10_000).engines[0]
     assert et.halted and et.regs[1] == 5
+
+
+def test_measure_layer_checks_each_width_against_the_sources_within_2_percent(monkeypatch):
+    """F9: the chip's MEAS words are the pulses' high times in clk; each must be one of the
+    source's widths within 2 % plus 2 clk, in any order."""
+    import bringup
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4008, 40, 401][:n])
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_measure(Meter(), 3, [1, 10, 100]) == [4008, 40, 401]
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4100, 40, 400][:n])
+    with pytest.raises(SystemExit):
+        bringup.layer_measure(Meter(), 3, [1, 10, 100])
+    assert bringup.measure_image().instrs()[0].op.name == "NOP"
