@@ -1,0 +1,72 @@
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <property name="random_seed" value="1796919031" />
+    <testcase name="test_id_through_the_bridge" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="74" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_scratch_write_then_read" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="81" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_bytes_before_a_header_are_ignored" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="90" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_testmode_echoes_the_switches_on_the_protocol_pins" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="100" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_gpio_override_drives_and_reads_the_protocol_pins" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="114" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_program_sram_reads_back_what_was_written" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="127" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a_long_back_to_back_frame_loses_no_bytes" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="137" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_one_engine_runs_a_tiny_program" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="152" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_tx_sends_the_host_bytes_on_io0" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="204" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_loopback_layer_as_bringup_runs_it" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="280" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_layer_as_bringup_runs_it" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="311" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_library_layer_as_bringup_runs_it" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="338" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fuzz_layer_as_bringup_runs_it" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="350" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_measure_layer_times_a_sources_pulses" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="367" time="35.268492221832275" sim_time_ns="5232000.0" ratio_time="148347.70840476226" />
+    <testcase name="test_src_fz_before_fz_next_reads_0_after_another_program" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="384" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_rx_layer_receives_a_devices_bytes" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="571" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_read_layer_reads_an_eeprom" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="584" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_jedec_layer_reads_a_flashs_id" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="606" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_target_layers_take_a_write_and_serve_a_register_read" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_target_layer_answers_a_frame" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="783" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_monitor_layer_follows_a_uart_link" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="810" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_monitor_layer_follows_an_spi_link" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="818" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_monitor_layer_follows_an_i2c_register_read" classname="test_bridge" file="C:\Users\jatwi\AppData\Local\Temp\claude\9c48181c83b53b9c\8bb1b9fb-a610-4300-81ce-e2658dc32206\scratchpad\wt-meas\fpga\sim\test_bridge.py" lineno="829" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+  </testsuite>
+</testsuites>

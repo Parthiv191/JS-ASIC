@@ -16,6 +16,7 @@
     python bringup.py --port COM5 i2c-target-read  # F5: it reads 2 bytes from 0x5A: 68 A5
     python bringup.py --port COM5 spi-target       # F7: it sends a 4-byte SPI frame; MISO 5E A5 3C 81
     python bringup.py --port COM5 monitor --link uart   # F8: follow a link (uart, spi, i2c)
+    python bringup.py --port COM5 measure --n 6 --widths 10,100,1000   # F9: pulse widths on JB pin 1
 
 Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
 first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
@@ -742,10 +743,56 @@ def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: fl
     return words
 
 
+
+MEASURE_TOL_PPM = 20_000   # the description's tolerance: 2 %, plus MEASURE_SLACK cycles
+MEASURE_SLACK = 2
+
+
+def measure_image():
+    """F9's program: engine 0 (the meter) follows a pulse source on IO0 (JB pin 1, idle low):
+    each rise, then the fall with COND MEAS (isa §4.2), m = the high time in clk, pushed to RX.
+    The model measures 2 clk and up exactly; MEAS saturates at 0xFFFF (1.64 ms at 40 MHz)."""
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    from emu.isa import INF
+    d = Description("measure", parties=("meter", "src"), tolerance_ppm=MEASURE_TOL_PPM)
+    p = d.line("p", owner="src", idle=0)
+    w = d.profile("WIDTH", nom=40, min=0, max=INF)
+    d.nop()                       # T5-startup: not watching an idle-0 line at instruction 0
+    d.label("loop")
+    d.cond("rise", p, owner="src", prof=w)
+    d.cond("fall", p, owner="src", prof=w, meas="r1")
+    with d.only("meter"):
+        d.push("r1")
+    d.br("loop")
+    return compile_desc(d)
+
+
+def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
+    """F9 (MEASURE L1, demo step 12): the high time of `n` pulses on JB pin 1, measured by the
+    chip in 25 ns cycles (COND MEAS). `widths_us`: the widths the source makes, in any order and
+    repeating; each measurement must match one within 2 % plus 2 cycles. Returns the cycles."""
+    from emu.isa import Role
+    load_fresh(chip, measure_image())
+    chip.set_role(0, Role.P0)
+    chip.run(0b01)
+    print(f"     measuring {n} pulses on JB pin 1: waiting {wait:.0f} s...")
+    words = wait_rx(chip, n, wait)
+    settle(chip)
+    print("     high times: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
+    check("violations", chip.status(0)["viol"], 0)
+    check("pulses measured", len(words), n)
+    if widths_us:
+        want = [round(40 * u) for u in widths_us]
+        off = [w for w in words if not any(abs(w - x) <= x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK
+                                           for x in want)]
+        check(f"widths within 2 % + {MEASURE_SLACK} clk of {list(widths_us)} us", off, [])
+    return words
+
 LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": layer_engine,
           "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
           "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
-          "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
+          "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor, "measure": layer_measure,
           "library": layer_library, "random": layer_random,
           "fuzz": layer_fuzz}
 
@@ -758,13 +805,17 @@ def main() -> None:
     ap.add_argument("--addr", type=num, default=None,
                     help="i2c-read: the 7-bit device address (0x50); i2c-target, i2c-target-read: the chip's (0x5A)")
     ap.add_argument("--reg", type=num, default=0x00, help="i2c-read: the register")
-    ap.add_argument("--n", type=int, default=None, choices=range(1, 5),
-                    help="i2c-read: bytes to read (1); i2c-target: bytes written (2); monitor: words (one transaction's)")
+    ap.add_argument("--n", type=int, default=None,
+                    help="i2c-read: bytes to read (1-4, 1); i2c-target: bytes written (1-4, 2); monitor: words "
+                         "(1-4, one transaction's); measure: pulses (3)")
     ap.add_argument("--link", choices=list(MONITOR_LINKS), default="uart", help="monitor: the link")
+    ap.add_argument("--widths", default=None, help="measure: the source's pulse widths in us, e.g. 10,100,1000")
     ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
     ap.add_argument("--seed", type=int, default=RANDOM_SEED, help="random: the first recipe seed")
     args = ap.parse_args()
+    if args.n is not None and not (1 <= args.n <= (64 if args.layer == "measure" else 4)):
+        ap.error("--n: 1-4 (measure: 1-64)")
     chip = Chip.open(args.port)
     global QUIET
     for run in range(args.repeat):
@@ -782,6 +833,9 @@ def main() -> None:
                 LAYERS[name](chip, 0x5A if args.addr is None else args.addr)
             elif name == "monitor":
                 LAYERS[name](chip, args.link, args.n)
+            elif name == "measure":
+                LAYERS[name](chip, args.n or 3,
+                             [float(x) for x in args.widths.split(",")] if args.widths else None)
             elif name == "random":
                 LAYERS[name](chip, args.programs, args.seed)
             elif name == "fuzz":

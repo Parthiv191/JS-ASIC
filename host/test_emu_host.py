@@ -374,3 +374,22 @@ def test_fz_setup_clears_and_resets_the_unit_and_waits_for_it():
     ctrl = [f for f in port.frames if f[0] == 0x00 and (f[1] << 8 | f[2]) == bringup.FZ + bringup.FZ_CTRL]
     assert [f[3:] for f in ctrl] == [bytes([0b11])]
     assert port.mem[bringup.FZ + bringup.LFSR_SEED] == 0x34 and port.mem[bringup.FZ + bringup.LFSR_SEED + 1] == 0x12
+
+
+def test_measure_layer_checks_each_width_against_the_sources_within_2_percent(monkeypatch):
+    """F9: the chip's MEAS words are the pulses' high times in clk; each must be one of the
+    source's widths within 2 % plus 2 clk, in any order."""
+    import bringup
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4008, 40, 401][:n])
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_measure(Meter(), 3, [1, 10, 100]) == [4008, 40, 401]
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4100, 40, 400][:n])
+    with pytest.raises(SystemExit):
+        bringup.layer_measure(Meter(), 3, [1, 10, 100])
+    assert bringup.measure_image().instrs()[0].op.name == "NOP"
