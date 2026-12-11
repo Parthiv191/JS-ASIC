@@ -29,12 +29,12 @@ jobs:
           yosys -p 'plugin -i slang' -q && echo "slang plugin: ok"
 
       # check.sh logs to a mktemp folder: put it in the workspace so the logs can be uploaded.
-      # MAKEFLAGS caps sby at 2 tasks at once: host_fifo's 5 reach tasks read the whole chip, one
-      # alone peaks at 7.4 GB, and all at once ran the 16 GB runner out of memory (ci-failures.md).
-      # 2 at once peaked at 12.1 GB locally (same tool build)
+      # MAKEFLAGS runs sby's tasks one at a time: host_fifo's reach tasks read the whole chip and
+      # their trace replay keeps the cut-off fuzz unit. With ring4, reach_full alone peaks at 9.5 GB
+      # (7.2 before), and 2 at once ran the 16 GB runner out of memory (ci-failures.md)
       - name: Proofs and reach tasks
         env:
-          MAKEFLAGS: -j2
+          MAKEFLAGS: -j1
         run: |
           mkdir -p formal-logs
           set -o pipefail
