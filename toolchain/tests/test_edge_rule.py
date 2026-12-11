@@ -423,8 +423,12 @@ def hold_scl_high(d, sda, scl, lane, half, w):
 
 
 def tgt_clocks(d, sda, scl, lane, half, w):
-    d.cond("fall", scl, owner="tgt", prof=w)
-    d.cond("rise", scl, owner="tgt", prof=w)
+    # by RAW in its own block: a COND on SCL is SCL's owner's (R1-owner)
+    with d.only("tgt"):
+        d.raw_delay(4)
+        d.raw_set(scl, 0)
+        d.raw_delay(4)
+        d.raw_rel(scl)
 
 
 def model_goes_wrong(d):
@@ -615,7 +619,9 @@ def unpinned(kind, src="r1"):
     sda, scl, x, lane, half, w = i2c_byte(d, src=src, ldelay=15)
     c10 = d.profile("C10", nom=10, min=0, max=INF)
     if kind == "both RAW REL":          # the target pulls SCL low, a RAW REL both parties run
-        d.cond("fall", scl, owner="tgt", prof=c10)
+        with d.only("tgt"):             # by RAW: a COND on SCL is SCL's owner's (R1-owner)
+            d.raw_delay(1)
+            d.raw_set(scl, 0)
         d.cond("fall", x, owner="ctl", prof=c10)
         d.hold(scl, 0, owner="ctl", prof=d.profile("C0", nom=10))
         with d.only("ctl", "tgt"):

@@ -262,7 +262,8 @@ def test_a_halt_by_a_party_that_released_sda_is_no_edge():
 
 def test_a_halt_while_another_party_holds_sda_low_too_is_no_edge():
     """After the START the target pulls SDA low as well (no edge: it is low); the controller halts.
-    Its release leaves SDA low, so no STOP. The target then drops SCL, lets SDA go with SCL low,
+    Its release leaves SDA low, so no STOP. The target ends its HOLD with a COND on its own line,
+    then by RAW (a COND on SCL is SCL's owner's, R1-owner) drops SCL, lets SDA go with SCL low,
     lets SCL go and halts in its own block (a HALT both run would count the controller as still
     there: the walk doesn't know its block always halts); MON's HALT ends the program."""
     d = Description("hl", parties=("ctl", "tgt"))
@@ -274,11 +275,11 @@ def test_a_halt_while_another_party_holds_sda_low_too_is_no_edge():
     d.hold(sda, 0, owner="tgt", prof=d.profile("T0", nom=40))
     with d.only("ctl"):
         d.halt()
-    d.cond("fall", scl, owner="tgt", prof=w)
+    d.cond("rise", y, owner="tgt", prof=w)
     with d.only("tgt"):
+        d.raw_set(scl, 0)
         d.raw_rel(sda)     # (a HOLD 1 would need the controller known released: R2-edge)
-    d.cond("rise", scl, owner="tgt", prof=w)
-    with d.only("tgt"):
+        d.raw_rel(scl)
         d.halt()
     d.halt()
     assert diags(d) == []

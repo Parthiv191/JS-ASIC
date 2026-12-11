@@ -881,6 +881,9 @@ RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 # at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
 RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
 RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12"))
+# added to every family's first seed, so a run can draw programs no push has run (#133): a
+# nightly sets a new one; a failure names its recipe seed, and the same base reruns it
+SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False):
@@ -903,7 +906,7 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
-    seed = 50000 + 1000 * k if lead else 1000 + 100 * k
+    seed = SEED_BASE + (50000 + 1000 * k if lead else 1000 + 100 * k)
     while True:
         r = random_recipe(seed)
         if not lead or r.abort is not None:
@@ -938,7 +941,7 @@ def random_both_case(k: int):
     def words_needed(r, party) -> int:  # an upper bound: every frame runs, every loop
         return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == party)
-    seed = 3000 + 100 * k
+    seed = SEED_BASE + 3000 + 100 * k
     while True:
         r = random_recipe(seed)
         img, rejected = compile_recipe(r)
@@ -967,7 +970,7 @@ def random_fz_case(k: int):
     events while armed (the unit's event mask) and its tokens change."""
     from emu.gen.check import compile_recipe
     from emu.gen.randdesc import random_fz_recipe
-    seed = 7000 + 100 * k
+    seed = SEED_BASE + 7000 + 100 * k
     while True:
         r = random_fz_recipe(seed)
         need = r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")

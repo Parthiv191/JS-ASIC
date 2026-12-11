@@ -54,6 +54,25 @@ def test_r1_accepts_shared_on_od():
     compile_desc(d, check_timing=False, check_levels=False)   # (R2-edge: the HALT releases it in the HOLD's slot)
 
 
+@pytest.mark.parametrize("owner", ["b", "shared"])
+def test_r1_rejects_another_owner_on_a_party_owned_od_line(owner):
+    """isa §5 R1-owner: a timed step's owner is its data line's owner, and only a SHARED OD line
+    takes either party. The check used to run on push-pull lines only (review #133)."""
+    d, pp, od, p = base()
+    q = d.line("q", kind="od", owner="a")
+    d.hold(q, 0, owner=owner, prof=p)
+    assert rules(d) == {"R1-owner"}
+
+
+@pytest.mark.parametrize("owner", ["a", "b"])
+def test_r1_accepts_either_party_on_a_shared_od_line(owner):
+    d, pp, od, p = base()
+    d.hold(od, 0, owner=owner, prof=p)
+    d.hold(od, 1, owner=owner, prof=p)
+    d.halt()
+    compile_desc(d, check_timing=False, check_levels=False)
+
+
 def test_r1_rejects_clock_line_without_party_owner():
     d, pp, od, p = base()
     lane = d.lane("ln", data=pp, clk=od, cpol=1)  # od idles at 1: only R1-owner fires
@@ -149,6 +168,21 @@ def test_s_rejects_profile_time_over_16_bits():
     d.profile("long", nom=0x10000)
     d.nop()
     assert rules(d) == {"S-table"}
+
+
+@pytest.mark.parametrize("op", ["shl", "shr"])
+def test_s_rejects_an_immediate_shift_of_16(op):
+    """isa §5: an immediate shift is < 16. The engines use b & 15, so 16 would shift by 0
+    (review #133). A register shift is the program's business."""
+    d, pp, od, p = base()
+    d.alu(op, "r2", "r1", 16)
+    d.halt()
+    assert rules(d) == {"S-range"}
+    d, pp, od, p = base()
+    d.alu(op, "r2", "r1", 15)
+    d.alu(op, "r2", "r1", "r3")
+    d.halt()
+    compile_desc(d, check_timing=False, check_levels=False)
 
 
 def test_s_rejects_out_of_range_fields():
