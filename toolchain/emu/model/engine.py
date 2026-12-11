@@ -21,13 +21,16 @@ from ..isa import (
     unpack_role_if, unpack_xfer,
 )
 
-VIOLATIONS = frozenset({"OVERRUN", "EARLY", "TIMEOUT", "LEVEL", "EDGE", "CLK_PHASE", "OVERFLOW", "UNDERRUN"})
+# the kinds that set a VIOL bit (isa §7: every kind but a bus exit)
+VIOLATIONS = frozenset({"OVERRUN", "EARLY", "TIMEOUT", "LEVEL", "EDGE", "CLK_PHASE", "ABORT", "OVERFLOW", "UNDERRUN",
+                        "ILLEGAL"})
 SATURATING = frozenset({"OVERRUN", "EARLY", "TIMEOUT", "EDGE", "CLK_PHASE"})  # measured in cycles
 # the sticky event register's bits (isa §4.1); 0 START and 1 STOP are the bus flags (§4.7)
 EVT_BIT = {"TIMEOUT": 1 << 2, "LEVEL": 1 << 3, "EDGE": 1 << 3, "CLK_PHASE": 1 << 3,
            "OVERFLOW": 1 << 4, "UNDERRUN": 1 << 5}
 EVT_MASK = 0x3F
 FZ_COST = {FzOp.NEXT: FZ_NEXT_CYCLES, FzOp.TOK: FZ_TOK_CYCLES, FzOp.END: FZ_END_CYCLES}  # isa §4.6
+UNBUILT = frozenset({Op.CRC, Op.PROF})   # halt as ILLEGAL on the model and the chip until built
 BIG = 1 << 40  # upper edge of an accumulated window that contains an unbounded step
 START_BIT, STOP_BIT = 1 << 0, 1 << 1
 
@@ -479,7 +482,8 @@ class Engine:
             start = self.now
             self._tb0 = self.tb
             self.starts.append((self.pc, start))
-            if ins is None or reserved(ins):  # isa §3: halts in its start cycle, as HALT does
+            # isa §3: halts in its start cycle, as HALT does; CRC and PROF aren't built (isa status)
+            if ins is None or reserved(ins) or ins.op in UNBUILT:
                 self.log("ILLEGAL")
                 yield from self._halt()
             handler = getattr(self, f"_op_{ins.op.name.lower()}", None)

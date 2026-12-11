@@ -831,7 +831,7 @@ def _summary(s: Step) -> str:
     for k, v in s.args.items():
         if hasattr(v, "name"):
             v = v.name
-        if v in (False, None):
+        if v is None or v is False:   # not `in (False, None)`: 0 == False would drop a 0
             continue
         parts.append(f"{k}={v}" if v is not True else k)
     own = f"owner={s.owner} " if s.owner else ""

@@ -25,6 +25,7 @@ class EngineSpec:
     phase: int = 0                    # ticks before the engine's first cycle
     engine: int = 0                   # the chip's engine 0 or 1: FZ on engine 1 is ILLEGAL (isa §4.6)
     fuzz: FuzzUnit | None = None      # engine 0's fuzz unit, set up and enabled; None: none
+    regs: tuple[int, ...] | None = None   # r0-r7 an earlier RUN left (isa §1); None: 0, as after reset
 
     def __post_init__(self):
         if self.engine not in (0, 1):
@@ -104,7 +105,8 @@ class System:
             raise ValueError("two engines share one fuzz unit: each chip's engine 0 has its own")
         self.specs = list(engines)
         self.lines = engines[0].image.lines
-        self.engines = [Engine(s.image, s.role, name=f"E{i}", engine=s.engine, fuzz=s.fuzz)
+        self.engines = [Engine(s.image, s.role, name=f"E{i}", engine=s.engine, fuzz=s.fuzz,
+                              regs=None if s.regs is None else list(s.regs))
                         for i, s in enumerate(engines)]
         self.glitches = list(glitches)
         self._pushes: list[tuple[int, int, list[int]]] = []

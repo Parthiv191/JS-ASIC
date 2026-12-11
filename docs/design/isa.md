@@ -12,7 +12,8 @@ Tags: **[P]** Proposed, **[O]** Open. Everything else is Decided.
 (§4.1), an OD owner's readback (§4.3), the FIFO depths with OVERFLOW (§4.9) and the stall re-base
 (§4.1) and clocked XFER, duplex and OD data with the let-go included (§4.3, with CLK_PHASE,
 TIMEOUT and UNDERRUN) and clock stretching, the I2C and SELECT bus detector with COND START/STOP and
-bus exits (§4.7), COND MEAS, `gated` lines and lead blocks (`R3-lead`) are v1. The model keeps fractional clocks only to stand in for external devices.
+bus exits (§4.7), COND MEAS, `gated` lines and lead blocks (`R3-lead`) are v1. `CRC` and `PROF`
+aren't built: the model and the RTL halt on them as ILLEGAL (§3) until they are. The model keeps fractional clocks only to stand in for external devices.
 
 ## 1. Constants and per-engine state
 
@@ -389,11 +390,13 @@ program sees.
   an XFER with `n` < 8 sends its low `n` bits, and one with `n` > 8 sends the byte
   zero-extended. In wire mode the length comes first. It reads 0 once the message is exhausted;
   before the first `fz.next` after power-up or FZ_CTRL.clear, when nothing is staged (not even
-  a length in wire mode); and always without a unit (engine 1 included). The fuzzing party sends
-  in every `src = FZ` XFER (`R3-fz`): as its owner, or as the owner of a duplex lane's data2.
+  a length in wire mode); while the unit is not enabled, even with a message staged; and always
+  without a unit (engine 1 included). The fuzzing party sends in every `src = FZ` XFER
+  (`R3-fz`): as its owner, or as the owner of a duplex lane's data2.
   Any other sender reads 0. The unit serves a byte every 2 cycles, and an engine issues at most
   one step every 2 cycles (§4.0), so no program outruns it.
-- **While the unit is armed**, engine 0:
+- **While the unit is armed**, engine 0 (it is armed only while enabled: `MEM2_MODE` = 1 and
+  FZ_CTRL's clear and reset disarm it, architecture §4):
   - queues a step's tokens when it completes: what the engine received from the other party.
     - An XFER gives the bits of each data line the engine follows. On one data line that is
       `value[7:0]`, then `value[15:8]` if `n` > 8, and nothing for the line's owner. On a duplex

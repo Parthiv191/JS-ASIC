@@ -1262,3 +1262,18 @@ async def test_fuzz_campaign_loops_on_the_chip(dut):
     assert not bad, bad
     dut._log.info(f"{LOOP_ITERS} iterations: {st.new} new, {st.saves} saves, {st.hangs} hangs, "
                   f"coverage {unit.coverage}, all as the model")
+
+
+# ---------------------------------------------------------------- last: tb.v's invariants
+@cocotb.test(skip=GATES)
+async def test_no_invariant_fired(dut):
+    """Last in the module: none of tb.v's always-on invariants (test/test_inv.py's rules, on both
+    engines every cycle) fired in any co-sim test before this one, the random programs included.
+    The RTL suite checks them over its own tests; until this, co-sim ran them unread."""
+    bad = []
+    for e in (dut.u_inv.u_e0, dut.u_inv.u_e1):
+        if int(e.n.value):
+            codes = [c for c in range(16) if int(e.codes.value) >> c & 1]
+            bad.append(f"{e._name}: {int(e.n.value)} hits of rules {codes}, the first rule "
+                       f"{int(e.first_code.value)} at {int(e.first_t.value)}")
+    assert not bad, "; ".join(bad) + " (grep the log for INV)"

@@ -384,3 +384,14 @@ def test_a_mark_asks_for_irq_and_logs_as_a_mark_either_way():
     assert all(decode(encode(m)) == m for m in marks)
     t = System([EngineSpec(img, Role.P0)]).run(1000)
     assert [(e.kind, e.measured) for e in t.engines[0].events] == [("MARK", 5), ("MARK", 0x123)]
+
+
+def test_debug_keeps_a_0_argument():
+    """Image.debug's step summary shows `level=0`: it dropped every 0, as `0 in (False, None)` is
+    true in Python (review #133)."""
+    d, pp, od, p = base()
+    d.hold(pp, 0, owner="a", prof=p)
+    d.hold(pp, 1, owner="a", prof=p)
+    d.halt()
+    img = compile_desc(d, check_timing=False, check_levels=False)
+    assert "level=0" in img.debug[0] and "level=1" in img.debug[1], img.debug
