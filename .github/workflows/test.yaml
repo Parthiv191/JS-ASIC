@@ -11,43 +11,29 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       # simulator and prover output must never be committed (#91 and #100 each carried some)
       - name: No logs or results in the tree
         run: |
-          if git ls-files | grep -E '(\.log|results\.xml|\.fst|\.vcd)$'; then
+          if git ls-files | grep -E '(\.log|results[^/]*\.xml|\.fst|\.vcd)$'; then
             echo "::error::tracked log or results files (above): git rm --cached them"; exit 1
           fi
 
-      # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
-      # then wait out a short outage before anything installs
-      - name: Make apt retry
-        shell: bash
-        run: |
-          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
-          for i in 1 2 3 4 5 6; do sudo apt-get update && break; echo "apt-get update failed ($i), retrying"; sleep 30; done
+      - uses: ./.github/actions/sim-setup
 
-      - name: Install iverilog
-        shell: bash
-        run: sudo apt-get install -y iverilog
-
-      # Set Python up and install cocotb
-      - name: Setup python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
-      - name: Install Python packages
-        shell: bash
-        run: pip install -r test/requirements.txt
-
+      # every suite in test/Makefile except test_fuzz, which runs in the test_fuzz job below
       - name: Run tests
+        shell: bash
         run: |
+          set -euo pipefail
           cd test
-          make clean
-          make
+          all=$(make -s --eval "modules: ; @echo \$(COCOTB_TEST_MODULES)" modules)
+          rest=$(echo "$all" | tr , '\n' | grep -vx test_fuzz | paste -sd, -)
+          if [ "$rest" = "$all" ]; then
+            echo "::error::test_fuzz is not in test/Makefile's list ($all): update the test_fuzz job"; exit 1
+          fi
+          echo "suites: $rest"
+          make COCOTB_TEST_MODULES="$rest"
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
 
@@ -67,43 +53,54 @@ jobs:
             test/results.xml
             test/output/*
 
+  # test_fuzz.py, the fuzz unit draw for draw against the model, was 70% of the test job's suite
+  # time (20 of 29 min, main run 48702042579): its own job, beside test
+  test_fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - uses: ./.github/actions/sim-setup
+
+      - name: Fuzz unit, 32 slots
+        run: |
+          cd test
+          make COCOTB_TEST_MODULES=test_fuzz,test_inv   # test_inv last: the testbench invariants (#132) over test_fuzz too
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@v2.4
+        with:
+          paths: test/results.xml
+        if: always()
+
+      - name: upload waveform and test results
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-fuzz-results
+          path: |
+            test/tb.fst
+            test/results.xml
+            test/output/*
+
   # the fuzz unit at its other size (fuzz.v SLOTS = 16), draw for draw against the model: its own
-  # job, since the test job's suites already take most of its 60 minutes
+  # job, as test_fuzz is
   test16:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
-      # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
-      # then wait out a short outage before anything installs
-      - name: Make apt retry
-        shell: bash
-        run: |
-          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
-          for i in 1 2 3 4 5 6; do sudo apt-get update && break; echo "apt-get update failed ($i), retrying"; sleep 30; done
-
-      - name: Install iverilog
-        shell: bash
-        run: sudo apt-get install -y iverilog
-
-      # Set Python up and install cocotb
-      - name: Setup python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
-      - name: Install Python packages
-        shell: bash
-        run: pip install -r test/requirements.txt
+      - uses: ./.github/actions/sim-setup
 
       - name: Fuzz unit, 16 slots
         run: |
           cd test
-          make FZ_SLOTS=16 COCOTB_TEST_MODULES=test_fuzz COCOTB_RESULTS_FILE=results16.xml
+          make FZ_SLOTS=16 COCOTB_TEST_MODULES=test_fuzz,test_inv COCOTB_RESULTS_FILE=results16.xml
           python -m cocotb_tools.check_results results16.xml
 
       - name: Test Summary
@@ -120,30 +117,8 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
-      # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
-      # then wait out a short outage before anything installs
-      - name: Make apt retry
-        shell: bash
-        run: |
-          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
-          for i in 1 2 3 4 5 6; do sudo apt-get update && break; echo "apt-get update failed ($i), retrying"; sleep 30; done
-
-      - name: Install iverilog
-        shell: bash
-        run: sudo apt-get install -y iverilog
-
-      # Set Python up and install cocotb
-      - name: Setup python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
-      - name: Install Python packages
-        shell: bash
-        run: pip install -r test/requirements.txt
+      - uses: ./.github/actions/sim-setup
 
       - name: Co-sim
         run: |
@@ -172,30 +147,8 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
-      # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
-      # then wait out a short outage before anything installs
-      - name: Make apt retry
-        shell: bash
-        run: |
-          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
-          for i in 1 2 3 4 5 6; do sudo apt-get update && break; echo "apt-get update failed ($i), retrying"; sleep 30; done
-
-      - name: Install iverilog
-        shell: bash
-        run: sudo apt-get install -y iverilog
-
-      # Set Python up and install cocotb
-      - name: Setup python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-
-      - name: Install Python packages
-        shell: bash
-        run: pip install -r test/requirements.txt
+      - uses: ./.github/actions/sim-setup
 
       - name: Without the fuzz unit
         run: |
