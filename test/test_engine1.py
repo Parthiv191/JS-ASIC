@@ -20,6 +20,7 @@ from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, 
                   PIN_CTRL, RUN, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
 
 GL = os.environ.get("GATES") == "yes"
+CUT = os.environ.get("CUT", "")   # make CUT=fuzz,capture: a build without those units
 if not GL:
     from emu.compiler import compile_desc
     from emu.desc import Description
@@ -366,12 +367,13 @@ class Tokens:
 
 async def sweep_stops(dut, host, eng, img, k_hi, check):
     """For k in 0..k_hi: SOFT_RESET, load img, restart capture of eng, RUN, stop after k clk; then
-    check(k, now, rx, cap, tokens) with NOW, the RX count, CAP_COUNT and engine 0's token count."""
+    check(k, now, rx, cap, tokens) with NOW, the RX count, CAP_COUNT and engine 0's token count
+    (None for a unit the build cuts)."""
     tables, program = img.host_writes()
     await host.write(*tables)
     await host.write(ENG0 + 0x100 * eng + E_ROLE, [int(Role.P1)])
     await host.write(MEM2_MODE, [1])
-    tokens = Tokens(dut) if eng == 0 else None
+    tokens = Tokens(dut) if eng == 0 and "fuzz" not in CUT else None
     for k in range(k_hi + 1):
         await host.write(SOFT_RESET, [1 << eng])
         await host.write(*program)
@@ -383,7 +385,7 @@ async def sweep_stops(dut, host, eng, img, k_hi, check):
         await host.write(CAP_CTRL, [0])
         now = await eng_read(host, E_NOW, 3, eng=eng)
         rx = (await eng_read(host, E_FIFO_COUNTS, 1, eng=eng)) >> 4
-        cap = int.from_bytes(bytes(await host.read(CAP_COUNT, 2)), "little")
+        cap = None if "capture" in CUT else int.from_bytes(bytes(await host.read(CAP_COUNT, 2)), "little")
         await check(k, now, rx, cap, tokens.n if tokens else None)
 
 
@@ -407,7 +409,7 @@ async def test_stop_adds_no_step_result(dut, eng):
         want = sum(c <= now - 1 for c in done)
         if now in done:
             hit.append(now)
-        if rx != want or cap != want or (tok is not None and tok != want):
+        if rx != want or (cap is not None and cap != want) or (tok is not None and tok != want):
             bad.append(f"offset {k}: NOW {now}, RX {rx}, CAP_COUNT {cap}, tokens {tok}; "
                        f"the model completed {want} by NOW - 1 (at {done})")
 
@@ -447,7 +449,7 @@ async def test_stop_adds_no_event(dut, eng):
             msg.append(f"VIOL {viol:#x}, want {want_viol:#x}")
         if upto and fv != (upto[0][2], KIND_BIT[upto[0][1]]):
             msg.append(f"FIRST_VIOL {fv}, want {(upto[0][2], KIND_BIT[upto[0][1]])}")
-        if cap != want_cap:
+        if cap is not None and cap != want_cap:
             msg.append(f"CAP_COUNT {cap}, want {want_cap}")
         want_tok = sum(c <= now - 1 for c in meas)   # a followed COND's token
         if tok is not None and tok != want_tok:
