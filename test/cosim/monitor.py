@@ -41,6 +41,10 @@ class Monitor:
         self.run_edge1: int | None = None
         self.bad_now1: tuple[int, int] | None = None
         self.halted1 = False
+        # tr_halted as last sampled: HALT is its rise. A run without a reset starts with the last
+        # run's halt still showing (the engine's state stays readable when RUN falls, architecture
+        # §4) until RUN starts it again, and that is no halt of this run
+        self._was_halted = [int(e.tr_halted.value) for e in self.engs]
         self.stopped = False
         cocotb.start_soon(self._run())
 
@@ -122,7 +126,8 @@ class Monitor:
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line.value)))
         if self.sample2 and int(e.tr_sample2.value):
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line2.value)))
-        if halted and not (self.halted if k == 0 else self.halted1):
+        was, self._was_halted[k] = self._was_halted[k], halted
+        if halted and not was and not (self.halted if k == 0 else self.halted1):
             if k == 0:
                 self.halted = True
             else:

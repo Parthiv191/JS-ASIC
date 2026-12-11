@@ -42,11 +42,12 @@ def gl_one(roles):
 
 
 def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
-          fuzz=None):
+          fuzz=None, regs=None, evt=0):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
     `host` maps a party role to its host's TX words (the RTL's are written before RUN). `fuzz`:
-    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN."""
-    specs = [EngineSpec(img, role, fuzz=fuzz)]
+    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN. `regs`
+    and `evt`: what an earlier run left in the RTL's engine (isa §1, §4.1); the peers start clean."""
+    specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -886,7 +887,7 @@ RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12
 SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
 
 
-def random_case(k: int, family: str = "lines", lead: bool = False):
+def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | None = None, start=None):
     """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
     before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
@@ -894,10 +895,13 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
     line-to-pin map vary (the model's don't matter: `test_gen.py` checks it). `lead`:
     only recipes with lead blocks, from seed 50000 + 1000 k (about one in forty compiles, so the
     first accepted recipe is almost never one), and only runs where a bus exit to abort_pc is taken:
-    by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven)."""
+    by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven).
+    `role` overrides k mod 3. `start` = (regs, evt, kept): the RTL's engine starts with what an
+    earlier run left, its TX FIFO holding `kept` before this run's words (4 in all)."""
     from emu.gen.check import FAMILIES, compile_recipe
     random_recipe = FAMILIES[family]
-    role = (Role.P0, Role.P1, Role.MON)[k % 3]
+    role = role if role is not None else (Role.P0, Role.P1, Role.MON)[k % 3]
+    regs, evt, kept = start or (None, 0, [])
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
 
     def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
@@ -922,7 +926,9 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 peer = (lo, 1000) if k % 2 else (1, 1)
                 words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
                          for p in (Role.P0, Role.P1)}
-                rep = model(img, role, peer, host=words, max_ticks=400_000)
+                if role in words:
+                    words[role] = list(kept) + words[role][:4 - len(kept)]
+                rep = model(img, role, peer, host=words, max_ticks=400_000, regs=regs, evt=evt)
                 if not lead or bus_exit(rep):
                     return r, rep, role
         seed += 1
@@ -1262,6 +1268,68 @@ async def test_fuzz_campaign_loops_on_the_chip(dut):
     assert not bad, bad
     dut._log.info(f"{LOOP_ITERS} iterations: {st.new} new, {st.saves} saves, {st.hangs} hangs, "
                   f"coverage {unit.coverage}, all as the model")
+
+
+# ---- programs back to back: no reset between runs, as the board runs them --------------------
+B2B_RUNS = int(os.environ.get("COSIM_B2B", "4"))
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(k=list(range(B2B_RUNS)))
+async def test_back_to_back(dut, k):
+    """Three random programs one after another with no reset between, as the board and a host run
+    them, from the lines and I2C families in turn. What a run leaves carries into the next (isa §1, §4.1, §4.5, architecture §4): r0-r7,
+    `evt` (the bus flags included), the TX words it didn't pop and IRQ_ID. The model starts each
+    run from what the last one left; the host stops the engine and clears VIOL and IRQ between.
+    The roles alternate P0 and P1 (a monitor pops nothing, so the FIFO's words would outlive it).
+    Every other co-sim test resets first, so none checks that the chip keeps exactly this state
+    and nothing else: a pending let-go, a bus detector's or a FIFO's state left from the last run."""
+    regs, evt, kept, irq_id = None, 0, [], 0
+    for j in range(3):
+        role = (Role.P0, Role.P1)[(k + j) % 2]
+        family = ("i2c", "lines")[(k // 2 + j) % 2]   # I2C's START and STOP flags carry in evt
+        r, rep, role = random_case(200 + 3 * k + j, family, role=role, start=(regs, evt, kept))
+        assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+        await cosim(dut, rep, role, fresh=j == 0, tx_kept=len(kept), irq_id_kept=irq_id)
+        et = rep.trace.engines[0]
+        regs, evt = tuple(et.regs), et.evt
+        kept = list(rep.tx[len(rep.tx) - et.tx_left:]) if et.tx_left else []
+        st = status(rep.trace, 0, rep.image)
+        irq_id = st.irq_id if st.irq else irq_id
+        dut._log.info(f"run {j}: {family} recipe {r.seed} as {role.name}, then r0-r7 {[hex(v) for v in regs]}, "
+                      f"evt {evt:#04x}, {len(kept)} TX words kept, IRQ_ID {irq_id:#05x}")
+
+
+def select_cs(name: str):
+    d = Description(name, parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs)
+    return d, cs
+
+
+@cocotb.test(skip=GATES)
+async def test_back_to_back_flags(dut):
+    """What only a run after a run shows (isa §4.1, §4.5, §4.7). Run A: a glitch on CS that no step
+    follows leaves START and STOP set in `evt`, and a MARK with IRQ leaves IRQ_ID. Run B, with no
+    reset: RAW EVT reads both flags, and a followed START completes at once (m = 0) on the kept
+    flag, where after a reset it would wait for an edge that never comes. IRQ_ID still reads A's id
+    (only the IRQ was cleared). The random programs above never leave a flag or an IRQ_ID."""
+    d, cs = select_cs("flags_a")
+    d.raw_delay(300)
+    d.mark(0x123, irq=True)
+    d.halt()
+    rep_a = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 50, 40, 0)])
+    ea = rep_a.trace.engines[0]
+    assert ea.evt == 0b11 and status(rep_a.trace, 0, rep_a.image).irq_id == 0x123, (ea.evt, ea.events)
+    await cosim(dut, rep_a, Role.P1)
+    d, cs = select_cs("flags_b")
+    d.raw_evt("r2", 0)
+    d.cond("start", owner="a", prof=d.profile("W", nom=60, min=0, max=INF), meas="r1")
+    d.halt()
+    rep_b = model(compile_desc(d), Role.P1, peers=False, regs=tuple(ea.regs), evt=ea.evt)
+    eb = rep_b.trace.engines[0]
+    assert eb.halted and eb.regs[1:3] == [0, 0b11] and eb.records[0].tb == 0, (eb.regs, eb.records)
+    await cosim(dut, rep_b, Role.P1, fresh=False, irq_id_kept=0x123)
 
 
 # ---------------------------------------------------------------- last: tb.v's invariants

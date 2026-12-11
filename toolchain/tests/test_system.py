@@ -243,3 +243,18 @@ def test_tx_left_counts_words_the_host_never_wrote():
     s = System([EngineSpec(_pop_loop(0), Role.P0)])
     s.host_push(0, [1, 2], at_tick=5000)
     assert s.run(1000).engines[0].tx_left == 2
+
+
+def test_a_run_starts_with_the_registers_and_evt_an_earlier_run_left():
+    """isa §1 and §4.1: r0-r7 and the sticky evt keep their values across RUN, so a system can
+    start from them (EngineSpec.regs, .evt), as a co-sim of programs run back to back does."""
+    d = Description("carry", parties=("a", "b"))
+    d.line("l", owner="a", idle=1)
+    d.raw_evt("r0", 0)
+    d.alu("add", "r1", "r1", 1)
+    d.halt()
+    img = compile_desc(d)
+    t = System([EngineSpec(img, Role.P0, regs=(0, 41, 0, 0, 0, 0, 0, 7), evt=0b100101)]).run(100)
+    assert t.engines[0].regs == [0b100101, 42, 0, 0, 0, 0, 0, 7] and t.engines[0].evt == 0b100101
+    t = System([EngineSpec(img, Role.P0)]).run(100)
+    assert t.engines[0].regs[:2] == [0, 1] and t.engines[0].evt == 0

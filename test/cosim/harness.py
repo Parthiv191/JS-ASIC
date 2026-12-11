@@ -18,7 +18,7 @@ import cocotb  # noqa: E402
 from cocotb.triggers import ClockCycles, RisingEdge  # noqa: E402
 
 from chip import (E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_IRQ_ID, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0,  # noqa: E402
-                  LOOPBACK, PIN_CTRL, RUN, Host, eng_read, get_reg, reset)
+                  IRQ, LOOPBACK, PIN_CTRL, RUN, Host, eng_read, get_reg, reset)
 from emu.cosim import ACT_FROM, Mismatch, PinMismatch, Replay, act, compare, compare_pins, pins, status  # noqa: E402
 from emu.isa import NUM_REGS, Role  # noqa: E402
 
@@ -34,6 +34,11 @@ RUN_S0 = 263
 # The gaps (clk) between the RXDATA reads of a polling host, in turn, so its reads meet the
 # engine's pushes at many phases. A read is one pair-mode word: about 400 clk with chip.py's host.
 POLL_GAPS = (0, 37, 101, 13, 211, 59)
+
+# `ph` (project.v: engine e fetches on cycles with ph = e) at the Monitor's start in a run after
+# a reset. RUN takes effect on the next ph = 0 cycle, so a run without a reset waits for this ph
+# first, or its s0 lands one edge late. RTL only (the netlist has no `ph`).
+PH0: list[int | None] = [None]
 
 
 class CosimMismatch(AssertionError):
@@ -113,11 +118,12 @@ def _check_polled(polled: list[int], pops: int, rx: list[int]) -> None:
                             f"and RX popped {pops} words; the model pushed {[hex(w) for w in rx]}")
 
 
-async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False) -> None:
+async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False, irq_id_kept: int = 0) -> None:
     """What the host sees after the run (isa §7, architecture §4): each engine's VIOL, FIRST_VIOL
     and IRQ_ID over the host port, and the ERR (uo_out[2]) and IRQ (uo_out[1]) pins, which OR the
     engines'. Nothing clears them in a run. `fuzz_irq`: the fuzz unit raised its IRQ bit (a
-    finding), which the IRQ pin ORs in."""
+    finding), which the IRQ pin ORs in. `irq_id_kept`: engine 0's IRQ_ID from an earlier run,
+    which it keeps until a MARK with IRQ replaces it (isa §4.5; only reset and SOFT_RESET clear it)."""
     errs, err_pin, irq_pin = [], False, fuzz_irq
     for c, i in enumerate(rep.chip):
         who = f"engine {c}: " if rep.engine1 is not None else ""
@@ -130,7 +136,9 @@ async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False) -> None:
             errs.append(f"{who}VIOL {got_viol:#06x}, the model {want.viol:#06x}")
         if want.first is not None and got_first != want.first:
             errs.append(f"{who}FIRST_VIOL (pc, kind) {got_first}, the model {want.first}")
-        if got_irq_id != want.irq_id:   # 0 with no IRQ
+        if not want.irq and c == 0:
+            want = replace(want, irq_id=irq_id_kept)
+        if got_irq_id != want.irq_id:   # 0 with no IRQ since reset
             errs.append(f"{who}IRQ_ID {got_irq_id:#05x}, the model {want.irq_id:#05x}")
     uo = int(dut.uo_out.value)
     got_pins = ((uo >> 2) & 1, (uo >> 1) & 1)
@@ -144,7 +152,7 @@ async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False) -> None:
 
 async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = False,
                 poll_rx: bool = False, before_run=None, after_run=None, fuzz_irq: bool = False,
-                loopback: bool = False) -> None:
+                loopback: bool = False, fresh: bool = True, tx_kept: int = 0, irq_id_kept: int = 0) -> None:
     """`sample2` also compares a duplex MON's data2 samples (tr_sample2, architecture §5).
     `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would.
     `before_run(host)` runs after the reset, before the image is loaded; `after_run(host)` after
@@ -153,7 +161,12 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     With `rep.engine1`, one RUN write starts both engines (engine 1 plays its spec's role).
     `loopback` sets PIN_CTRL.LOOPBACK (architecture §2): the engines see only each other, every
     pin is an input, and uio_out still shows the pull-lows. uio_in is held at 0 to show the pads
-    are cut off, so nothing outside the chip may drive in the model run."""
+    are cut off, so nothing outside the chip may drive in the model run.
+    `fresh` False: no reset, so the chip keeps what the last run left (isa §1, architecture §4):
+    r0-r7 and `evt` (the model run must start from them: EngineSpec.regs, .evt), the TX FIFO
+    (its first `tx_kept` words of `rep.tx`, which aren't written again) and IRQ_ID
+    (`irq_id_kept`). The harness stops the engines and clears VIOL and IRQ, as a host would.
+    One engine on the chip, RTL only."""
     _check_build(dut)
     both = rep.engine1 is not None
     if poll_rx and both:
@@ -161,9 +174,18 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if loopback and (not both or set(rep.stimulus) != {0xFF}):
         raise ValueError("loopback: both engines on the chip, and nothing else driving (no peer, no glitch)")
     stim = [0] * len(rep.stimulus) if loopback else rep.stimulus
-    await reset(dut)
-    dut.uio_in.value = stim[0]
-    host = Host(dut)
+    if not fresh and (GATES or both or loopback or PH0[0] is None):
+        raise ValueError("a run without a reset: RTL, one engine, after a run with a reset")
+    if fresh:
+        await reset(dut)
+        dut.uio_in.value = stim[0]
+        host = Host(dut)
+    else:   # stop first, then the new stimulus; a 0 -> 1 RUN starts it again; VIOL is W1C
+        host = Host(dut)
+        await host.write(RUN, [0])
+        await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
+        await host.write(IRQ, [0b111])
+        dut.uio_in.value = stim[0]
     if before_run is not None:
         await before_run(host)
     for addr, data in rep.image.host_writes():
@@ -171,6 +193,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     roles = [role] + ([rep.trace.engines[rep.engine1].role] if both else [])
     for c, (r, words) in enumerate(zip(roles, (rep.tx, rep.tx1))):
         await host.write(ENG0 + 0x100 * c + E_ROLE, [int(r)])
+        if c == 0:
+            words = words[tx_kept:]   # already in the FIFO
         if words:  # the model pushes them at tick 0; RUN keeps the TX FIFO (architecture §4)
             await host.write(ENG0 + 0x100 * c + E_TXDATA, [b for w in words for b in (w & 0xFF, w >> 8)], pair=True)
     if loopback:
@@ -178,6 +202,12 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     ets = [rep.trace.engines[i] for i in rep.chip]
     if poll_rx and any(e.kind == "OVERFLOW" for e in ets[0].events):
         raise ValueError("poll_rx: the model's RX overflows, which a polling host would prevent")
+    if not GATES:
+        if fresh:
+            PH0[0] = int(dut.user_project.ph.value)
+        else:
+            while int(dut.user_project.ph.value) != PH0[0]:
+                await RisingEdge(dut.clk)
     mon = Monitor(dut, stim, RUN_S0, GATES, sample2=sample2, both=both)
     await host.write(RUN, [3 if both else 1])
     polled: list[int] = []
@@ -237,7 +267,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
             if got != et.rx[pops:]:
                 raise CosimMismatch(f"{who}RX FIFO after the run: expected {[hex(w) for w in et.rx[pops:]]}, "
                                     f"observed {[hex(w) for w in got]}")
-    await _check_status(dut, host, rep, fuzz_irq)
+    await _check_status(dut, host, rep, fuzz_irq, irq_id_kept)
     if after_run is not None:
         bad = await after_run(host)
         if bad:
