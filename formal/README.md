@@ -10,6 +10,7 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
 | `fetch/` | Engine 0's fetch (isa §4.0) on the whole chip: column 1, its port shared with the host (`mem_port` in project.v), and the prefetch register. **F1:** engine 0 reads column 1 only on its own cycles (`ph` = 0). **F2:** every instruction starts with the word column 1 holds at its pc. **F3:** no instruction is skipped or repeated: each start's pc is 0 after RUN, `abort_pc` after an abort, or else the successor the last instruction presented, and a word is fetched between any two starts. This holds for every step timing and branch outcome, and with the host reading column 1 while the engine runs | proven (12-02) |
 | `bus/` | Engine 0's bus detector (isa §4.7) against a reference written from §4.7's table, for I2C and SELECT in every role. **B1:** the START and STOP flags are set in exactly the cycles the reference confirms. A candidate is an edge of `bus_a`, on I2C only while `bus_b` read 1 now and a cycle ago. It is confirmed when its window holds for the next `bus_confirm` cycles (I2C: `bus_b` stays 1; SELECT: `bus_a` keeps its level). A new edge replaces it, except in its confirm cycle. The master line's owner doesn't detect. **B2:** each anchor is the confirmed candidate's cycle less EDGE_LAT, as an age that clamps at 2^22 | proven (12-02) |
 | `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | **fails on `main`** (12-02): #83 fixed the RXDATA race, but its snapshot outlives its frame (below). #108 ports #94's follow-up patch: on its RTL (12-04), PDR finds no counterexample in 50 minutes (to frame 148) and every reach task fails as it must. The unbounded proof needs helper invariants |
+| `fuzz_budget/` | The fuzz unit's FZ op costs (bus-fuzzer §3, §7.2 #16), from every state the unit can be idle in: `fz.next` gives its rd by cycle 47 of its 48 and is idle by 48; `fz.end` gives its rd by 39 of its 40 and is idle by 41 (cycles counted from the op's start, as `test_fuzz.py`'s `budget_probe` counts them). A hang's save is idle by 18 from the abort, which bus-fuzzer §7.2 #17's legal-path argument rests on. The slowest paths are exact: `fz.next` rd at 32 and idle at 47 (1 cycle to spare), `fz.end` rd at 9 and idle at 24, the hang 18 | proven (12-10), BMC from any idle state |
 
 **What is assumed.** For host_spi:
 - **The host keeps §4's timing at its pins.**
@@ -189,6 +190,41 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
   value into an x, which a later `setundef` frees on every cycle. A symbolic constant then stops
   being constant, and a proof can pass vacuously: in the fetch proof, a planted bug got through.
 
+### fuzz_budget
+The engine waits out an FZ op's fixed cost and takes its rd before starting the successor (isa
+§4.6), so the unit must finish inside that cost on every path: a late rd or a busy sequencer when
+the successor's `src = FZ` pop comes would give the program a wrong value. `test_fuzz.py` asserts
+the budgets on the paths its campaigns take, with the slowest `fz.next` built by hand (4 pick
+rounds, a SPLICE that splits a word, 4 point ops). This proof tries every path.
+
+**What is assumed.**
+- **The unit starts in any idle state:** `busy` 0, on, and armed for `fz.end`. Every other
+  register is free: the LFSR, the mask, FZ_LEN 1–32, fixed or wire mode, the bitmap size, the
+  token queue.
+- **Column 2 returns anything,** except that an LP word's lengths and buffers are at most 32 (all
+  the unit and SLOT_META write there). So the corpus, the slot keys and the bitmap are anything.
+- **Engine 0 before the op:** `src = FZ` pops at most every 2 cycles, and steps that complete at
+  most every other cycle with up to 2 auto-tokens each, after the queue has drained what it held
+  at the start; no hang. During the op it runs nothing (the engine waits out the cost).
+
+**How it is built.** The unit alone, read by plain `read_verilog` (no slang), and BMC (yices) to
+depth 66: the op's command comes at cycle 14 and both bounds are past by 62. Under a minute.
+- **Tasks `next`, `end` and `hang`** assert the budgets, and the hang's save idle by 18 cycles
+  after the abort: the engine fetches abort_pc 15–16 cycles after it, and T5-abort puts a timed
+  step before any FZ op there, so the earliest legal `fz.next` arrives after 18 (§7.2 #17).
+- **Tasks `next_cover`, `end_cover` and `hang_cover`** reach the slowest rd and the slowest first idle
+  (`WORST_*` in the harness), so the bounds are tight and the assumptions leave the worst paths
+  in. With `-D RD_BY=` or `-D IDLE_BY=` one below those, `next` and `end` fail.
+- **Planted bugs:** one extra copy job in `fz.next` (`njobs + 1`) takes it to idle at 48, still
+  inside the budget, and fails at `-D IDLE_BY=47`; two extra jobs fail `next`.
+- **What it found:** `fz.next`'s worst case is the hand-built one, to the cycle, and the hang's
+  save is 18 in every state, as measured. `fz.end`'s is 24,
+  one more than any campaign reached (23): a save with two tokens still queued. The harness lets
+  a step's tokens come one cycle later than the engine can, so 24 may be one high.
+- **Not covered:** when the engine's first `fz.next` after a hang can come (the engine's side of
+  §7.2 #17: `test_fuzz_next_after_hang_legal`), FZ_CTRL bit 1's reset, and 16 slots or
+  `SRAM_STORE = 0`.
+
 ## Running
 Needs YosysHQ's OSS CAD Suite: yosys with its slang plugin, yosys-abc, sby, yices. On Windows,
 unpack a release at least two weeks old and put its `bin` and `lib` first on PATH. Then, from a
@@ -200,11 +236,12 @@ sby -f host_spi.sby prove      # one task
 sby -f fetch.sby               # about a minute
 sby -f bus.sby                 # under a minute
 sby -f host_fifo.sby           # fails on main until #108; the proof doesn't converge (stop it)
+sby -f fuzz_budget.sby        # under a minute; needs no slang (YoWASP's yowasp-sby runs it too)
 ./check.sh                     # every proof and reach task (host_fifo's reach tasks only)
 ```
 
 ## Keeping them current
-Nothing in CI runs these yet. On 12-04 two of the three proofs no longer elaborated: #91 changed
+CI's `formal` job runs `check.sh` on every push (#119). On 12-04 two of the three proofs no longer elaborated: #91 changed
 engine.v's ports, #92 and #100 added `capture.v` and `fuzz.v`, and engine.v now uses two names
 before declaring them (slang needs `--allow-use-before-declare`). Repaired, they pass again on
 `main`, and no RTL bug was behind any of it: the harnesses had to learn the anchor ages that a
