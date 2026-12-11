@@ -268,7 +268,7 @@ async def test_soft_reset_leaves_other_engine(dut, e):
     bit reads 0 and its register page reads as after a chip reset. The other engine runs on
     undisturbed: it halts at the NOW isa §4.0 gives, with its registers, TX word, pin and RUN bit."""
     o = 1 - e
-    n = 2000
+    n = 500
     prog = [li(0, n), Instr(Op.ALU, rd=0, ra=0, sub=int(AluOp.SUB), operand=1),
             Instr(Op.BR, ra=0, sub=int(BrCond.NZ), operand=1), HALT]
     halt_now = 2 + (1 + 2 * n) * U
@@ -287,11 +287,12 @@ async def test_soft_reset_leaves_other_engine(dut, e):
             await host.write(eng_base(x) + E_TXDATA, [0x11, 0x20 | x])
         await host.write(RUN, [3])
         await ClockCycles(dut.clk, 50 + pre)
+        if not await eng_read(host, E_STATUS, 1, o) & E_RUNNING:
+            raise RuntimeError(f"alignment {pre}: engine {o} wasn't running before the SOFT_RESET: no case")
         await host.write(SOFT_RESET, [1 << e])
         st = await eng_read(host, E_STATUS, 1, o)
         oe = int(dut.uio_oe.value)
-        if not st & E_RUNNING:
-            raise RuntimeError(f"alignment {pre}: engine {o} wasn't running at the SOFT_RESET: the case isn't set up")
+        assert st & E_RUNNING, f"alignment {pre}: engine {o} stopped at engine {e}'s SOFT_RESET (STATUS {st:#x})"
         assert oe & 3 == 1 << o, f"alignment {pre}: uio_oe {oe:#04x} after SOFT_RESET of engine {e}"
         assert await host.read(RUN, 1) == [1 << o], f"alignment {pre}: RUN"
         page = await host.read(eng_base(e), 0x1D)
