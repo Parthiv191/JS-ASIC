@@ -1052,6 +1052,11 @@ module engine #(
       end
     end else if (lg_cnt == 4'd0) lg_rel = 1'b1;
     else lg_cnt_n = lg_cnt - 4'd1;
+    // DBG_HALT freezes the tracker with the engine's time (decisions 12-10): no release, and a
+    // pending count or edge wait carries on from where it stopped once the engine resumes. A new
+    // entry never lands in a halted cycle: lg_rq follows a step's start or completion, and dbg_h
+    // a boundary with no step busy (formal/letgo_halt proves it).
+    if (dbg_h) begin lg_rel = 1'b0; lg_wait_n = lg_wait; lg_cnt_n = lg_cnt; end
   end
   // a drive of a held line this cycle cancels its release
   wire lg_x1 = (pd_en && c_pin == lg_p1) || (drv2_en && c_pin2 == lg_p1);
@@ -1547,4 +1552,18 @@ module engine #(
   wire [2:0]  tr_line2  = c_line2;
   wire        tr_halted = halted;
 
+`ifdef LG_HALT_FORMAL
+  // formal/letgo_halt: the engine alone, every input free, reset in the first cycle only
+  reg f_init = 1'b1;
+  always @(posedge clk) f_init <= 1'b0;
+  always @* assume (rst_n == !f_init);
+  always @(posedge clk) if (rst_n) begin
+    assert (!(dbg_h && lg_rq));       // a let-go entry never lands in a DBG_HALT-frozen cycle
+    assert (!(dbg_h && busy));        // helpers that make it inductive: a busy step has
+    assert (!(halt_r && busy));       // started and isn't halted
+    assert (!busy || started);
+    cover (lg_rq);                    // an entry, and a halt with a let-go still held
+    cover (dbg_h && (lg_v1 || lg_v2));
+  end
+`endif
 endmodule
