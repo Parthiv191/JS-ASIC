@@ -65,9 +65,11 @@ TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
 # (a cut build leaves out the suites of the units it cuts)
-COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1
+COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl)
+# the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_chaos$(comma)test_inv
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

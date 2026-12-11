@@ -463,52 +463,53 @@ async def test_stop_adds_no_event(dut, eng):
 
 
 @cocotb.test(skip=GL)
-@cocotb.parametrize(tn=[95, 96])
-async def test_first_viol_rearm_race(dut, tn):
+async def test_first_viol_rearm_race(dut):
     """FIRST_VIOL re-arms when the host clears VIOL to 0 (architecture §4). Engine 0 (P1) logs
     LEVEL, then, much later, TIMEOUT; the host's W1C of VIOL is swept across the cycle TIMEOUT
-    lands (tn sets its parity: the clear lands on every other cycle). Whenever VIOL ends non-zero,
-    FIRST_VIOL_KIND must be one of its bits. An RTL probe counts the offsets where the clear and
-    TIMEOUT's VIOL update fall in one cycle, the race this sweeps for."""
-    await reset(dut)
-    dut.uio_in.value = 0xFF
-    host = Host(dut)
-    n0 = await stop_now0(dut, host, 0)
-    # LEVEL ~90 cycles before a VIOL write at offset 0 lands, TIMEOUT ~10 after it
-    img = one_shot_events(n0 - 100, tn=tn)
-    e = System([EngineSpec(img, Role.P1)], host_reads_rx=False).run(n0 + 300, stop_when_quiescent=False).engines[0]
-    evs = [(v.cycle, v.kind, v.pc) for v in e.events]
-    t2 = [c for c, kind, _ in evs if kind == "TIMEOUT"][0]
-    tables, program = img.host_writes()
-    await host.write(*tables)
-    await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+    lands, at both parities of that cycle (tn; the clear lands on every other cycle). Whenever VIOL
+    ends non-zero, FIRST_VIOL_KIND must be one of its bits. An RTL probe finds the offsets where the
+    clear and TIMEOUT's VIOL update fall in one cycle: the race this sweeps for must be among them."""
     eng = dut.user_project.u_eng0
-    race = []
+    race, bad = [], []
 
     async def probe():
         while True:
             await RisingEdge(dut.clk)
             if int(eng.viol_clr.value) and int(eng.ev_q.value) >> KIND_BIT["TIMEOUT"] & 1:
-                race.append(k)
+                race.append((tn, k))
 
-    cocotb.start_soon(probe())
-    outcomes, bad = set(), []
-    for k in range(max(0, t2 - n0 - 12), t2 - n0 + 12):
-        await host.write(SOFT_RESET, [1])
-        await host.write(*program)
-        await host.write(RUN, [1])
-        await ClockCycles(dut.clk, k)
-        await host.write(ENG0 + E_VIOL, [0xFF])
-        await ClockCycles(dut.clk, 200)
-        viol = await eng_read(host, E_VIOL, 2)
-        fv_pc, fv_kind = await eng_read(host, E_FV_PC, 2), await eng_read(host, E_FV_KIND, 1)
-        outcomes.add(viol)
-        if viol and not viol >> fv_kind & 1:
-            bad.append(f"offset {k}: VIOL {viol:#x}, FIRST_VIOL pc {fv_pc} kind {fv_kind} (events {evs})")
-    assert {0, 1 << KIND_BIT["TIMEOUT"]} <= outcomes, f"the sweep missed TIMEOUT's cycle: VIOL {outcomes}"
-    dut._log.info(f"tn {tn}: the clear met TIMEOUT's VIOL update at offsets {race}")
-    if race:
-        assert not bad, "\n".join(bad)
+    for tn in (95, 96):
+        await reset(dut)
+        dut.uio_in.value = 0xFF
+        host = Host(dut)
+        n0 = await stop_now0(dut, host, 0)
+        # LEVEL ~90 cycles before a VIOL write at offset 0 lands, TIMEOUT ~10 after it
+        img = one_shot_events(n0 - 100, tn=tn)
+        e = System([EngineSpec(img, Role.P1)], host_reads_rx=False).run(n0 + 300, stop_when_quiescent=False).engines[0]
+        evs = [(v.cycle, v.kind, v.pc) for v in e.events]
+        t2 = [c for c, kind, _ in evs if kind == "TIMEOUT"][0]
+        tables, program = img.host_writes()
+        await host.write(*tables)
+        await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+        watch = cocotb.start_soon(probe())
+        outcomes = set()
+        for k in range(max(0, t2 - n0 - 12), t2 - n0 + 12):
+            await host.write(SOFT_RESET, [1])
+            await host.write(*program)
+            await host.write(RUN, [1])
+            await ClockCycles(dut.clk, k)
+            await host.write(ENG0 + E_VIOL, [0xFF])
+            await ClockCycles(dut.clk, 200)
+            viol = await eng_read(host, E_VIOL, 2)
+            fv_pc, fv_kind = await eng_read(host, E_FV_PC, 2), await eng_read(host, E_FV_KIND, 1)
+            outcomes.add(viol)
+            if viol and not viol >> fv_kind & 1:
+                bad.append(f"tn {tn} offset {k}: VIOL {viol:#x}, FIRST_VIOL pc {fv_pc} kind {fv_kind} (events {evs})")
+        watch.cancel()
+        assert {0, 1 << KIND_BIT["TIMEOUT"]} <= outcomes, f"tn {tn}: the sweep missed TIMEOUT's cycle: VIOL {outcomes}"
+    dut._log.info(f"the clear met TIMEOUT's VIOL update at (tn, offset) {race}")
+    assert race, "the clear never met TIMEOUT's VIOL update in one cycle: the sweep misses the race"
+    assert not bad, "\n".join(bad)
 
 
 # Open question for verification: decisions 12-02 says a debug stop keeps OD lines held, and the

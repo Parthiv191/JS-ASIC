@@ -67,7 +67,7 @@ jobs:
       - name: Fuzz unit, 32 slots
         run: |
           cd test
-          make COCOTB_TEST_MODULES=test_fuzz
+          make COCOTB_TEST_MODULES=test_fuzz,test_inv   # test_inv last: the testbench invariants (#132) over test_fuzz too
           python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary
@@ -100,7 +100,7 @@ jobs:
       - name: Fuzz unit, 16 slots
         run: |
           cd test
-          make FZ_SLOTS=16 COCOTB_TEST_MODULES=test_fuzz COCOTB_RESULTS_FILE=results16.xml
+          make FZ_SLOTS=16 COCOTB_TEST_MODULES=test_fuzz,test_inv COCOTB_RESULTS_FILE=results16.xml
           python -m cocotb_tools.check_results results16.xml
 
       - name: Test Summary
