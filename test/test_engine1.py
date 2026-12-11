@@ -20,6 +20,7 @@ from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, 
                   PIN_CTRL, RUN, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
 
 GL = os.environ.get("GATES") == "yes"
+CUT = os.environ.get("CUT", "")   # make CUT=fuzz,capture: a build without those units
 if not GL:
     from emu.compiler import compile_desc
     from emu.desc import Description
@@ -366,12 +367,13 @@ class Tokens:
 
 async def sweep_stops(dut, host, eng, img, k_hi, check):
     """For k in 0..k_hi: SOFT_RESET, load img, restart capture of eng, RUN, stop after k clk; then
-    check(k, now, rx, cap, tokens) with NOW, the RX count, CAP_COUNT and engine 0's token count."""
+    check(k, now, rx, cap, tokens) with NOW, the RX count, CAP_COUNT and engine 0's token count
+    (None for a unit the build cuts)."""
     tables, program = img.host_writes()
     await host.write(*tables)
     await host.write(ENG0 + 0x100 * eng + E_ROLE, [int(Role.P1)])
     await host.write(MEM2_MODE, [1])
-    tokens = Tokens(dut) if eng == 0 else None
+    tokens = Tokens(dut) if eng == 0 and "fuzz" not in CUT else None
     for k in range(k_hi + 1):
         await host.write(SOFT_RESET, [1 << eng])
         await host.write(*program)
@@ -383,7 +385,7 @@ async def sweep_stops(dut, host, eng, img, k_hi, check):
         await host.write(CAP_CTRL, [0])
         now = await eng_read(host, E_NOW, 3, eng=eng)
         rx = (await eng_read(host, E_FIFO_COUNTS, 1, eng=eng)) >> 4
-        cap = int.from_bytes(bytes(await host.read(CAP_COUNT, 2)), "little")
+        cap = None if "capture" in CUT else int.from_bytes(bytes(await host.read(CAP_COUNT, 2)), "little")
         await check(k, now, rx, cap, tokens.n if tokens else None)
 
 
@@ -407,7 +409,7 @@ async def test_stop_adds_no_step_result(dut, eng):
         want = sum(c <= now - 1 for c in done)
         if now in done:
             hit.append(now)
-        if rx != want or cap != want or (tok is not None and tok != want):
+        if rx != want or (cap is not None and cap != want) or (tok is not None and tok != want):
             bad.append(f"offset {k}: NOW {now}, RX {rx}, CAP_COUNT {cap}, tokens {tok}; "
                        f"the model completed {want} by NOW - 1 (at {done})")
 
@@ -447,7 +449,7 @@ async def test_stop_adds_no_event(dut, eng):
             msg.append(f"VIOL {viol:#x}, want {want_viol:#x}")
         if upto and fv != (upto[0][2], KIND_BIT[upto[0][1]]):
             msg.append(f"FIRST_VIOL {fv}, want {(upto[0][2], KIND_BIT[upto[0][1]])}")
-        if cap != want_cap:
+        if cap is not None and cap != want_cap:
             msg.append(f"CAP_COUNT {cap}, want {want_cap}")
         want_tok = sum(c <= now - 1 for c in meas)   # a followed COND's token
         if tok is not None and tok != want_tok:
@@ -461,57 +463,57 @@ async def test_stop_adds_no_event(dut, eng):
 
 
 @cocotb.test(skip=GL)
-@cocotb.parametrize(tn=[95, 96])
-async def test_first_viol_rearm_race(dut, tn):
+async def test_first_viol_rearm_race(dut):
     """FIRST_VIOL re-arms when the host clears VIOL to 0 (architecture §4). Engine 0 (P1) logs
     LEVEL, then, much later, TIMEOUT; the host's W1C of VIOL is swept across the cycle TIMEOUT
-    lands (tn sets its parity: the clear lands on every other cycle). Whenever VIOL ends non-zero,
-    FIRST_VIOL_KIND must be one of its bits. An RTL probe counts the offsets where the clear and
-    TIMEOUT's VIOL update fall in one cycle, the race this sweeps for."""
-    await reset(dut)
-    dut.uio_in.value = 0xFF
-    host = Host(dut)
-    n0 = await stop_now0(dut, host, 0)
-    # LEVEL ~90 cycles before a VIOL write at offset 0 lands, TIMEOUT ~10 after it
-    img = one_shot_events(n0 - 100, tn=tn)
-    e = System([EngineSpec(img, Role.P1)], host_reads_rx=False).run(n0 + 300, stop_when_quiescent=False).engines[0]
-    evs = [(v.cycle, v.kind, v.pc) for v in e.events]
-    t2 = [c for c, kind, _ in evs if kind == "TIMEOUT"][0]
-    tables, program = img.host_writes()
-    await host.write(*tables)
-    await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+    lands, at both parities of that cycle (tn; the clear lands on every other cycle). Whenever VIOL
+    ends non-zero, FIRST_VIOL_KIND must be one of its bits. An RTL probe finds the offsets where the
+    clear and TIMEOUT's VIOL update fall in one cycle: the race this sweeps for must be among them."""
     eng = dut.user_project.u_eng0
-    race = []
+    race, bad = [], []
 
     async def probe():
         while True:
             await RisingEdge(dut.clk)
             if int(eng.viol_clr.value) and int(eng.ev_q.value) >> KIND_BIT["TIMEOUT"] & 1:
-                race.append(k)
+                race.append((tn, k))
 
-    cocotb.start_soon(probe())
-    outcomes, bad = set(), []
-    for k in range(max(0, t2 - n0 - 12), t2 - n0 + 12):
-        await host.write(SOFT_RESET, [1])
-        await host.write(*program)
-        await host.write(RUN, [1])
-        await ClockCycles(dut.clk, k)
-        await host.write(ENG0 + E_VIOL, [0xFF])
-        await ClockCycles(dut.clk, 200)
-        viol = await eng_read(host, E_VIOL, 2)
-        fv_pc, fv_kind = await eng_read(host, E_FV_PC, 2), await eng_read(host, E_FV_KIND, 1)
-        outcomes.add(viol)
-        if viol and not viol >> fv_kind & 1:
-            bad.append(f"offset {k}: VIOL {viol:#x}, FIRST_VIOL pc {fv_pc} kind {fv_kind} (events {evs})")
-    assert {0, 1 << KIND_BIT["TIMEOUT"]} <= outcomes, f"the sweep missed TIMEOUT's cycle: VIOL {outcomes}"
-    dut._log.info(f"tn {tn}: the clear met TIMEOUT's VIOL update at offsets {race}")
-    if race:
-        assert not bad, "\n".join(bad)
+    for tn in (95, 96):
+        await reset(dut)
+        dut.uio_in.value = 0xFF
+        host = Host(dut)
+        n0 = await stop_now0(dut, host, 0)
+        # LEVEL ~90 cycles before a VIOL write at offset 0 lands, TIMEOUT ~10 after it
+        img = one_shot_events(n0 - 100, tn=tn)
+        e = System([EngineSpec(img, Role.P1)], host_reads_rx=False).run(n0 + 300, stop_when_quiescent=False).engines[0]
+        evs = [(v.cycle, v.kind, v.pc) for v in e.events]
+        t2 = [c for c, kind, _ in evs if kind == "TIMEOUT"][0]
+        tables, program = img.host_writes()
+        await host.write(*tables)
+        await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+        watch = cocotb.start_soon(probe())
+        outcomes = set()
+        for k in range(max(0, t2 - n0 - 12), t2 - n0 + 12):
+            await host.write(SOFT_RESET, [1])
+            await host.write(*program)
+            await host.write(RUN, [1])
+            await ClockCycles(dut.clk, k)
+            await host.write(ENG0 + E_VIOL, [0xFF])
+            await ClockCycles(dut.clk, 200)
+            viol = await eng_read(host, E_VIOL, 2)
+            fv_pc, fv_kind = await eng_read(host, E_FV_PC, 2), await eng_read(host, E_FV_KIND, 1)
+            outcomes.add(viol)
+            if viol and not viol >> fv_kind & 1:
+                bad.append(f"tn {tn} offset {k}: VIOL {viol:#x}, FIRST_VIOL pc {fv_pc} kind {fv_kind} (events {evs})")
+        watch.cancel()
+        assert {0, 1 << KIND_BIT["TIMEOUT"]} <= outcomes, f"tn {tn}: the sweep missed TIMEOUT's cycle: VIOL {outcomes}"
+    dut._log.info(f"the clear met TIMEOUT's VIOL update at (tn, offset) {race}")
+    assert race, "the clear never met TIMEOUT's VIOL update in one cycle: the sweep misses the race"
+    assert not bad, "\n".join(bad)
 
 
-# Open question for verification: decisions 12-02 says a debug stop keeps OD lines held, and the
-# let-go tracker releases one. expect_fail until the rule is confirmed and the RTL follows it.
-@cocotb.test(skip=GL, expect_fail=True)
+# decisions 12-10: DBG_HALT freezes the let-go tracker with the engine's time.
+@cocotb.test(skip=GL)
 async def test_dbg_halt_keeps_letgo(dut):
     """DBG_HALT keeps an engine's drives, OD lines included (decisions 12-02: a debug stop
     shouldn't change the bus). Engine 0 owns a clocked lane (cpha 0, ldelay 12) and sends 2 zero
@@ -544,3 +546,113 @@ async def test_dbg_halt_keeps_letgo(dut):
     assert held_mid, "the data line wasn't driven during the XFER: the test doesn't set the case up"
     assert pc == 0, f"stopped at pc {pc}, not right after the XFER"
     assert oe & 1, f"PIN_OE {oe:#x}: the OD data line was released while DBG_HALT held the engine"
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(ld=[1, 2, 3, 5])
+async def test_dbg_halt_letgo_releases_in_the_engines_time(dut, ld):
+    """decisions 12-10: a let-go pending across a DBG_HALT carries on from where it stopped, so it
+    releases at the unhalted run's cycle plus the cycles the engine was halted before it (the
+    resume's 2-cycle refetch is engine time, NOW counts it, and so does the let-go; a halt before
+    the XFER starts moves the XFER itself, and the release, 2 later). Engine 0 owns a cpha-0 lane
+    (count mode, c0 = ldelay) and, after a countdown loop and before 4 NOPs (step boundaries every
+    2 cycles where the halt can land), sends 2 zero bits on its OD data line. The host's DBG_HALT
+    write takes a while to land, so a first run measures that; then the write is swept so it lands
+    in the loop (before the XFER) and across the XFER's completion, so the halt comes during the
+    let-go's count (ldelay >= 3) or after its release. It never comes in the let-go's entry cycle
+    (devOps's review of #125 asked about that case): formal/letgo_halt proves it can't."""
+    d = Description("lg", parties=("a", "b"))
+    sda = d.line("sda", "od", owner="a", idle=1)
+    scl = d.line("scl", "pp", owner="a", idle=0)
+    p = d.profile("S", nom=150)
+    lane = d.lane("ln", sda, clk=scl, cpol=0, cpha=0, ldelay=ld)
+    d.li("r1", 150)
+    d.label("spin")
+    d.alu("sub", "r1", "r1", 1)
+    d.br("spin", cond="nz", reg="r1")
+    d.xfer(2, lane, owner="a", prof=p, src="zero")
+    for _ in range(4):
+        d.nop()
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    await reset(dut)
+    dut.uio_in.value = 0xFF
+    host = Host(dut)
+    tables, program = img.host_writes()
+    await host.write(*tables)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    eng = dut.user_project.u_eng0
+    clk = [0]
+    run = {}
+
+    async def probe():
+        prev = 0
+        while True:
+            await RisingEdge(dut.clk)
+            clk[0] += 1
+            if not run:
+                continue
+            low = int(eng.drv_low.value) & 1
+            h = int(eng.dbg_h.value)
+            if run.get("w") is None and int(eng.dbg_halt.value):
+                run["w"] = clk[0]
+            if run.get("start") is None and int(eng.now_r.value) == 1:
+                run["start"] = clk[0]
+            if prev and not low and run.get("drv") is not None and run.get("rel") is None:
+                run["rel"] = clk[0] - run["start"]   # released: halted cycles from here on don't count
+            if run.get("start") is not None and run.get("rel") is None:
+                run["nh"] += h
+                if h and run.get("drv") is None:
+                    run["kind"].add("before")
+                if int(eng.lg_rq.value) and run.get("c1") is None:
+                    run["c1"] = clk[0]
+                if h and int(eng.lg_rq.value):
+                    run["kind"].add("entry")
+                elif h and int(eng.lg_v1.value) and run.get("drv") is not None:
+                    run["kind"].add("pending")
+                if low and run.get("drv") is None:
+                    run["drv"] = clk[0]
+            prev = low
+
+    cocotb.start_soon(probe())
+
+    async def one(k):
+        run.clear()
+        run.update(nh=0, kind=set())
+        await host.write(SOFT_RESET, [1])
+        await host.write(*program)
+        await host.write(RUN, [1])
+        run["t_run"] = clk[0]
+        if k is not None:
+            await ClockCycles(dut.clk, k)
+            await host.write(DBG_HALT, [1])
+            await ClockCycles(dut.clk, 60)
+            await host.write(DBG_HALT, [0])
+        for _ in range(100):
+            if run.get("rel") is not None:
+                break
+            await ClockCycles(dut.clk, 50)
+        await ClockCycles(dut.clk, 20)
+        assert int(eng.halt_r.value), f"offset {k}: the program didn't reach its HALT"
+        await host.write(RUN, [0])
+        assert run.get("rel") is not None, f"offset {k}: the data line was never released"
+        return run["rel"], run["nh"], set(run["kind"])
+
+    rel0, _, _ = await one(None)
+    c1 = run["c1"] - run["t_run"]   # the entry cycle, counted from RUN's write
+    await one(0)
+    lat = run["w"] - run["t_run"]   # a DBG_HALT write lands lat cycles after it starts
+    assert c1 - lat > 200, f"the XFER ends {c1} cycles in, the halt lands {lat} in: no room"
+    kinds, bad = set(), []
+    for k in list(range(0, 40, 4)) + list(range(c1 - lat - 40, c1 - lat + 2 * ld + 12)):
+        rel, nh, kind = await one(k)
+        kinds |= kind
+        want = rel0 + nh + (2 if "before" in kind else 0)
+        if rel != want:
+            bad.append(f"offset {k} ({'/'.join(sorted(kind)) or 'after'}): released at {rel}, "
+                       f"want {want} (unhalted {rel0}, halted {nh})")
+    dut._log.info(f"ldelay {ld}: unhalted release at {rel0}, the sweep's cases {sorted(kinds)}")
+    assert "entry" not in kinds, "a halt landed in a let-go's entry cycle: formal/letgo_halt says it can't"
+    assert "before" in kinds, f"the sweep missed a halt before the XFER: {kinds}"
+    assert ld < 3 or "pending" in kinds, f"the sweep missed a halt during the count: {kinds}"
+    assert not bad, "\n".join(bad)

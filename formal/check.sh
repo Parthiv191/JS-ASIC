@@ -18,5 +18,6 @@ run bus bus.sby
 run fetch fetch.sby prove reach_a reach_abort reach_branch reach_run   # reach_host: open (README)
 run host_fifo host_fifo.sby reach_word reach_empty reach_stream reach_tx reach_full
 run fuzz_budget fuzz_budget.sby
+run letgo_halt letgo_halt.sby
 echo "logs: $logs"
 exit $fail
