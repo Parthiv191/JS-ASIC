@@ -298,7 +298,7 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 Measured cycles, from an op's start cycle (the budget is when its successor starts):
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
 - **fz.end:** the unit is idle by s+23 in the campaigns; s+24 at worst (`formal/fuzz_budget`: a save with two tokens still queued). Budget 40.
-- **Proven** (`formal/fuzz_budget`, 12-10): from any idle state, any corpus and any LFSR, fz.next's rd by s+32 and idle by s+47, fz.end's rd by s+9 and idle by s+24. A hang's save is idle by abort+18 in every state.
+- **Proven** (`formal/fuzz_budget`, 12-10; rerun with the ring 12-11, the ring's state free too): from any idle state, any corpus and any LFSR, fz.next's rd by s+32 and idle by s+47, fz.end's rd by s+9 and idle by s+24. A hang's save is idle by abort+18 in every state.
 - **Hang:** idle at abort+18.
 
 ### 7.3 Learning at the chip's configuration (2026-12-04, ring 2026-12-11)
@@ -324,11 +324,12 @@ bitmap** (§7.2 #1; `FuzzConfig`'s default now), with the ring (§3.2). Otherwis
   the ring): median iterations to a find fall from 16005 to 4442 on unlock and leak, and from 3174
   to 1810 on hang. Single seeds can get slower: 0xace1's unlock moves from 9246 to 11713. Five
   seeds are too few for a ratio; the held-out table below has one.
-- **4K marks what 8K does.** A rerun with an 8K bitmap gives this table cell for cell: a run sees
-  at most 31 distinct fingerprints, too few for two to share their low 12 bits.
+- **4K marks what 8K does.** A rerun with an 8K bitmap gives this table cell for cell, coverage
+  included, so no run loses a fingerprint to the smaller bitmap.
 
 **The ring on held-out seeds (measured 2026-12-11, devOps review, model).** LFSR seeds never used
-to tune the ring; the corpus starts as §6.1's all-zero seed. Cells: the median iterations (or chip
+to tune the ring (one of the 400, 0xb7ec, prompted keeping 4 saves rather than 1); the corpus
+starts as §6.1's all-zero seed. Cells: the median iterations (or chip
 cycles) to the first find, and the ring's median over the old pick's with a 2000-resample
 bootstrap 95% interval.
 
