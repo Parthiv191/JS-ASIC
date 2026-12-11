@@ -29,3 +29,9 @@ jobs:
       - name: Run pytest
         working-directory: toolchain
         run: python -m pytest -p no:cacheprovider -rfE
+
+      # verification's host driver, bringup.py layers and Arduino peer (host/) against fake serial
+      # ports: no chip or board needed
+      - name: Host tests
+        working-directory: host
+        run: python -m pytest -p no:cacheprovider -rfE
