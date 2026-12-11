@@ -167,6 +167,8 @@ async def test_mem2_busy(dut):
     assert await status() & STATUS_HOST_ERR, "a column 2 write while busy was not refused"
     await host.write(ERR_CLR, [1])
     assert await host.read_words(COL2, 1) == [0], "column 2 doesn't read 0 while busy"
+    assert await status() & STATUS_HOST_ERR, "a refused column 2 read sets host_err (rule 5, decisions 12-11)"
+    await host.write(ERR_CLR, [1])
     await host.write(CAP_CTRL, [0x7E])                    # report_en (not built), shift 15, engine 1, off
     assert (await host.read(CAP_CTRL, 1))[0] == 0x3E and not await status() & MEM2_BUSY
     await host.write(MEM2_MODE, [0])
