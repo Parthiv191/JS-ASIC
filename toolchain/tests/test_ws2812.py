@@ -237,3 +237,11 @@ def test_every_ws2812_space_point_compiles():
     keys = sorted(spec.space)
     for values in itertools.product(*(spec.space[k] for k in keys)):
         compile_desc(spec.build(**dict(zip(keys, values))))
+
+
+def test_no_leds_is_refused():
+    """leds = 0 would wrap the 16-bit byte count (review #133)."""
+    import pytest
+    from emu.protocols import get
+    with pytest.raises(ValueError, match="leds"):
+        get("ws2812").build(leds=0)

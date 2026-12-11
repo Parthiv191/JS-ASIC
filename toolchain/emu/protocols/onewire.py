@@ -93,6 +93,8 @@ def rom_bytes(rbytes: int = 8, rom: tuple[int, ...] | None = None, **_) -> list[
 def build(us: int = 40, wbytes: int = 1, rbytes: int = 8, rom: tuple[int, ...] | None = None,
           tolerance_ppm: int = 20000) -> Description:
     vals = rom_bytes(rbytes, rom)
+    if not 1 <= wbytes <= 0xFFFF:
+        raise ValueError(f"wbytes {wbytes}: the byte count is 1..65535 (0 would wrap)")
     d = Description("onewire", parties=("ctl", "dev"), tolerance_ppm=tolerance_ppm)
     dq = d.line("dq", "od", owner="shared", idle=1)
     gap = d.profile("GAP", nom=max(2 * us, 64), min=0, max=INF)   # a slot's end to the next fall
@@ -136,7 +138,10 @@ def build(us: int = 40, wbytes: int = 1, rbytes: int = 8, rom: tuple[int, ...] |
         d.li("r2", NOPRES)
         d.push("r2")
     d.label("present")
-    # write slots
+    # write slots: the device and a monitor shift into r0, which an earlier RUN may have left set
+    # (registers keep their values across RUN, isa §1), so it starts at 0
+    with d.only("dev", "mon"):
+        d.li("r0", 0)
     d.li("r4", wbytes)
     d.label("wbyte")
     d.li("r1", 8)
@@ -170,6 +175,8 @@ def build(us: int = 40, wbytes: int = 1, rbytes: int = 8, rom: tuple[int, ...] |
         for reg, k in zip(ROM_REGS, range(0, 8, 2)):
             word = sum(v << 8 * i for i, v in enumerate(vals[k:k + 2]))
             d.li(reg, word)
+    with d.only("ctl", "mon"):
+        d.li("r5", 0)   # their accumulator, as r0 above
     d.li("r0", rbytes)
     d.label("rbyte")
     d.li("r1", 8)

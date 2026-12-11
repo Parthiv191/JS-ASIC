@@ -208,6 +208,8 @@ only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 ```sh
 cd test/cosim && make
 COSIM_SLOW=1 COCOTB_TEST_FILTER=test_time_clamp make WAVES=0   # the clamp test, without a waveform
+COSIM_SEED_BASE=100000 COCOTB_TEST_FILTER=test_random make WAVES=0   # new random programs: the base is added to every first seed
+COSIM_B2B=16 COCOTB_TEST_FILTER=test_back_to_back make WAVES=0       # more back-to-back triples (default 4)
 make GATES=yes PDK_ROOT=<pdk> GL_NETLIST=<netlist.v>            # gate level (default: ../gate_level_netlist.v)
 ```
 

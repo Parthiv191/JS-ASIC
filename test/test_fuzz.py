@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
 sys.path.insert(0, str(HERE / "cosim"))
 
-from chip import COL2, ENG0, E_ROLE, RUN, Host, get_reg, reset, set_reg  # noqa: E402
+from chip import COL2, ENG0, E_ROLE, E_VIOL, IRQ, RUN, Host, eng_read, get_reg, reset, set_reg  # noqa: E402
 
 GL = os.environ.get("GATES") == "yes"
 
@@ -34,10 +34,12 @@ FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04
 FINDINGS_COUNT, MASK, FINDING, STAGE_SEL, STAGE_DATA, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x14, 0x15, 0x16, 0x18
 ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
+MEM2_MODE = 0x0A   # global: 0 = column 2 is the fuzz unit's, 1 = capture's (architecture §4)
 NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
 K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
 BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)
 KIND = {"new": 1, "hang": 2, "hang not saved": 3}
+FZ_IRQ = 1 << 2   # the fuzz unit's bit of the global IRQ register (bus-fuzzer §7.2 #12); W1C
 
 if not GL:
     from harness import RUN_S0, CosimMismatch, pin_report, report  # noqa: E402
@@ -440,6 +442,76 @@ async def test_fuzz_burst(dut):
     dut._log.info(f"worst: {st['worst']}")
 
 
+@cocotb.test(skip=GL)
+async def test_fuzz_irq_on_every_finding(dut):
+    """The IRQ register's fuzz bit rises with every finding, new or hang, and writing 1 clears it
+    (bus-fuzzer §7.2 #12). After each iteration it reads 1 exactly when the model logged a finding
+    since the last clear. Found by mutation testing: no RTL test read the IRQ after a new finding,
+    so a unit that raised it only for hangs passed."""
+    cfg = FuzzConfig(seed=0xACE1, length=3, mask=0xFFFFFFFE, bitmap_bits=BM_BITS)
+    seen = {"n": 0, "raised": 0}
+
+    async def irq(it, host, unit):
+        got = bool((await host.read(IRQ, 1))[0] & FZ_IRQ)
+        want = unit.findings_count != seen["n"]
+        assert got == want, f"iteration {it}: fuzz IRQ {got}, model findings {seen['n']} -> {unit.findings_count}"
+        if got:
+            seen["raised"] += 1
+            await host.write(IRQ, [FZ_IRQ])
+            assert not (await host.read(IRQ, 1))[0] & FZ_IRQ, f"iteration {it}: the IRQ after its clear"
+        seen["n"] = unit.findings_count
+
+    st = {}
+    await campaign(dut, cfg, {0: (b"\x00\x00\x00", 15, False)}, 12, nbytes=3, check_every=12, stats=st,
+                   between=irq)
+    hung = {f.iteration for f in st["log"] if f.kind != "new"}
+    new_only = {f.iteration for f in st["log"] if f.kind == "new"} - hung
+    assert new_only and seen["raised"], f"no iteration with a new finding and no hang: {st['log']}"
+
+
+def fz_abort_after_end():
+    """ctl: fz.next, two src = FZ XFERs and fz.end, then a COND that dev drives far too late: a
+    fatal abort with the unit disarmed, which isn't a hang (bus-fuzzer §3): no save, no finding
+    and no FZ_HANG_CYCLES."""
+    d = Description("fz_abort_after_end", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    rx = d.line("rx", owner="dev", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    lat = d.profile("LAT", nom=4, min=0, max=8)
+    d.abort_to("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    for _ in range(2):
+        d.xfer(1, tx, owner="ctl", prof=b, src="fz", dst="r2")
+    with d.only("ctl"):
+        d.fz_end("r1")
+    with d.only("dev"):
+        d.raw_delay(80)   # ctl's COND times out
+    d.cond("fall", rx, owner="dev", prof=lat, abort=True)
+    d.halt()
+    d.label("out")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_abort_while_disarmed(dut):
+    """A fatal abort after fz.end is no hang: the findings, the corpus and the abort's cycles match
+    the model, whose unit ignores it. Found by mutation testing: a unit that saved a hang on any
+    fatal abort passed every other test."""
+    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, False) for k in range(4)}
+    aborts = []
+
+    async def viol(it, host, unit):   # engine 0's VIOL: TIMEOUT (2) and ABORT (6); W1C, so each read is its own iteration's
+        aborts.append(await eng_read(host, E_VIOL, 2) & 0x44 == 0x44)
+        await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
+
+    st = {}
+    await campaign(dut, cfg, seeds, 4, nbytes=3, check_every=1, stats=st, img=fz_abort_after_end(), between=viol)
+    assert st["s"].hangs == 0 and aborts and all(aborts), (st["s"], aborts)
+
+
 def fz_wire():
     """Wire mode (bus-fuzzer §3.1): ctl's first src = FZ XFER sends the length, which dev takes
     as its count; ctl copies fz.next's length into the same register, and both loop that many
@@ -495,6 +567,28 @@ async def test_fuzz_wire(dut):
     deletes = [it for it in st["iters"] for t in it["trace"] if t.startswith("delete")
                and it["lens"][int(it["trace"][0].split()[1])] % 4 == 1]
     assert deletes, "no wire DELETE that leaves a multiple of 4 bytes"
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_wire_delete_keeps_the_last_byte(dut):
+    """Wire mode: a DELETE drawn on a 1-byte message does nothing, so no message ever has length
+    0 (bus-fuzzer §3.1; the model's _shift). Four 1-byte seeds, nothing masked (a wire structural
+    op needs its position through byte 31 unmasked), LFSR seed 2: iterations 1 and 5 draw that
+    DELETE, at 32 and at 16 slots. Found by mutation testing: dropping fuzz.v's guard (n_q == 1)
+    survived every other test."""
+    import emu.fuzz.unit as fu
+    hits = []
+
+    class Spy(FuzzUnit):   # the model skips that DELETE without a trace entry: count it here
+        def _shift(self, op, p):
+            if op == fu.DELETE and self.msg_len == 1 and self._mutable(p, fu.SLOT_BYTES):
+                hits.append(self.stats.iterations)
+            super()._shift(op, p)
+
+    cfg = FuzzConfig(seed=2, length=4, length_mode="wire", mask=0xFFFFFFFF, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([0x11 * (k + 1)]), 15, False) for k in range(4)}
+    await campaign(dut, cfg, seeds, 8, check_every=1, img=fz_wire(), unit_cls=Spy)
+    assert {1, 5} <= set(hits), f"iterations with a DELETE drawn on a 1-byte message: {hits}"
 
 
 def fz_send():
@@ -600,6 +694,28 @@ async def test_fuzz_read_before_next(dut, clear, mode):
     await host.write(ENG0 + E_ROLE, [int(Role.P0)])
     rep = replay([EngineSpec(img, Role.P0, fuzz=FuzzUnit(cfg)), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "the module's first RUN: misaligned"
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(mode=["fixed", "wire"])
+async def test_fuzz_reads_0_when_off(dut, mode):
+    """src = FZ reads 0 while the unit is not enabled (isa §4.6), with a message still staged: an
+    iteration sends 2 of its 8 bytes, MEM2_MODE 1 then gives column 2 to capture, and 40 src = FZ
+    XFERs must send 0, as engine 0 without a unit does on the model. Found by mutation testing: a
+    unit that sent its staged byte while off passed every other test."""
+    cfg = FuzzConfig(seed=0x1D, length=8, length_mode=mode, bitmap_bits=BM_BITS)
+    await campaign(dut, cfg, nonzero_seeds(8), 1, img=fz_reads(2))
+    host = Host(dut)
+    await host.write(RUN, [0])
+    await host.write(MEM2_MODE, [1])
+    u = dut.user_project.g_fz.u_fz
+    assert not int(u.on.value) and int(u.pf_f.value), "the unit should be off with a nonzero byte staged"
+    img = fz_reads(40, staged=False)
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)], 0)
+    assert await run_iteration(dut, host, rep), "misaligned after the campaign"
 
 
 # ---------------------------------------------------------------- forced collisions on column 2

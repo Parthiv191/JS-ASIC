@@ -364,11 +364,12 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
             else:
                 data, clk = ref.index, None
         ln = lines[data]
-        if s.owner == SHARED:
-            if ln.kind == "pp":
-                err("R1-shared", s, f"shared step on push-pull line {ln.name!r}")
-        elif ln.kind == "pp" and ln.owner != _owner(desc, s.owner):
-            err("R1-owner", s, f"{s.owner!r} drives push-pull line {ln.name!r} owned by "
+        # A step's owner is its data line's owner; only a SHARED OD line takes either party (a
+        # push-pull line declared shared takes none: two parties would fight over it)
+        if s.owner == SHARED and ln.kind == "pp":
+            err("R1-shared", s, f"shared step on push-pull line {ln.name!r}")
+        elif (ln.kind == "pp" or ln.owner in (Owner.P0, Owner.P1)) and ln.owner != _owner(desc, s.owner):
+            err("R1-owner", s, f"{s.owner!r} drives {ln.kind.upper()} line {ln.name!r} owned by "
                                f"{_name(desc, ln.owner)!r}")
         if clk is not None and lines[clk].owner not in (Owner.P0, Owner.P1):
             err("R1-owner", s, f"clock line {lines[clk].name!r} needs a party owner")
@@ -776,8 +777,10 @@ def _instr(desc, s: Step, a: dict, target, lane_index) -> Instr:
     if k == "alu":
         b = a["b"]
         isreg = isinstance(b, str)
-        return Instr(Op.ALU, rd=reg(a["rd"]), ra=reg(a["ra"]), sub=int(AluOp[a["op"].upper()]),
-                     operand=reg(b) if isreg else _imm(b), flags=F_REG if isreg else 0)
+        op = AluOp[a["op"].upper()]
+        hi = 15 if op in (AluOp.SHL, AluOp.SHR) else 0xFFF   # immediate shift < 16 (isa §5)
+        return Instr(Op.ALU, rd=reg(a["rd"]), ra=reg(a["ra"]), sub=int(op),
+                     operand=reg(b) if isreg else _imm(b, hi), flags=F_REG if isreg else 0)
     if k == "br":
         return Instr(Op.BR, ra=0 if a["reg"] is None else reg(a["reg"]),
                      sub=int(BrCond[a["cond"].upper()]), operand=target(a["target"]))
@@ -829,7 +832,7 @@ def _summary(s: Step) -> str:
     for k, v in s.args.items():
         if hasattr(v, "name"):
             v = v.name
-        if v in (False, None):
+        if v is None or v is False:   # not `in (False, None)`: 0 == False would drop a 0
             continue
         parts.append(f"{k}={v}" if v is not True else k)
     own = f"owner={s.owner} " if s.owner else ""

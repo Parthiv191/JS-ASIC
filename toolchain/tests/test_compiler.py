@@ -54,6 +54,37 @@ def test_r1_accepts_shared_on_od():
     compile_desc(d, check_timing=False, check_levels=False)   # (R2-edge: the HALT releases it in the HOLD's slot)
 
 
+@pytest.mark.parametrize("owner", ["b", "shared"])
+def test_r1_rejects_another_owner_on_a_party_owned_od_line(owner):
+    """isa §5 R1-owner: a timed step's owner is its data line's owner, and only a SHARED OD line
+    takes either party. The check used to run on push-pull lines only (review #133)."""
+    d, pp, od, p = base()
+    q = d.line("q", kind="od", owner="a")
+    d.hold(q, 0, owner=owner, prof=p)
+    assert rules(d) == {"R1-owner"}
+
+
+@pytest.mark.parametrize("owner", ["a", "b"])
+def test_r1_rejects_any_party_on_a_push_pull_line_declared_shared(owner):
+    """isa §5 R1-owner: SHARED is for OD lines. A push-pull line declared shared takes no party's
+    step, or two parties would drive it against each other (the first R1-owner rewrite for review
+    #133 let it through, and a COND on it crashed the analysis)."""
+    d, pp, od, p = base()
+    q = d.line("q", "pp", owner="shared", idle=1)
+    d.hold(q, 0, owner=owner, prof=p)
+    d.cond("fall", q, owner="b", prof=d.profile("W", nom=10, min=5, max=20))
+    assert "R1-owner" in rules(d)
+
+
+@pytest.mark.parametrize("owner", ["a", "b"])
+def test_r1_accepts_either_party_on_a_shared_od_line(owner):
+    d, pp, od, p = base()
+    d.hold(od, 0, owner=owner, prof=p)
+    d.hold(od, 1, owner=owner, prof=p)
+    d.halt()
+    compile_desc(d, check_timing=False, check_levels=False)
+
+
 def test_r1_rejects_clock_line_without_party_owner():
     d, pp, od, p = base()
     lane = d.lane("ln", data=pp, clk=od, cpol=1)  # od idles at 1: only R1-owner fires
@@ -149,6 +180,21 @@ def test_s_rejects_profile_time_over_16_bits():
     d.profile("long", nom=0x10000)
     d.nop()
     assert rules(d) == {"S-table"}
+
+
+@pytest.mark.parametrize("op", ["shl", "shr"])
+def test_s_rejects_an_immediate_shift_of_16(op):
+    """isa §5: an immediate shift is < 16. The engines use b & 15, so 16 would shift by 0
+    (review #133). A register shift is the program's business."""
+    d, pp, od, p = base()
+    d.alu(op, "r2", "r1", 16)
+    d.halt()
+    assert rules(d) == {"S-range"}
+    d, pp, od, p = base()
+    d.alu(op, "r2", "r1", 15)
+    d.alu(op, "r2", "r1", "r3")
+    d.halt()
+    compile_desc(d, check_timing=False, check_levels=False)
 
 
 def test_s_rejects_out_of_range_fields():
@@ -350,3 +396,14 @@ def test_a_mark_asks_for_irq_and_logs_as_a_mark_either_way():
     assert all(decode(encode(m)) == m for m in marks)
     t = System([EngineSpec(img, Role.P0)]).run(1000)
     assert [(e.kind, e.measured) for e in t.engines[0].events] == [("MARK", 5), ("MARK", 0x123)]
+
+
+def test_debug_keeps_a_0_argument():
+    """Image.debug's step summary shows `level=0`: it dropped every 0, as `0 in (False, None)` is
+    true in Python (review #133)."""
+    d, pp, od, p = base()
+    d.hold(pp, 0, owner="a", prof=p)
+    d.hold(pp, 1, owner="a", prof=p)
+    d.halt()
+    img = compile_desc(d, check_timing=False, check_levels=False)
+    assert "level=0" in img.debug[0] and "level=1" in img.debug[1], img.debug

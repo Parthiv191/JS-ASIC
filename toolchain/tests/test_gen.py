@@ -68,11 +68,24 @@ def test_a_planted_bug_fails_the_campaign_and_shrinks(flipped_followers):
     assert run_case(small).rules == res.rules
 
 
+CORPUS_EXPECT = {   # each case's verdict and rules after its fix
+    "halt_while_confirming_a_start": ("ok", set()),
+    "halt_while_confirming_a_start_2": ("ok", set()),
+    "r1_bus_scl_low_in_the_confirm_window": ("rejected", {"R1-bus"}),
+    "r2_edge_clocked_then_start_bit": ("rejected", {"R2-edge"}),
+    "r2_edge_od_xfer_held_low": ("rejected", {"R2-edge"}),
+    "r2_edge_raw_pulse_before_a_cond": ("rejected", {"R2-edge"}),
+}
+
+
 @pytest.mark.parametrize("path", sorted(CORPUS.glob("*.json")), ids=lambda p: p.stem)
 def test_the_corpus_stays_fixed(path):
-    """Every case a campaign found, after its fix: the compiler rejects it, or it passes."""
+    """Every case a campaign found, after its fix, keeps its verdict and rules (`CORPUS_EXPECT`):
+    a case the compiler rejected that now runs, or one that ran and is now rejected for another
+    rule, fails (it used to pass on either verdict; review #133)."""
     res = run_case(Case.from_json(path.read_text(encoding="utf-8")))
-    assert res.verdict in ("ok", "rejected"), res.detail
+    assert path.stem in CORPUS_EXPECT, f"{path.stem}: add its verdict and rules to CORPUS_EXPECT"
+    assert (res.verdict, set(res.rules)) == CORPUS_EXPECT[path.stem], res.detail
 
 
 def test_the_first_finding_is_rejected_by_r2_edge():
