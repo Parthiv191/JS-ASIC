@@ -1245,36 +1245,9 @@ async def test_fuzz_reset_cost(dut):
 
 
 # ---------------------------------------------------------------- the ring (round 4 of the pick, bus-fuzzer §3.2)
-# Each ring test first shows, on the model alone, that its rule done wrong (a plant below) changes
-# the run: a staged message, the LFSR, the finding count or the corpus. An RTL with that rule would
-# then fail the test's draw-for-draw comparison.
-class HangKeepsRing(FuzzUnit):
-    """Plant: a hang saved into a ring slot leaves the ring alone."""
-    def abort(self):
-        ring = list(self.ring)
-        super().abort()
-        self.ring = ring
-
-
-class SaveDedupes(FuzzUnit):
-    """Plant: a new save empties the older entries naming its slot, so no slot is in the ring twice."""
-    def end(self):
-        ring = list(self.ring)
-        new = super().end()
-        if self.ring != ring:
-            self.ring = self.ring[:1] + [None if e == self.ring[0] else e for e in self.ring[1:]]
-        return new
-
-
-class MetaKeepsRing(FuzzUnit):
-    """Plant: a SLOT_META write leaves the ring alone (which, for a slot the ring doesn't name, is
-    also what emptying only the entries naming it does)."""
-    def load(self, *a, **k):
-        ring = list(self.ring)
-        super().load(*a, **k)
-        self.ring = ring
-
-
+# Each ring test first shows, on the model alone, that its rule done wrong (a plant) changes the
+# run: a staged message, the LFSR, the finding count or the corpus. An RTL with that rule would then
+# fail the test's draw-for-draw comparison.
 def model_run(cfg, seeds, iters, img, unit_cls=None, at=None, act=None):
     """The model alone, as campaign() runs it: each iteration's staged message, LFSR and finding
     count, then the corpus. `act(unit)` runs after iteration `at`."""
@@ -1300,6 +1273,20 @@ async def test_fuzz_ring_evict_hang(dut):
     the ring names that slot twice; then a hang saved over it, which empties both entries. With
     every seed at energy 1, round 4 decides most picks, so on the model alone a ring that drops
     the duplicate, or keeps the hang's slot, sends a different message within the 8 iterations."""
+    class SaveDedupes(FuzzUnit):   # plant: a new save empties the older entries naming its slot
+        def end(self):
+            ring = list(self.ring)
+            new = super().end()
+            if self.ring != ring:
+                self.ring = self.ring[:1] + [None if e == self.ring[0] else e for e in self.ring[1:]]
+            return new
+
+    class HangKeepsRing(FuzzUnit):   # plant: a hang saved into a ring slot leaves the ring alone
+        def abort(self):
+            ring = list(self.ring)
+            super().abort()
+            self.ring = ring
+
     cfg = FuzzConfig(seed=RING_EVICT_SEED, length=3, bitmap_bits=BM_BITS)
     seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1, True) for k in range(NSLOTS - 1)}
     img = fz_device(3)
@@ -1307,11 +1294,6 @@ async def test_fuzz_ring_evict_hang(dut):
     for plant in (SaveDedupes, HangKeepsRing):
         assert model_run(cfg, seeds, 8, img, plant) != want, f"the {plant.__name__} plant changes nothing"
     await campaign(dut, cfg, seeds, 8, check_every=1, img=img)
-
-
-def same_seed(unit):
-    """SLOT_META over slot 0 with what it holds: only the ring changes."""
-    unit.load(0, bytes(unit.data[0][:unit.length[0]]), unit.energy[0], unit.pinned[0])
 
 
 RING_META = (2, 2)    # LFSR seed, the iteration after which the host writes (at 32 and 16 slots)
@@ -1324,6 +1306,15 @@ async def test_fuzz_ring_slot_meta(dut):
     stopped) as it is, so only the ring changes. Slot 0 holds the host's seed, which the ring never
     names: a ring that ignores the write, or empties only the entries naming its slot, sends a
     different message later (shown on the model alone)."""
+    class MetaKeepsRing(FuzzUnit):   # plant: a SLOT_META write leaves the ring alone
+        def load(self, *a, **k):
+            ring = list(self.ring)
+            super().load(*a, **k)
+            self.ring = ring
+
+    def same_seed(unit):   # SLOT_META over slot 0 with what it holds
+        unit.load(0, bytes(unit.data[0][:unit.length[0]]), unit.energy[0], unit.pinned[0])
+
     seed, at = RING_META
     cfg = FuzzConfig(seed=seed, length=3, mask=0xFFFFFFFE, bitmap_bits=BM_BITS)
     seeds = {0: (b"\x00\x00\x00", 15, False)}
@@ -1342,18 +1333,6 @@ async def test_fuzz_ring_slot_meta(dut):
     await campaign(dut, cfg, seeds, iters, check_every=2, img=img, between=rewrite)
 
 
-def fresh(unit):
-    """FZ_CTRL.clear and bit 1, then the config: the model's unit starts over."""
-    unit.__init__(unit.cfg)
-
-
-def fresh_keeps_ring(unit):
-    """Plant: the clear leaves the ring alone."""
-    ring = unit.ring
-    fresh(unit)
-    unit.ring = ring
-
-
 RING_CLEAR = (2, 4)   # LFSR seed, the iteration after which the host clears (at 32 and 16 slots)
 
 
@@ -1364,6 +1343,14 @@ async def test_fuzz_ring_clear(dut):
     findings and iteration count) and the config, and no seed, so no SLOT_META write empties the
     ring instead. The unit saves into slots 0, 1, ... again, which the old ring named: a ring the
     clear kept sends a different message (shown on the model alone)."""
+    def fresh(unit):   # the model's FZ_CTRL.clear and bit 1, then the config: a new unit
+        unit.__init__(unit.cfg)
+
+    def fresh_keeps_ring(unit):   # plant: the clear leaves the ring alone
+        ring = unit.ring
+        fresh(unit)
+        unit.ring = ring
+
     seed, at = RING_CLEAR
     cfg = FuzzConfig(seed=seed, length=3, mask=0xFFFFFFFE, bitmap_bits=BM_BITS)
     seeds = {0: (b"\x00\x00\x00", 15, False)}
