@@ -34,6 +34,7 @@ FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04
 FINDINGS_COUNT, MASK, FINDING, STAGE_SEL, STAGE_DATA, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x14, 0x15, 0x16, 0x18
 ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
+MEM2_MODE = 0x0A   # global: 0 = column 2 is the fuzz unit's, 1 = capture's (architecture §4)
 NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
 K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
 BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)
@@ -692,6 +693,28 @@ async def test_fuzz_read_before_next(dut, clear, mode):
     await host.write(ENG0 + E_ROLE, [int(Role.P0)])
     rep = replay([EngineSpec(img, Role.P0, fuzz=FuzzUnit(cfg)), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "the module's first RUN: misaligned"
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(mode=["fixed", "wire"])
+async def test_fuzz_reads_0_when_off(dut, mode):
+    """src = FZ reads 0 while the unit is not enabled (isa §4.6), with a message still staged: an
+    iteration sends 2 of its 8 bytes, MEM2_MODE 1 then gives column 2 to capture, and 40 src = FZ
+    XFERs must send 0, as engine 0 without a unit does on the model. Found by mutation testing: a
+    unit that sent its staged byte while off passed every other test."""
+    cfg = FuzzConfig(seed=0x1D, length=8, length_mode=mode, bitmap_bits=BM_BITS)
+    await campaign(dut, cfg, nonzero_seeds(8), 1, img=fz_reads(2))
+    host = Host(dut)
+    await host.write(RUN, [0])
+    await host.write(MEM2_MODE, [1])
+    u = dut.user_project.g_fz.u_fz
+    assert not int(u.on.value) and int(u.pf_f.value), "the unit should be off with a nonzero byte staged"
+    img = fz_reads(40, staged=False)
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)], 0)
+    assert await run_iteration(dut, host, rep), "misaligned after the campaign"
 
 
 # ---------------------------------------------------------------- forced collisions on column 2
