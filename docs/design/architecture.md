@@ -61,7 +61,8 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - Until REPORT (Plus) is built, nothing drains it, so it is a linear log of 512 records. Every
     record after that is dropped and counted.
   - `CAP_COUNT` counts the records written (0–512). `CAP_LOST` is 16 bits and saturates.
-  - While column 2 is busy, a host write sets `host_err` and a host read returns 0.
+  - While column 2 is busy, a host write sets `host_err`, and a host read returns 0 and sets
+    `host_err` too, as in fuzz mode (below).
 - Changing `MEM2_MODE` while column 2 is busy is refused (`host_err`).
 - **Column 2 in fuzz mode** (`MEM2_MODE` = 0) holds the fuzz unit's storage, 32 slots
   (bus-fuzzer §7.2). Word addresses:
@@ -101,14 +102,20 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 - **Frame:** `CMD [7] read · [6] pair` (the address toggles only bit 0, for FIFO streams), then
   `ADDR[15:8]`, `ADDR[7:0]`, then data.
   - The address auto-increments, except in pair mode. A read returns 1 dummy byte first.
-  - Reading the low byte of a multi-byte register snapshots it.
+  - **Multi-byte registers read as one snapshot,** taken when the low byte is fetched: the engine
+    registers, CAP_COUNT, CAP_LOST, LFSR_SEED, FINDINGS_COUNT and FINDING[0..1]. A higher byte
+    with no lower byte of its register just before it in the frame reads 0, and a snapshot never
+    outlives its frame (decisions 12-11).
 - An engine **runs** while its RUN bit is 1 and it isn't halted (HALT, ILLEGAL or DBG_HALT). So
   with no engine running the host may write the tables and column 1 even with a RUN bit still 1,
   and a resume or a RUN 0 → 1 uses what it wrote.
 - Illegal accesses set the sticky `STATUS.host_err`:
   - writing the tables or column 1 while an engine runs, or reading column 1 then (the read
-    returns unspecified data: the engines own the port);
-  - writing column 2 while it's busy;
+    returns unspecified data: the engines own the port). A read sets it when its byte is sent,
+    not when it is fetched, so a read-ahead byte nobody clocks out sets nothing;
+  - writing column 2 while it's busy, or reading it then (the byte reads 0), or a read that
+    loses the port to the fuzz unit or the capture writer (0 too);
+  - a SLOT_META write while column 2 is busy (refused);
   - any write during boot;
   - a TXDATA write while that engine's TX FIFO is full (the word is dropped);
   - DBG_STEP or DBG_EXEC writes to an engine that isn't halted, and REG_DATA writes to a
@@ -157,7 +164,7 @@ DBG_HALT):
 | FZ_MODE | bit 0 wire mode; bits [2:1] the bitmap size, 1K << size. Size 3 (8K) acts as 4K, since column 2 holds 4K bits with 32 slots |
 | LFSR_SEED | a byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half, so it shows the live state |
 | FINDING[k] | finding n (from 0) is FINDING[n & 1]; the newest is FINDING[(FINDINGS_COUNT − 1) & 1]. Bytes 0–1 the iteration, byte 2 the slot (0x3F: none), byte 3 [1:0] the kind (1 new, 2 hang, 3 hang not saved) |
-| FINDING, STAGE_DATA reads | served from column 2. A read that collides with the unit's own access while engine 0 runs is refused: it sets `host_err`, and the host retries |
+| FINDING, STAGE_DATA reads | served from column 2. A read that collides with the unit's own access while engine 0 runs is refused: it sets `host_err`, and the host retries. A FINDING whose low byte's read lost the port reads 0 (its higher bytes too, by the snapshot rule). With `MEM2_MODE` = 1 both read 0 and set nothing: column 2 holds capture records then |
 | SLOT_META | write-only, at SLOT_SEL: 0x18 the length [5:0], then 0x19 the key (bit 4 pinned, [3:0] energy), which makes the unit rescan for the slot to evict. Dropped while the unit is busy or `MEM2_MODE` = 1. Read the metadata from column 2 (§3) |
 
 An image's table and program bytes come from the toolchain: `Image.host_writes()` in
