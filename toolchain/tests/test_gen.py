@@ -242,6 +242,23 @@ def test_a_planted_fz_cost_bug_fails_the_fz_campaign(monkeypatch):
     assert rep.failures, "the planted bug went unseen"
 
 
+# ---- the SPI family: a SELECT bus on CS and a duplex lane (emu/gen/randdesc.py)
+def test_spi_programs_pass_the_oracles():
+    """Transactions as an SPI controller drives them, each party sending its own `src` on its data
+    line (isa §4.3: dst = (v2 << n) | v1, and every role pushes it), MISO gated or not, every clock
+    mode; the value oracle predicts both halves from the recipe."""
+    from emu.gen.randdesc import random_spi_recipe
+    rep = campaign(seed=3, iters=150, family="spi")
+    assert rep.accepted >= 60 and rep.structural == []
+    assert [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+    drawn = [random_spi_recipe(s) for s in range(80)]
+    assert {(r.lane.cpol, r.lane.cpha) for r in drawn} == {(0, 0), (0, 1), (1, 0), (1, 1)}
+    assert {r.lines[3].gated for r in drawn} == {False, True} and {r.loops for r in drawn} == {1, 2}
+    xfers = [f for r in drawn for f in r.frames if f.kind == "clocked"]
+    assert {"fifo", "ones", "zero"} <= {f.src for f in xfers} and any(f.src.startswith("r") for f in xfers)
+    assert {"fifo", "discard"} <= {f.dst for f in xfers} and any(f.prep2 for r in drawn for f in r.frames)
+
+
 # ---- the bus family: I2C programs with plain drives and HALTs (emu/gen/randdesc.py)
 def test_bus_recipes_are_deterministic_and_round_trip():
     import random
@@ -453,7 +470,7 @@ def test_planted_detector_bugs_fail_lead_programs(monkeypatch, plant):
     assert len(failed) >= 3
 
 
-@pytest.mark.parametrize("family", ["lines", "i2c"])
+@pytest.mark.parametrize("family", ["lines", "i2c", "spi"])
 def test_the_line_order_changes_neither_the_verdict_nor_the_run(family):
     """Co-sim declares each random program's lines in a drawn order (test/cosim random_case), so
     the RTL sees other line indices; the compiler and the model must not care: a program compiles
@@ -472,7 +489,7 @@ def test_the_line_order_changes_neither_the_verdict_nor_the_run(family):
         t = s.run(400_000)
         return [([(r.pc, r.op, r.cycle, r.value) for r in et.records], et.halted) for et in t.engines]
     rng, accepted, moved = random.Random(5), 0, 0
-    for seed in range(3000, 3120 if family == "lines" else 3500):
+    for seed in range(3000, 3500 if family == "i2c" else 3120):
         r = FAMILIES[family](seed)
         order = tuple(rng.sample(range(len(r.lines)), len(r.lines)))
         img, rej = compile_recipe(r)

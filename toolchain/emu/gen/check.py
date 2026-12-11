@@ -37,6 +37,7 @@ from ..isa import F_ABORT, BusKind, CondKind, Dst, Op, Role, unpack_cond, unpack
 from ..model.engine import VIOLATIONS
 from ..model.system import EngineSpec, System
 from .randdesc import (HOST_WORDS, PARTIES, Recipe, build, expected_halts, expected_values, random_bus_recipe,
+                       random_spi_recipe,
                        random_fz_recipe, random_recipe)
 
 ROLES = (Role.P0, Role.P1, Role.MON)
@@ -164,8 +165,10 @@ def run_case(case: Case) -> Result:
             if full[i] and not lead and et.regs[1:5] != t.engines[2].regs[1:5]:
                 fails.append(("agreement", f"{et.role.name} vs MON: r1-r4 {et.regs[1:5]} vs {t.engines[2].regs[1:5]}"))
                 break
-    for et in t.engines:  # dst = FIFO pushes what a follower received (isa §4.3); the owner pushes nothing
-        want = [r.value for r in et.records if r.op == "XFER" and r.mode == "follow"
+    duplex = {k for k, la in enumerate(img.lanes) if la.clk is not None and la.data2 is not None}
+    for et in t.engines:  # dst = FIFO pushes what a follower received (isa §4.3); the owner pushes
+        # nothing, but on a duplex lane every role receives a line, so everyone pushes
+        want = [r.value for r in et.records if r.op == "XFER" and (r.mode == "follow" or instrs[r.pc].line in duplex)
                 and unpack_xfer(instrs[r.pc].operand)[2] == Dst.FIFO]
         if et.rx != want:
             fails.append(("agreement", f"{et.role.name}: rx {et.rx}, but it followed {want} into the FIFO"))
@@ -357,11 +360,12 @@ class Report:
 def underrun_free(r: Recipe) -> bool:
     """No XFER that sends from the FIFO without owning the clock: with a late host such a step sends
     ONES and logs UNDERRUN, as specified (isa §4.3), which the value oracle can't predict."""
-    return not any(f.kind == "clocked" and f.src == "fifo" and r.lines[r.lane.clk].owner != f.owner
+    return not any(f.kind == "clocked" and f.src == "fifo" and (r.lines[r.lane.clk].owner != f.owner
+                                                                 or r.lane.data2 is not None)
                    for f in r.frames)
 
 
-FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe}
+FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe, "spi": random_spi_recipe}
 
 
 def campaign(seed: int, iters: int, envs: int = 2, family: str = "lines") -> Report:
