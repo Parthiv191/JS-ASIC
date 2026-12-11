@@ -603,7 +603,6 @@ module engine #(
   reg                sample_tr2;    // duplex: a follower sample of data2 (trace)
   reg                wt_nx, wt_end, dv_nx;
   reg                lg_reg, lg_now; // register an OD let-go at completion; release it this cycle
-  reg  [3:0]         lg_c0;          // its countdown (cpha 0)
   reg  [3:0]         n4;             // n
   // the received word's two write ports: the data line's bit (wa) and data2's (wb), each from a
   // sample (s) or, for a PP line it drives in a duplex lane, a launch (l); data2's bits go at pos + n
@@ -652,7 +651,7 @@ module engine #(
     ck_en = 1'b0; ck_v = 1'b0; nodst = 1'b0; ck_ev = 1'b0; lead = 1'b0; launch = 1'b0;
     lp_nx = c_lp; lcnt_nx = c_lcnt; e_nx = c_e; sr_nx = {c_sr[1:0], 1'b0}; ldly = 4'd0; et = 24'sd0;
     drv2_en = 1'b0; sample_tr2 = 1'b0; wt_nx = c_wt; wt_end = 1'b0; dv_nx = c_dv;
-    lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0;
+    lg_reg = 1'b0; lg_now = 1'b0; bus_clr = 1'b0;
     n4 = c_n1 + 4'd1;
     wa = 1'b0; wb = 1'b0; wa_s = 1'b0; wb_l = 1'b0; ia = pos_j; kb = pos_j; ba = inp; bb = inp2; val_rx = 1'b0;
 
@@ -852,8 +851,6 @@ module engine #(
               // (registered the next cycle from the latched s_*; here only whether, and its mode)
               if (lg_reg && !abort_now && (dv_nx || launch) && ((c_do && c_od) || (c_dx && c_mine2 && c_od2))) begin
                 lg_now = !c_cpha && !nodst;   // count mode: ldelay after its last edge
-                lg_c0  = {3'd0, wt_end};      // the clock owner's last edge was a stretched release:
-                                              // tb is E before now (c >= t + E)
               end else lg_reg = 1'b0;
             end
           end else if (c_do) begin
@@ -1253,9 +1250,6 @@ module engine #(
         // POP stall, the stall flag, and the waiting src = FIFO owner
         if (pop_st && !tx_ne) begin pop_wait <= 1'b1; pop_rd <= rd; stalled <= 1'b1; end
         if (pop_done) pop_wait <= 1'b0;
-        if (st) stalled <= 1'b0;
-        if (st) s_srcfifo <= (x_src == SRC_FIFO);
-        if (st) s_fwait <= fwait;
         if (take_late) begin s_fwait <= 1'b0; s_v <= tx_head; end
 
         // the step's own state
@@ -1268,7 +1262,7 @@ module engine #(
           s_cpha <= c_cpha; s_ld <= c_ld;
           s_dx <= c_dx; s_mine2 <= c_mine2; s_od2 <= c_od2; s_pin2 <= c_pin2; s_str <= c_str;
           s_strc <= c_strc; s_line2 <= c_line2; s_bus <= c_bus;
-          to_flag <= 1'b0;
+          s_srcfifo <= c_srcfifo; s_fwait <= fwait; stalled <= 1'b0; to_flag <= 1'b0;
         end
         if (c_on) begin
           s_k  <= c_k + {3'd0, k_inc};
@@ -1285,7 +1279,8 @@ module engine #(
         if (lg_rel || lg_x1) lg_v1 <= 1'b0;
         if (lg_rel || lg_x2) lg_v2 <= 1'b0;
         lg_wait <= lg_wait_n; lg_cnt <= lg_cnt_n;
-        lg_rq <= lg_reg & ~abort_now; lg_cmq <= lg_now; lg_a3q <= lg_c0[0];
+        // lg_a3q: the clock owner's last edge was a stretched release, so tb is E before now
+        lg_rq <= lg_reg & ~abort_now; lg_cmq <= lg_now; lg_a3q <= lg_reg & wt_end;
         if (lg_new) begin
           if (lg_rel) begin
             // released now (an edge this cycle with no delay, or cpha 0 past ldelay); a drive wins
