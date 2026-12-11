@@ -1,0 +1,621 @@
+"""Mutation testing for the RTL (verification.md §1): plant one small bug at a time in a Verilog
+file under src/, run co-sim and the RTL tests against it, and list the mutants nothing kills. The
+Verilog counterpart of mutate.py: a survivor is a test gap or an equivalent mutant (one that
+changes nothing the chip's pins, registers or trace port show); triage says which.
+
+    cd toolchain && python -m emu.mutate_rtl src/engine.v [--sample 300 --seed 1] [--workers 4]
+        [--stages directed,protocols] [--json out.json]    then --report out.json, --show --only 12,40
+
+Run it from Git Bash with cocotb's Windows workaround in place (the machine notes in the co-sim
+README): `make`, `sh` and `iverilog` on PATH, as for `cd test && make`.
+
+| Operator | Mutant |
+|---|---|
+| `cmp` | `<` ↔ `<=`, `>` ↔ `>=`, `==` ↔ `!=` (a `<=` counts as a compare only inside brackets or after the statement's own assignment) |
+| `bool` | `&&` ↔ `||` |
+| `bin` | binary `&` ↔ `|`, `^` → `|`, `+` ↔ `-`, `<<` ↔ `>>` |
+| `red` | reduction `&` ↔ `|`, `^` → `|` |
+| `not` | `!x` → `x`, `~x` → `x` |
+| `if` | `if (c)` → `if (1'b0)`, `if (1'b1)` (in always blocks and functions) |
+| `tern` | `c ? a : b` → `1'b1 ? a : b`, `1'b0 ? a : b` (`?:` binds loosest, so `c` runs back to the expression's start) |
+| `int` | a literal n → n + 1, n - 1 (in its width; a 1-bit one flips; not below 0 unsized) |
+| `del` | an assignment in an always block or function → `;` |
+
+Left alone: declarations up to their `=` (widths, ports), the module and function headers,
+sensitivity lists, numbers inside `[...]` (bit and part selects), `initial` blocks and anything
+under an `ifdef` naming FORMAL.
+
+Each mutant runs the stages in order and stops at the first that fails (STAGES: the fast directed
+co-sim tests, then the protocol and random ones, then the whole co-sim module, then devOps's RTL
+tests). Each worker has its own copy of src/, test/ and the model, so builds and the testbench's
+files never collide; at most 4 workers on a 16 GB machine (as for mutate.py). A stage's time
+limit is 3 x its clean run under the same load, plus a minute for the build."""
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import os
+import queue
+import random
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+_TOK = re.compile(r"""
+    (?P<ws>\s+)
+  | (?P<com>//[^\n]*|/\*.*?\*/)
+  | (?P<str>"(?:\\.|[^"\\\n])*")
+  | (?P<dir>`[A-Za-z_]\w*)
+  | (?P<num>(?:\d[\d_]*[ \t]*)?'[sS]?[bBoOdDhH][ \t]*[0-9a-fA-FxXzZ_?]+|\d[\d_]*)
+  | (?P<id>[A-Za-z_][\w$]*|\$[A-Za-z_][\w$]*|\\\S+)
+  | (?P<op><<<|>>>|===|!==|==|!=|<=|>=|&&|\|\||<<|>>|\+:|-:|\*\*|~&|~\||~\^|\^~|[-+*/%<>=!~&|^?:;,.(){}\[\]\#@])
+""", re.X | re.S)
+
+_SIZED = re.compile(r"(?:(\d[\d_]*)[ \t]*)?'([sS]?)([bBoOdDhH])[ \t]*([0-9a-fA-F_]+)$")
+
+KEYWORDS = {"if", "else", "case", "casez", "casex", "endcase", "begin", "end", "always", "assign",
+            "module", "endmodule", "function", "endfunction", "task", "endtask", "initial",
+            "generate", "endgenerate", "for", "default", "posedge", "negedge", "or", "and", "not"}
+DECL = {"input", "output", "inout", "reg", "wire", "integer", "genvar", "localparam", "parameter",
+        "real", "time", "logic"}
+_CMP = {"==": "!=", "!=": "==", "===": "!==", "!==": "===", "<": "<=", "<=": "<", ">": ">=", ">=": ">"}
+_BIN = {"&": "|", "|": "&", "^": "|", "+": "-", "-": "+", "<<": ">>", ">>": "<<", "<<<": ">>>",
+        ">>>": "<<<"}
+_RED = {"&": "|", "|": "&", "^": "|"}
+
+
+@dataclass(frozen=True)
+class Tok:
+    kind: str
+    text: str
+    start: int
+    end: int
+
+
+def lex(text: str) -> list[Tok]:
+    """The significant tokens (no whitespace or comments)."""
+    out, pos = [], 0
+    while pos < len(text):
+        m = _TOK.match(text, pos)
+        if not m:
+            line = text.count("\n", 0, pos) + 1
+            raise ValueError(f"line {line}: can't read {text[pos:pos + 20]!r}")
+        if m.lastgroup not in ("ws", "com"):
+            out.append(Tok(m.lastgroup, m.group(), m.start(), m.end()))
+        pos = m.end()
+    return out
+
+
+@dataclass(frozen=True)
+class Mutant:
+    index: int   # the site's number in source order: `apply` finds it the same way
+    line: int
+    block: str   # the enclosing function, "always@<line>", or "<module>"
+    op: str      # the operator (module docstring)
+    desc: str    # what changed, e.g. "< -> <="
+    start: int   # the replaced span of the source, in characters
+    end: int
+    new: str
+    code: str = ""  # the source line, stripped
+    nth: int = 0    # how many earlier mutants share (desc, code): with them, the review key
+
+    def key(self, file: str) -> tuple:
+        return (file, self.desc, self.code, self.nth)
+
+
+def _int_mutants(tok: str) -> list[str]:
+    m = _SIZED.match(tok)
+    if m:
+        size = int(m.group(1).replace("_", "")) if m.group(1) else 32
+        digits = m.group(4).replace("_", "")
+        base = {"b": 2, "o": 8, "d": 10, "h": 16}[m.group(3).lower()]
+        v, mask = int(digits, base), (1 << size) - 1
+        fmt = {2: "b", 8: "o", 10: "d", 16: "x"}[base]
+        up = any(c.isupper() for c in digits)
+        out = []
+        for nv in sorted({(v + 1) & mask, (v - 1) & mask} - {v}):
+            ds = format(nv, fmt)
+            out.append(f"{m.group(1) or ''}'{m.group(2)}{m.group(3)}{ds.upper() if up else ds}")
+        return out
+    if "'" in tok:
+        return []  # x, z or ? digits
+    v = int(tok.replace("_", ""))
+    return [str(v + 1)] + ([str(v - 1)] if v > 0 else [])
+
+
+def sites(text: str) -> list[Mutant]:
+    """Every mutant of a Verilog source, in source order."""
+    toks = lex(text)
+    found: list[tuple[str, str, int, int, str, str]] = []  # op, desc, start, end, new, block
+    stack: list[tuple[str, int | None]] = []   # open brackets; the int marks an if's condition
+    ifdefs: list[list] = []                    # [directive, name, in_else]
+    skip_semi = False   # in a module or function header, or a declaration before its '='
+    decl = False        # in a declaration (its initializer, once past '=')
+    assign = False      # in an assign statement
+    proc: dict | None = None  # the always block or function being read
+    assigned = False    # the current statement has passed its assignment
+    boundary = 0        # the current statement's first token (procedural code)
+    assign_at = -1      # the current statement's assignment operator
+    i, n = 0, len(toks)
+
+    def emit(op, desc, start, end, new):
+        found.append((op, desc, start, end, new, proc["name"] if proc else "<module>"))
+
+    def formal() -> bool:
+        return any("FORMAL" in name and ((d == "`ifdef") != in_else) for d, name, in_else in ifdefs)
+
+    def nxt(k: int) -> Tok | None:
+        return toks[k] if k < n else None
+
+    while i < n:
+        t = toks[i]
+        x = t.text
+        if t.kind == "dir":
+            if x in ("`ifdef", "`ifndef", "`elsif"):
+                if x == "`elsif" and ifdefs:
+                    ifdefs.pop()
+                ifdefs.append([x if x != "`elsif" else "`ifdef", toks[i + 1].text, False])
+                i += 2
+                continue
+            if x == "`else" and ifdefs:
+                ifdefs[-1][2] = True
+            elif x == "`endif" and ifdefs:
+                ifdefs.pop()
+            else:  # `define, `include, `timescale, `default_nettype ...: the rest of the line
+                eol = text.find("\n", t.end)
+                eol = len(text) if eol < 0 else eol
+                i += 1
+                while i < n and toks[i].start < eol:
+                    i += 1
+                continue
+            i += 1
+            continue
+        if formal():
+            i += 1
+            continue
+        mut = not skip_semi and not (decl and not assigned) and not (proc and proc["kind"] == "initial")
+        in_br = any(b == "[" for b, _ in stack)
+        prev = toks[i - 1] if i > 0 else None
+
+        # brackets
+        if x in ("(", "[", "{"):
+            mark = i if (proc and prev is not None and prev.text == "if" and x == "(") else None
+            stack.append((x, mark))
+            i += 1
+            continue
+        if x in (")", "]", "}"):
+            _, mark = stack.pop() if stack else ("", None)
+            if mark is not None and mut and i > mark + 1 and proc["kind"] != "initial":
+                a, b = toks[mark + 1].start, toks[i - 1].end
+                emit("if", "if (c) -> if (1'b0)", a, b, "1'b0")
+                emit("if", "if (c) -> if (1'b1)", a, b, "1'b1")
+            if not stack and proc:
+                boundary = i + 1
+            i += 1
+            continue
+
+        if t.kind == "id" and x in ("module", "task") and not stack:
+            skip_semi = True
+        elif t.kind == "id" and x == "function" and not stack:
+            k = i + 1
+            while k < n and toks[k].text != ";":
+                k += 1
+            proc = {"kind": "function", "name": toks[k - 1].text, "style": "func", "depth": 0}
+            skip_semi = True
+        elif t.kind == "id" and x in ("endfunction", "endtask"):
+            proc = None
+        elif t.kind == "id" and x in ("always", "always_ff", "always_comb", "initial") and not stack:
+            kind = "initial" if x == "initial" else "always"
+            k = i + 1
+            if k < n and toks[k].text == "@":
+                k += 1
+                if toks[k].text == "(":
+                    depth = 0
+                    while True:
+                        depth += {"(": 1, ")": -1}.get(toks[k].text, 0)
+                        k += 1
+                        if depth == 0:
+                            break
+                else:
+                    k += 1  # @*
+            line = text.count("\n", 0, t.start) + 1
+            style = {"begin": "begin", "case": "case", "casez": "case", "casex": "case"}.get(
+                toks[k].text if k < n else "", "stmt")
+            proc = {"kind": kind, "name": f"always@{line}", "style": style, "depth": 0}
+            boundary, assigned = k, False
+            i = k
+            continue
+        elif t.kind == "id" and x in DECL and not stack and not assign:
+            decl, assigned = True, False
+        elif t.kind == "id" and x == "assign" and not stack:
+            assign, assigned = True, False
+        elif t.kind == "id" and proc and x == "begin":
+            proc["depth"] += 1
+            boundary = i + 1
+            if nxt(i + 1) is not None and toks[i + 1].text == ":":
+                boundary = i + 3
+        elif t.kind == "id" and proc and x in ("case", "casez", "casex"):
+            proc["depth"] += 1
+        elif t.kind == "id" and proc and x in ("end", "endcase"):
+            proc["depth"] -= 1
+            boundary = i + 1
+            after = nxt(i + 1)
+            if proc["depth"] == 0 and proc["style"] != "func" and (proc["style"] != "stmt" or after is None
+                                                                    or after.text != "else"):
+                proc = None
+        elif t.kind == "id" and proc and x == "else":
+            boundary = i + 1
+        elif x == ";" and not stack:
+            if skip_semi:
+                skip_semi = False
+            decl = assign = assigned = False
+            boundary = i + 1
+            after = nxt(i + 1)
+            if proc and proc["style"] == "stmt" and proc["depth"] == 0 and (after is None or after.text != "else"):
+                proc = None
+        elif x == ":" and proc and not stack and not assigned and prev is not None and prev.text != "begin":
+            boundary = i + 1   # a case label (a ternary's ':' comes after the assignment)
+        elif skip_semi:
+            pass
+        elif x == "=" and not stack:
+            if decl or assign:
+                assigned, assign_at = True, i
+            elif proc and not assigned:
+                if proc["kind"] != "initial":
+                    _delete(toks, boundary, i, emit, text)
+                assigned, assign_at = True, i
+        elif x == "<=" and not stack and proc and not assigned and not decl and not assign:
+            if proc["kind"] != "initial":
+                _delete(toks, boundary, i, emit, text)
+            assigned, assign_at = True, i
+        elif mut and t.kind == "num" and not in_br:
+            for new in _int_mutants(x):
+                emit("int", f"{x} -> {new}", t.start, t.end, new)
+        elif mut and t.kind == "op":
+            binary = prev is not None and (prev.kind == "num" or (prev.kind == "id" and prev.text not in KEYWORDS)
+                                           or prev.text in (")", "]", "}"))
+            if x in _CMP:
+                emit("cmp", f"{x} -> {_CMP[x]}", t.start, t.end, _CMP[x])
+            elif x in ("&&", "||"):
+                new = "||" if x == "&&" else "&&"
+                emit("bool", f"{x} -> {new}", t.start, t.end, new)
+            elif binary and x in _BIN:
+                emit("bin", f"{x} -> {_BIN[x]}", t.start, t.end, _BIN[x])
+            elif not binary and x in _RED:
+                emit("red", f"{x}x -> {_RED[x]}x", t.start, t.end, _RED[x])
+            elif not binary and x in ("!", "~"):
+                after = nxt(i + 1)
+                if after is not None and (after.kind in ("id", "num") or after.text in ("(", "{", "!", "~")):
+                    emit("not", f"{x}x -> x", t.start, t.end, "")
+            elif x == "?":
+                k, depth = i - 1, 0   # back to the start of the condition
+                while k >= 0:
+                    c = toks[k].text
+                    if c in (")", "]", "}"):
+                        depth += 1
+                    elif c in ("(", "[", "{"):
+                        if depth == 0:
+                            break
+                        depth -= 1
+                    elif depth == 0 and (c in ("=", ",", "?", ":", ";") or k == assign_at
+                                         or (toks[k].kind == "id" and c in KEYWORDS)):
+                        break
+                    k -= 1
+                if k + 1 < i:
+                    a, b = toks[k + 1].start, toks[i - 1].end
+                    emit("tern", "c ? a : b -> 1'b1 ? a : b", a, b, "1'b1")
+                    emit("tern", "c ? a : b -> 1'b0 ? a : b", a, b, "1'b0")
+        i += 1
+
+    out, seen = [], {}
+    for k, (op, desc, start, end, new, block) in enumerate(found):
+        line = text.count("\n", 0, start) + 1
+        code = text.splitlines()[line - 1].strip()
+        nth = seen.get((desc, code), 0)
+        seen[(desc, code)] = nth + 1
+        out.append(Mutant(k, line, block, op, desc, start, end, new, code, nth))
+    return out
+
+
+def _delete(toks: list[Tok], first: int, at: int, emit, text: str) -> None:
+    """`lhs <= rhs;` or `lhs = rhs;` starting at token `first`, its operator at `at` -> `;`."""
+    if first >= at or toks[first].kind != "id" or toks[first].text in KEYWORDS:
+        return
+    depth, k = 0, at
+    while k < len(toks):
+        c = toks[k].text
+        depth += c in ("(", "[", "{")
+        depth -= c in (")", "]", "}")
+        if c == ";" and depth == 0:
+            break
+        k += 1
+    if k == len(toks):
+        return
+    stmt = " ".join(text[toks[first].start:toks[k].end].split())
+    emit("del", f"del: {stmt[:60]}", toks[first].start, toks[k].end, ";")
+
+
+def apply(text: str, index: int) -> str:
+    """`text` with mutant `index` applied: its span replaced, the rest kept as written."""
+    ms = sites(text)
+    if not 0 <= index < len(ms):
+        raise IndexError(f"no mutant {index}: {len(ms)} sites")
+    m = ms[index]
+    return text[:m.start] + m.new + text[m.end:]
+
+
+def diff(text: str, index: int, context: int = 2) -> str:
+    a = text.splitlines()
+    b = apply(text, index).splitlines()
+    lines = list(difflib.unified_diff(a, b, lineterm="", n=context))
+    return "\n".join(lines[2:])
+
+
+# ---- running them ----
+
+# test name regexes for cocotb's COCOTB_TEST_FILTER (re.search on "module.test/params"); no ' or $
+_DIRECTED = (r"test_cosim\.test_(untimed|input_at_now_1|idle_0_start|hold_cond|cond_\w+|xfer_follower|"
+             r"raw_evt|od_readback|od_release|mark_irq|illegal|role_branches|glitch_on_the_receiver|"
+             r"back_to_back_flags|both_engines_status|rxdata_polled|no_invariant_fired)\b")
+_PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|random_program|random_bus_program|"
+              r"random_lead_program|random_stop|no_invariant_fired)\b")
+STAGES = {  # name: (directory under the repo, filter); each runs if the stages before it passed
+    "directed": ("test/cosim", _DIRECTED),
+    "protocols": ("test/cosim", _PROTOCOLS),
+    "cosim": ("test/cosim", ""),
+    "rtl": ("test", ""),
+}
+PARTS = ("src", "test", "toolchain/emu", "toolchain/tests/heldout")
+_IGNORE = shutil.ignore_patterns("sim_build", "__pycache__", "*.pyc", "*.fst", "*.vcd", "results*.xml",
+                                 "*.log", "gate_level_netlist.v", "*.egg-info")
+
+
+@dataclass(frozen=True)
+class Outcome:
+    mutant: Mutant
+    status: str      # "killed" | "survived" | "timeout" | "error" (it doesn't build)
+    stage: str       # the stage that killed it, or the last one run
+    seconds: float
+    first_fail: str  # the first failing test, when killed
+
+
+def _copy(repo: Path, dst: Path) -> None:
+    for part in PARTS:
+        src = repo / part
+        out = dst / part
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, out, ignore=_IGNORE)
+
+
+def _kill(p: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _stage(work: Path, stage: str, timeout: float) -> tuple[str, float, str]:
+    """Runs one stage in a worker's copy: (status, seconds, first failing test or error line)."""
+    sub, filt = STAGES[stage]
+    cwd = work / sub
+    results = cwd / "results.xml"
+    results.unlink(missing_ok=True)
+    cmd = ["make", "WAVES=0", "SIM_BUILD=sim_build/m"]  # one build per mutant, kept across stages
+    if filt:
+        cmd.append(f"COCOTB_TEST_FILTER='{filt}'")  # the recipe passes it unquoted, so quote it here
+    env = {**os.environ, "PWD": cwd.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("COCOTB_TEST_FILTER", None)
+    t0 = time.monotonic()
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         errors="replace", **kw)
+    try:
+        log, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill(p)
+        p.communicate()
+        return "timeout", time.monotonic() - t0, ""
+    dt = time.monotonic() - t0
+    if not results.exists() and (cwd / "sim_build" / "m" / "sim.vvp").exists():
+        return "killed", dt, "the simulator stopped with no results"
+    if not results.exists():
+        errs = [ln for ln in log.splitlines() if "error" in ln.lower()]
+        return "error", dt, (errs[0] if errs else log.strip().splitlines()[-1] if log.strip() else "no results")[:200]
+    fails, total = [], 0
+    for tc in ET.parse(results).getroot().iter("testcase"):
+        total += 1
+        if tc.find("failure") is not None or tc.find("error") is not None:
+            fails.append(tc.get("name", "?"))
+    if total == 0:
+        return "error", dt, "no tests ran"
+    return ("killed", dt, fails[0]) if fails else ("survived", dt, "")
+
+
+def run(repo: Path, target: str, mutants: list[Mutant], stages: list[str], workers: int = 4,
+        work: Path | None = None, progress=None, limits: dict[str, float] | None = None
+        ) -> tuple[dict[str, float], list[Outcome]]:
+    """Runs every mutant through the stages; returns each stage's clean seconds and the outcomes
+    in mutant order. The clean run goes on every worker at once, so each limit is measured under
+    the load the mutants run with."""
+    source = (repo / target).read_text(encoding="utf-8")
+    base = Path(tempfile.mkdtemp(prefix="mutate-rtl-", dir=work))
+    n = max(1, workers)
+    dirs: queue.Queue[Path] = queue.Queue()
+    try:
+        copies = []
+        for k in range(n):
+            d = base / f"w{k}"
+            _copy(repo, d)
+            copies.append(d)
+        clean: dict[str, float] = {}
+        if limits is None:
+            for stage in stages:
+                with ThreadPoolExecutor(max_workers=n) as ex:
+                    res = list(ex.map(lambda d: _stage(d, stage, 6 * 3600), copies))
+                for status, _, first in res:
+                    if status != "survived":
+                        raise RuntimeError(f"stage {stage} fails with no mutant ({status}: {first})")
+                clean[stage] = round(max(dt for _, dt, _ in res), 1)
+            limits = {s: 3 * clean[s] + 60 for s in stages}
+        else:
+            clean = {s: (limits[s] - 60) / 3 for s in stages}
+        for d in copies:
+            dirs.put(d)
+
+        def one(m: Mutant) -> Outcome:
+            d = dirs.get()
+            try:
+                f = d / target
+                f.write_text(source[:m.start] + m.new + source[m.end:], encoding="utf-8", newline="\n")
+                for sb in (d / "test" / "cosim" / "sim_build", d / "test" / "sim_build"):
+                    shutil.rmtree(sb, ignore_errors=True)
+                total, out = 0.0, None
+                for stage in stages:
+                    status, dt, first = _stage(d, stage, limits[stage])
+                    total += dt
+                    out = Outcome(m, status, stage, round(total, 1), first)
+                    if status != "survived":
+                        break
+                f.write_text(source, encoding="utf-8", newline="\n")
+                if progress:
+                    progress(out)
+                return out
+            finally:
+                dirs.put(d)
+        with ThreadPoolExecutor(max_workers=n) as ex:
+            return clean, list(ex.map(one, mutants))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+EQUIVALENTS = Path(__file__).resolve().parents[1] / "tests" / "rtl_mutation_equivalents.json"
+
+
+def load_equivalents(path: Path = EQUIVALENTS) -> dict[tuple, str]:
+    """Reviewed equivalent mutants, keyed (file, desc, code, nth), each with why the chip's pins,
+    registers and trace can't show it."""
+    if not path.exists():
+        return {}
+    return {(e["file"], e["desc"], e["code"], e.get("nth", 0)): e["why"]
+            for e in json.loads(path.read_text(encoding="utf-8"))}
+
+
+def summary(outcomes: list[Outcome], file: str = "", equivalents: dict[tuple, str] | None = None) -> str:
+    equivalents = equivalents or {}
+    count = {k: sum(o.status == k for o in outcomes) for k in ("killed", "timeout", "error", "survived")}
+    built = len(outcomes) - count["error"]
+    survivors = [o.mutant for o in outcomes if o.status == "survived"]
+    open_ = [m for m in survivors if m.key(file) not in equivalents]
+    equiv = len(survivors) - len(open_)
+    dead = count["killed"] + count["timeout"]
+    by_stage: dict[str, int] = {}
+    for o in outcomes:
+        if o.status in ("killed", "timeout"):
+            by_stage[o.stage] = by_stage.get(o.stage, 0) + 1
+    lines = [f"{len(outcomes)} mutants: {count['error']} don't build; of {built} built, {count['killed']} killed, "
+             f"{count['timeout']} timed out, {count['survived']} survived ({equiv} reviewed as equivalent); "
+             f"score {100 * dead / max(1, built):.1f}%, {100 * dead / max(1, built - equiv):.1f}% without the equivalents",
+             "  killed by stage: " + ", ".join(f"{s} {k}" for s, k in by_stage.items())]
+    for m in open_:
+        lines.append(f"  #{m.index:<5} line {m.line:<5} {m.op:<4} {m.desc[:70]}")
+    return "\n".join(lines)
+
+
+def _load(path: Path) -> tuple[dict, list[Outcome]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data, [Outcome(Mutant(**o["mutant"]), o["status"], o["stage"], o["seconds"], o["first_fail"])
+                  for o in data["outcomes"]]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m emu.mutate_rtl", description=__doc__.split("\n\n")[0])
+    ap.add_argument("target", nargs="?", default="src/engine.v", help="a Verilog file, relative to the repo")
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--sample", type=int, help="run this many mutants, drawn at random")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--op", help="only these operators (comma-separated)")
+    ap.add_argument("--only", help="comma-separated mutant indices")
+    ap.add_argument("--list", action="store_true", help="list the mutants and stop")
+    ap.add_argument("--show", action="store_true", help="print each mutant as a diff and stop")
+    ap.add_argument("--stages", default="directed,protocols", help=f"comma-separated, from {', '.join(STAGES)}")
+    ap.add_argument("--limits", help="stage=seconds,... instead of measuring a clean run")
+    ap.add_argument("--work", type=Path, help="where the workers' copies go (default: the temp dir)")
+    ap.add_argument("--json", type=Path, help="write the outcomes here (rewritten after each mutant)")
+    ap.add_argument("--report", type=Path, help="summarise outcomes written by --json, and stop")
+    args = ap.parse_args(argv)
+    equivalents = load_equivalents()
+
+    if args.report:
+        data, outs = _load(args.report)
+        print(summary(outs, data["file"], equivalents))
+        return 0
+    source = (REPO / args.target).read_text(encoding="utf-8")
+    ms = sites(source)
+    if args.op:
+        ops = set(args.op.split(","))
+        ms = [m for m in ms if m.op in ops]
+    if args.only:
+        want = {int(k) for k in args.only.split(",")}
+        ms = [m for m in ms if m.index in want]
+    if args.sample and args.sample < len(ms):
+        ms = sorted(random.Random(args.seed).sample(ms, args.sample), key=lambda m: m.index)
+    if args.list:
+        for m in ms:
+            print(f"#{m.index:<5} line {m.line:<5} {m.block:<14} {m.op:<4} {m.desc[:80]}")
+        counts: dict[str, int] = {}
+        for m in ms:
+            counts[m.op] = counts.get(m.op, 0) + 1
+        print(f"{len(ms)} mutants: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        return 0
+    if args.show:
+        for m in ms:
+            print(f"#{m.index} line {m.line} ({m.op}, {m.block})\n{diff(source, m.index)}\n")
+        return 0
+    stages = args.stages.split(",")
+    for s in stages:
+        if s not in STAGES:
+            ap.error(f"no stage {s}")
+    limits = None
+    if args.limits:
+        limits = {k: float(v) for k, v in (kv.split("=") for kv in args.limits.split(","))}
+    done: list[Outcome] = []
+    lock = threading.Lock()
+    t0 = time.monotonic()
+
+    def save(clean=None):
+        if args.json:
+            data = {"file": args.target, "stages": stages, "clean": clean or {},
+                    "outcomes": [{**asdict(o)} for o in sorted(done, key=lambda o: o.mutant.index)]}
+            args.json.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+    def progress(o: Outcome):
+        with lock:
+            done.append(o)
+            print(f"[{len(done)}/{len(ms)}] #{o.mutant.index} {o.status} {o.stage} {o.seconds}s "
+                  f"line {o.mutant.line} {o.mutant.op} {o.mutant.desc[:50]!r} {o.first_fail}", flush=True)
+            save()
+    print(f"{len(ms)} mutants of {args.target}, stages {', '.join(stages)}, {args.workers} workers", flush=True)
+    clean, outs = run(REPO, args.target, ms, stages, args.workers, args.work, progress, limits)
+    save(clean)
+    print(f"clean run: {clean}; {time.monotonic() - t0:.0f} s in all")
+    print(summary(outs, args.target, equivalents))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
