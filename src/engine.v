@@ -515,6 +515,8 @@ module engine #(
   // the age the step sees this cycle: re-based means tb := max(tb, now), i.e. age := min(age, 0)
   wire signed [23:0] tbx    = (rebase && tb_age > 24'sd0) ? 24'sd0 : tb_age;
   wire signed [23:0] tbx_p1 = tbx + 24'sd1;
+  // a COND's timeout (isa §4.2): now - EDGE_LAT - tb > max + QUANT, plus bus_confirm for START/STOP
+  wire               cond_to = bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0);
   wire               fresh  = sel | take_late;      // the owner's bit timers start from tb now
   wire signed [23:0] c_slot = fresh ? tbx : slot_age;
   wire signed [23:0] c_samp = fresh ? tbx - h3 : samp_age;
@@ -531,6 +533,7 @@ module engine #(
   // value bit positions: bit k of the wire carries value bit k (LSB first) or n-1-k (MSB)
   wire [3:0] pos_k = c_msb ? c_n1 - c_k : c_k;
   wire [3:0] pos_j = c_msb ? c_n1 - c_j[3:0] : c_j[3:0];
+  wire [5:0] e_last = {c_n1, 1'b1} + 6'd1;   // 2n: a clocked XFER's last edge
 
   // Start-cycle results that nothing reads before the next own cycle (>= start + 2) land one
   // cycle late, off the decode -> profile -> arithmetic path: the window add (acc_pend), the
@@ -658,7 +661,7 @@ module engine #(
                 tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                 acc_clr = 1'b1;
                 wt_nx = 1'b0; done = 1'b1;
-              end else if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin
+              end else if (cond_to) begin
                 ev[TIMEOUT] = 1'b1;
                 if (c_abort) abort_now = 1'b1;
                 else begin
@@ -674,7 +677,7 @@ module engine #(
               drv_en = 1'b1; drv_v = c_level;
               if (c_strc && c_level) begin   // released a stretch clock: wait until it reads 1
                 wt_nx = 1'b1; samp_nx = 24'sd1;
-                if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin   // already past the bound
+                if (cond_to) begin   // already past the bound
                   ev[TIMEOUT] = 1'b1;
                   if (c_abort) abort_now = 1'b1;
                   else begin
@@ -706,7 +709,7 @@ module engine #(
               tb_upd = 1'b1; tb_nx = c_bus ? (c_level ? stop_p1 : start_p1) : EDGE_LAT + 24'sd1; anc_upd = 1'b1;   // et + 1
               acc_clr = 1'b1; bus_clr = c_bus;
               done = 1'b1;
-            end else if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin
+            end else if (cond_to) begin
               ev[TIMEOUT] = 1'b1;
               if (c_abort) abort_now = 1'b1;
               else begin
@@ -777,7 +780,7 @@ module engine #(
                   if (samp_age >= EDGE_LAT && c_lvl) begin
                     wt_end = 1'b1; wt_nx = 1'b0;
                     slot_nx = (EDGE_LAT + 24'sd1) - nom;
-                    if (c_e == {c_n1, 1'b1} + 6'd1) begin   // after the last edge: tb := its real rise
+                    if (c_e == e_last) begin   // after the last edge: tb := its real rise
                       tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                     end
                   end else if (bounded && samp_age + nom > u16(c_max) + (EDGE_LAT + QUANT)) begin
@@ -792,7 +795,7 @@ module engine #(
                   end
                 end else begin
                   slot_nx = slot_age + 24'sd1;
-                  if (c_e != {c_n1, 1'b1} + 6'd1 && slot_age >= 24'sd0) begin
+                  if (c_e != e_last && slot_age >= 24'sd0) begin
                     ck_ev = 1'b1;
                     slot_nx = slot_age + 24'sd1 - nom;
                   end
@@ -830,7 +833,7 @@ module engine #(
                 ck_v = c_cpol ^ lead;
                 if (lead == !c_cpha && c_own) sr_nx[0] = 1'b1;
                 if (c_own && c_str && ck_v) begin wt_nx = 1'b1; samp_nx = 24'sd1; end   // a release
-                if (busy && e_nx == {c_n1, 1'b1} + 6'd1) begin   // the n-th trailing edge: tb, the anchor
+                if (busy && e_nx == e_last) begin   // the n-th trailing edge: tb, the anchor
                   tb_upd = 1'b1; tb_nx = c_own ? 24'sd1 : EDGE_LAT + 24'sd1;
                   anc_upd = 1'b1; acc_clr = 1'b1;
                 end
@@ -844,7 +847,7 @@ module engine #(
                   else lcnt_nx = c_lcnt - 4'd1;
                 end
                 // one launch pends at a time: T4's ldelay <= H - 5 puts it before the next edge
-                if (ck_ev && (c_cpha ? lead : (!lead && e_nx != {c_n1, 1'b1} + 6'd1))) begin
+                if (ck_ev && (c_cpha ? lead : (!lead && e_nx != e_last))) begin
                   if (ldly == 4'd0) launch = 1'b1;
                   else begin lp_nx = 1'b1; lcnt_nx = ldly - 4'd1; end
                 end
@@ -866,7 +869,7 @@ module engine #(
                 j_inc = 1'b1; sample_tr = !c_do | (c_dx & !c_mine2); sample_tr2 = c_dx & !c_mine2 & !c_do;
               end
               // completion needs 2n >= 2 edges, at most one a cycle: never in the start cycle
-              if (busy && !done && (e_nx == {c_n1, 1'b1} + 6'd1) && !(wt_nx && !wt_end) &&
+              if (busy && !done && (e_nx == e_last) && !(wt_nx && !wt_end) &&
                   (!((!c_do || c_od) || (c_dx && (!c_mine2 || c_od2))) ||
                    (c_j + {4'd0, j_inc} == {1'b0, c_n1} + 5'd1))) begin
                 if (!c_dx && c_do && !c_od) value = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
