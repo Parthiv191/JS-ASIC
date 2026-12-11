@@ -1,17 +1,23 @@
 # Writeup: a role-switching protocol emulator
 
-Owner: supervisor role. The story the judges read. Status: **skeleton (2026-11-10)**. Sections
-marked *To come* fill in as the work lands. Each section links to the design docs, which have
-the detail.
+Owner: supervisor role. The story the judges read. Status: **draft (2026-12-10)**; finished in
+the freeze week (Jan 11–17). Each section links to the design docs, which have the detail. Numbers
+are from `main` on 12-10 unless a section says otherwise.
 
 ## 1. What it is
 
-A Tiny Tapeout chip (IHP CMOS5L, 8x4 tiles) for debugging and reverse-engineering serial buses.
-Each protocol is a short program, written once as an owner-labelled description. The same
-program runs in any role: controller, target or monitor. That is **role switching**. Two
-identical timing engines share one program memory, so the chip can play both sides of a bus,
-or one side and a monitor. A **learning bus fuzzer** mutates what the chip sends, and keeps the
-inputs that make a device respond in new ways. Scope and limits: `design/chip-spec.md`.
+A Tiny Tapeout chip (IHP CMOS5L, 8x4 tiles, 40 MHz) for debugging and reverse-engineering serial
+buses. Each protocol is a short program, written once as an owner-labelled description. The same
+program runs in any role: controller, target or monitor. That is **role switching**.
+
+- **Two identical timing engines** share one program memory, so the chip can play both sides of a
+  bus, or one side and a monitor.
+- **An on-chip learning bus fuzzer** mutates what the chip sends and keeps the inputs that make a
+  device respond in new ways. It runs whole campaigns at bus speed with no host in the loop.
+- **Eleven protocols** are in the library today, from UART, SPI and I2C to JTAG, MDIO, LIN,
+  DMX512 and WS2812. None of them has protocol logic on the chip.
+
+Scope and limits: `design/chip-spec.md`.
 
 ## 2. Why this answers the challenge
 
@@ -19,84 +25,178 @@ The brief puts flexibility first: can the chip run protocols it wasn't designed 
 
 | The brief asks | Our answer | Detail |
 |---|---|---|
-| Reprogrammable after fabrication | programs and tables load over host SPI; standalone boot from flash (Plus) | `design/architecture.md` §4, §6 |
-| General purpose | a cycle-level timing ISA with no protocol logic; the only helpers are generic (CRC, a START/STOP/select detector) | `design/isa.md` |
-| UART, SPI, I2C | all three in every role from one description each | `design/chip-spec.md` §5 |
-| Protocols it wasn't designed for | PS/2, JTAG, SWD and 1-Wire paper-checked against the ISA | `design/chip-spec.md` §5 |
-| Novelty | role switching, the on-chip learning fuzzer, MEASURE timing capture | §4, §5 |
-| Verification | two independent readings of one spec (model and RTL), compared cycle by cycle | §6 |
+| Reprogrammable after fabrication | programs and tables load over host SPI; nothing protocol-specific is in silicon | `design/architecture.md` §4 |
+| General purpose | a cycle-level timing ISA with no protocol logic. The only helpers are generic: a START/STOP and chip-select detector, and a CRC unit (Plus) | `design/isa.md` |
+| UART, SPI, I2C | all three in every role from one description each, on the FPGA in both directions under LOOPBACK | §9 |
+| Protocols it wasn't designed for | eight more in the library, each in every role: PS/2, 1-Wire, DMX512, LIN, JTAG, MDIO, WS2812 and HD44780 (plus UART's parity and stop-bit options). Each is checked against senders and decoders written by agents that never saw our code | §4, §6 |
+| Novelty | role switching; an on-chip learning fuzzer; compiler-checked timing rules | §4, §5 |
+| Verification | the model and the RTL are two independent readings of one spec, compared every pin, every cycle; eleven layers in all; 89 defects found and fixed before silicon | §6 |
 
 Full compliance map: `challenge.md`.
 
 ## 3. Architecture
 
-*To come, from `design/architecture.md` §1–3:* the two engines, the interleaved program SRAM
-(engine 0 on even cycles, engine 1 on odd), the shared image tables, the pin driver (every output
-from a flop), the host SPI port, and the debug bundle (TESTMODE, LOOPBACK, GPIO override, the
-trace port).
+From `design/architecture.md` §1–3:
+
+| Block | What it does |
+|---|---|
+| 2 engines | identical; each runs any role. Per engine: r0–r7, 24-bit time (`now`, `tb`, anchors), a TX FIFO (4 × 16) and an RX FIFO (8 × 16) |
+| Program memory | SRAM column 1 (512 × 32), interleaved: engine 0 fetches on even cycles, engine 1 on odd, so both run from one image at full rate |
+| Shared tables | 8 timing profiles `(min, nom, max)`, 4 lanes (clocked transfers: CPOL/CPHA, duplex, clock stretching), 8 lines (push-pull or open-drain, mapped to any `uio` pin) |
+| Bus detector | per engine: I2C START/STOP and chip-select framing, so a role can wait for or exit on a bus event |
+| Fuzz unit | on engine 0; its corpus, bitmap and findings live in SRAM column 2 |
+| Capture writer | timestamped records of the chosen engine's bus events into column 2 (the capture log) |
+| Pins | every output comes straight from a flop; each engine drives through its own flop per pin, merged as a wired-AND |
+| Host port | SPI mode 0: load the image, start and stop engines, move data through the FIFOs, read status |
+| Debug | TESTMODE (pads with no SPI), LOOPBACK (the engines talk on-chip), GPIO override, DBG_HALT with register readback |
+
+Column 2 has one client at a time: the fuzz unit, the capture writer, or the host.
 
 ## 4. The ISA and role switching
 
-*To come:* how an owner-labelled step becomes "do" for its owner and "follow" for everyone else;
-why timing is anchored to the other party's edges (no drift over long frames); the timing rules
-(isa §6) that the compiler checks so the chip needn't. One worked example: a UART frame as
-transmitter, receiver and monitor from the same program.
+A description names two parties, P0 and P1, and labels each timed step with its owner
+(`design/isa.md` §2). An engine running a role **does** the steps that role owns and **follows**
+the rest. A follower waits for the edge the owner makes, then samples. A monitor follows
+everything. So one UART description is a transmitter on one engine, a receiver on the other, and
+a monitor on a third party, with no second program.
+
+| Idea | What it buys |
+|---|---|
+| Owner-labelled timed steps: `COND` (wait for an edge or level), `HOLD`, `XFER` (a frame, clocked or not) | one program per protocol instead of one per role |
+| Timing anchored to the other party's edges | a follower re-synchronises at every edge it sees, so long frames don't drift |
+| Each step carries a profile `(min, nom, max)` | early and late edges are violations the chip reports, not silent misreads |
+| The compiler checks timing rules (isa §6: sample points, windows, latency, start-up, aborts, stalls) | an accepted program meets its timing: cross-checked against the model, and, for seven library targets, against held-out controllers at the compiler's own limits, where the rules held exactly and were tight (#113) |
+| Lead blocks, bus exits, `abort_pc` | I2C's repeated START, clock stretching, a STOP that ends a frame early |
+
+The rules are conservative bounds, and the fuzz loop and the random-program campaigns are the
+arbiter: an accepted program that hangs or misreads is a rule bug. They found several (§6).
 
 ## 5. The learning bus fuzzer
 
-**First result (model, #34).** Four devices with planted behaviour, 30K iterations, 5 seeds:
+**Idea** (`design/bus-fuzzer.md` §1): send slightly changed messages to a device and fingerprint
+how it responds: reply bytes, ACK/NACK, latency, timeouts and timing violations. Keep only the
+messages that produced a new fingerprint, and mutate those next. The corpus only ever holds inputs
+that reached new behaviour, so it climbs into behaviour random guessing almost never reaches.
 
-| Device | Learning | Baseline (no feedback) |
+**Model result at the chip's configuration** (32 slots, 4096-bit bitmap; 30K iterations, 5 seeds;
+bus-fuzzer §7.3):
+
+| Device | Learning | Baseline (seed pinned) |
 |---|---|---|
 | unlock (3-byte sequence) | 5/5 | 0/5 |
 | leak (progress shows only in timing) | 5/5 | 0/5 |
 | hang | 5/5 | 0/5 |
 | 16-bit magic (control, no partial feedback) | 0/5 | 0/5 |
 
-The model also caught a design flaw: a 16-bit LFSR with one step per draw replays the same ~5 200
-mutations and can't learn, so the unit uses a 32-bit LFSR with 16 steps per draw.
+Learning reaches ~3–6× the baseline's coverage. The magic control shows it needs partial
+feedback, as designed.
 
-*To come, from `design/bus-fuzzer.md`:* corpus distillation on the chip, the bitmap of observed
-responses, hang detection, and what the Dec 15 gate decided (on-chip or host-driven).
+**On the chip.**
+- **Built** (#100): `src/fuzz.v` on engine 0, behind a Verilog parameter. It has a 32-bit LFSR,
+  seed picker, mutator (SPLICE, DUP, DELETE), fingerprint CRC, a 4096-bit coverage bitmap,
+  findings and hang saves.
+- **Fit:** storage moved into SRAM column 2, so the unit costs ~49K µm² instead of ~110K. The
+  engines were slimmed by 22.1K µm² to make room, with 8 restructures proven equivalent.
+- **Tested** draw for draw against the model (`test_fuzz.py`), at gate level, and on the FPGA
+  (200 of 200 random fuzz programs, with #108's fixes).
+- **FZ op costs proven:** a formal proof shows each op meets its fixed cycle budget from every
+  idle state, tight to the cycle (#126).
+- **A whole campaign with no host** (#121): engine 0 fuzzes and engine 1 plays a device with a
+  planted behaviour, under LOOPBACK, at ~25K iterations/s. The chip's loop reproduces the model's
+  table cell for cell.
+
+A design flaw the model caught early: a 16-bit LFSR with one step per draw replays the same
+~5,200 mutations and can't learn, so the unit uses a 32-bit LFSR with 16 steps per draw.
+
+*To come:* the Dec 15 gate's ruling (on-chip, or the host-driven fallback), and a run against a
+real device on the FPGA.
 
 ## 6. Verification
 
-The spec (`design/isa.md`) is the contract. Two roles read it independently: verification
-writes the Python reference model, devOps writes the RTL. Neither copies the other. Wherever
-they disagree, the spec is fixed or one side is, and the ruling goes in `design/decisions.md`.
+The spec (`design/isa.md`) is the contract. Two roles read it independently: verification writes
+the Python reference model, devOps writes the RTL. Neither copies the other. Wherever they
+disagree, the spec is fixed or one side is, and the ruling goes in `design/decisions.md`.
 
-| Layer | What it catches | Status |
+| Layer | What it checks | Defects found |
 |---|---|---|
-| model tests and cross-role tests | the model misreading the spec | running in CI |
-| co-sim: model vs RTL, every trace-port pulse compared | the RTL misreading the spec | draft (#16), 36 directed tests |
-| cocotb tests per RTL block, at RTL and gate level | block bugs, synthesis mismatches | running in CI |
-| mutation checks: plant a bug, a test must fail | tests too loose to fail | every RTL PR so far |
-| formal (SymbiYosys) on small blocks | handshake bugs | *to come* |
-| FPGA (Basys 3), then real devices | real timing and electrical surprises | *to come* |
+| Model and cross-role tests | every protocol's roles talk to each other at ±2% clock drift | 3 |
+| Rule coverage | every ISA rule and event kind has a test; the code raises exactly the rules the ISA names | 1 |
+| Co-sim | the RTL against the model on every pin, every cycle, plus registers, FIFOs and status: every library protocol with both engines on the chip at RTL, and a subset at gate level | 6 |
+| Constrained-random programs | thousands of generated programs per family (lines, I2C bus, lead blocks, CHK/RESYNC, the fuzzer), shrunk on failure | 10 |
+| Rule cross-check | no program the compiler accepts breaks a timing rule on the model | 1 |
+| Formal (SymbiYosys) | host SPI against a model of the frame; engine 0's fetch; the bus detector against isa §4.7's table; the host FIFO paths; the fuzz unit's cycle budgets | 5 |
+| Gate level | the netlist against the same tests | 2 |
+| FPGA (Basys 3) | bring-up layers, LOOPBACK, 1,000 random programs and 200 fuzz programs against the model | 4 |
+| Mutation testing | plant a bug in the model or a check: a test must fail | 8 |
+| Fresh-context reviews | reviewers with no history read each change | 36 |
+| Held-out oracles | senders and decoders for all 11 protocols, written from the standards and real drivers by agents with no access to the repo; run both ways | 5 |
 
-Detail and status: `design/verification.md`. *To come:* the bugs each layer actually caught.
+That's **89 defects, 14 of them in the chip's RTL or flow**, all fixed before silicon
+(`design/verification.md` §5). Most were in the compiler's timing rules, because the model and
+compiler were built and attacked first. The RTL bugs came from co-sim's pin check, gate level,
+formal, one RTL review and devOps's own tests. Two fuzz-unit bugs got past every simulation and
+showed up only on the FPGA, which is why the board runs the same random programs as co-sim.
+
+*To come:* the final counts at freeze.
 
 ## 7. Physical design
 
-*To come, from `design/architecture.md` §9:* the SRAM placement, area per block (synthesis vs
-place-and-route), the sign-off clock and why.
+From `design/architecture.md` §9–10 and the hardware PRs:
+
+| Item | Value |
+|---|---|
+| Die | 8x4 tiles, two `RM_IHPSG13_1P_512x32` SRAM macros at the right edge (in the middle they walled off Metal3, the only horizontal routing layer) |
+| Utilisation | 60.5% with both engines, capture and the fuzz unit (#108) |
+| Slow corner (1.08 V, 125 °C) | setup +4.09 ns at 25 ns |
+| Fast corner | hold +0.10 ns |
+| DRC, LVS, antenna, slew, cap | 0 |
+| IR drop | 6.6 mV worst (two engines, #91) |
+| Flow | Tiny Tapeout's `ttihp27a` actions (LibreLane 3.1 dev4), pinned, with timing-driven placement |
+
+**Why 40 MHz.** One engine missed 50 MHz by 2.76 ns at the slow corner (#36). The clock comes
+from the demo board, so the drop changes no silicon and no cycle counts: every protocol rate
+scales by 0.8. **How it fit.** Post-route area ran 1.6–1.7× the synthesis numbers.
+Two engines first failed sign-off at 47.9% (11-11). Fixes that made room:
+- macros moved to the die edge;
+- profiles muxed by index, not fanned out;
+- the engines' restructures, proven equivalent;
+- the fuzz unit's storage in SRAM.
 
 ## 8. How we built it, and AI use
 
-Three roles, each run as a Claude Code session with a human lead: **verification** (spec, model,
-co-sim, FPGA), **devOps** (RTL, physical design, CI, the fuzzer algorithm) and **supervisor**
-(plan, challenge compliance, this writeup). Each role edits only the paths it owns. The roles
-share context through Delta threads: a board lists each session, and every session ends with a
-handoff that the next one picks up. Rows marked "Claude (delegated)" in `design/decisions.md` are
-decisions the verification role asked Claude to make on evidence; the rest were made by a role.
+Three roles, each run as a Claude Code session with a human lead:
+- **verification:** spec, model, compiler, co-sim, formal, FPGA;
+- **devOps:** RTL, physical design, CI, the fuzzer algorithm;
+- **supervisor:** plan, challenge compliance, this writeup.
+
+Each role edits only the paths it owns. The roles share context through Delta threads: a board
+lists each session, and every session ends with a handoff that the next one picks up. Requests
+between roles are tracked in `plan.md` §5. Every change goes through a PR with CI: the RTL tests,
+co-sim and formal, and for hardware changes a full harden, precheck and gate level. Rows marked "Claude (delegated)" in
+`design/decisions.md` are decisions the verification role asked Claude to make on evidence; the
+rest were made by a role. AI was also used to write the held-out oracles (agents with no repo
+access) and for the fresh-context reviews.
 
 *To come:* what worked, what didn't, and what we'd change.
 
 ## 9. Results
 
-*To come at each milestone:* M1 (first end-to-end chip, Nov 29), M2 (Core on the FPGA, Dec 13),
-the Dec 15 gate, the improvement rounds, and the final tag submitted.
+| Milestone | Result |
+|---|---|
+| M1, first end-to-end chip (Nov 29) | met late, on 12-05: an engine, host SPI and SRAM run UART; hardened, precheck and gate level clean; co-sim passes at gate level on `main`'s netlist (133 of 134) |
+| M2, Core on the FPGA (Dec 13) | in progress: layers 2–6, LOOPBACK (15 cases both ways, 100 in a row) and 1,000 random programs pass on the Basys 3; the device rows (real UART, I2C, SPI peers) are next |
+| Dec 15 gate | *to come* |
+| Improvement rounds, final tag | *to come* |
 
 ## 10. Limits
 
-*To come:* what the chip can't do and why (chip-spec §5–6), and what was cut (chip-spec §4).
+From chip-spec §5–6 and the library's stated limits:
+- **Speed:** 40 MHz, so a half period of a few cycles is the floor. SPI target to ~3.3 MHz,
+  I2C fast mode, UART to ~2.9 Mbaud; MDIO's 2.5 MHz with no margin.
+- **Some receivers don't resynchronise mid-session** (LIN, 1-Wire, HD44780). 1-Wire would need a
+  "wait for a level" step, which the ISA doesn't have, to tell a reset from a long write-0.
+- **No low-speed USB or Ethernet.** USB-LS is the Stretch tier. It needs a line codec and isn't
+  built yet. Ethernet is out of scope.
+- **The fuzzer** fingerprints one message per input and needs a reset prefix for stateful
+  devices.
+- **Cut:** *to come* (chip-spec §4's cut order, applied at the gate and the rounds).
