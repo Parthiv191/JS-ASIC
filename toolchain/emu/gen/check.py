@@ -12,7 +12,7 @@ tolerance and no glitches, these must hold:
 | `completion` | an engine doesn't halt, or the run isn't quiescent, by the tick budget, or a party halts early where the recipe has it run to the end, or the reverse (`expected_halts`) |
 | `agreement` | the engines' timed steps (pc, op, XFER value), wire registers r1-r4 or RX words differ |
 | `value` | an XFER's value isn't what the recipe says (`expected_values`: src, host words, prep ops), so wrong semantics that every role shares fail too |
-| `bus` | on an I2C bus, an SDA edge with SCL high on the wire that no COND START/STOP made, or a follower's detector reporting a START or STOP that its COND START/STOP steps don't match (isa §4.7, §5 R1-bus) |
+| `bus` | on an I2C bus, an SDA edge with SCL high on the wire that no COND START/STOP made (on SELECT, any CS edge), or a follower's detector reporting a START or STOP that its COND START/STOP steps don't match (isa §4.7, §5 R1-bus) |
 
 A party that halts in its own block (the bus family) takes part in every step up to its HALT, so
 its steps are a prefix of MON's, which runs them all. With lead blocks (the bus family again), the
@@ -183,7 +183,7 @@ def run_case(case: Case) -> Result:
         k = next((i for i, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
         fails.append(("value", f"XFER {k}: {got[k] if k < len(got) else 'none'}, the recipe says "
                                  f"{want[k] if k < len(want) else 'none'}"))
-    if img.bus.kind == BusKind.I2C:
+    if img.bus.kind in (BusKind.I2C, BusKind.SELECT):
         fails += [("bus", m) for m in bus_mismatches(img, t, ignores=lead)]
     if fails:
         return Result("fail", tuple(sorted({f[0] for f in fails})), "; ".join(f"{o}: {d}" for o, d in fails))
@@ -207,8 +207,12 @@ def _lead_blocks(instrs) -> list[tuple[int, int, int]]:
 
 
 def _wire_bus_events(img, t) -> list[tuple[str, int]]:
-    """The START/STOPs on an I2C wire: SDA edges with SCL high (the tick before and at it)."""
+    """The START/STOPs on the wire: on I2C, SDA edges with SCL high (the tick before and at it);
+    on SELECT, every CS edge, a fall a START and a rise a STOP (isa §4.7)."""
     sda, scl, edges = img.bus.a, img.bus.b, t.wire_edges
+    if img.bus.kind == BusKind.SELECT:
+        idle = img.lines[sda].idle
+        return [("START" if idle ^ ((k + 1) & 1) == 0 else "STOP", tk) for k, tk in enumerate(edges[sda])]
 
     def level(line: int, tick: int) -> int:  # OD lines, released at RUN: 1 until the first edge
         return 1 ^ (bisect_right(edges[line], tick) & 1)
@@ -246,9 +250,10 @@ def waits_for_master(img, t, et) -> bool:
     return not any(tk >= since and init ^ ((k + 1) & 1) == level for k, tk in enumerate(t.wire_edges[ins.line]))
 
 def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
-    """The `bus` oracle on an I2C bus. On the wire, an SDA edge while SCL is high (the tick before
-    and at it) is a START (SDA falls) or a STOP (rises) to every device on the bus, so each must be
-    one of the COND START/STOPs that SCL's owner made (isa §5 R1-bus): a stray one is a failure
+    """The `bus` oracle. On an I2C wire, an SDA edge while SCL is high (the tick before and at it)
+    is a START (SDA falls) or a STOP (rises) to every device on the bus, and on SELECT every CS
+    edge is, so each must be one of the COND START/STOPs that the master line's owner (SCL's, or
+    CS's) made (isa §5 R1-bus): a stray one is a failure
     even where the engines' detectors happen to miss it (SCL fell within their confirm window). And
     each follower's detector must report exactly the STARTs and STOPs its COND START/STOPs took,
     in order (a halted engine detects nothing more), but for one flag per bus exit, which takes a
@@ -258,7 +263,8 @@ def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
     has one). Kinds and order only: a run where a STOP goes missing and
     a stray one comes later matches (the followers then hang on the first, which `completion`
     sees)."""
-    instrs, scl = img.instrs(), img.bus.b
+    instrs = img.instrs()
+    scl = img.bus.b if img.bus.kind == BusKind.I2C else img.bus.a   # the master line
 
     def ignored(et, cycle: int, kind: str) -> bool:
         """The flags are sticky: the event is the first step's to read them that runs at or after

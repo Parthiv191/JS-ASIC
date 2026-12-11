@@ -260,6 +260,22 @@ def test_spi_programs_pass_the_oracles():
     assert {r.lane.data for r in drawn} == {2, 3} and {r.lane.ldelay for r in drawn} > {0}
 
 
+def test_a_planted_select_detector_bug_fails_the_bus_oracle(monkeypatch):
+    """The model's SELECT detector reporting no STOP (planted: the engines still act on it) is
+    seen by the `bus` oracle alone, as it now runs on SELECT too."""
+    from emu.isa import BusKind
+    real = engine.Engine._confirm_candidate
+
+    def no_stop_report(self):
+        out = real(self)
+        if self._bus_kind == BusKind.SELECT and self.bus_events and self.bus_events[-1][1] == "STOP":
+            self.bus_events.pop()
+        return out
+    monkeypatch.setattr(engine.Engine, "_confirm_candidate", no_stop_report)
+    rep = campaign(seed=3, iters=40, family="spi")
+    assert rep.failures and all(r.rules == ("bus",) for _, r in rep.failures), rep.failures[:2]
+
+
 # ---- the bus family: I2C programs with plain drives and HALTs (emu/gen/randdesc.py)
 def test_bus_recipes_are_deterministic_and_round_trip():
     import random
