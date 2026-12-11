@@ -257,6 +257,7 @@ def test_spi_programs_pass_the_oracles():
     xfers = [f for r in drawn for f in r.frames if f.kind == "clocked"]
     assert {"fifo", "ones", "zero"} <= {f.src for f in xfers} and any(f.src.startswith("r") for f in xfers)
     assert {"fifo", "discard"} <= {f.dst for f in xfers} and any(f.prep2 for r in drawn for f in r.frames)
+    assert {r.lane.data for r in drawn} == {2, 3} and {r.lane.ldelay for r in drawn} > {0}
 
 
 # ---- the bus family: I2C programs with plain drives and HALTs (emu/gen/randdesc.py)

@@ -455,7 +455,8 @@ program sees.
 - Compiler: a `dynamic=(lo, hi)` profile skips T1–T5 in v1, with a note in the output.
 
 ### 4.9 FIFOs full or empty
-- **RX full:** a push (PUSH, or a followed XFER with `dst = FIFO`) drops the word, logs OVERFLOW
+- **RX full:** a push (PUSH, or an XFER with `dst = FIFO` in an engine that drives fewer than all
+  of its data lines, §4.3) drops the word, logs OVERFLOW
   (a data-loss kind, never an abort), and sets `evt` bit 4 and its VIOL bit. The chip never stalls on a
   full RX FIFO.
 - **TX empty:** `POP` stalls. Otherwise §4.3: the clock owner waits, and a non-owner of the clock

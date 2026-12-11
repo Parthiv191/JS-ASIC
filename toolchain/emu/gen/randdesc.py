@@ -25,7 +25,8 @@ party at random, each leaving once (a flag in r7) or on a NACK (r0) by an exit w
 drawn too, back to abort_pc, a START.
 `random_spi_recipe` draws SPI with CS: a SELECT bus on CS (isa §4.7), a duplex lane MOSI/MISO
 (isa §4.3: each party sends `src` on its own data line, and dst = (v2 << n) | v1 in every role),
-MISO gated on about half the seeds (isa §2), every clock mode, b's prep before each START."""
+MISO gated on about half the seeds (isa §2), every clock mode, the data line MOSI or MISO, and
+data2's owner's prep before each START."""
 from __future__ import annotations
 
 import random
@@ -267,32 +268,37 @@ def _prep(rng, P: int) -> tuple:
 
 def random_spi_recipe(seed: int) -> Recipe:
     """SPI with CS: a SELECT bus on CS (isa §4.7) and a duplex lane (isa §4.3). a, the controller,
-    owns CS, SCK and MOSI; b owns MISO, gated on about half the seeds (isa §2). Transactions as a
-    controller drives them: COND START, 1 to 3 duplex XFERs (each party sends its own `src` on its
-    line: a register, the FIFO, ones or zero), COND STOP; 1 to 3 of them, in a loop now and then.
-    a's prep comes before each XFER; b sets up before the START (LI and ALU only: a POP could stall
-    it, or its prep run on, past a clock edge it must follow, which T5-stall and T5-watch reject)."""
+    owns CS, SCK and MOSI; b owns MISO, gated on about half the seeds (isa §2). The lane's data line
+    is MOSI, or on about a third of the seeds MISO (so b owns the XFERs and a, the clock owner,
+    sends on data2), with an `ldelay` now and then. Transactions as a controller drives them: COND
+    START, 1 to 3 duplex XFERs (each party sends its own `src` on its line: a register, the FIFO,
+    ones or zero), COND STOP; 1 to 3 of them, in a loop now and then. The clock owner's prep comes
+    before each XFER; data2's owner sets up before the START (LI and ALU only: a follower's POP
+    could stall it, or its prep run on, past a clock edge, which T5-stall and T5-watch reject)."""
     rng = random.Random(seed)
+    lay = random.Random(seed ^ 0x5A5A)   # the lane's layout, a stream of its own
+    swap, ldelay = lay.random() < 0.35, lay.choice((0, 0, 0, 1, 2, 4))
     cpol, cpha = rng.randint(0, 1), rng.randint(0, 1)
     lines = (Line("cs", "pp", "a"), Line("sck", "pp", "a"), Line("mosi", "pp", "a", idle=rng.choice((0, 1, 1))),
              Line("miso", "pp", "b", idle=1, gated=rng.random() < 0.5))
     H = rng.randint(6, 25)
-    lane = Lane(2, 1, cpol, cpha, data2=3)
+    lane = Lane(3, 1, cpol, cpha, ldelay=ldelay, data2=2) if swap else Lane(2, 1, cpol, cpha, ldelay=ldelay, data2=3)
+    owner = "b" if swap else "a"   # the XFERs' owner: the data line's (isa §5 R1-owner)
     waits = [(nom, rng.randint(0, nom)) for nom in rng.sample(range(1, 3 * H + 1), 2)]
     frames: list[Frame] = []
     written: list[str] = []
-    b_regs: set[str] = set()
+    d2_regs: set[str] = set()
     for _ in range(rng.randint(1, 3)):
         prep2 = tuple(p for p in _prep(rng, H) if p[0] in ("li", "alu"))[:2]
-        b_regs |= {p[2] if p[0] == "alu" else p[1] for p in prep2}
+        d2_regs |= {p[2] if p[0] == "alu" else p[1] for p in prep2}
         frames.append(Frame("start", "a", 0, 0, "zero", "discard", wait=rng.choice(waits), prep2=prep2))
         for _ in range(rng.randint(1, 3)):
-            prep = _prep(rng, H)
-            regs = sorted({p[2] if p[0] == "alu" else p[1] for p in prep if p[0] != "delay"} | b_regs)
+            prep = _prep(rng, H) if owner == "a" else ()   # b, swapped, only follows the clock
+            regs = sorted({p[2] if p[0] == "alu" else p[1] for p in prep if p[0] != "delay"} | d2_regs)
             dst = rng.choice(["discard", "fifo"] + list(WIRE_REGS))
             skip = rng.choice(written) if written and rng.random() < 0.2 else None
-            frames.append(Frame("clocked", "a", 2, rng.randint(1, 8), rng.choice(["zero", "ones", "fifo"] + regs + written),
-                                dst, rng.random() < 0.5, prep, skip))
+            frames.append(Frame("clocked", owner, lane.data, rng.randint(1, 8),
+                                rng.choice(["zero", "ones", "fifo"] + regs + written), dst, rng.random() < 0.5, prep, skip))
             if dst in WIRE_REGS and dst not in written:
                 written.append(dst)
         frames.append(Frame("stop", "a", 0, 0, "zero", "discard", wait=rng.choice(waits)))

@@ -905,8 +905,10 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
 
     def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
-        return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
-                             for f in r.frames if f.owner == party)
+        d2 = r.lines[r.lane.data2].owner if r.lane is not None and r.lane.data2 is not None else None
+        return r.loops * sum((sum(p[0] == "pop" for p in f.prep) if f.owner == party else 0)
+                             + (f.src == "fifo" and (f.owner == party or f.kind == "clocked" and d2 == party))
+                             for f in r.frames)   # on a duplex lane data2's owner sends `src` too
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
@@ -1071,6 +1073,21 @@ async def test_random_bus_program(dut, k):
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)
+
+
+RANDOM_SPI_RUNS = int(os.environ.get("COSIM_RANDOM_SPI", "1" if GATES else "12"))
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_SPI_RUNS)))
+async def test_random_spi_program(dut, k):
+    """A random SPI program (emu/gen's spi family: a SELECT bus on CS, a duplex lane, MISO gated
+    or not, every clock mode) in one role: the RTL's SELECT detector, duplex XFERs and gated MISO
+    against the model's. COSIM_RANDOM_SPI sets the count."""
+    r, rep, role = random_case(k, "spi")
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too
 
 
 @cocotb.test()
