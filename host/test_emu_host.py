@@ -376,6 +376,44 @@ def test_fz_setup_clears_and_resets_the_unit_and_waits_for_it():
     assert port.mem[bringup.FZ + bringup.LFSR_SEED] == 0x34 and port.mem[bringup.FZ + bringup.LFSR_SEED + 1] == 0x12
 
 
+def test_debug_layers_programs_and_records_come_from_the_model():
+    """F10: the capture cases have records to check (the I2C target's BUS, DATA and MEAS), within
+    the first 3000 clk so no TIME_EXT is needed for the model's first record; the DBG_HALT program
+    counts to `iters` and halts."""
+    import bringup
+    from emu.capture import T_BUS, T_DATA, records
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    for case, eng in bringup.CAPTURE_CASES:
+        img, roles, words, t = bringup.library_case(case, Role.P0)
+        recs, lost = records(t, eng, img, roles[eng])
+        assert lost == 0 and len(recs) >= 4 and recs[0][1] is None
+        assert T_DATA in {r[0] for r in recs}
+        assert case != "i2c_reg" or T_BUS in {r[0] for r in recs}
+    img = bringup.count_image(5, delay=10)
+    et = System([EngineSpec(img, Role.P0)]).run(10_000).engines[0]
+    assert et.halted and et.regs[1] == 5
+
+
+def test_measure_layer_checks_each_width_against_the_sources_within_2_percent(monkeypatch):
+    """F9: the chip's MEAS words are the pulses' high times in clk; each must be one of the
+    source's widths within 2 % plus 2 clk, in any order."""
+    import bringup
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4008, 40, 401][:n])
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_measure(Meter(), 3, [1, 10, 100]) == [4008, 40, 401]
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4100, 40, 400][:n])
+    with pytest.raises(SystemExit):
+        bringup.layer_measure(Meter(), 3, [1, 10, 100])
+    assert bringup.measure_image().instrs()[0].op.name == "NOP"
+
+
 class CampaignChip:
     """Records campaign_run's host writes; the fuzz unit reads ready and idle, engine 0 halted."""
 

@@ -380,6 +380,33 @@ async def test_campaign_layer_as_bringup_runs_it(dut):
     assert (r["hangs"], r["saves"], r["findings"]) == (1, 3, 3), r
 
 
+@cocotb.test()
+async def test_debug_layer_as_bringup_runs_it(dut):
+    """F10 with host/bringup.py's own code (layer_debug through the bridge): the capture log of
+    engine 1 on two LOOPBACK library runs (an I2C register read, a UART frame) against the model's
+    records; then DBG_HALT on a running engine, readback frozen, and the resumed run ending as the
+    model's, NOW at HALT included (100 rounds: the host's DBG_HALT lands within the run here)."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    await bridge(bringup.layer_debug)(chip, 100)
+
+
+@cocotb.test()
+async def test_measure_layer_times_a_sources_pulses(dut):
+    """F9 (MEASURE L1, demo step 12) with host/bringup.py's own code (layer_measure): a source on
+    JB pin 1 makes high pulses of 1, 10 and 100 us (40, 400, 4000 clk); the chip's COND MEAS
+    gives each to the cycle."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    widths = [40, 400, 4000]
+    cocotb.start_soon(pulse_source(dut, widths))
+    got = await bridge(bringup.layer_measure)(chip, 3, [1, 10, 100], 600.0)
+    assert got == widths, got
+
 FZ_EARLY_PAIR = (60082, 60086)   # host/test_emu_host.py pins these against emu/gen
 
 
@@ -555,6 +582,18 @@ async def spi_flash(dut, ident, log, cs=0, sck=1, mosi=2, miso=3):
             prev = s
         pull(dut, 'flash', miso, False)
 
+
+
+async def pulse_source(dut, widths, gap=2000, pin=0):
+    """A pulse source on JB pin `pin`, held low, then high for each of `widths` clk in turn, `gap`
+    clk apart, once engine 0 runs (a microcontroller's timer output, demo step 12)."""
+    pull(dut, "pulse", pin, True)          # low before the run: the line idles low
+    await engine0_runs(dut, gap)
+    for w in widths:
+        pull(dut, "pulse", pin, False)
+        await ClockCycles(dut.clk, w)
+        pull(dut, "pulse", pin, True)
+        await ClockCycles(dut.clk, gap)
 
 @cocotb.test()
 async def test_uart_rx_layer_receives_a_devices_bytes(dut):

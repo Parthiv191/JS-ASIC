@@ -59,6 +59,7 @@ All switches down.
 | 6 random | as 6; `... random --programs 1000` (`--seed` to start elsewhere; 50000 by default) | emu/gen's random two-party programs (the lines and bus families in turn), both parties on the chip: the same end state, and for an engine that halts its NOW, which stops at the HALT, so the HALT's cycle to the clk. A progress count, then the tally |
 | 6 fuzz | as 6; `... fuzz --programs 200` (seeds from 60000) | emu/gen's fz-family programs, the fuzzing party on engine 0 and the unit set up over the host port (a drawn configuration and seed slots): the same end state, and the unit's findings, LFSR, status, staged message, corpus and bitmap against the model's unit. It found two fuzz unit bugs (`docs/design/verification.md` §5.8), both fixed by #108; a scratch build with those fixes passed 200 of 200 |
 | 6 campaign (demo step 13) | as 6; `... campaign --device unlock --iters 30000` (`--seed`, `--baseline`; `--every 1000` runs it in chunks and prints the coverage curve, the unit checked after each); `... campaign-table` for every device and stage 1's 5 seeds, learning and baseline (40 runs) | a fuzz campaign with no host in the loop: `emu/fuzz/onchip.py`'s looping image, engine 0 fuzzing a device with a planted behaviour on engine 1. The unit after the run matches the model's run of the same campaign (corpus, bitmap, findings, LFSR, staged message, status), and, when learning on unlock, leak or hang, the corpus on the chip holds a message that reaches the planted state. The model predicts `docs/design/bus-fuzzer.md` §7.3's learning rows cell for cell (unlock first at iteration 9246 with seed 0xACE1) and no find in the baseline |
+| 6 debug (F10) | as 6; `... debug` | the capture log (`MEM2_MODE` 1, `CAP_CTRL`) of engine 1 on an I2C register read and a UART frame under LOOPBACK, record for record as the model predicts (the first record's Δt aside); then DBG_HALT on a counting engine: halted at a PC in the loop, readback unchanged on a second read, and after resuming r0-r7 and NOW at HALT as the model's plus the resume's 2 clk |
 | 7a UART to a device (M1) | the microcontroller's UART RX on JB pin 1 at 115200 8N1 (3.3 V), ground shared; `... uart-tx` | it prints "Hello from the JS-ASIC engine"; TX drains, no violations, the engine waits on POP |
 | 7b UART from a device | the microcontroller's UART TX on JB pin 1 instead; `... uart-rx`, then send 4 bytes | the bytes arrive in RX, no violations |
 | 7c I2C read (demo step 8) | an I2C EEPROM or sensor: SDA on JB pin 1, SCL on JB pin 2, 3.3 V, ground, 2.2–4.7 kΩ pull-ups on both (breakouts usually have them); `... i2c-read --addr 0x50 --reg 0x00 --n 2` (a sensor: its address and WHO_AM_I register) | the bytes, no NACK (0x100), no violations; 100 kHz with a repeated START, the last byte NACKed |
@@ -66,8 +67,9 @@ All switches down.
 | 7e I2C target (F5) | a microcontroller as the I2C controller at 100 kHz: SDA on JB pin 1, SCL pin 2, pull-ups, 3.3 V, ground shared. `... i2c-target` while it writes 2 bytes to 0x5A; then `... i2c-target-read` while it reads 2 bytes from any register of 0x5A with a repeated START | the 2 bytes in RX; the microcontroller reads 68 A5 and the register number arrives in RX; no violations |
 | 7f SPI target (F7) | a microcontroller as the SPI controller, mode 0, 1 MHz or slower: CS on JB pin 1, SCK pin 2, MOSI pin 3, MISO pin 4; `... spi-target` while it sends one 4-byte frame | it reads 5E A5 3C 81 on MISO, and its MOSI bytes arrive in RX; no violations |
 | 7g Monitor (F8) | two other devices on a link, the chip on the same wires: UART on JB pin 1, SPI on pins 1-4 (as 7d), I2C on pins 1-2 (as 7c); `... monitor --link uart` (or `spi`, `i2c`; one transaction's words: 4, 4, 3) | the words the link carried (UART bytes; SPI (MISO << 8) \| MOSI; I2C the register number, then the bytes); the chip drives nothing |
+| 7i MEASURE (F9, demo step 12) | a pulse source on JB pin 1 (a microcontroller's timer or PWM output, high pulses, idle low; through a divider from a 5 V board), ground shared; `... measure --n 6 --widths 10,100,1000` with the widths it makes | each high time in 25 ns cycles, within 2 % plus 2 cycles of one of the widths; no violations. The chip measures 2 cycles and up, and saturates at 0xFFFF (1.64 ms) |
 
-Layers 1–7g also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
+Layers 1–7i also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
 the board points at the board, the pins or the build, not the sequence. Layer 6 runs there with
 `bringup.py`'s own code (`layer_loopback` through `emu_host` and the bridge, in a cocotb bridge
 thread) on 4 of its 15 cases, both ways, and checks that no pad is driven; the library, random and
@@ -78,13 +80,14 @@ repro (§5.8's second fuzz unit bug, fixed by #108). CI runs neither
 run `cd host && python -m pytest` (13 s): it checks that the drawn cases these tests use still
 exist.
 
-Layers 7b–7g run there with `bringup.py`'s own code against cocotb models of the other end:
+Layers 7b–7i run there with `bringup.py`'s own code against cocotb models of the other end:
 - 7b: a UART sender;
 - 7c: an I2C EEPROM at 0x50, which also checks that address 0x51 gives NACK and fails the layer;
 - 7d: an SPI flash answering JEDEC ID `EF 40 18`;
 - 7e: an I2C controller. It writes to 0x5A, gets no ACK at 0x5B, then reads a register with a
   repeated START. Every ACK is checked, and that the chip never holds SCL low (isa §4.3);
 - 7f: an SPI controller in mode 0;
+- 7i: a pulse source making 1, 10 and 100 us pulses, measured to the cycle;
 - 7g: the chip listens while two models talk: the UART sender, the SPI controller with the flash,
   and the I2C controller with the EEPROM. A watcher checks that the chip never drives a pin.
 

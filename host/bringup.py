@@ -18,6 +18,8 @@
     python bringup.py --port COM5 i2c-target-read  # F5: it reads 2 bytes from 0x5A: 68 A5
     python bringup.py --port COM5 spi-target       # F7: it sends a 4-byte SPI frame; MISO 5E A5 3C 81
     python bringup.py --port COM5 monitor --link uart   # F8: follow a link (uart, spi, i2c)
+    python bringup.py --port COM5 debug    # F10: the capture log, DBG_HALT and readback (LOOPBACK)
+    python bringup.py --port COM5 measure --n 6 --widths 10,100,1000   # F9: pulse widths on JB pin 1
 
 Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
 first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
@@ -863,10 +865,155 @@ def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: fl
     return words
 
 
+
+DBG_HALT, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x08, 0x0A, 0x10, 0x12, 0x14
+RESUME_CLK = 2   # a DBG_HALT resume refetches the stopped word: one fetch slot (architecture §5)
+CAPTURE_CASES = (("i2c_reg", 1), ("uart", 1))   # library case, the engine captured (the follower)
+
+
+def capture_run(chip: Chip, case: str, engine: int) -> list[str]:
+    """A LOOPBACK library run (both_run) with the capture writer on `engine` (MEM2_MODE 1,
+    CAP_CTRL enable), then column 2's records and CAP_LOST against the model's (emu/capture.py).
+    The first record's Δt counts from the CAP_CTRL write, before the image goes in, so it isn't
+    checked, nor the TIME_EXT records that carry it when it is 4096 clk or more."""
+    from emu.capture import T_TIME_EXT, parse, records, same
+    from emu.isa import Role
+    img, roles, words, t = library_case(case, Role.P0)
+    want, want_lost = records(t, engine, img, roles[engine])
+    diffs = both_run(chip, img, roles, words, t, before_load=lambda c: (
+        c.write(MEM2_MODE, [1]), c.write(CAP_CTRL, [1 | engine << 1])))
+    chip.write(CAP_CTRL, [0])
+    b = chip.read(CAP_COUNT, 2)
+    n = b[0] | b[1] << 8
+    raw = bytes(chip.read(COL2, 4 * n)) if n else b""
+    got = parse(int.from_bytes(raw[4 * i:4 * i + 4], "little") for i in range(n))
+    while got and got[0][0] == T_TIME_EXT:
+        got.pop(0)
+    b = chip.read(CAP_LOST, 2)
+    lost = b[0] | b[1] << 8
+    chip.write(MEM2_MODE, [0])
+    if not same(got, want) or lost != want_lost:
+        diffs.append(f"engine {engine}'s records (CAP_LOST {lost}): {got}, the model's (CAP_LOST {want_lost}): {want}")
+    return diffs
+
+
+def count_image(iters: int, delay: int = 1000):
+    """F10's DBG_HALT program: r1 counts `iters` rounds of a RAW DELAY, then HALT."""
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    d = Description("count", parties=("a", "b"))
+    d.li("r1", 0)
+    d.label("loop")
+    d.raw_delay(delay)
+    d.alu("add", "r1", "r1", 1)
+    d.alu("ne", "r3", "r1", iters)
+    d.br("loop", "nz", "r3")
+    d.halt()
+    return compile_desc(d)
+
+
+def debug_halt_run(chip: Chip, iters: int = 2000) -> list[str]:
+    """DBG_HALT and readback (architecture §5; decisions 12-02): engine 0 runs count_image; the
+    host sets DBG_HALT mid-run. The engine must read halted and not running at a PC inside the
+    loop, with r0-r7, PC and NOW the same on a second read (its time is frozen); then DBG_HALT
+    clears, and the run must end as the model's: r0-r7, and NOW at HALT, which the pause moves by
+    exactly RESUME_CLK (time freezes while halted; the resume's refetch of the stopped word takes
+    one fetch slot, architecture §5). Returns what differs."""
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    img = count_image(iters)
+    t = System([EngineSpec(img, Role.P0)]).run(10 * 1000 * iters + 10_000)
+    et = t.engines[0]
+    load_fresh(chip, img)
+    chip.set_role(0, Role.P0)
+    chip.run(0b01)
+    chip.write(DBG_HALT, [0b01])
+    diffs = []
+    st = chip.status(0)
+    for _ in range(100):
+        if st["halted"]:
+            break
+        st = chip.status(0)
+    first = (st, chip.regs(0), chip.now(0))
+    if first[1][1] >= iters:
+        diffs.append(f"the run ended before DBG_HALT landed (r1 {first[1][1]}): raise iters")
+    second = (chip.status(0), chip.regs(0), chip.now(0))
+    if not (st["halted"] and not st["running"]):
+        diffs.append(f"under DBG_HALT: {st}")
+    if first != second:
+        diffs.append(f"a DBG_HALT engine moved: {first}, then {second}")
+    print(f"     DBG_HALT landed at pc {st['pc']}, r1 {first[1][1]} of {iters}, NOW {first[2]}; "
+          "the same on a second read")
+    chip.write(DBG_HALT, [0b00])
+    for _ in range(10_000):
+        if chip.status(0)["halted"] and chip.regs(0)[1] == iters:
+            break
+    got = {"r0-r7": chip.regs(0), "NOW at HALT": chip.now(0), "VIOL": chip.status(0)["viol"]}
+    want = {"r0-r7": list(et.regs), "NOW at HALT": et.halt_cycle + RESUME_CLK, "VIOL": 0}
+    diffs += [f"after resuming, {k}: {got[k]!r}, the model {want[k]!r}" for k in want if got[k] != want[k]]
+    chip.run(0)
+    return diffs
+
+
+def layer_debug(chip: Chip, iters: int = 2000) -> None:
+    """F10 (architecture §5's debug, Core): the capture log on LOOPBACK runs, each record against
+    the model's (an I2C register read, engine 1 the target: BUS, DATA and MEAS records; a UART
+    frame), then DBG_HALT and readback on a running engine (debug_halt_run)."""
+    for case, engine in CAPTURE_CASES:
+        check(f"capture of {case}, engine {engine}: what differs from the model", capture_run(chip, case, engine), [])
+    check("DBG_HALT, readback, resume: what differs from the model", debug_halt_run(chip, iters), [])
+
+
+MEASURE_TOL_PPM = 20_000   # the description's tolerance: 2 %, plus MEASURE_SLACK cycles
+MEASURE_SLACK = 2
+
+
+def measure_image():
+    """F9's program: engine 0 (the meter) follows a pulse source on IO0 (JB pin 1, idle low):
+    each rise, then the fall with COND MEAS (isa §4.2), m = the high time in clk, pushed to RX.
+    The model measures 2 clk and up exactly; MEAS saturates at 0xFFFF (1.64 ms at 40 MHz)."""
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    from emu.isa import INF
+    d = Description("measure", parties=("meter", "src"), tolerance_ppm=MEASURE_TOL_PPM)
+    p = d.line("p", owner="src", idle=0)
+    w = d.profile("WIDTH", nom=40, min=0, max=INF)
+    d.nop()                       # T5-startup: not watching an idle-0 line at instruction 0
+    d.label("loop")
+    d.cond("rise", p, owner="src", prof=w)
+    d.cond("fall", p, owner="src", prof=w, meas="r1")
+    with d.only("meter"):
+        d.push("r1")
+    d.br("loop")
+    return compile_desc(d)
+
+
+def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
+    """F9 (MEASURE L1, demo step 12): the high time of `n` pulses on JB pin 1, measured by the
+    chip in 25 ns cycles (COND MEAS). `widths_us`: the widths the source makes, in any order and
+    repeating; each measurement must match one within 2 % plus 2 cycles. Returns the cycles."""
+    from emu.isa import Role
+    load_fresh(chip, measure_image())
+    chip.set_role(0, Role.P0)
+    chip.run(0b01)
+    print(f"     measuring {n} pulses on JB pin 1: waiting {wait:.0f} s...")
+    words = wait_rx(chip, n, wait)
+    settle(chip)
+    print("     high times: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
+    check("violations", chip.status(0)["viol"], 0)
+    check("pulses measured", len(words), n)
+    if widths_us:
+        want = [round(40 * u) for u in widths_us]
+        off = [w for w in words if not any(abs(w - x) <= x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK
+                                           for x in want)]
+        check(f"widths within 2 % + {MEASURE_SLACK} clk of {list(widths_us)} us", off, [])
+    return words
+
 LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": layer_engine,
           "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
           "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
           "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
+          "measure": layer_measure, "debug": layer_debug,
           "library": layer_library, "random": layer_random,
           "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table}
 
@@ -879,9 +1026,11 @@ def main() -> None:
     ap.add_argument("--addr", type=num, default=None,
                     help="i2c-read: the 7-bit device address (0x50); i2c-target, i2c-target-read: the chip's (0x5A)")
     ap.add_argument("--reg", type=num, default=0x00, help="i2c-read: the register")
-    ap.add_argument("--n", type=int, default=None, choices=range(1, 5),
-                    help="i2c-read: bytes to read (1); i2c-target: bytes written (2); monitor: words (one transaction's)")
+    ap.add_argument("--n", type=int, default=None,
+                    help="i2c-read: bytes to read (1-4, 1); i2c-target: bytes written (1-4, 2); monitor: words "
+                         "(1-4, one transaction's); measure: pulses (3)")
     ap.add_argument("--link", choices=list(MONITOR_LINKS), default="uart", help="monitor: the link")
+    ap.add_argument("--widths", default=None, help="measure: the source's pulse widths in us, e.g. 10,100,1000")
     ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
     ap.add_argument("--seed", type=num, default=None,
@@ -893,6 +1042,8 @@ def main() -> None:
     ap.add_argument("--every", type=int, default=None,
                     help="campaign: run in chunks this long, checking the unit and printing coverage after each")
     args = ap.parse_args()
+    if args.n is not None and not (1 <= args.n <= (64 if args.layer == "measure" else 4)):
+        ap.error("--n: 1-4 (measure: 1-64)")
     chip = Chip.open(args.port)
     global QUIET
     for run in range(args.repeat):
@@ -910,6 +1061,9 @@ def main() -> None:
                 LAYERS[name](chip, 0x5A if args.addr is None else args.addr)
             elif name == "monitor":
                 LAYERS[name](chip, args.link, args.n)
+            elif name == "measure":
+                LAYERS[name](chip, args.n or 3,
+                             [float(x) for x in args.widths.split(",")] if args.widths else None)
             elif name == "random":
                 LAYERS[name](chip, args.programs, RANDOM_SEED if args.seed is None else args.seed)
             elif name == "fuzz":

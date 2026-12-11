@@ -166,7 +166,10 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
 ## 5. Debug and trace
 
 **Core:**
-- **DBG_HALT** stops an engine at an instruction boundary; resuming refetches the PC.
+- **DBG_HALT** stops an engine at an instruction boundary; resuming refetches the PC. While
+  halted its time freezes (NOW, `tb`), its drives stay as they were, a pending OD let-go included
+  (decisions 12-02, 12-10). The resume's refetch takes one fetch slot, so the engine runs on
+  exactly 2 cycles later than without the pause (NOW at a later HALT shows it).
 - Always readable: PC, VIOL, EVT, the first violation's PC and kind, registers (through the
   REG window), `tb`, `now`.
 - SCRATCH, TESTMODE, LOOPBACK, GPIO override.
