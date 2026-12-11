@@ -73,7 +73,7 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `ABORT` | `test_cosim.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_mutation_gaps.py`, `test_protocols.py`, `test_ps2.py`, `test_uart_variants.py`, `test_ws2812.py` |
 | `OVERFLOW` | `test_cosim.py`, `test_engine_core.py`, `test_mutation_gaps.py`, `test_system.py` |
 | `UNDERRUN` | `test_engine_clocked.py`, `test_mutation_gaps.py`, `test_spi.py` |
-| `BUS` | `test_cosim.py`, `test_engine_bus.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_gen.py`, `test_i2c.py`, `test_i2c_reg.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_spi.py` |
+| `BUS` | `test_cosim.py`, `test_engine_bus.py`, `test_engine_core.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_gen.py`, `test_i2c.py`, `test_i2c_reg.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_spi.py` |
 | `ILLEGAL` | `test_engine_core.py`, `test_fz.py` |
 
 ## 3. Rules
