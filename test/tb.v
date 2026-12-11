@@ -54,7 +54,8 @@ endmodule
 //   5   a TX pop finds a word
 //   6   bus exit (isa §4.7): the exiting cycle pops no TX word
 //   7   SOFT_RESET: both FIFOs are empty and no step runs in the next cycle
-//   8   FIRST_VIOL (architecture §4): it is valid exactly while VIOL is not 0
+//   8   FIRST_VIOL (isa §7, architecture §4): a fatal or timing kind (0-6, 10) in VIOL means it is
+//       valid, and it is valid only while VIOL is not 0 (it re-arms when VIOL clears to 0)
 //   9   SOFT_RESET: the engine drives no pin in the next cycle
 //  10   no output pin is X or Z after reset (checked once for the chip, counted on engine 0), except
 //       MISO: host reads fetch a byte ahead, and in the SRAM model an unwritten byte is X
@@ -81,6 +82,7 @@ module inv_engine #(
     input wire        pads_x
 );
   integer n = 0;
+  reg [15:0] codes = 16'h0;   // bit c: rule c fired
   integer first_code = 0;
   time    first_t = 0;
   reg     sr_q = 1'b0;
@@ -88,7 +90,8 @@ module inv_engine #(
   task hit(input integer code);
     begin
       if (n == 0) begin first_code = code; first_t = $time; end
-      if (n < 20) $display("INV engine %0d code %0d at %0t", E, code, $time);
+      if (!codes[code]) $display("INV engine %0d code %0d first at %0t", E, code, $time);
+      codes[code] = 1'b1;
       n = n + 1;
     end
   endtask
@@ -102,7 +105,8 @@ module inv_engine #(
       if (tx_pop === 1'b1 && tx_n == 3'd0) hit(5);
       if (c_on === 1'b1 && bus_x === 1'b1 && tx_pop === 1'b1) hit(6);
       if (sr_q && (tx_n != 3'd0 || rx_n != 4'd0 || busy === 1'b1)) hit(7);
-      if (fv_valid !== (viol != 16'h0)) hit(8);
+      if ((viol & 16'h047F) != 16'h0 && fv_valid !== 1'b1) hit(8);
+      if (fv_valid === 1'b1 && viol == 16'h0) hit(8);
       if (sr_q && (drv_low != 8'h0 || drv_high != 8'h0)) hit(9);
       if (pads_x) hit(10);
       sr_q <= (soft_reset === 1'b1);

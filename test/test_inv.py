@@ -12,5 +12,7 @@ async def test_no_invariant_fired(dut):
     for e in (dut.u_inv.u_e0, dut.u_inv.u_e1):
         n = int(e.n.value)
         if n:
-            bad.append(f"{e._name}: {n} hits, first code {int(e.first_code.value)} at {int(e.first_t.value)}")
+            codes = [c for c in range(16) if int(e.codes.value) >> c & 1]
+            bad.append(f"{e._name}: {n} hits of rules {codes}, the first rule {int(e.first_code.value)} "
+                       f"at {int(e.first_t.value)}")
     assert not bad, "; ".join(bad) + " (grep the log for INV)"
