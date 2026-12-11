@@ -361,5 +361,5 @@ class FuzzUnit:
 
 
 __all__ = ["FuzzConfig", "FuzzUnit", "Finding", "Stats", "lfsr_step", "lfsr_draw", "lfsr_seed", "crc16_byte", "bucket",
-           "bitmap_max", "RING",
+           "bitmap_max",
            "EVENT_KINDS", "EVENT_BIT", "INTERESTING", "SLOTS", "SLOT_BYTES", "ENERGY_MAX"]
