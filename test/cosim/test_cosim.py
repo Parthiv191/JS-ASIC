@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import cocotb
+from cocotb.triggers import ClockCycles
 
 from harness import GATES, CosimMismatch, cosim
 
@@ -1204,3 +1205,57 @@ async def test_their_controllers_into_our_targets(dut, cr):
     assert et.rx == rx[role] and not et.events, (et.rx, et.events)
     await cosim(dut, rep, role, sample2=case.startswith(("spi", "jtag")))   # a duplex MON samples data2 too
 
+
+
+# ---- the fuzz campaign as the chip runs it: no host in the loop (emu/fuzz/onchip.py) ----------
+# RTL: 120 iterations (5 new, 11 saves, 6 hangs). Gate level, ~10x slower: 16, with an LFSR seed
+# whose first 16 still have 3 new, 6 saves and 3 hangs.
+LOOP_ITERS, LOOP_SEED = (16, 2311) if GATES else (120, 0x1234)
+
+
+def loop_case():
+    """The hang device (5A then C3 stalls it past ctrl's RDY timeout), seeded so that a short run
+    has new findings, hangs and their bus exits: slot 0 the all-zero seed, slot 1 `5A C3 00 00`."""
+    from emu.fuzz import onchip
+    from emu.fuzz.devices import DEVICES
+    dev = DEVICES["hang"]()
+    cfg = onchip.config(dev, LOOP_SEED)
+    seeds = {0: (bytes(4), 15, False), 1: (bytes([0x5A, 0xC3, 0, 0]), 15, False)}
+    return dev, cfg, seeds
+
+
+@cocotb.test()
+async def test_fuzz_campaign_loops_on_the_chip(dut):
+    """bus-fuzzer.md §4's loop with no host in it (demo step 13): engine 0 fuzzes engine 1 under
+    LOOPBACK, both running emu/fuzz/onchip.py's looping image of the hang device for LOOP_ITERS
+    iterations, a hang being a fatal abort on engine 0 that ends in a bus exit on engine 1. Then
+    the unit (findings, IRQ, status, LFSR, staged message, corpus, bitmap) against the oracle's
+    run of the same campaign, which the toolchain's tests check against the whole loop on the
+    model. The model first: the run has new findings, saves and hangs."""
+    from chip import E_HALTED, E_ROLE, E_STATUS, ENG0, PIN_CTRL, RUN, Host, eng_read, reset
+    from emu.fuzz import onchip
+    dev, cfg, seeds = loop_case()
+    unit = onchip.run(onchip.Oracle(dev), LOOP_ITERS, cfg, seeds)
+    st = unit.stats
+    assert st.new >= 3 and st.saves >= 3 and st.hangs >= 2 and not unit.armed, st
+    img = onchip.compile_loop(dev, LOOP_ITERS)
+    await reset(dut)
+    host = Host(dut)
+    await fz.setup(host, cfg, seeds)
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await host.write(ENG0 + 0x100 + E_ROLE, [int(Role.P1)])
+    await host.write(PIN_CTRL, [0b10])          # LOOPBACK: the engines see each other's drives
+    await host.write(RUN, [0b11])
+    budget = 2_000 * (LOOP_ITERS + 2)           # the model's loop takes ~1 600 clk per iteration
+    for _ in range(budget // 4_000 + 1):
+        await ClockCycles(dut.clk, 4_000)
+        if await eng_read(host, E_STATUS, 1, 0) & E_HALTED:
+            break
+    else:
+        raise AssertionError(f"engine 0 still running after {budget} clk")
+    bad = await fz.compare(dut, host, unit, GATES)
+    assert not bad, bad
+    dut._log.info(f"{LOOP_ITERS} iterations: {st.new} new, {st.saves} saves, {st.hangs} hangs, "
+                  f"coverage {unit.coverage}, all as the model")

@@ -374,3 +374,73 @@ def test_fz_setup_clears_and_resets_the_unit_and_waits_for_it():
     ctrl = [f for f in port.frames if f[0] == 0x00 and (f[1] << 8 | f[2]) == bringup.FZ + bringup.FZ_CTRL]
     assert [f[3:] for f in ctrl] == [bytes([0b11])]
     assert port.mem[bringup.FZ + bringup.LFSR_SEED] == 0x34 and port.mem[bringup.FZ + bringup.LFSR_SEED + 1] == 0x12
+
+
+class CampaignChip:
+    """Records campaign_run's host writes; the fuzz unit reads ready and idle, engine 0 halted."""
+
+    def __init__(self):
+        self.ops = []
+
+    def write(self, addr, data, pair=False):
+        self.ops.append((addr, list(data)))
+
+    def read(self, addr, n):
+        import bringup
+        return [bringup.ST_READY] if addr == bringup.FZ + bringup.FZ_STATUS else [0] * n
+
+    def load(self, img):
+        self.ops.append("load")
+
+    def set_role(self, e, r):
+        self.ops.append(("role", e, int(r)))
+
+    def run(self, mask):
+        self.ops.append(("run", mask))
+
+    def status(self, e):
+        return {"running": 0, "halted": 1, "pc": 0, "viol": 0}
+
+
+def test_campaign_run_loops_both_engines_under_loopback_and_checks_the_unit_against_the_oracle(monkeypatch):
+    """Demo step 13's host side: SOFT_RESET, the unit set up (clear and reset first), the looping
+    image, engine 0 the fuzzer and engine 1 the device, LOOPBACK, RUN both; then the unit against
+    the oracle's run, and LOOPBACK and RUN off again. The planted state's first iteration comes
+    from the model (here the hang device, seeded one mutation from it)."""
+    import bringup
+    from emu.fuzz.unit import FuzzUnit
+    from emu.isa import Role
+    seen = {}
+    monkeypatch.setattr(bringup, "fz_compare", lambda chip, unit: seen.setdefault("unit", unit) and [])
+    monkeypatch.setattr(bringup, "chip_corpus", lambda chip: {k: m for k, m, _, _ in seen["unit"].corpus()})
+    chip = CampaignChip()
+    seeds = {0: (bytes(4), 15, False), 1: (bytes([0x5A, 0xC3, 0, 0]), 15, False)}
+    r = bringup.campaign_run(chip, "hang", 3, 0xEE, seeds=seeds)
+    assert isinstance(seen["unit"], FuzzUnit) and seen["unit"].stats.iterations == 3
+    assert (r["diffs"], r["hangs"], r["saves"], r["found"]) == ([], 1, 3, 2), r
+    assert r["planted"] and all(m[:2] == bytes([0x5A, 0xC3]) for m in r["planted"].values())
+    ops = chip.ops
+    assert ops[0] == (bringup.SOFT_RESET, [0b11]) and ops[1] == (bringup.FZ + bringup.FZ_CTRL, [0b11])
+    i = ops.index("load")
+    assert ops[i + 1:i + 5] == [("role", 0, int(Role.P0)), ("role", 1, int(Role.P1)),
+                                (bringup.PIN_CTRL, [0b10]), ("run", 0b11)]
+    assert ops[-2:] == [("run", 0), (bringup.PIN_CTRL, [0b00])]
+
+
+def test_campaign_layer_fails_on_what_differs_from_the_model(monkeypatch):
+    import bringup
+    monkeypatch.setattr(bringup, "fz_compare", lambda chip, unit: ["the bitmap differs in 1 bytes"])
+    monkeypatch.setattr(bringup, "chip_corpus", lambda chip: {})
+    with pytest.raises(SystemExit):
+        bringup.layer_campaign(CampaignChip(), "unlock", 2, 0xACE1)
+
+
+def test_campaign_in_chunks_reruns_the_image_and_compares_the_unit_after_each(monkeypatch):
+    import bringup
+    units = []
+    monkeypatch.setattr(bringup, "fz_compare", lambda chip, unit: units.append(unit.stats.iterations) or [])
+    monkeypatch.setattr(bringup, "chip_corpus", lambda chip: {})
+    chip = CampaignChip()
+    r = bringup.campaign_run(chip, "unlock", 5, 0xACE1, every=2)
+    assert units == [2, 4, 5] and [c[0] for c in r["curve"]] == [2, 4, 5]
+    assert chip.ops.count("load") == 3 and chip.ops.count((bringup.FZ + bringup.FZ_CTRL, [0b11])) == 1

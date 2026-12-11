@@ -66,14 +66,14 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `T5-watch` | `test_analysis.py`, `test_engine_bus.py`, `test_fz.py`, `test_hold_level.py`, `test_i2c_sda_rule.py`, `test_mutation_analysis.py` |
 | `OVERRUN` | `test_analysis.py`, `test_engine_timed.py`, `test_hold_level.py`, `test_mutation_gaps.py` |
 | `EARLY` | `test_cosim.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_timed.py`, `test_fuzz_unit.py`, `test_lead.py`, `test_lin.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py`, `test_startup.py` |
-| `TIMEOUT` | `test_cosim.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_unit.py`, `test_fz.py`, `test_lead.py`, `test_mutation_analysis.py`, `test_mutation_gaps.py`, `test_ps2.py`, `test_ws2812.py` |
+| `TIMEOUT` | `test_cosim.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fuzz_unit.py`, `test_fz.py`, `test_lead.py`, `test_mutation_analysis.py`, `test_mutation_gaps.py`, `test_ps2.py`, `test_ws2812.py` |
 | `LEVEL` | `test_cosim.py`, `test_dmx512.py`, `test_engine_timed.py`, `test_hold_level.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_protocols.py`, `test_uart_variants.py` |
 | `EDGE` | `test_engine_timed.py`, `test_gen.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py` |
 | `CLK_PHASE` | `test_engine_clocked.py`, `test_mutation_gaps.py` |
-| `ABORT` | `test_cosim.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fz.py`, `test_mutation_gaps.py`, `test_protocols.py`, `test_ps2.py`, `test_uart_variants.py`, `test_ws2812.py` |
+| `ABORT` | `test_cosim.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_mutation_gaps.py`, `test_protocols.py`, `test_ps2.py`, `test_uart_variants.py`, `test_ws2812.py` |
 | `OVERFLOW` | `test_cosim.py`, `test_engine_core.py`, `test_mutation_gaps.py`, `test_system.py` |
 | `UNDERRUN` | `test_engine_clocked.py`, `test_mutation_gaps.py`, `test_spi.py` |
-| `BUS` | `test_cosim.py`, `test_engine_bus.py`, `test_fz.py`, `test_gen.py`, `test_i2c.py`, `test_i2c_reg.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_spi.py` |
+| `BUS` | `test_cosim.py`, `test_engine_bus.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_gen.py`, `test_i2c.py`, `test_i2c_reg.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_spi.py` |
 | `ILLEGAL` | `test_engine_core.py`, `test_fz.py` |
 
 ## 3. Rules
@@ -107,7 +107,8 @@ ERR LED stays off, 100 times in a row. Devices are 3.3 V; I2C has 2.2–4.7 kΩ 
 | F9 | MEASURE L1: COND MEAS of a microcontroller's pulse width and response latency, within the profile's tolerance | P1, MON | 1 µs to 1 ms | a microcontroller | not run |
 | F10 | Capture log, DBG_HALT and readback on an F3–F8 run | any | — | as that row | waits for D8 |
 | F11 | Beyond Core: LOOPBACK with what the host reads after the run against the model (`bringup.py library`, `random`): co-sim's 15 two-engine cases, and `emu/gen`'s random two-party programs (the lines and bus families) | P0 and P1 | the library's co-sim speeds; drawn | the board | passes: the 30 library runs; 1,000 random programs in a row (16,000 register values, 883 RX words, 1,995 HALT cycles, one RX OVERFLOW the model expects) |
-| F12 | Beyond Core: the fuzz unit (Novel), `emu/gen`'s fz programs with the unit set up over the host port (`bringup.py fuzz`), its findings, LFSR, status, staged message, corpus and bitmap against the model's | the fuzzing party on engine 0 | drawn | the board | fails on `main`'s RTL: two bugs (§5.8). A scratch build of `main` with #108 (devOps's fix for the second) and the one-line fix for the first passes 200 of 200 (659 `fz.next`, 192 findings, 184 saves). `all` and 300 random programs pass on it too (12-05). F12 passes on `main` once both fixes land |
+| F12 | Beyond Core: the fuzz unit (Novel), `emu/gen`'s fz programs with the unit set up over the host port (`bringup.py fuzz`), its findings, LFSR, status, staged message, corpus and bitmap against the model's | the fuzzing party on engine 0 | drawn | the board | found two bugs (§5.8), both fixed on `main` by #108. A scratch build with those fixes passes 200 of 200 (659 `fz.next`, 192 findings, 184 saves), and `all` and 300 random programs pass on it too (12-05). `fpga/sim`'s `src = FZ` repro passes on `main` (12-10). Left: the 200 on a bitstream built from `main` |
+| F13 | Beyond Core: a fuzz campaign with no host in the loop (demo step 13, `bringup.py campaign`, `campaign-table`): `emu/fuzz/onchip.py`'s looping image, engine 0 fuzzing a device with a planted behaviour (`emu/fuzz/devices.py`) on engine 1 under LOOPBACK; the unit after the run against the oracle's run of the same campaign; learning against the baseline (the seed pinned in all 32 slots) | the fuzzing party on engine 0, the device on engine 1 | SCK at 2.5 MHz, ~1 300–1 650 clk per iteration | the board | not run on the board. The model: the oracle (one model iteration per distinct device key) leaves the unit as the whole looping image does (the tests: 150 iterations of each device, the hang device's with hangs; once by hand, 1 500 of each, and each iteration's reads, tokens and events for 300); at 30K iterations the loop's learning runs give bus-fuzzer §7.3's learning rows cell for cell, 5/5 on unlock, leak and hang, and its baseline finds none, as §7.3's (whose baseline turns feedback off, which the chip can't: coverage 5 where §7.3 has 6 once) (`FUZZ_LONG=1`). Co-sim runs 120 iterations of the hang device on both RTL engines (6 hangs, 11 saves) to the same unit state; `fpga/sim` runs 3 through the bridge |
 
 ## 5. Bugs each layer caught
 
@@ -287,6 +288,7 @@ finding was reproduced on the model or in simulation unless marked.
 | One mutant logged as equivalent wasn't (a 1-cycle CS pulse lost); isa §6 lacked the formulas the checker and tests use | Reviews of mutation passes | [#64](https://github.com/Parthiv191/JS-ASIC/pull/64), [#69](https://github.com/Parthiv191/JS-ASIC/pull/69) |
 | v0 model and compiler (before PRs): a profile index 0 silently became IDLE, BR TO ran as BR NZ, an encode failure became a silent NOP; an OD owner stored what it sent, a timed-out follower logged OVERRUN forever, ABORT on an unclocked XFER did nothing | Two audits, 11-02 and 11-04 | commits [8456129](https://github.com/Parthiv191/JS-ASIC/commit/8456129), [06223f7](https://github.com/Parthiv191/JS-ASIC/commit/06223f7) |
 | CI: only the gds job had a timeout, and a queued `main` run could be replaced, against what `gds.yaml` claimed | devOps's pipeline review | [#82](https://github.com/Parthiv191/JS-ASIC/pull/82) |
+| The on-chip campaign's gate-level co-sim ran 24 iterations, too few for its own model preconditions (it would fail before reaching the netlist); the oracle accepted wire mode and other FZ_LENs it doesn't model; a docs table row lost a cell and a "cell for cell" claim held for the learning rows only | Review of the on-chip fuzz campaign (it also checked the oracle against the whole loop iteration by iteration, 76 hangs included) | [#121](https://github.com/Parthiv191/JS-ASIC/pull/121) |
 
 ### 11. Held-out oracles (`tests/test_heldout.py`)
 
@@ -326,10 +328,10 @@ A row can hold several closely related holes (for example #78's ten), so these c
 | Gate level | 2 | 2 |
 | FPGA | 4 | 2 (the fuzz unit: one in the FPGA flow only) |
 | Mutation testing | 8 | 0 |
-| Fresh-context reviews | 36 | 2 (#83, #82) |
+| Fresh-context reviews | 37 | 2 (#83, #82) |
 | Held-out oracles | 5 | 0 |
 | Other checks | 8 | 5 |
-| **Total** | **89** | **14** |
+| **Total** | **90** | **14** |
 
 Most finds are compiler timing and level rules (programs the compiler accepted that hung or misread
 on the model), because the model and compiler were built and attacked first. The RTL bugs came from

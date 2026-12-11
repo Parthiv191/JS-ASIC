@@ -126,8 +126,10 @@ class TableDevice:
         instrs = 4 * states + 2 * n_rules + 4 * states + 3 * len(self.halt) + 3 * len(self.delay) + 8
         return 2 * instrs + max(self.delay.values(), default=0) + 16
 
-    def _logic(self, d: Description, i: int) -> None:
-        """r1 = the byte, r2 = the state; leaves the new state in r2 and the reply in r4."""
+    def _logic(self, d: Description, i: int, stall: int = 0) -> None:
+        """r1 = the byte, r2 = the state; leaves the new state in r2 and the reply in r4. A state
+        in `halt` halts the device, or with `stall` delays it that many cycles (onchip.py's loop,
+        where the device has to live on to the next iteration)."""
         p = f"b{i}_"
         for s in self.states():
             rules = self.rules.get(s, {})
@@ -158,7 +160,10 @@ class TableDevice:
         for s in sorted(self.halt):
             d.alu("eq", "r3", "r2", s)
             d.br(f"{p}live{s}", "z", "r3")
-            d.halt()
+            if stall:
+                d.raw_delay(stall)
+            else:
+                d.halt()
             d.label(f"{p}live{s}")
         for s, n in sorted(self.delay.items()):
             d.alu("eq", "r3", "r2", s)
