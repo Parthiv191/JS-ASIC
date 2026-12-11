@@ -497,6 +497,28 @@ async def test_fuzz_wire(dut):
     assert deletes, "no wire DELETE that leaves a multiple of 4 bytes"
 
 
+@cocotb.test(skip=GL)
+async def test_fuzz_wire_delete_keeps_the_last_byte(dut):
+    """Wire mode: a DELETE drawn on a 1-byte message does nothing, so no message ever has length
+    0 (bus-fuzzer §3.1; the model's _shift). Four 1-byte seeds, nothing masked (a wire structural
+    op needs its position through byte 31 unmasked), LFSR seed 2: iterations 1 and 5 draw that
+    DELETE, at 32 and at 16 slots. Found by mutation testing: dropping fuzz.v's guard (n_q == 1)
+    survived every other test."""
+    import emu.fuzz.unit as fu
+    hits = []
+
+    class Spy(FuzzUnit):   # the model skips that DELETE without a trace entry: count it here
+        def _shift(self, op, p):
+            if op == fu.DELETE and self.msg_len == 1 and self._mutable(p, fu.SLOT_BYTES):
+                hits.append(self.stats.iterations)
+            super()._shift(op, p)
+
+    cfg = FuzzConfig(seed=2, length=4, length_mode="wire", mask=0xFFFFFFFF, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([0x11 * (k + 1)]), 15, False) for k in range(4)}
+    await campaign(dut, cfg, seeds, 8, check_every=1, img=fz_wire(), unit_cls=Spy)
+    assert {1, 5} <= set(hits), f"iterations with a DELETE drawn on a 1-byte message: {hits}"
+
+
 def fz_send():
     """ctl: fz.next, then all 32 staged bytes out (8-bit src = FZ XFERs, tight timing: the
     OVERRUNs it logs are the event mask), then a 16-bit reply from dev (two tokens), fz.end."""
