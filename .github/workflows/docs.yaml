@@ -15,8 +15,6 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
       # then wait out a short outage before anything installs

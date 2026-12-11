@@ -25,7 +25,7 @@ jobs:
       - name: Tool versions
         run: |
           yosys -V
-          sby --version || true
+          sby --version
           yosys -p 'plugin -i slang' -q && echo "slang plugin: ok"
 
       # check.sh logs to a mktemp folder: put it in the workspace so the logs can be uploaded.

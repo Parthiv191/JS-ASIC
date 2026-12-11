@@ -49,8 +49,6 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       - name: Build GDS
         uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
@@ -66,7 +64,7 @@ jobs:
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
-    # takes ~1h45m (run 44918951478)
+    # 7-8 min on main (runs 48631959850, 48702042590); one early run took ~1h45m (44918951478)
     timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
@@ -83,8 +81,6 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       - name: GL test
         uses: TinyTapeout/tt-gds-action/gl_test@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24

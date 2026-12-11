@@ -11,13 +11,11 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       # simulator and prover output must never be committed (#91 and #100 each carried some)
       - name: No logs or results in the tree
         run: |
-          if git ls-files | grep -E '(\.log|results\.xml|\.fst|\.vcd)$'; then
+          if git ls-files | grep -E '(\.log|results[^/]*\.xml|\.fst|\.vcd)$'; then
             echo "::error::tracked log or results files (above): git rm --cached them"; exit 1
           fi
 
@@ -46,7 +44,6 @@ jobs:
       - name: Run tests
         run: |
           cd test
-          make clean
           make
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
@@ -75,8 +72,6 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
       # then wait out a short outage before anything installs
@@ -120,8 +115,6 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
 
       # apt mirrors have had DNS outages (.github/ci-failures.md): retry fetches machine-wide,
       # then wait out a short outage before anything installs
