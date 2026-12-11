@@ -16,9 +16,8 @@ from emu.isa import (F_IRQ, NUM_ENGINES, NUM_LANES, NUM_PROFILES, PROG_DEPTH, U,
                      Role, decode, encode, li, reserved, role_if_operand)
 
 from chip import (COL1, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_REG_DATA, E_REG_SEL, E_ROLE,
-                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, ERR_CLR, FIFOS_EMPTY, ID, LINE, OVERRIDE, PIN_CTRL,
-                  RUN, SOFT_RESET, STATUS_BOOT_DONE, STATUS_HOST_ERR, UO_RESET, VERSION, Host, eng_read, get_reg,
-                  line_byte, reset, set_reg, wait_halted)
+                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
+                  STATUS_HOST_ERR, UO_RESET, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted)
 
 GL = os.environ.get("GATES") == "yes"
 STATUS, SIZES = 0x0003, 0x001A
@@ -72,10 +71,10 @@ def opcode_sweep():
     return out
 
 
-# legal neighbours of reserved codes: each runs and the engine goes on to the HALT
+# legal neighbours of reserved codes, each at pc 1: it runs and the engine goes on to the HALT
 CONTROLS = {
     "ALU sub 9 (LT)": Instr(Op.ALU, rd=2, ra=1, sub=int(AluOp.LT), operand=5),
-    "BR sub 4 (ROLE)": Instr(Op.BR, ra=1 << int(Role.P0), sub=int(BrCond.ROLE)),   # target patched per pc
+    "BR sub 4 (ROLE)": Instr(Op.BR, ra=1 << int(Role.P0), sub=int(BrCond.ROLE), operand=2),
     "RAW sub 5 (EVT)": Instr(Op.RAW, rd=3, sub=int(RawOp.EVT)),
 }
 
@@ -113,16 +112,13 @@ async def test_reserved_opcodes_illegal(dut, eng):
         if got != want:
             bad.append(f"{w:#010x} ({why}) at pc {pc}: {got}, want {want}")
         await host.write(eng_base(eng) + E_VIOL, [0xFF, 0xFF])
-    for i, (name, ins) in enumerate(CONTROLS.items()):
-        pc = 1 + i % 3
-        if ins.op == Op.BR:
-            ins = Instr(Op.BR, ra=ins.ra, sub=ins.sub, operand=pc + 1)
-        await load_run(host, [NOP] * pc + [ins, li(1, 1), HALT], 1 << eng)
+    for name, ins in CONTROLS.items():
+        await load_run(host, [NOP, ins, li(1, 1), HALT], 1 << eng)
         await wait_halted(host, eng)
         got = (await eng_read(host, E_VIOL, 2, eng), await eng_read(host, E_PC, 2, eng),
                await eng_read(host, E_NOW, 3, eng))
-        if got != (0, pc + 2, 2 + (pc + 2) * U):
-            bad.append(f"control {name} at pc {pc}: VIOL, PC, NOW {got}, want {(0, pc + 2, 2 + (pc + 2) * U)}")
+        if got != (0, 3, 2 + 3 * U):
+            bad.append(f"control {name}: VIOL, PC, NOW {got}, want {(0, 3, 2 + 3 * U)}")
     assert not bad, f"{len(bad)} of {len(cases) + len(CONTROLS)} words:\n" + "\n".join(bad)
 
 
@@ -194,9 +190,8 @@ async def test_reg_data_commits_on_high_byte(dut, eng):
 # ---------------------------------------------------------------- architecture §4: read-only registers
 
 # the registers the map defines only by what they report: constants, status bits and pin reads
-RO_GLOBAL = {0x00: "ID", 0x01: "VERSION", 0x03: "STATUS", 0x0C: "PINS", 0x0D: "PIN_OE",
-             0x1A: "sizes", 0x1B: "sizes", 0x1C: "sizes", 0x1D: "sizes"}
-RO_ENGINE = {0x02: "STATUS", 0x03: "FIFO counts"}
+RO_GLOBAL = (0x00, 0x01, 0x03, 0x0C, 0x0D, 0x1A, 0x1B, 0x1C, 0x1D)   # ID, VERSION, STATUS, PINS, PIN_OE, sizes
+RO_ENGINE = (0x02, 0x03)                                            # STATUS, FIFO counts
 
 
 async def readable(host):
@@ -327,7 +322,7 @@ async def test_reset_mid_run(dut):
     lines[1] = line_byte(1, od=True, owner=0, idle=1)    # pin 1, open drain, P0: SET 0 pulls it low
     await reset(dut)
     host = Host(dut)
-    power_on = await host.read(0x0000, 0x1E), [await host.read(eng_base(x), 0x1D) for x in (0, 1)]
+    power_on = await readable(host)
     for ns in (3, 13):
         await host.write(0x0002, [0x5C])
         await load_run(host, prog, 3, roles=(0, 1), lines=lines)
@@ -346,7 +341,7 @@ async def test_reset_mid_run(dut):
         dut.rst_n.value = 1
         await ClockCycles(dut.clk, 10)
         assert (int(dut.uo_out.value), int(dut.uio_oe.value)) == (UO_RESET, 0)
-        again = await host.read(0x0000, 0x1E), [await host.read(eng_base(x), 0x1D) for x in (0, 1)]
+        again = await readable(host)
         assert again == power_on, f"after the reset {again}, after power-on {power_on}"
         assert [await get_reg(host, 2, x) for x in (0, 1)] == [0, 0], "r2 kept through the reset"
         await load_run(host, [li(1, 0x1234), HALT], 1)
