@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
 sys.path.insert(0, str(HERE / "cosim"))
 
-from chip import COL2, ENG0, E_ROLE, RUN, Host, get_reg, reset, set_reg  # noqa: E402
+from chip import COL2, ENG0, E_ROLE, E_VIOL, IRQ, RUN, Host, eng_read, get_reg, reset, set_reg  # noqa: E402
 
 GL = os.environ.get("GATES") == "yes"
 
@@ -38,6 +38,7 @@ NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
 K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
 BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)
 KIND = {"new": 1, "hang": 2, "hang not saved": 3}
+FZ_IRQ = 1 << 2   # the fuzz unit's bit of the global IRQ register (bus-fuzzer §7.2 #12); W1C
 
 if not GL:
     from harness import RUN_S0, CosimMismatch, pin_report, report  # noqa: E402
@@ -438,6 +439,75 @@ async def test_fuzz_burst(dut):
     await campaign(dut, cfg, seeds, 3, check_every=1, stats=st, img=fz_burst())
     assert st["s"].hangs == 3, st["s"]
     dut._log.info(f"worst: {st['worst']}")
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_irq_on_every_finding(dut):
+    """The IRQ register's fuzz bit rises with every finding, new or hang, and writing 1 clears it
+    (bus-fuzzer §7.2 #12). After each iteration it reads 1 exactly when the model logged a finding
+    since the last clear. Found by mutation testing: no RTL test read the IRQ after a new finding,
+    so a unit that raised it only for hangs passed."""
+    cfg = FuzzConfig(seed=0xACE1, length=3, mask=0xFFFFFFFE, bitmap_bits=BM_BITS)
+    seen = {"n": 0, "raised": 0}
+
+    async def irq(it, host, unit):
+        got = bool((await host.read(IRQ, 1))[0] & FZ_IRQ)
+        want = unit.findings_count != seen["n"]
+        assert got == want, f"iteration {it}: fuzz IRQ {got}, model findings {seen['n']} -> {unit.findings_count}"
+        if got:
+            seen["raised"] += 1
+            await host.write(IRQ, [FZ_IRQ])
+            assert not (await host.read(IRQ, 1))[0] & FZ_IRQ, f"iteration {it}: the IRQ after its clear"
+        seen["n"] = unit.findings_count
+
+    st = {}
+    await campaign(dut, cfg, {0: (b"\x00\x00\x00", 15, False)}, 12, nbytes=3, check_every=12, stats=st,
+                   between=irq)
+    hung = {f.iteration for f in st["log"] if f.kind != "new"}
+    new_only = {f.iteration for f in st["log"] if f.kind == "new"} - hung
+    assert new_only and seen["raised"], f"no iteration with a new finding and no hang: {st['log']}"
+
+
+def fz_abort_after_end():
+    """ctl: fz.next, two src = FZ XFERs and fz.end, then a COND that dev drives far too late: a
+    fatal abort with the unit disarmed, which isn't a hang (bus-fuzzer §3): no save, no finding
+    and no FZ_HANG_CYCLES."""
+    d = Description("fz_abort_after_end", parties=("ctl", "dev"))
+    tx = d.line("tx", owner="ctl", idle=1)
+    rx = d.line("rx", owner="dev", idle=1)
+    b = d.profile("B", nom=2, min=1, max=3)
+    lat = d.profile("LAT", nom=4, min=0, max=8)
+    d.abort_to("out")
+    with d.only("ctl"):
+        d.fz_next("r0")
+    for _ in range(2):
+        d.xfer(1, tx, owner="ctl", prof=b, src="fz", dst="r2")
+    with d.only("ctl"):
+        d.fz_end("r1")
+    with d.only("dev"):
+        d.raw_delay(80)   # ctl's COND times out
+    d.cond("fall", rx, owner="dev", prof=lat, abort=True)
+    d.halt()
+    d.label("out")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=GL)
+async def test_fuzz_abort_while_disarmed(dut):
+    """A fatal abort after fz.end is no hang: the findings, the corpus and the abort's cycles match
+    the model, whose unit ignores it. Found by mutation testing: a unit that saved a hang on any
+    fatal abort passed every other test."""
+    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, False) for k in range(4)}
+    aborts = []
+
+    async def viol(it, host, unit):   # engine 0's VIOL: TIMEOUT (2) and ABORT (6), sticky
+        aborts.append(await eng_read(host, E_VIOL, 2) & 0x44 == 0x44)
+
+    st = {}
+    await campaign(dut, cfg, seeds, 4, nbytes=3, check_every=1, stats=st, img=fz_abort_after_end(), between=viol)
+    assert st["s"].hangs == 0 and aborts and all(aborts), (st["s"], aborts)
 
 
 def fz_wire():
