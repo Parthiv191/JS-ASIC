@@ -386,7 +386,7 @@ module engine #(
   reg  [3:0]  s_k;                     // bits driven
   reg  [4:0]  s_j;                     // bits sampled (to n = 16 on a clocked lane)
   // clocked lane (isa §4.3): the clock line, its mode, the launch delay, and the step's state
-  reg         s_ck, s_own, s_cod, s_cpol, s_cpha, s_lp, s_nodst;
+  reg         s_ck, s_own, s_cod, s_cpol, s_cpha, s_lp;
   reg         s_dx, s_mine2, s_od2, s_str, s_strc, s_wt, s_dv;   // duplex; stretch; waiting; drove
   reg  [2:0]  s_pin2, s_line2;
   reg         s_bus;                   // COND START/STOP
@@ -544,7 +544,7 @@ module engine #(
   localparam [23:0]  THR_LO0 = EDGE_LAT - QUANT, THR_HI0 = EDGE_LAT + QUANT;  // the empty window
   wire [23:0]        thr_lo_e  = (acc_clrq ? THR_LO0 : thr_lo) + (acc_pend ? {8'h0, s_min} : 24'h0);
   wire [23:0]        thr_hi_e  = (acc_clrq ? THR_HI0 : thr_hi) + (acc_pend ? {8'h0, s_max} : 24'h0);
-  // The checks compare anc_age with thr_* as 24-bit signed values. The old form, m = anc_age - E
+  // The checks compare anc_age with thr_* as 24-bit signed values. isa §4.1's form, m = anc_age - E
   // against the 24-bit signed min - Q and max + Q, wraps at thr = 2^23 + 3, not 2^23: for
   // thr in [2^23, 2^23 + 2] the bound is above any age (<= 2^22), so lo fails and hi passes.
   wire               thr_lo_mid = thr_lo_e[23] & ~|thr_lo_e[22:2] & ~&thr_lo_e[1:0];
@@ -942,8 +942,8 @@ module engine #(
           if (done && !abort_now && !nodst && c_dst[3]) begin
             wr_en = 1'b1;
           end
-          // dst = FIFO pushes in follow mode only (isa §4.3); a full RX FIFO drops it (§4.9)
           // dst = FIFO pushes in every engine that drives fewer than all of the step's data lines
+          // (isa §4.3); a full RX FIFO drops it (§4.9)
           if (done && !abort_now && !nodst && (!c_do || (c_ck && c_dx && !c_mine2)) && c_dst == DST_FIFO) begin
             fpush = 1'b1;
             if (rx_full) ev[OVERFLOW] = 1'b1;
@@ -992,9 +992,10 @@ module engine #(
                          busy && ev[TIMEOUT], conf & conf_stp, conf & ~conf_stp} | evt_late;
   wire        gate_cl  = abort_now | (start & stop_op) | sel_stop;   // abort_now includes a bus exit
   wire        gate_eff = (gate_on | st) & ~gate_cl;
-  wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;   // a shut this cycle releases after the drives
-  wire        gok_c2 = ~gated_pins[c_pin2] | gate_on | st;   // a shut this cycle releases after the drives
-  wire        gok_ck = ~gated_pins[c_cpin] | gate_on | st;   // a shut this cycle releases after the drives
+  // a shut this cycle releases after the drives
+  wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;
+  wire        gok_c2 = ~gated_pins[c_pin2] | gate_on | st;
+  wire        gok_ck = ~gated_pins[c_cpin] | gate_on | st;
   wire [5:0]  evt_clr = ((start && op == OP_RAW && sub == RAW_EVT) ? operand[5:0] : 6'h0) |
                         {4'h0, {2{c_on & bus_clr}}};
 
@@ -1542,7 +1543,7 @@ module engine #(
   wire        tr_taken  = (op == OP_ROLE_IF) ? ~in_role : jpin ? (l_in == operand[11]) : taken;
   wire        tr_sample = c_on & sample_tr;
   wire [2:0]  tr_line   = (c_kind == K_XFER && c_ck && c_dx && c_do) ? c_line2 : c_line;
-  // duplex: a second sample in the same cycle, on data2 (proposed for architecture §5)
+  // duplex: a second sample in the same cycle, on data2
   wire        tr_sample2 = c_on & sample_tr2;
   wire [2:0]  tr_line2  = c_line2;
   wire        tr_halted = halted;
