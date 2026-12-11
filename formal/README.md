@@ -2,7 +2,9 @@
 
 Unbounded proofs of the chip's blocks against reference models written apart from the RTL
 (verification.md §1, "Formal proofs"). Each block has a folder with its properties
-(`*_formal.sv`) and a SymbiYosys file (`*.sby`). The RTL in `src/` is read unchanged.
+(`*_formal.sv`) and a SymbiYosys file (`*.sby`). The RTL in `src/` is read unchanged, except
+for `letgo_halt/`, whose properties sit in `src/engine.v` under `LG_HALT_FORMAL` (plain
+`read_verilog` has no hierarchical references; nothing else defines it).
 
 | Block | Proves | Status |
 |---|---|---|
@@ -11,6 +13,7 @@ Unbounded proofs of the chip's blocks against reference models written apart fro
 | `bus/` | Engine 0's bus detector (isa §4.7) against a reference written from §4.7's table, for I2C and SELECT in every role. **B1:** the START and STOP flags are set in exactly the cycles the reference confirms. A candidate is an edge of `bus_a`, on I2C only while `bus_b` read 1 now and a cycle ago. It is confirmed when its window holds for the next `bus_confirm` cycles (I2C: `bus_b` stays 1; SELECT: `bus_a` keeps its level). A new edge replaces it, except in its confirm cycle. The master line's owner doesn't detect. **B2:** each anchor is the confirmed candidate's cycle less EDGE_LAT, as an age that clamps at 2^22 | proven (12-02) |
 | `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | **fails on `main`** (12-02): #83 fixed the RXDATA race, but its snapshot outlives its frame (below). #108 ports #94's follow-up patch: on its RTL (12-04), PDR finds no counterexample in 50 minutes (to frame 148) and every reach task fails as it must. The unbounded proof needs helper invariants |
 | `fuzz_budget/` | The fuzz unit's FZ op costs (bus-fuzzer §3, §7.2 #16), from every state the unit can be idle in: `fz.next` gives its rd by cycle 47 of its 48 and is idle by 48; `fz.end` gives its rd by 39 of its 40 and is idle by 41 (cycles counted from the op's start, as `test_fuzz.py`'s `budget_probe` counts them). A hang's save is idle by 18 from the abort, which bus-fuzzer §7.2 #17's legal-path argument rests on. The slowest paths are exact: `fz.next` rd at 32 and idle at 47 (1 cycle to spare), `fz.end` rd at 9 and idle at 24, the hang 18 | proven (12-10), BMC from any idle state |
+| `letgo_halt/` | DBG_HALT and the OD let-go tracker (decisions 12-10, 12-11): engine 0 (and engine 1, without the fuzz unit) alone, every input free. **L1:** a let-go entry (`lg_rq`) never lands in a DBG_HALT-frozen cycle, so the tracker's freeze needs no case for one. Covers reach an entry and a halt with a let-go still held. | Passes (k-induction, seconds); in `check.sh` |
 
 **What is assumed.** For host_spi:
 - **The host keeps §4's timing at its pins.**
@@ -225,6 +228,26 @@ depth 66: the op's command comes at cycle 14 and both bounds are past by 62. Und
   §7.2 #17: `test_fuzz_next_after_hang_legal`), FZ_CTRL bit 1's reset, and 16 slots or
   `SRAM_STORE = 0`.
 
+### letgo_halt
+DBG_HALT freezes the let-go tracker with the engine's time (decisions 12-10). devOps's review of
+#125 found three ways a let-go *entry* taken in the halt's first frozen cycle went wrong (a count
+one cycle early, an edge that still counted, an old line released under the debugger). None can
+happen: `lg_rq` follows a step's start or completion, `dbg_h` rises only after a step boundary,
+which needs no step busy, and a step can't start while DBG_HALT is set. This proves it.
+
+**How it is built.** `engine.v` is the top, read by plain `read_verilog -D LG_HALT_FORMAL`;
+reset in the first cycle, every input free after it (instructions, pins, profiles, the fuzz
+unit's replies, the host). k-induction (yices, depth 6), with three helper invariants a busy
+step implies (started; not halted by HALT or DBG_HALT). Seconds.
+- **Tasks `prove_e0` and `prove_e1`:** engine 0 with the fuzz unit's ports, engine 1 without.
+- **Task `cover`:** reaches an entry (step 6) and a halt with a let-go held (step 7).
+- **Planted bug:** `bound` without `~busy` (a halt could land as a step completes) fails the
+  property at step 7 from reset.
+- **Its simulation twin:** `test_dbg_halt_letgo_releases_in_the_engines_time` (test_engine1)
+  sweeps the DBG_HALT write so the halt lands before the XFER, during the let-go's count and
+  after it, for ldelay 1, 2, 3 and 5: the release comes at the unhalted cycle plus the halted
+  cycles before it (plus the resume's 2 when the halt came before the XFER).
+
 ## Running
 Needs YosysHQ's OSS CAD Suite: yosys with its slang plugin, yosys-abc, sby, yices. On Windows,
 unpack a release at least two weeks old and put its `bin` and `lib` first on PATH. Then, from a
@@ -237,6 +260,7 @@ sby -f fetch.sby               # about a minute
 sby -f bus.sby                 # under a minute
 sby -f host_fifo.sby           # fails on main until #108; the proof doesn't converge (stop it)
 sby -f fuzz_budget.sby        # under a minute; needs no slang (YoWASP's yowasp-sby runs it too)
+sby -f letgo_halt.sby         # seconds (from letgo_halt/); needs no slang either
 ./check.sh                     # every proof and reach task (host_fifo's reach tasks only)
 ```
 

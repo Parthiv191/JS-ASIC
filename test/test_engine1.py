@@ -543,3 +543,113 @@ async def test_dbg_halt_keeps_letgo(dut):
     assert held_mid, "the data line wasn't driven during the XFER: the test doesn't set the case up"
     assert pc == 0, f"stopped at pc {pc}, not right after the XFER"
     assert oe & 1, f"PIN_OE {oe:#x}: the OD data line was released while DBG_HALT held the engine"
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(ld=[1, 2, 3, 5])
+async def test_dbg_halt_letgo_releases_in_the_engines_time(dut, ld):
+    """decisions 12-10: a let-go pending across a DBG_HALT carries on from where it stopped, so it
+    releases at the unhalted run's cycle plus the cycles the engine was halted before it (the
+    resume's 2-cycle refetch is engine time, NOW counts it, and so does the let-go; a halt before
+    the XFER starts moves the XFER itself, and the release, 2 later). Engine 0 owns a cpha-0 lane
+    (count mode, c0 = ldelay) and, after a countdown loop and before 4 NOPs (step boundaries every
+    2 cycles where the halt can land), sends 2 zero bits on its OD data line. The host's DBG_HALT
+    write takes a while to land, so a first run measures that; then the write is swept so it lands
+    in the loop (before the XFER) and across the XFER's completion, so the halt comes during the
+    let-go's count (ldelay >= 3) or after its release. It never comes in the let-go's entry cycle
+    (devOps's review of #125 asked about that case): formal/letgo_halt proves it can't."""
+    d = Description("lg", parties=("a", "b"))
+    sda = d.line("sda", "od", owner="a", idle=1)
+    scl = d.line("scl", "pp", owner="a", idle=0)
+    p = d.profile("S", nom=150)
+    lane = d.lane("ln", sda, clk=scl, cpol=0, cpha=0, ldelay=ld)
+    d.li("r1", 150)
+    d.label("spin")
+    d.alu("sub", "r1", "r1", 1)
+    d.br("spin", cond="nz", reg="r1")
+    d.xfer(2, lane, owner="a", prof=p, src="zero")
+    for _ in range(4):
+        d.nop()
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    await reset(dut)
+    dut.uio_in.value = 0xFF
+    host = Host(dut)
+    tables, program = img.host_writes()
+    await host.write(*tables)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    eng = dut.user_project.u_eng0
+    clk = [0]
+    run = {}
+
+    async def probe():
+        prev = 0
+        while True:
+            await RisingEdge(dut.clk)
+            clk[0] += 1
+            if not run:
+                continue
+            low = int(eng.drv_low.value) & 1
+            h = int(eng.dbg_h.value)
+            if run.get("w") is None and int(eng.dbg_halt.value):
+                run["w"] = clk[0]
+            if run.get("start") is None and int(eng.now_r.value) == 1:
+                run["start"] = clk[0]
+            if prev and not low and run.get("drv") is not None and run.get("rel") is None:
+                run["rel"] = clk[0] - run["start"]   # released: halted cycles from here on don't count
+            if run.get("start") is not None and run.get("rel") is None:
+                run["nh"] += h
+                if h and run.get("drv") is None:
+                    run["kind"].add("before")
+                if int(eng.lg_rq.value) and run.get("c1") is None:
+                    run["c1"] = clk[0]
+                if h and int(eng.lg_rq.value):
+                    run["kind"].add("entry")
+                elif h and int(eng.lg_v1.value) and run.get("drv") is not None:
+                    run["kind"].add("pending")
+                if low and run.get("drv") is None:
+                    run["drv"] = clk[0]
+            prev = low
+
+    cocotb.start_soon(probe())
+
+    async def one(k):
+        run.clear()
+        run.update(nh=0, kind=set())
+        await host.write(SOFT_RESET, [1])
+        await host.write(*program)
+        await host.write(RUN, [1])
+        run["t_run"] = clk[0]
+        if k is not None:
+            await ClockCycles(dut.clk, k)
+            await host.write(DBG_HALT, [1])
+            await ClockCycles(dut.clk, 60)
+            await host.write(DBG_HALT, [0])
+        for _ in range(100):
+            if run.get("rel") is not None:
+                break
+            await ClockCycles(dut.clk, 50)
+        await ClockCycles(dut.clk, 20)
+        assert int(eng.halt_r.value), f"offset {k}: the program didn't reach its HALT"
+        await host.write(RUN, [0])
+        assert run.get("rel") is not None, f"offset {k}: the data line was never released"
+        return run["rel"], run["nh"], set(run["kind"])
+
+    rel0, _, _ = await one(None)
+    c1 = run["c1"] - run["t_run"]   # the entry cycle, counted from RUN's write
+    await one(0)
+    lat = run["w"] - run["t_run"]   # a DBG_HALT write lands lat cycles after it starts
+    assert c1 - lat > 200, f"the XFER ends {c1} cycles in, the halt lands {lat} in: no room"
+    kinds, bad = set(), []
+    for k in list(range(0, 40, 4)) + list(range(c1 - lat - 40, c1 - lat + 2 * ld + 12)):
+        rel, nh, kind = await one(k)
+        kinds |= kind
+        want = rel0 + nh + (2 if "before" in kind else 0)
+        if rel != want:
+            bad.append(f"offset {k} ({'/'.join(sorted(kind)) or 'after'}): released at {rel}, "
+                       f"want {want} (unhalted {rel0}, halted {nh})")
+    dut._log.info(f"ldelay {ld}: unhalted release at {rel0}, the sweep's cases {sorted(kinds)}")
+    assert "entry" not in kinds, "a halt landed in a let-go's entry cycle: formal/letgo_halt says it can't"
+    assert "before" in kinds, f"the sweep missed a halt before the XFER: {kinds}"
+    assert ld < 3 or "pending" in kinds, f"the sweep missed a halt during the count: {kinds}"
+    assert not bad, "\n".join(bad)
