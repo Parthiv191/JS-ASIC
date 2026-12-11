@@ -10,6 +10,7 @@
     python bringup.py --port COM5 fuzz --programs 200      # layer 6: random programs with the fuzz unit
     python bringup.py --port COM5 campaign --device unlock --iters 30000   # demo 13: a fuzz campaign
     python bringup.py --port COM5 campaign-table           # demo 13: learning vs baseline, 5 seeds
+    python bringup.py --port COM5 campaign-external --device hang   # demo 13: fuzz a microcontroller
     python bringup.py --port COM5 uart-tx  # layer 7: the library UART sends to a device (M1)
     python bringup.py --port COM5 uart-rx  # layer 7: the library UART receives from a device
     python bringup.py --port COM5 i2c-read --addr 0x50 --reg 0x00 --n 2   # demo step 8
@@ -700,6 +701,77 @@ def layer_campaign(chip: Chip, device: str = "unlock", iters: int = 30_000, seed
     return r
 
 
+def campaign_external(chip: Chip, device: str, iters: int, seed: int, baseline: bool = False,
+                      every: int | None = None, wait: float = 300.0, seeds: dict | None = None,
+                      polls: int = 1_000_000) -> dict:
+    """Demo step 13 against real firmware: the campaign's looping image with the device outside
+    the chip (onchip.build(external=True): SCK 1 MHz, a 1 ms RDY timeout), engine 0 alone on Pmod JB
+    (SCK JB1, MOSI JB2, MISO JB3, CS JB4, RDY JB7), the device fpga/arduino/fuzz_target playing
+    `device`. No model to compare with: what the chip found is read from it, chunk by chunk
+    (`every`): the bitmap's coverage, the corpus, the findings, and which corpus slots reach the
+    planted state by emu/fuzz/devices.py's own state machine, which the sketch copies."""
+    from emu.fuzz import onchip
+    from emu.fuzz.devices import DEVICES
+    from emu.fuzz.unit import FuzzUnit
+    from emu.isa import Role
+    dev = DEVICES[device]()
+    cfg = onchip.config(dev, seed)
+    seeds = seeds or onchip.zero_seeds(dev, pinned=baseline)
+    bits = FuzzUnit(cfg).bitmap_bits
+    every = every or iters
+    chunks = [every] * (iters // every) + ([iters % every] if iters % every else [])
+    images = {n: onchip.compile_loop(dev, n, external=True) for n in set(chunks)}
+    chip.write(SOFT_RESET, [0b11])
+    fz_setup(chip, cfg, seeds)
+    done, curve, secs, halted = 0, [], 0.0, 1
+    for n in chunks:
+        chip.write(SOFT_RESET, [0b11])
+        chip.load(images[n])
+        chip.set_role(0, Role.P0)
+        chip.write(PIN_CTRL, [0b00])
+        t0 = time.time()
+        chip.run(0b01)
+        for _ in range(polls):   # polls, not time: fpga/sim takes no simulated time to sleep
+            if chip.status(0)["halted"] or time.time() - t0 > wait:
+                break
+        secs += time.time() - t0
+        halted = chip.status(0)["halted"]
+        chip.run(0)
+        if not halted:
+            break
+        done += n
+        fz_wait_idle(chip)
+        cov = sum(bin(b).count("1") for b in chip.read(COL2 + 4 * BM_BASE, bits // 8))
+        nf = chip.read(FZ + FINDINGS_COUNT, 2)
+        curve.append((done, cov, len(chip_corpus(chip)), nf[0] | nf[1] << 8))
+    corpus = chip_corpus(chip)
+    kb = bytes(chip.read(COL2 + 4 * K_BASE, NSLOTS))
+    return {"device": device, "seed": seed, "baseline": baseline, "iters": done, "secs": secs,
+            "halted": bool(halted), "curve": curve, "corpus": corpus,
+            "pinned": {k for k in corpus if kb[k] & 0x10},
+            "planted": {k: m for k, m in corpus.items() if dev.reached(m)}}
+
+
+def layer_campaign_external(chip: Chip, device: str = "unlock", iters: int = 30_000,
+                            seed: int = CAMPAIGN_SEEDS[0], baseline: bool = False, every: int | None = 1000) -> dict:
+    """Demo step 13 with the chip fuzzing a microcontroller (fpga/arduino/fuzz_target, set to the
+    same `device`): the coverage curve and the corpus the chip built, and whether it holds a
+    message that reaches the planted behaviour (a hang input is saved pinned)."""
+    r = campaign_external(chip, device, iters, seed, baseline, every)
+    what = "baseline (every slot pinned)" if baseline else "learning"
+    print(f"     {device} on the microcontroller, seed {seed:#06x}, {what}: {r['iters']} iterations in {r['secs']:.1f} s")
+    print("     iteration  coverage  corpus  findings")
+    for it, cov, slots, nf in r["curve"]:
+        print(f"     {it:9}  {cov:8}  {slots:6}  {nf:8}")
+    check("engine 0 finished every iteration", r["halted"], True)
+    for k, m in sorted(r["corpus"].items()):
+        tags = [t for t, on in (("pinned: a hang", k in r["pinned"]), ("reaches the planted state", k in r["planted"])) if on]
+        print(f"     slot {k:2}: {m.hex(' ')}" + (f"   <- {', '.join(tags)}" if tags else ""))
+    print(("ok   the chip found it: " if r["planted"] else "     not found: ")
+          + f"{len(r['planted'])} corpus slot(s) reach {device}'s planted behaviour")
+    return r
+
+
 def layer_campaign_table(chip: Chip, iters: int = 30_000, devices=None, seeds=CAMPAIGN_SEEDS) -> list[dict]:
     """bus-fuzzer.md §7.3's table, run on the chip: per device and seed, learning against the
     baseline. A cell is the iteration the planted behaviour was first reached (- if not), then the
@@ -1078,7 +1150,8 @@ LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": laye
           "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
           "measure": layer_measure, "measure-loop": layer_measure_loop, "debug": layer_debug,
           "library": layer_library, "random": layer_random,
-          "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table}
+          "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table,
+          "campaign-external": layer_campaign_external}
 
 
 def main() -> None:
@@ -1136,6 +1209,9 @@ def main() -> None:
                              CAMPAIGN_SEEDS[0] if args.seed is None else args.seed, args.baseline, args.every)
             elif name == "campaign-table":
                 LAYERS[name](chip, args.iters)
+            elif name == "campaign-external":
+                LAYERS[name](chip, args.device, args.iters,
+                             CAMPAIGN_SEEDS[0] if args.seed is None else args.seed, args.baseline, args.every or 1000)
             else:
                 LAYERS[name](chip)
     print(("\n" if args.repeat > 1 else "") + f"all checks passed ({args.repeat} run{'s' * (args.repeat > 1)})")

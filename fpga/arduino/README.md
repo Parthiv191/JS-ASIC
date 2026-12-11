@@ -8,6 +8,16 @@ the device at the other end of Pmod JB for `host/bringup.py`'s layer-7 checks
 Status (12-10): not yet compiled for an AVR or run on a board. The C++ type-checks against stub
 headers for all three chips.
 
+The second sketch, `fuzz_target/fuzz_target.ino`, is a device for the chip's fuzz unit to find a
+planted bug in (demo step 13 against real firmware, `fpga/README.md` 7h). It runs the four state
+machines of `toolchain/emu/fuzz/devices.py` (unlock, leak, hang, magic) as an SPI peripheral with
+a ready line, so the chip's corpus can be checked against the model's. Its header lists the pins:
+SCK, MOSI, MISO and CS on JB pins 1–4 and RDY on JB pin 7, with MISO and RDY (the sketch's
+outputs) through dividers as below. Upload it, pick the
+device over USB serial at 115200 (`u`, `l`, `h`, `m`; `?` prints its frames, finds and hangs),
+then run `python host/bringup.py --port COM5 campaign-external --device hang`. Status (12-11): not
+yet compiled; `fpga/sim` runs the layer against a model of it.
+
 ## Use
 
 1. Upload the sketch (Arduino IDE: pick the board and port, then Upload).
