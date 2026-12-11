@@ -1,0 +1,19 @@
+name: Simulation setup
+description: apt retries, Icarus Verilog, Python 3.11 and test/requirements.txt (cocotb)
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/apt-retry
+
+    - name: Install iverilog
+      shell: bash
+      run: sudo apt-get install -y iverilog
+
+    - name: Setup python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.11'
+
+    - name: Install Python packages
+      shell: bash
+      run: pip install -r test/requirements.txt
