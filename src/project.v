@@ -158,6 +158,7 @@ module tt_um_prot_emu_SAP (
   wire [1:0]  fz_cmd, fz_tk_n, fz_lane;
   wire        fz_hc;
   wire [7:0]  fz_tok, fz_tk0, fz_tk1, fz_byte, fz_hrd;
+  wire [23:0] fz_hrd_up;   // bytes 1-3 of the fuzz register whose low byte is at off
   wire [5:0]  fz_res;
   wire        fz_en, fz_we;
   wire [8:0]  fz_addr, fz_stage;
@@ -169,7 +170,9 @@ module tt_um_prot_emu_SAP (
   reg  [1:0]  run, run_eff;   // run_eff: RUN, taking effect on the next ph = 0 cycle
   reg  [1:0]  dbg_halt;       // DBG_HALT, one bit per engine (architecture §5)
   reg         host_err;
-  reg         hlost;          // hrdata is a FINDING or STAGE_DATA byte whose column 2 read was lost
+  reg         hlost;          // hrdata is refused: column 1 read while an engine ran, a raw column 2
+                              // read that found it busy or lost the port, or a FINDING or STAGE_DATA
+                              // byte whose column 2 read lost the port
   reg         tx_lost;        // ... the byte now shifting out on MISO (read-ahead sets no host_err)
   reg         mem2_mode;      // MEM2_MODE: 0 the fuzz unit, 1 the capture writer (architecture §3)
   reg  [5:0]  cap_ctrl;       // CAP_CTRL: {Δt shift[3:0], engine, enable}
@@ -199,8 +202,6 @@ module tt_um_prot_emu_SAP (
   wire irq_clr1    = gwr & (off == 8'h06) & hwdata[1];
   wire irq_clr2    = gwr & (off == 8'h06) & hwdata[2];
   wire e0_reg_we   = ewr & (off == 8'h15) & ~e0_running;
-  reg        rx_snapped;   // the last engine fetch was RXDATA's low byte (snap holds its word)
-  reg        rx_snap_es;   // ... of this engine
   reg        rx_pop_ok;    // the RXDATA high byte fetched last came from a valid word: pop it
   reg        rx_cut;       // CS rose since the last fetch: its capture belongs to no frame
   wire e1_reg_we   = ewr1 & (off == 8'h15) & ~e1_running;
@@ -218,14 +219,17 @@ module tt_um_prot_emu_SAP (
   // Illegal accesses (architecture §4); the rest need later blocks
   wire mem_wr = hwr & (in_col1 | in_col2);
   wire mode_lock = mem2_busy & (hwdata[0] ^ mem2_mode);   // changing MEM2_MODE while busy
-  // column 1 belongs to the fetch while an engine runs: host writes and reads are refused
-  wire refuse = (any_running & ((hwr & in_table) | ((hwr | hrd) & in_col1))) |
-                (mem2_busy & hwr & in_col2) | (gwr & (off == 8'h0A) & mode_lock) |
+  // SLOT_META writes column 2 through the fuzz unit: refused, as a raw write, while column 2 is busy
+  wire fz_meta = in_fz & (off == 8'h18 | off == 8'h19);
+  // column 1 belongs to the fetch while an engine runs: host writes are refused, and reads once
+  // their byte is sent (hlost), so read-ahead has no side effect
+  wire refuse = (any_running & hwr & (in_table | in_col1)) |
+                (mem2_busy & hwr & (in_col2 | fz_meta)) | (gwr & (off == 8'h0A) & mode_lock) |
                 (ewr & off == 8'h15 & e0_running) | (ewr1 & off == 8'h15 & e1_running) |
                 (e0_tx_push & (e0_tx_count == 3'd4)) |   // TX full: the word is dropped
                 (e1_tx_push & (e1_tx_count == 3'd4)) |
                 (gwr & (off == 8'h04) & fz_clearing) |   // RUN during FZ_CTRL.clear (architecture §3)
-                (hsent & tx_lost);   // a FINDING or STAGE_DATA byte whose read lost column 2 to the fuzz unit
+                (hsent & tx_lost);   // a refused read byte (hlost) has shifted out
 
   // Table writes use one constant byte position per address (smaller than a variable part-select).
   // LANE writes needed it first: the gds flow's synthesis built the
@@ -429,14 +433,14 @@ module tt_um_prot_emu_SAP (
         .cmd_v(fz_cmd_v), .cmd(fz_cmd), .tok_b(fz_tok), .pop(fz_pop),
         .tk_n(fz_tk_n), .tk0(fz_tk0), .tk1(fz_tk1), .ev(e0_cap_ev),
         .armed_o(fz_armed), .byte_o(fz_byte), .res_v(fz_res_v), .res(fz_res),
-        .hwr(hwr & in_fz), .off(off), .hwdata(hwdata), .hrd_b(fz_hrd),
+        .hwr(hwr & in_fz & ~(fz_meta & mem2_busy)), .off(off), .hwdata(hwdata), .hrd_b(fz_hrd), .hrd_up(fz_hrd_up),
         .hc(fz_hc), .hc_addr(fz_stage), .hc_lane(fz_lane),
         .irq_clr(irq_clr2), .irq(fz_irq), .busy(fz_busy), .clearing(fz_clearing), .on(fz_on),
         .m_en(fz_en), .m_we(fz_we), .m_addr(fz_addr), .m_wd(fz_wd), .m_be(fz_be), .m_dout(col2_dout)
     );
   end else begin : g_nofz
     assign fz_armed = 1'b0; assign fz_byte = 8'h00; assign fz_res_v = 1'b0; assign fz_res = 6'd0;
-    assign fz_hrd = 8'h00; assign fz_stage = 9'd0; assign fz_lane = 2'd0; assign fz_hc = 1'b0;
+    assign fz_hrd = 8'h00; assign fz_hrd_up = 24'h0; assign fz_stage = 9'd0; assign fz_lane = 2'd0; assign fz_hc = 1'b0;
     assign fz_irq = 1'b0; assign fz_busy = 1'b0; assign fz_clearing = 1'b0; assign fz_on = 1'b0;
     assign fz_en = 1'b0; assign fz_we = 1'b0; assign fz_addr = 9'd0; assign fz_wd = 32'h0; assign fz_be = 4'h0;
   end endgenerate
@@ -472,35 +476,40 @@ module tt_um_prot_emu_SAP (
   wire [31:0] col1_q, col2_q;
   wire        col2_lost;
 
-  mem_port #(.PROG(1)) u_col1 (
+  mem_port u_col1 (
       .clk(clk), .rst_n(rst_n_sync),
       .en((commit | hrd) & in_col1), .we(commit), .addr(haddr[10:2]),
-      .wdata(mem_wdata), .rdata_q(col1_q), .lost_q(),
-      .f_en(e0_fetch | e1_fetch), .f_addr(e1_fetch ? e1_fetch_addr : e0_fetch_addr), .dout(col1_dout),
-      .u_en(1'b0), .u_we(1'b0), .u_addr(9'd0), .u_wdata(32'h0), .u_be(4'h0)
+      .wdata(mem_wdata), .rdata_q(col1_q),
+      .f_en(e0_fetch | e1_fetch), .f_addr(e1_fetch ? e1_fetch_addr : e0_fetch_addr), .dout(col1_dout)
   );
 
-  // A capture write takes column 2 ahead of the host, whose writes are refused while it is busy
-  // STAGE_DATA and FINDING[0..1] read column 2 through the host path when they live there
-  wire stage_rd = hrd & in_fz & fz_hc;
-  mem_port u_col2 (
+  // STAGE_DATA and FINDING[0..1]'s low bytes read column 2 through the host path when they live
+  // there, and only in MEM2_MODE 0: in MEM2_MODE 1 the column holds capture records
+  wire stage_rd = hrd & in_fz & fz_hc & ~mem2_mode;
+  col2_port u_col2 (
       .clk(clk), .rst_n(rst_n_sync),
-      .en(cap_we | ((commit | hrd) & in_col2) | stage_rd), .we(cap_we | commit),
-      .addr(cap_we ? cap_count[8:0] : stage_rd ? fz_stage : haddr[10:2]),
-      .wdata(cap_we ? cap_wdata : mem_wdata), .rdata_q(col2_q), .lost_q(col2_lost),
-      .f_en(1'b0), .f_addr(9'd0), .dout(col2_dout),
-      .u_en(fz_en), .u_we(fz_we), .u_addr(fz_addr), .u_wdata(fz_wd), .u_be(fz_be)
+      .u_en(fz_en), .u_we(fz_we), .u_addr(fz_addr), .u_wdata(fz_wd), .u_be(fz_be),
+      .c_we(cap_we), .c_addr(cap_count[8:0]), .c_wdata(cap_wdata),
+      .h_en(((commit | hrd) & in_col2) | stage_rd), .h_we(commit),
+      .h_addr(stage_rd ? fz_stage : haddr[10:2]), .h_wdata(mem_wdata),
+      .rdata_q(col2_q), .lost_q(col2_lost), .dout(col2_dout)
   );
 
   // ---- Read path (architecture §4: a multicycle path) ----
-  // A read is captured 4 cycles after `hrd` (the SRAM needs 3), and the frame
-  // gives it >= 60. Reading the low byte of a multi-byte register snapshots it:
-  // its other bytes come from `snap`, taken in the same cycle.
+  // A read is captured 4 cycles after `hrd` (the SRAM needs 3), and the frame gives it >= 60.
+  // Multi-byte registers read through one frame-scoped snapshot: a low byte's fetch takes the
+  // bytes above it into `snap`, and a higher byte reads `snap` only if the fetch just before it,
+  // in the same frame, continued the chain from that low byte (`snap_v`). Within a frame the
+  // address only steps up by one, or toggles bit 0 in pair mode, so that fetch was this
+  // register's: a frame that starts at a high byte reads 0, as RXDATA's always did (12-02).
   reg [3:0]  rd_q;
-  reg [23:0] snap;
+  reg [23:0] snap;     // bytes 1-3 of the register whose low byte started the chain
+  reg        snap_v;   // the chain is unbroken in this frame
+  reg        c1_run;   // the fetch read column 1 while an engine ran: refused once sent
+  reg        busy_f;   // column 2 was busy at the fetch: a raw read returns 0
   reg [23:0] e_val;    // the engine register that `off` falls in
   reg [1:0]  e_byte;   // which byte of it
-  reg        e_multi;  // multi-byte: the low byte snapshots, the rest read `snap`
+  reg        e_multi;  // multi-byte
   // the engine an 0x2x00 read names (address bit 8)
   wire [5:0] x_evt = es ? e1_evt : e0_evt;
   wire [3:0] x_fv_kind = es ? e1_fv_kind : e0_fv_kind;
@@ -530,7 +539,7 @@ module tt_um_prot_emu_SAP (
       // word pushed between the two fetches stays in the FIFO. The low byte is fetched one byte
       // ahead: if the byte now shifting out is a valid RXDATA high byte, it pops when it
       // finishes, so the low byte comes from the next entry
-      8'h32:        begin e_multi = 1'b1;
+      8'h32, 8'h33: begin e_multi = 1'b1;
                       e_val = (htx_valid && htx_addr == {7'h10, es, 8'h33} && rx_pop_ok) ?
                                 ((x_rx_count >= 4'd2) ? {8'h1, x_rx_next} : 24'h0) :
                                 ((x_rx_count != 4'd0) ? {8'h1, x_rx_head} : 24'h0);
@@ -553,30 +562,49 @@ module tt_um_prot_emu_SAP (
     endcase
   end
 
+  // The multi-byte registers outside the engines: CAP_COUNT, CAP_LOST; LFSR_SEED, FINDINGS_COUNT,
+  // FINDING[0..1] (the fuzz unit's live registers; MASK is the host's and needs no snapshot)
+  wire g_multi = in_glob & ((off == 8'h12) | (off == 8'h13) | (off == 8'h14) | (off == 8'h15));
+  wire f_multi = in_fz & ((off[7:2] == 6'h01) | (off[7:2] == 6'h03) | (off[7:2] == 6'h04));   // 04-07, 0C-13
+  wire [1:0] m_byte = in_eng ? e_byte : (in_fz & (off[7:2] != 6'h01)) ? off[1:0] : {1'b0, off[0]};
+  wire m_multi = (in_eng & e_multi) | g_multi | f_multi;
+  wire m_lo = m_multi & (m_byte == 2'd0);
+  // the bytes above a low byte; a FINDING in column 2 is its word, masked to its fields
+  wire [23:0] m_up = in_eng ? {8'h0, e_val[23:8]} :
+                     in_glob ? {16'h0, off[2] ? cap_lost[15:8] : {6'h0, cap_count[9:8]}} :
+                     fz_hc ? {6'h0, col2_q[25:24], 2'b00, col2_q[21:16], col2_q[15:8]} : fz_hrd_up;
+  wire m_lost = in_fz & fz_hc & (col2_lost | mem2_mode);   // a FINDING low byte with no word
+
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) begin
       rd_q   <= 4'h0;
       hrdata <= 8'h00;
       snap   <= 24'h0;
-      rx_snapped <= 1'b0;
-      rx_snap_es <= 1'b0;
+      snap_v <= 1'b0;
+      c1_run <= 1'b0;
+      busy_f <= 1'b0;
       rx_pop_ok  <= 1'b0;
       rx_cut     <= 1'b1;
       hlost      <= 1'b0;
       tx_lost    <= 1'b0;
     end else begin
       rd_q <= {rd_q[2:0], hrd};
-      if (hrd) tx_lost <= hlost;   // host_spi loads MISO's next byte from hrdata as it pulses rd
+      if (hrd) begin
+        tx_lost <= hlost;   // host_spi loads MISO's next byte from hrdata as it pulses rd
+        c1_run  <= in_col1 & any_running;
+        busy_f  <= mem2_busy;
+      end
       if (ui_s[2]) rx_cut <= 1'b1;
       else if (hrd) rx_cut <= 1'b0;
       if (rd_q[3]) begin
-        hlost <= in_fz & fz_hc & col2_lost;
-        rx_snapped <= in_eng && off == 8'h32 && !rx_cut;
-        rx_snap_es <= es;
-        if (in_eng && off == 8'h33) rx_pop_ok <= rx_snapped & (rx_snap_es == es) & snap[16] & !rx_cut;
-        if (in_glob && (off == 8'h12 || off == 8'h14))
-          snap <= {8'h0, off[2] ? cap_lost : {6'h0, cap_count}};
-        if (in_glob)
+        hlost <= (in_fz & fz_hc & ~mem2_mode & col2_lost) | (in_col1 & c1_run) |
+                 (in_col2 & (busy_f | col2_lost));
+        snap_v <= ~rx_cut & (m_lo ? ~m_lost : m_multi & snap_v);
+        if (m_lo) snap <= m_up;
+        if (in_eng && off == 8'h33) rx_pop_ok <= snap_v & snap[8] & !rx_cut;
+        if (m_multi && !m_lo)
+          hrdata <= snap_v ? snap[{m_byte - 2'd1, 3'b000} +: 8] : 8'h00;
+        else if (in_glob)
           case (off)
             8'h00:   hrdata <= ID;
             8'h01:   hrdata <= VERSION;
@@ -588,9 +616,8 @@ module tt_um_prot_emu_SAP (
             8'h0A:   hrdata <= {7'b0, mem2_mode};
             8'h0B:   hrdata <= {6'b0, loopback, gpio_override};
             8'h10:   hrdata <= CAPTURE ? {2'b0, cap_ctrl} : 8'h00;
-            8'h12:   hrdata <= cap_count[7:0];   // CAP_COUNT and CAP_LOST: the low byte
-            8'h14:   hrdata <= cap_lost[7:0];    // snapshots, the high byte reads snap
-            8'h13, 8'h15: hrdata <= snap[15:8];
+            8'h12:   hrdata <= cap_count[7:0];
+            8'h14:   hrdata <= cap_lost[7:0];
             8'h0C:   hrdata <= uio_s;    // PINS: the synchronized pins
             8'h0D:   hrdata <= drv_oe;   // PIN_OE: what the chip drives, before LOOPBACK
             8'h1A:   hrdata <= SIZES[7:0];
@@ -599,19 +626,14 @@ module tt_um_prot_emu_SAP (
             8'h1D:   hrdata <= SIZES[31:24];
             default: hrdata <= 8'h00;
           endcase
-        else if (in_eng) begin
-          if (off == 8'h33)              hrdata <= (rx_snapped && rx_snap_es == es) ? snap[15:8] : 8'h00;
-          else if (e_multi && e_byte != 2'd0) hrdata <= snap[{e_byte, 3'b000} +: 8];
-          else                           hrdata <= e_val[7:0];
-          if (e_multi && e_byte == 2'd0) snap <= e_val;
-        end
-        else if (in_fz) hrdata <= fz_hc ? col2_q[{fz_lane, 3'b000} +: 8] : fz_hrd;
+        else if (in_eng) hrdata <= e_val[7:0];
+        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : mem2_mode ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
         else if (in_col1) hrdata <= col1_q[{lane, 3'b000} +: 8];
-        else if (in_col2) hrdata <= mem2_busy ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
+        else if (in_col2) hrdata <= (busy_f | col2_lost) ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
       end
-      // CS high: no frame, so no RXDATA word carries over to the next one
-      if (ui_s[2]) begin rx_snapped <= 1'b0; rx_pop_ok <= 1'b0; end
+      // CS high: no frame, so no snapshot carries over to the next one
+      if (ui_s[2]) begin snap_v <= 1'b0; rx_pop_ok <= 1'b0; end
     end
   end
 
@@ -635,16 +657,13 @@ module tt_um_prot_emu_SAP (
 
 endmodule
 
-// One SRAM macro plus the flops that drive it. The host's address, data and
-// control are registered here, so the placer puts them next to the macro, and
-// A_DOUT drives only flops: the local register rdata_q, and in column 1 the
-// engines' prefetch registers (architecture §3). With PROG = 1 an engine fetch
-// (f_en, f_addr, straight from the engine) takes the macro for that cycle,
-// ahead of the host. Run 41975807753 failed max slew/cap when one set of flops
-// fed both macros ~450 um apart.
+// Column 1: one SRAM macro plus the flops that drive it. The host's address, data and control
+// are registered here, so the placer puts them next to the macro, and A_DOUT drives only flops:
+// the local register rdata_q and the engines' prefetch registers (architecture §3). An engine
+// fetch (f_en, f_addr, straight from the engine) takes the macro for that cycle, ahead of the
+// host. Run 41975807753 failed max slew/cap when one set of flops fed both macros ~450 um apart.
 module mem_port #(
-    parameter AW   = 9,
-    parameter PROG = 0
+    parameter AW = 9
 ) (
     input  wire          clk,
     input  wire          rst_n,
@@ -653,24 +672,14 @@ module mem_port #(
     input  wire [AW-1:0] addr,
     input  wire [31:0]   wdata,
     output reg  [31:0]   rdata_q,// the last word the host read, 3 cycles after en
-    output reg           lost_q, // the host's last read lost the port (rdata_q kept its old word)
-    input  wire          f_en,   // engine fetch this cycle (PROG only)
+    input  wire          f_en,   // engine fetch this cycle
     input  wire [AW-1:0] f_addr,
-    output wire [31:0]   dout,   // A_DOUT, to the engines' prefetch registers (or the fuzz unit's rdq)
-    // the fuzz unit's port (PROG = 0): straight from its flops, ahead of the host, byte-masked
-    input  wire          u_en,
-    input  wire          u_we,
-    input  wire [AW-1:0] u_addr,
-    input  wire [31:0]   u_wdata,
-    input  wire [3:0]    u_be    // byte write enables
+    output wire [31:0]   dout    // A_DOUT, to the engines' prefetch registers
 );
 
   reg [AW-1:0] addr_q;
   reg [31:0]   wdata_q;
-  reg          en_q, we_q, rd_d, lost_d;
-
-  wire fe = (PROG != 0) & f_en;
-  wire ue = (PROG == 0) & u_en;
+  reg          en_q, we_q, rd_d;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -679,9 +688,7 @@ module mem_port #(
       en_q    <= 1'b0;
       we_q    <= 1'b0;
       rd_d    <= 1'b0;
-      lost_d  <= 1'b0;
       rdata_q <= 32'h0;
-      lost_q  <= 1'b0;
     end else begin
       en_q <= en;
       we_q <= en & we;
@@ -689,38 +696,97 @@ module mem_port #(
         addr_q  <= addr;
         wdata_q <= wdata;
       end
-      rd_d <= en_q & ~we_q & ~fe & ~ue;
-      lost_d <= en_q & ~we_q & (fe | ue);
+      rd_d <= en_q & ~we_q & ~f_en;
+      if (rd_d) rdata_q <= dout;
+    end
+  end
+
+  prog_mem #(.AW(AW)) u_pm (
+      .clk(clk), .en(f_en | en_q), .we(~f_en & we_q), .addr(f_en ? f_addr : addr_q),
+      .wdata(wdata_q), .bm(32'hFFFFFFFF), .rdata(dout)
+  );
+
+endmodule
+
+// Column 2 and its three clients (architecture §3), in priority order: the fuzz unit (straight
+// from its flops, ahead of the rest, byte-masked; MEM2_MODE 0), the capture writer (MEM2_MODE 1)
+// and the host. The capture writer and the host are registered here, next to the macro, and
+// A_DOUT drives only flops: rdata_q and the fuzz unit's rdq. Every host read reports, with its
+// word, whether it lost the port: to a capture write in its own cycle, or to the fuzz unit in the
+// cycle it reaches the macro. The host path decides what a lost read returns.
+module col2_port (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        u_en,     // the fuzz unit's access this cycle
+    input  wire        u_we,
+    input  wire [8:0]  u_addr,
+    input  wire [31:0] u_wdata,
+    input  wire [3:0]  u_be,     // byte write enables
+    input  wire        c_we,     // a capture write this cycle
+    input  wire [8:0]  c_addr,
+    input  wire [31:0] c_wdata,
+    input  wire        h_en,     // a host access this cycle
+    input  wire        h_we,
+    input  wire [8:0]  h_addr,
+    input  wire [31:0] h_wdata,
+    output reg  [31:0] rdata_q,  // the host's last read word, 3 cycles after h_en
+    output reg         lost_q,   // ... it lost the port (rdata_q kept its old word)
+    output wire [31:0] dout      // A_DOUT, to the fuzz unit's rdq
+);
+
+  reg [8:0]  addr_q;
+  reg [31:0] wdata_q;
+  reg        en_q, we_q, hr_q, hl_q, rd_d, lost_d;
+  wire       hr = h_en & ~h_we;
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      addr_q  <= 9'd0;
+      wdata_q <= 32'h0;
+      en_q    <= 1'b0;
+      we_q    <= 1'b0;
+      hr_q    <= 1'b0;
+      hl_q    <= 1'b0;
+      rd_d    <= 1'b0;
+      lost_d  <= 1'b0;
+      rdata_q <= 32'h0;
+      lost_q  <= 1'b0;
+    end else begin
+      en_q <= c_we | h_en;
+      we_q <= c_we | (h_en & h_we);
+      hr_q <= hr;
+      hl_q <= hr & c_we;
+      if (c_we | h_en) begin
+        addr_q  <= c_we ? c_addr : h_addr;
+        wdata_q <= c_we ? c_wdata : h_wdata;
+      end
+      rd_d   <= hr_q & ~hl_q & ~u_en;
+      lost_d <= hr_q & (hl_q | u_en);
       if (rd_d) rdata_q <= dout;
       if (rd_d | lost_d) lost_q <= lost_d;
     end
   end
 
   // The bit mask: all ones unless the fuzz unit writes, then its byte enables. In the hardened
-  // build (TECH_CELLS) column 2 gets one gate per A_BM pin. Left to synthesis, a mask lane is one
-  // net with 8 SRAM pins on it (21 fF of pins, slew limit 0.595 ns where a cell's is 2.5), and the
-  // flow sized its driver by the cell limit: a buf_1 that came out at 0.64 ns (run 47439712532).
+  // build (TECH_CELLS) it is one gate per A_BM pin. Left to synthesis, a mask lane is one net with
+  // 8 SRAM pins on it (21 fF of pins, slew limit 0.595 ns where a cell's is 2.5), and the flow
+  // sized its driver by the cell limit: a buf_1 that came out at 0.64 ns (run 47439712532).
   wire [31:0] bm;
 `ifdef TECH_CELLS
+  wire nue = ~u_en;
+  genvar gi;
   generate
-    if (PROG) begin : g_bm1
-      assign bm = 32'hFFFF_FFFF;
-    end else begin : g_bm
-      wire nue = ~ue;
-      genvar gi;
-      for (gi = 0; gi < 32; gi = gi + 1) begin : b
-        sg13cmos5l_or2_1 u_or (.A(u_be[gi/8]), .B(nue), .X(bm[gi]));
-      end
+    for (gi = 0; gi < 32; gi = gi + 1) begin : g_bm
+      sg13cmos5l_or2_1 u_or (.A(u_be[gi/8]), .B(nue), .X(bm[gi]));
     end
   endgenerate
 `else
-  assign bm = {{8{u_be[3] | ~ue}}, {8{u_be[2] | ~ue}}, {8{u_be[1] | ~ue}}, {8{u_be[0] | ~ue}}};
+  assign bm = {{8{u_be[3] | ~u_en}}, {8{u_be[2] | ~u_en}}, {8{u_be[1] | ~u_en}}, {8{u_be[0] | ~u_en}}};
 `endif
 
-  prog_mem #(.AW(AW)) u_pm (
-      .clk(clk), .en(fe | ue | en_q), .we(ue ? u_we : ~fe & we_q),
-      .addr(fe ? f_addr : ue ? u_addr : addr_q),
-      .wdata(ue ? u_wdata : wdata_q), .bm(bm),
+  prog_mem #(.AW(9)) u_pm (
+      .clk(clk), .en(u_en | en_q), .we(u_en ? u_we : we_q), .addr(u_en ? u_addr : addr_q),
+      .wdata(u_en ? u_wdata : wdata_q), .bm(bm),
       .rdata(dout)
   );
 

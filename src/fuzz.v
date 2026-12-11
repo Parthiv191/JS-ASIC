@@ -42,7 +42,8 @@ module fuzz #(
     input  wire [7:0]  off,
     input  wire [7:0]  hwdata,
     output reg  [7:0]  hrd_b,      // the register at off (read through a multicycle path)
-    output wire        hc,         // SRAM_STORE 1: the register at off is in column 2 (STAGE_DATA, FINDING)
+    output reg  [23:0] hrd_up,     // at a multi-byte register's low byte: its bytes 1-3 (the host snapshots them)
+    output wire        hc,         // SRAM_STORE 1: the register at off is in column 2 (STAGE_DATA, FINDING's low bytes)
     output wire [8:0]  hc_addr,    // ... its word
     output wire [1:0]  hc_lane,    // ... and byte
     input  wire        irq_clr,
@@ -318,8 +319,9 @@ module fuzz #(
   assign m_addr = q_addr;
   assign m_wd   = s_wd;
   assign m_be   = s_be;
-  // the host's column 2 registers: STAGE_DATA (0x15), FINDING[0..1] (0x0C-0x13)
-  assign hc      = (SRAM_STORE != 0) && (off == 8'h15 || (off >= 8'h0C && off <= 8'h13));
+  // the host's column 2 registers: STAGE_DATA (0x15), FINDING[0..1] (0x0C, 0x10: the host takes the
+  // word's other bytes from its snapshot)
+  assign hc      = (SRAM_STORE != 0) && (off == 8'h15 || off == 8'h0C || off == 8'h10);
   assign hc_addr = (off == 8'h15) ? (9'd0 | {rd_phys, stage_sel[4:2]}) : (FL_BASE | {8'd0, off[4]});
   assign hc_lane = (off == 8'h15) ? stage_sel[1:0] : off[1:0];
 
@@ -796,23 +798,22 @@ module fuzz #(
       8'h02: hrd_b = {2'b00, fz_len};
       8'h03: hrd_b = {5'd0, bsz, wire_m};
       8'h04: hrd_b = lfsr[23:16];
-      8'h05: hrd_b = lfsr[31:24];
       8'h06: hrd_b = fcount[7:0];
-      8'h07: hrd_b = fcount[15:8];
       8'h08: hrd_b = mask[7:0];
       8'h09: hrd_b = mask[15:8];
       8'h0A: hrd_b = mask[23:16];
       8'h0B: hrd_b = mask[31:24];
       8'h0C: hrd_b = fl0[7:0];
-      8'h0D: hrd_b = fl0[15:8];
-      8'h0E: hrd_b = {2'b00, fl0[21:16]};
-      8'h0F: hrd_b = {6'd0, fl0[23:22]};
       8'h10: hrd_b = fl1[7:0];
-      8'h11: hrd_b = fl1[15:8];
-      8'h12: hrd_b = {2'b00, fl1[21:16]};
-      8'h13: hrd_b = {6'd0, fl1[23:22]};
       8'h15: hrd_b = stg_rd[{stage_sel[1:0], 3'b000} +: 8];
       default: hrd_b = 8'h00;
+    endcase
+    case (off)
+      8'h04: hrd_up = {16'h0, lfsr[31:24]};
+      8'h06: hrd_up = {16'h0, fcount[15:8]};
+      8'h0C: hrd_up = {6'd0, fl0[23:22], 2'b00, fl0[21:8]};
+      8'h10: hrd_up = {6'd0, fl1[23:22], 2'b00, fl1[21:8]};
+      default: hrd_up = 24'h0;
     endcase
   end
 
