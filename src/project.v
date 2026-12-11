@@ -170,8 +170,9 @@ module tt_um_prot_emu_SAP (
   reg  [1:0]  run, run_eff;   // run_eff: RUN, taking effect on the next ph = 0 cycle
   reg  [1:0]  dbg_halt;       // DBG_HALT, one bit per engine (architecture §5)
   reg         host_err;
-  reg         hlost;          // hrdata is refused: column 1 read while an engine ran, or a FINDING or
-                              // STAGE_DATA byte whose column 2 read lost the port
+  reg         hlost;          // hrdata is refused: column 1 read while an engine ran, a raw column 2
+                              // read that found it busy or lost the port, or a FINDING or STAGE_DATA
+                              // byte whose column 2 read lost the port
   reg         tx_lost;        // ... the byte now shifting out on MISO (read-ahead sets no host_err)
   reg         mem2_mode;      // MEM2_MODE: 0 the fuzz unit, 1 the capture writer (architecture §3)
   reg  [5:0]  cap_ctrl;       // CAP_CTRL: {Δt shift[3:0], engine, enable}
@@ -596,7 +597,8 @@ module tt_um_prot_emu_SAP (
       if (ui_s[2]) rx_cut <= 1'b1;
       else if (hrd) rx_cut <= 1'b0;
       if (rd_q[3]) begin
-        hlost <= (in_fz & fz_hc & ~mem2_mode & col2_lost) | (in_col1 & c1_run);
+        hlost <= (in_fz & fz_hc & ~mem2_mode & col2_lost) | (in_col1 & c1_run) |
+                 (in_col2 & (busy_f | col2_lost));
         snap_v <= ~rx_cut & (m_lo ? ~m_lost : m_multi & snap_v);
         if (m_lo) snap <= m_up;
         if (in_eng && off == 8'h33) rx_pop_ok <= snap_v & snap[8] & !rx_cut;

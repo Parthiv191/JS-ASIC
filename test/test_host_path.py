@@ -291,8 +291,9 @@ async def test_col2_read_lost_then_idle(dut):
     """A raw column 2 read while engine 0 fuzzes returns 0 (column 2 is busy, architecture §3) or,
     once idle, the word. fz_tail("xfer") ends with a src = FZ XFER whose refill takes column 2 two
     cycles before engine 0 stops. A read issued the cycle before that refill loses the port and is
-    sampled 4 cycles later, when column 2 is no longer busy: it returns the host path's previous
-    column 2 word (SENTINEL's byte) with no host_err. Swept over 6 start cycles."""
+    sampled 4 cycles later, when column 2 is no longer busy. On the base it returned the host path's
+    previous column 2 word (SENTINEL's byte) with no host_err. Rule 5 (decisions 12-11): a refused
+    read returns 0 and sets host_err; a read that gets the word sets none. Swept over 6 start cycles."""
     img = fz_tail("xfer")
     word = 0x5A5A5A5A
     seen = []
@@ -307,8 +308,11 @@ async def test_col2_read_lost_then_idle(dut):
         await wait_halted(host)
         seen.append((x, got, await host_err(host)))
     stale = [s for s in seen if s[1] not in (0, word & 0xFF)]
+    unflagged = [s for s in seen if (s[1] == 0) != bool(s[2])]
     dut._log.info(f"(start, byte, host_err): {seen}")
     assert not stale, f"stale column 2 reads (start, byte, host_err): {stale}"
+    assert any(s[1] == 0 for s in seen), f"no read was refused: the sweep misses the window {seen}"
+    assert not unflagged, f"a refused read must set host_err, a served one none: {unflagged}"
 
 
 # ---------------------------------------------------------------- (h) SLOT_META against a refill
@@ -373,8 +377,8 @@ async def test_slot_meta_vs_refill(dut):
 async def test_col2_busy_while_fuzzing(dut):
     """With the unit on (after FZ_CTRL.clear, MEM2_MODE 0) and engine 0 running, column 2 is busy
     though the unit's sequencer is idle (bus-fuzzer §7.2 #13): STATUS.mem2_busy is set, a raw
-    write and a MEM2_MODE change set host_err and change nothing, a raw read returns 0. Stopped,
-    the column is the host's again."""
+    write and a MEM2_MODE change set host_err and change nothing, a raw read returns 0 and sets
+    host_err (rule 5). Stopped, the column is the host's again."""
     host = await fz_start(dut, words=[br_self(0)])
     await host.write_words(COL2 + 4 * PRIME, [SENTINEL])
     await host.write(RUN, [1])
@@ -387,5 +391,8 @@ async def test_col2_busy_while_fuzzing(dut):
     assert await host_err(host) and (await host.read(MEM2_MODE, 1))[0] == 0, "MEM2_MODE changed while busy"
     await host.write(ERR_CLR, [1])
     assert await host.read_words(COL2 + 4 * PRIME, 1) == [0], "a column 2 read while busy"
+    assert await host_err(host), "a column 2 read while busy must set host_err"
+    await host.write(ERR_CLR, [1])
     await host.write(RUN, [0])
     assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL], "the refused write landed"
+    assert not await host_err(host), "a served column 2 read sets no host_err"
