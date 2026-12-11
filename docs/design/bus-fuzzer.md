@@ -7,6 +7,8 @@ program-visible, so changes to them need the verification role's OK.
 - 2026-11-11: the stage 1 model exists (`toolchain/emu/fuzz/`, §6). Its `FuzzUnit` is the golden
   model for the RTL. The model changed the LFSR to 32 bits, with 16 steps per draw (§3.2), and
   fixed the readings in §3.2.
+- 2026-12-11: round 4 of the seed pick keeps one of the last 4 new saves (the ring, §3.2), not its
+  drawn slot: about 2× faster to every planted finding (§7.3).
 
 ## 1. Idea
 
@@ -34,7 +36,7 @@ Requirements: `MEM2_MODE = 0` (column 2 belongs to the fuzz unit), and a complet
 | Block | Size | Behaviour |
 |---|---|---|
 | Corpus | 32 slots × 32 B in SRAM, plus per-slot metadata in flops (6-bit length, 4-bit energy, pinned bit) | the saved interesting messages. A pinned slot (a hang input) is never evicted. |
-| Seed picker | – | Energy-weighted rejection sampling: draw a slot, keep it with probability `energy/16`, at most 4 rounds (the 4th round's slot is kept). Bounded cost. |
+| Seed picker | – | Energy-weighted rejection sampling: draw a slot, keep it with probability `energy/16`, at most 4 rounds. The 4th round keeps one of the last 4 new saves (the ring, §3.2), or its drawn slot if that ring entry is empty. Bounded cost. |
 | LFSR | 32-bit Galois, poly `0x80200003`, 16 steps per draw | the only randomness, seeded by the host (16-bit LFSR_SEED, loaded as `{seed, ~seed}`), so a run is reproducible |
 | Mutator | – | Applied while the seed is copied into staging: at most one structural op (DELETE, DUP, or SPLICE = a tail from another slot), then 1–4 point ops (FLIP one bit, INTERESTING 0x00 0x01 0x7F 0x80 0xFF, ADD ±1..4, random byte). Positions only where the host's per-byte mask (32 bits) allows. |
 | Staging | 32 B, flops | an exact copy of what was sent; `XFER src=FZ` reads it byte by byte |
@@ -56,8 +58,9 @@ Why 32 slots: the metadata and the lowest-energy comparator tree are flops and g
 slot count. 32 matches the model, where the learning experiments run.
 
 Flops outside the macro: staging 256, metadata 352, mask 32, findings 64, the token queue 32,
-the event mask 11, plus the LFSR, fingerprint and pointers. That is **≈ 800 flops**, ~95K µm²
-with logic (architecture §9).
+the event mask 11, the ring 24 (§3.2), plus the LFSR, fingerprint and pointers. That is
+**≈ 825 flops**, ~95K µm² with logic (architecture §9). The RTL keeps staging and the metadata in
+column 2 instead (§7.2 #2, #3; its area is in §7.1).
 
 **Setup by the host or the boot image:**
 - FZ_CTRL.clear wipes the bitmap. It takes 256 cycles and is required after power-up, since
@@ -136,7 +139,7 @@ message length.
 
 | Step | Draws |
 |---|---|
-| 1. Seed pick, up to 4 rounds | draw → `slot = d & 31`; draw → keep if `(d & 15) < energy[slot]` (an empty slot has energy 0). Round 4 takes only its slot draw (no keep draw) and keeps that slot; an empty slot gives an all-zero message of FZ_LEN. |
+| 1. Seed pick, up to 4 rounds | draw → `slot = d & 31`; draw → keep if `(d & 15) < energy[slot]` (an empty slot has energy 0). Round 4 takes only its slot draw (no keep draw) and keeps ring entry `(d >> 5) & 3` (0 is the newest save) if it holds a slot, else `slot`. An empty slot gives an all-zero message of FZ_LEN. |
 | 2. Structural op | draw → `d & 3`: 0 none, 1 DELETE, 2 DUP, 3 SPLICE. DELETE/DUP: draw → `pos(d)`. SPLICE: draw → donor `slot = d & 31`, draw → cut `pos(d)` |
 | 3. Point-op count | draw → `(d & 3) + 1` |
 | 4. Each point op | draw → type `d & 3` (0 FLIP, 1 INTERESTING, 2 ADD, 3 random byte); draw → `pos(d)`; draw → operand (FLIP: bit `d & 7`; INTERESTING: `{00,01,7F,80,FF,00,FF,01}[d & 7]`; ADD: `±((d & 3) + 1)`, minus if bit 2; random: `d & 0xFF`). A masked position makes the op a no-op, with its draws still consumed. |
@@ -157,6 +160,20 @@ message length.
 | New, but every slot pinned | The finding is logged as new with no slot. |
 | Findings log | It keeps the 2 newest entries; FINDINGS_COUNT counts every finding. |
 | Token queue | The stage 1 model feeds tokens in order and doesn't model the queue, so it never sets `token_lost`. That needs the FZ ops in the engine. |
+
+**The ring (2026-12-11).** Once energies reach their floor of 1, which takes about 1K iterations,
+round 4 decides most picks, and a drawn slot is often empty or stale. Round 4 keeps a recent new
+save instead. The ring holds the slots of the last 4 new saves, newest first, each entry a slot or
+empty. Its invariant: an entry names a slot whose content `fz.end` saved as new.
+
+| Event | The ring |
+|---|---|
+| `fz.end`, new, saved into slot `s` | `s` becomes entry 0; the others move down one and entry 3 drops out. An entry that already names `s` stays, so `s` can appear twice: it still holds a new save |
+| A hang saved into slot `s` | every entry naming `s` empties: a hang input is pinned at energy 1 and never in the ring |
+| FZ_CTRL.clear, or a SLOT_META key write that takes effect | every entry empties: the ring holds only saves the unit made since the host last set the corpus |
+| Anything else | no change: FZ_CTRL bit 1, energy decay, a new finding or hang with no slot, a SLOT_META write that is dropped (busy, MEM2_MODE 1), raw column 2 writes (§7.2 #14) |
+
+The model keeps the ring as a list and the RTL as a 4-entry shift register (24 flops at 32 slots).
 
 ## 4. Iteration
 
@@ -188,6 +205,8 @@ loop:  reset prefix                      ; device to a known state (steps, or RA
 3. **RTL:** the fuzz unit in Verilog, diffed draw-for-draw against the model.
 
 ### 6.1 Stage 1 results (2026-11-11)
+
+These ran the pick of the time, whose round 4 kept its drawn slot; §7.3 has the current one.
 
 **Setup** (`toolchain/emu/fuzz/`):
 - **Devices** (`devices.py`): each is one description, run on the engine model. Engine 0 is the
