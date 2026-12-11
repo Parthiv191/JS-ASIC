@@ -1270,6 +1270,56 @@ async def test_fuzz_campaign_loops_on_the_chip(dut):
                   f"coverage {unit.coverage}, all as the model")
 
 
+# ---- the capture writer on, under random programs --------------------------------------------
+CAPTURE_RUNS = int(os.environ.get("COSIM_CAPTURE", "1" if GATES else "12"))
+MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x0A, 0x10, 0x12, 0x14   # global registers (architecture §4)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(CAPTURE_RUNS)))
+async def test_random_program_captured(dut, k):
+    """A random program (lines and I2C in turn, a monitor or a follower) with the capture writer
+    on engine 0 (MEM2_MODE 1, CAP_CTRL with a Δt shift of k mod 3). Besides every co-sim check,
+    column 2's records and CAP_LOST must be the model's (emu/capture.py; isa §7, architecture §7),
+    as the board's debug layer checks them for two library cases. The first record's Δt counts
+    from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it."""
+    from chip import COL2
+    from emu.capture import T_TIME_EXT, parse, records, same
+    family, role, shift = ("lines", "i2c")[k % 2], (Role.MON, Role.P1)[k // 2 % 2], k % 3
+    j = 300 + k
+    while True:   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
+        r, rep, role = random_case(j, family, role=role)   # the model can't place
+        try:
+            want, want_lost = records(rep.trace, 0, rep.image, role, shift)
+            if want:
+                break
+        except ValueError:
+            pass
+        j += 100
+
+    async def before(host):
+        await host.write(MEM2_MODE, [1])
+        await host.write(CAP_CTRL, [1 | shift << 2])   # enable, engine 0
+
+    async def after(host):
+        await host.write(CAP_CTRL, [0])
+        b = await host.read(CAP_COUNT, 2)
+        n = b[0] | b[1] << 8
+        raw = bytes(await host.read(COL2, 4 * n)) if n else b""
+        got = parse(int.from_bytes(raw[4 * i:4 * i + 4], "little") for i in range(n))
+        while got and got[0][0] == T_TIME_EXT:
+            got.pop(0)
+        b = await host.read(CAP_LOST, 2)
+        lost = b[0] | b[1] << 8
+        await host.write(MEM2_MODE, [0])
+        if same(got, want) and lost == want_lost:
+            return []
+        return [f"records (CAP_LOST {lost}): {got}", f"the model's (CAP_LOST {want_lost}): {want}"]
+
+    await cosim(dut, rep, role, before_run=before, after_run=after)
+    dut._log.info(f"recipe {r.seed} as {role.name}: {len(want)} records, CAP_LOST {want_lost}, shift {shift}")
+
+
 # ---- programs back to back: no reset between runs, as the board runs them --------------------
 B2B_RUNS = int(os.environ.get("COSIM_B2B", "4"))
 
