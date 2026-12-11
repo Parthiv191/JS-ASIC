@@ -17,6 +17,7 @@ LFSR_BITS = 32
 LFSR_POLY = 0x80200003   # x^32 + x^22 + x^2 + x + 1, maximal length (period 2^32 - 1)
 INTERESTING = (0x00, 0x01, 0x7F, 0x80, 0xFF, 0x00, 0xFF, 0x01)
 PICK_ROUNDS = 4
+RING = 4          # round 4 of the pick keeps one of the last RING new saves (§3.2)
 DRAW_STEPS = 16   # LFSR steps per draw: 16 fresh bits (one step only shifts the old ones)
 
 # event kinds of isa.md §7, as the model's Event.kind strings; the bit index is the code
@@ -116,6 +117,7 @@ class FuzzUnit:
         self.length = [0] * SLOTS
         self.energy = [0] * SLOTS
         self.pinned = [False] * SLOTS
+        self.ring: list[int | None] = [None] * RING   # the last RING new saves' slots, newest first; None: empty
         self.bitmap_bits = min(cfg.bitmap_bits, bitmap_max())
         self.bitmap = bytearray(self.bitmap_bits // 8)
         self.log: list[Finding] = []         # the chip's 2-entry log: the 2 newest findings
@@ -141,6 +143,7 @@ class FuzzUnit:
         self.length[slot] = len(data)
         self.energy[slot] = energy
         self.pinned[slot] = pinned
+        self.ring = [None] * RING            # the host changed the corpus: the ring empties (§3.2)
 
     def clear_bitmap(self) -> None:
         self.bitmap = bytearray(self.bitmap_bits // 8)
@@ -174,10 +177,15 @@ class FuzzUnit:
         cfg = self.cfg
         self.stats.iterations += 1
         self.trace = []
-        # 1. seed pick: energy-weighted rejection sampling, at most PICK_ROUNDS rounds
+        # 1. seed pick: energy-weighted rejection sampling, at most PICK_ROUNDS rounds. Round 4 keeps
+        #    the ring entry its slot draw's bits 6:5 name (0: the newest), or its slot if that entry is empty
         for rnd in range(PICK_ROUNDS):
-            slot = self.draw() & (SLOTS - 1)
-            if rnd == PICK_ROUNDS - 1 or (self.draw() & 15) < self.energy[slot]:
+            d = self.draw()
+            slot = d & (SLOTS - 1)
+            if rnd == PICK_ROUNDS - 1:
+                e = self.ring[d >> 5 & 3]
+                slot = slot if e is None else e
+            elif (self.draw() & 15) < self.energy[slot]:
                 break
         self.parent = slot
         if self.length[slot]:
@@ -330,6 +338,7 @@ class FuzzUnit:
                     self.stats.not_saved += 1
                 else:
                     self._save(slot, ENERGY_MAX, False)
+                    self.ring = [slot] + self.ring[:-1]   # an entry already naming slot stays (§3.2)
             self._finding(Finding("new", slot, self.stats.iterations, self.staged(), fp))
             return 1
         if self.cfg.feedback and self.energy[self.parent] > 1:
@@ -346,10 +355,11 @@ class FuzzUnit:
         slot = self._pick_save_slot() if self.cfg.feedback else None
         if slot is not None:
             self._save(slot, 1, True)
+            self.ring = [None if e == slot else e for e in self.ring]   # a hang input is never in the ring
         kind = "hang" if slot is not None or not self.cfg.feedback else "hang not saved"
         self._finding(Finding(kind, slot, self.stats.iterations, self.staged()))
 
 
 __all__ = ["FuzzConfig", "FuzzUnit", "Finding", "Stats", "lfsr_step", "lfsr_draw", "lfsr_seed", "crc16_byte", "bucket",
-           "bitmap_max",
+           "bitmap_max", "RING",
            "EVENT_KINDS", "EVENT_BIT", "INTERESTING", "SLOTS", "SLOT_BYTES", "ENERGY_MAX"]

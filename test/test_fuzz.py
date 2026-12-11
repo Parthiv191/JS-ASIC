@@ -385,7 +385,7 @@ async def test_fuzz_pinned(dut):
             await host.write(FZ + SLOT_SEL, [7])
             await host.write(FZ + SLOT_META, [unit.length[7], unit.energy[7]])
             await wait_idle(host)
-            unit.pinned[7] = False
+            unit.load(7, bytes(unit.data[7][:unit.length[7]]), unit.energy[7], False)
 
     st = {}
     await campaign(dut, cfg, seeds, 14, nbytes=3, check_every=2, stats=st, between=unpin)

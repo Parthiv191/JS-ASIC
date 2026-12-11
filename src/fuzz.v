@@ -140,6 +140,8 @@ module fuzz #(
   reg  [8:0]  ci;                // clear index; scan issue index; copy job index
   reg  [1:0]  rnd;               // pick round
   reg  [SB-1:0] slot_q, donor;   // slot_q: the pick, then the parent until the next fz.next
+  reg  [SB-1:0] rg_s [0:3];      // the ring: the last 4 new saves' slots, newest first (bus-fuzzer §3.2)
+  reg  [3:0]    rg_v;            // ... per entry: it holds one
   reg  [3:0]  keep_q;
   reg  [5:0]  plen, dlen, n_q;   // parent length, donor length, message length
   reg  [PB-1:0] pphys, dphys, stg_phys, rd_phys;
@@ -183,6 +185,7 @@ module fuzz #(
   wire [31:0] nx = draw16(lfsr);
   wire [15:0] d  = nx[15:0];
   wire [SB-1:0] d_slot = d[SB-1:0];
+  wire [SB-1:0] p4_slot = rg_v[d[6:5]] ? rg_s[d[6:5]] : d_slot;   // round 4: ring entry d[6:5], or its slot
   wire [4:0]  d_pos = posf(d[7:0], n_q);
 
   // ---- the victim ----
@@ -445,8 +448,8 @@ module fuzz #(
         if (keep_q < rdq[{slot_q[1:0], 3'b000} +: 4]) st_n = S_PAR;   // rdq: its LP next cycle
         else begin
           drw = 1'b1;
-          if (rnd == 2'd2) begin   // round 4: its slot, kept
-            s_en = 1'b1; s_rg = RG_LP; s_ix = d_slot >> 1;
+          if (rnd == 2'd2) begin   // round 4: a ring entry, else its slot; kept
+            s_en = 1'b1; s_rg = RG_LP; s_ix = p4_slot >> 1;
             st_n = S_P4;
           end else begin
             s_en = 1'b1; s_rg = RG_K; s_ix = d_slot >> 2;
@@ -608,6 +611,8 @@ module fuzz #(
       ot_q <= 2'd0; wt_q <= 2'd0; pos_q <= 5'd0; msk_q <= 1'b0; ow1 <= 1'b0; ow2 <= 1'b0; wv_q <= 8'h0;
       sv_hang <= 1'b0;
       sc_s <= {SB{1'b0}}; sc_ei <= {SB{1'b0}}; sc_e <= 4'h0; sc_m <= 1'b0; sc_eh <= 1'b0; sc_p <= 4'd0;
+      rg_v <= 4'h0;
+      for (hi = 0; hi < 4; hi = hi + 1) rg_s[hi] <= {SB{1'b0}};
       pf_f <= 8'h0; pf_b <= 8'h0; pf_bv <= 1'b0; qf <= 6'd0;
       slot_sel <= {SB{1'b0}}; stage_sel <= 5'd0; meta_ne <= 1'b0;
       cmd_pend <= 1'b0; hang_pend <= 1'b0; clr_pend <= 1'b0; rst_pend <= 1'b0;
@@ -675,7 +680,7 @@ module fuzz #(
           if (sc_p == KW) st <= S_IDLE;
         end
         S_PK: keep_q <= d[3:0];
-        S_PD: if (st_n == S_PK || st_n == S_P4) begin rnd <= rnd + 2'd1; slot_q <= d_slot; end
+        S_PD: if (st_n == S_PK || st_n == S_P4) begin rnd <= rnd + 2'd1; slot_q <= (st_n == S_P4) ? p4_slot : d_slot; end
         S_PAR: begin   // the parent's length and buffer; the struct op draw
           carry <= 8'h00;
           plen  <= rdq[{slot_q[0], 4'b0000} +: 6];
@@ -760,6 +765,16 @@ module fuzz #(
       if (st != S_SCAN && st_n == S_SCAN) begin
         ci <= 9'd0; sc_p <= 4'd0; sc_m <= 1'b0; sc_eh <= 1'b0;
       end
+
+      // the ring (bus-fuzzer §3.2): a new save pushes its slot, a hang save empties the entries naming
+      // its slot (v_slot is still the victim in S_SK), FZ_CTRL.clear and a SLOT_META key write empty it
+      if (st == S_SK && !sv_hang) begin
+        rg_s[0] <= v_slot; rg_s[1] <= rg_s[0]; rg_s[2] <= rg_s[1]; rg_s[3] <= rg_s[2];
+        rg_v <= {rg_v[2:0], 1'b1};
+      end
+      if (st == S_SK && sv_hang)
+        for (hi = 0; hi < 4; hi = hi + 1) if (rg_s[hi] == v_slot) rg_v[hi] <= 1'b0;
+      if (st == S_CLR || (st == S_IDLE && st_n == S_SCAN)) rg_v <= 4'h0;
 
       // ---- src = FZ: the prefetch ----
       if (popu) begin
