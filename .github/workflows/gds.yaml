@@ -60,10 +60,12 @@ jobs:
           pdk: ihp-sg13cmos5l
           tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077  # tt-support-tools main, 12-01
 
-      # how close each sign-off check is to its limit; the flow's reports list violators only
+      # how close each sign-off check is to its limit (the flow's reports list violators only), and
+      # gates on hold, setup and routing iterations that main passes with margin (headroom.py). A
+      # failed gate or a crash fails gds, so precheck, gl_test and cosim_gl skip on that run
       - name: Sign-off headroom
         if: success() || failure()
-        run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY" || true
+        run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
 
   precheck:
     needs: gds

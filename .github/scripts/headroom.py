@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Margin report for a finished gds run: how close each sign-off check is to its limit.
+"""Sign-off margins for a finished gds run: a report, and gates that fail the job.
 
 usage: headroom.py <run dir> [<markdown out>]   (run dir: runs/wokwi)
-Prints markdown. Warns, never fails: a thin margin is a prompt to look, not a red run.
+Prints markdown and appends it to <markdown out>, then exits 1 if a gate fails or a gated metric is
+missing. The flow fails only at 0 slack. The gates keep part of the margin main has (run
+48702042590: fast hold +0.104 ns, slow setup +3.866 ns, 16 detailed-route iterations), so a margin
+that thins goes red before it flips, as the hold and slew rows in .github/ci-failures.md did.
 """
 import glob
 import json
@@ -11,9 +14,13 @@ import re
 import subprocess
 import sys
 
-WARN = 0.85  # of a slew or cap limit
-HOLD_WARN = 0.10  # ns
-SETUP_WARN = 1.0  # ns
+# ns, every corner. Below main (fast +0.104) and #135 (fast +0.065 with its 0.10 ns hold uncertainty,
+# which already covers jitter), with margin for both
+HOLD_MIN = 0.02
+SETUP_MIN = 1.0  # ns, every corner
+DRT_ITERS_MAX = 40  # detailed-route iterations, of DRT_OPT_ITERS (64)
+UTIL_WARN = 0.60  # architecture §9's target: reported, not gated
+WARN = 0.85  # of an SRAM pin's slew or cap limit: reported, not gated
 
 
 def sram_nets(run, resolved):
@@ -46,30 +53,55 @@ def sram_nets(run, resolved):
     return sorted(best.values(), reverse=True)
 
 
+def metal3_usage(run):
+    """The highest Metal3 usage in any global-route congestion report of the run, and its step.
+    Metal3 is the only horizontal routing layer, where every GRT-0116 overflow in ci-failures.md was."""
+    best = None
+    for log in glob.glob(f"{run}/*-openroad-*/openroad-*.log"):
+        text = open(log, errors="replace").read()
+        for u in re.findall(r"Final congestion report:.*?^Metal3\s+\d+\s+\d+\s+([\d.]+)%", text, re.S | re.M):
+            step = os.path.basename(os.path.dirname(log)).split("-", 2)[-1]
+            if best is None or float(u) > best[0]:
+                best = (float(u), step)
+    return best
+
+
 def main():
     run = sys.argv[1]
     resolved = json.load(open(f"{run}/resolved.json"))
     resolved["PDK_ROOT"] = os.environ.get("HEADROOM_PDK_ROOT", resolved["PDK_ROOT"])  # a local run
     m = json.load(open(f"{run}/final/metrics.json"))
-    md = ["## Sign-off headroom", "", "| Check | Value | Note |", "|---|---|---|"]
+    md = ["## Sign-off headroom", "", "| Check | Value | Gate | Note |", "|---|---|---|---|"]
+    failed = []
 
-    def row(name, value, warn):
-        md.append(f"| {name} | {value} | {'**thin**' if warn else ''} |")
+    def row(name, value, gate="", note=""):
+        md.append(f"| {name} | {value} | {gate} | {note} |")
+
+    def gate(name, value, ok, fmt, limit):
+        """A gated row; a value the flow did not report fails too."""
+        shown = "not reported" if value is None else fmt(value)
+        bad = value is None or not ok(value)
+        if bad:
+            failed.append(f"{name}: {shown}, gate {limit}")
+        row(name, shown, limit, "**FAIL**" if bad else "")
 
     util = m["design__instance__utilization"]
-    row("utilisation", f"{util:.1%}", util > 0.60)
+    row("utilisation", f"{util:.1%}", "", "**thin**" if util > UTIL_WARN else "")
     for c in resolved["STA_CORNERS"]:
-        h, s = m[f"timing__hold__ws__corner:{c}"], m[f"timing__setup__ws__corner:{c}"]
-        row(f"hold, {c}", f"{h:+.3f} ns", h < HOLD_WARN)
-        row(f"setup, {c}", f"{s:+.3f} ns", s < SETUP_WARN)
+        gate(f"hold, {c}", m.get(f"timing__hold__ws__corner:{c}"), lambda v: v >= HOLD_MIN,
+             lambda v: f"{v:+.3f} ns", f">= {HOLD_MIN:+.2f} ns")
+        gate(f"setup, {c}", m.get(f"timing__setup__ws__corner:{c}"), lambda v: v >= SETUP_MIN,
+             lambda v: f"{v:+.3f} ns", f">= {SETUP_MIN:+.2f} ns")
     iters = [int(k.split(":")[1]) for k in m if k.startswith("route__drc_errors__iter:")]
-    if iters:
-        row("detailed-route iterations", f"{max(iters)} of 64", max(iters) > 40)
+    gate("detailed-route iterations", max(iters) if iters else None, lambda v: v <= DRT_ITERS_MAX,
+         lambda v: f"{v} of {resolved['DRT_OPT_ITERS']}", f"<= {DRT_ITERS_MAX}")
+    m3 = metal3_usage(run)
+    row("Metal3 global-route usage, highest", f"{m3[0]:.1f}% ({m3[1]})" if m3 else "not found in the step logs")
     for k, name in (("design__max_slew_violation__count", "slew violations"),
                     ("design__max_cap_violation__count", "cap violations"),
                     ("design__max_fanout_violation__count", "fanout violations (not gated)")):
         if k in m:
-            row(name, m[k], False)
+            row(name, m[k])
 
     md += ["", "### Nets on SRAM pins, slow corner (nearest their limit first)", "",
            "| Used | Check | Pin | Value | Limit | Net |", "|---|---|---|---|---|---|"]
@@ -78,12 +110,17 @@ def main():
         for ratio, kind, pin, value, limit, net in nets[:20]:
             flag = " **thin**" if ratio > WARN else ""
             md.append(f"| {ratio:.0%}{flag} | {kind} | `{pin}` | {value:.4f} | {limit:.4f} | `{net}` |")
-    except Exception as e:  # the report must not fail the job
-        md.append(f"| n/a | | could not run the timing query: {e} | | | |")
+    except subprocess.CalledProcessError as e:  # a report only: the table says why it is empty
+        why = ((e.stderr or "").strip().splitlines() or [f"exit {e.returncode}"])[-1]
+        md.append(f"| n/a | | could not run the timing query: {why} | | | |")
+        print(f"::warning title=Sign-off headroom::SRAM-pin timing query failed: {why}")
     text = "\n".join(md) + "\n"
     print(text)
     if len(sys.argv) > 2:
         open(sys.argv[2], "a").write(text)
+    for f in failed:
+        print(f"::error title=Sign-off headroom::{f}")
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
