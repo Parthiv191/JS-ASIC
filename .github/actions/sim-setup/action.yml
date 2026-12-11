@@ -1,5 +1,11 @@
 name: Simulation setup
 description: apt retries, Icarus Verilog, Python 3.11 and test/requirements.txt (cocotb)
+inputs:
+  iverilog:
+    description: >-
+      apt: the runner image's Icarus 12. tt13: TinyTapeout's Icarus 13, as the TT gl_test action
+      installs it; Icarus 12 leaves every IHP flop at X (test/cosim/README.md).
+    default: apt
 runs:
   using: composite
   steps:
@@ -7,7 +13,16 @@ runs:
 
     - name: Install iverilog
       shell: bash
-      run: sudo apt-get install -y iverilog
+      env:
+        IVERILOG: ${{ inputs.iverilog }}
+      run: |
+        case "$IVERILOG" in
+          apt) sudo apt-get install -y iverilog ;;
+          tt13)
+            wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+            sudo apt-get install -y ./iverilog_13.0-1_amd64.deb ;;
+          *) echo "::error::sim-setup: iverilog is apt or tt13, not '$IVERILOG'"; exit 1 ;;
+        esac
 
     - name: Setup python
       uses: actions/setup-python@v6

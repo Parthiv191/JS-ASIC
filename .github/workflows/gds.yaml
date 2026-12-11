@@ -33,7 +33,7 @@ jobs:
           base=$(git merge-base origin/main HEAD)
           files=$(git diff --name-only "$base" HEAD)
           echo "$files"
-          if echo "$files" | grep -qE '^(src/|flow/|test/|info\.yaml$|\.github/workflows/gds\.yaml$)'; then
+          if echo "$files" | grep -qE '^(src/|flow/|test/|info\.yaml$|\.github/workflows/gds\.yaml$|\.github/(actions|scripts)/)'; then
             echo "hw=true" >> "$GITHUB_OUTPUT"
           else
             echo "hw=false" >> "$GITHUB_OUTPUT"
@@ -49,6 +49,8 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
+
+      - uses: ./.github/actions/apt-retry
 
       - name: Build GDS
         uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
@@ -82,6 +84,8 @@ jobs:
       - name: checkout repo
         uses: actions/checkout@v6
 
+      - uses: ./.github/actions/apt-retry
+
       - name: GL test
         uses: TinyTapeout/tt-gds-action/gl_test@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
 
@@ -102,7 +106,7 @@ jobs:
 
       - name: PDK version
         shell: bash
-        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> $GITHUB_ENV
+        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> "$GITHUB_ENV"
 
       - name: Install the PDK
         uses: TinyTapeout/ciel-action@7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6  # v1
@@ -111,27 +115,15 @@ jobs:
           pdk_version: ${{ env.PDK_VERSION }}
           pdk_root: /home/runner/pdk
 
-      - name: Setup python
-        uses: actions/setup-python@v6
+      - uses: ./.github/actions/sim-setup
         with:
-          python-version: '3.11'
-
-      - name: Install Python packages
-        run: pip install -r test/requirements.txt
-
-      # Icarus 12 leaves every IHP flop at X (test/cosim/README.md): TT's Icarus 13, as gl_test
-      - name: Install iverilog
-        shell: bash
-        run: |
-          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
-          sudo apt-get update -y
-          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+          iverilog: tt13
 
       - name: Co-sim at gate level
         shell: bash
         run: |
           cd test/cosim
-          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST=$(ls $GITHUB_WORKSPACE/tt_submission/*.v)
+          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST="$(ls "$GITHUB_WORKSPACE"/tt_submission/*.v)"
           python -m cocotb_tools.check_results results.xml
 
       - name: Upload results
