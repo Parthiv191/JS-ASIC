@@ -394,6 +394,19 @@ async def test_debug_layer_as_bringup_runs_it(dut):
 
 
 @cocotb.test()
+async def test_measure_loop_layer_as_bringup_runs_it(dut):
+    """F9 on the chip alone with host/bringup.py's own code (layer_measure_loop through the
+    bridge): one description under LOOPBACK, one engine making 3, 40, 400 and 4000 clk pulses with
+    its CONDs and the other timing them with COND MEAS, then two response latencies (40 and 400
+    clk), both ways; RX, registers and NOW at HALT against the model, which gives them exactly."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    await bridge(bringup.layer_measure_loop)(chip)
+
+
+@cocotb.test()
 async def test_measure_layer_times_a_sources_pulses(dut):
     """F9 (MEASURE L1, demo step 12) with host/bringup.py's own code (layer_measure): a source on
     JB pin 1 makes high pulses of 1, 10 and 100 us (40, 400, 4000 clk); the chip's COND MEAS

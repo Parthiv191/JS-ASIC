@@ -639,6 +639,7 @@ def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool 
     chip.write(SOFT_RESET, [0b11])
     fz_setup(chip, cfg, seeds)
     found, curve, diffs, unit, secs = [], [], [], None, 0.0
+    clk = 0 if max(chunks) <= 8_000 else None   # NOW is 24 bits: 2^24 clk is ~10K iterations
     for n in chunks:
         chip.write(SOFT_RESET, [0b11])      # both engines from pc 0; the unit carries on
         chip.load(images[n])
@@ -652,6 +653,8 @@ def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool 
                 break
         secs += time.time() - t0
         halted = chip.status(0)["halted"]
+        if clk is not None and halted:
+            clk += chip.now(0)   # engine 0's clks from RUN to its HALT, frozen there
         chip.run(0)
         unit = onchip.run(oracle, n, cfg, seeds, unit=unit,
                           on_iter=lambda it, u, msg, seen: found or not dev.reached(msg) or found.append(it))
@@ -664,7 +667,7 @@ def campaign_run(chip: Chip, device: str, iters: int, seed: int, baseline: bool 
     chip.run(0)
     chip.write(PIN_CTRL, [0b00])
     planted = {k: m for k, m in corpus.items() if dev.reached(m)}
-    return {"device": device, "seed": seed, "baseline": baseline, "iters": iters, "secs": secs,
+    return {"device": device, "seed": seed, "baseline": baseline, "iters": iters, "secs": secs, "clk": clk,
             "diffs": diffs, "found": found[0] if found else None, "planted": planted,
             "coverage": unit.coverage, "saves": unit.stats.saves, "hangs": unit.stats.hangs,
             "findings": unit.findings_count, "curve": curve}
@@ -682,7 +685,11 @@ def layer_campaign(chip: Chip, device: str = "unlock", iters: int = 30_000, seed
         print("     iteration  coverage  corpus  findings   (the chip, each matching the model)")
         for it, cov, slots, nf in r["curve"]:
             print(f"     {it:9}  {cov:8}  {slots:6}  {nf:8}")
-    print(f"     {device}, seed {seed:#06x}, {what}: {iters} iterations on the chip in {r['secs']:.2f} s")
+    print(f"     {device}, seed {seed:#06x}, {what}: {iters} iterations on the chip in {r['secs']:.2f} s"
+          " (host polling included)")
+    if r["clk"]:
+        print(f"     engine 0's NOW at each HALT, summed: {r['clk']:,} clk, {r['clk'] / iters:.0f} a iteration; "
+              f"{iters * 40e6 / r['clk']:,.0f} iterations a second at 40 MHz")
     check("the fuzz unit against the model's run (what differs)", r["diffs"], [])
     print(f"     coverage {r['coverage']} fingerprints, {r['findings']} findings, {r['saves']} saves, "
           f"{r['hangs']} hangs; the planted behaviour first reached at iteration {r['found']}")
@@ -1081,11 +1088,67 @@ def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) ->
         check(f"widths within 2 % + {MEASURE_SLACK} clk of {list(widths_us)} us", off, [])
     return words
 
+MEASURE_LOOP_CLK = (3, 40, 400, 4000)   # the pulses' high times: 75 ns (the shortest T5-watch allows) to 100 us
+MEASURE_LOOP_LAT = (40, 400)            # the response latencies, from the meter's request to the answer
+
+
+def measure_loop_image(widths=MEASURE_LOOP_CLK, lats=MEASURE_LOOP_LAT):
+    """F9 with no source on the board: one description in both roles under LOOPBACK. The src
+    party owns line p and does its CONDs (a COND's owner drives its edge, isa §4.2), so it makes
+    a pulse `w` clk high after a 200 clk gap; the meter follows the same CONDs, the fall with MEAS,
+    and pushes each high time to RX. Then response latency: the meter raises its own line req, the
+    src answers with p's rise `l` clk later (a width's profile), and the meter's MEAS on that rise
+    is the latency from its request. The model gives every word exactly."""
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    from emu.isa import INF
+    d = Description("measure_loop", parties=("meter", "src"), tolerance_ppm=MEASURE_TOL_PPM)
+    p = d.line("p", owner="src", idle=0)
+    req = d.line("req", owner="meter", idle=0)
+    gap = d.profile("GAP", nom=200, min=0, max=INF)
+    highs = {w: d.profile(f"W{i}", nom=w, min=0, max=INF) for i, w in enumerate(widths)}
+    d.nop()                       # T5-startup: not watching an idle-0 line at instruction 0
+    for w in widths:
+        d.cond("rise", p, owner="src", prof=gap)
+        d.cond("fall", p, owner="src", prof=highs[w], meas="r1")
+        with d.only("meter"):
+            d.push("r1")
+    for lat in lats:
+        d.cond("rise", req, owner="meter", prof=gap)
+        d.cond("rise", p, owner="src", prof=highs[lat], meas="r1")
+        with d.only("meter"):
+            d.push("r1")
+        d.cond("fall", req, owner="meter", prof=gap)
+        d.cond("fall", p, owner="src", prof=gap)
+    d.halt()
+    return compile_desc(d)
+
+
+def layer_measure_loop(chip: Chip) -> None:
+    """F9 (MEASURE L1) on the chip alone: measure_loop_image on both engines under LOOPBACK, each
+    engine the meter in turn; what the host sees (both_run: RX, registers, NOW at HALT) against
+    the model, so every high time and latency must be the model's to the clk, and the model's are
+    the widths and latencies the src made."""
+    from emu.isa import Role
+    img = measure_loop_image()
+    for meter in (0, 1):
+        roles = (Role.P0, Role.P1) if meter == 0 else (Role.P1, Role.P0)
+        case = two_engine_case(img, roles, [[], []])
+        check(f"engine {meter} measuring engine {1 - meter}'s pulses: what differs from the model",
+              both_run(chip, *case), [])
+        got = list(case[3].engines[meter].rx)
+        k = len(MEASURE_LOOP_CLK)
+        if not QUIET:
+            print(f"     high times: " + ", ".join(f"{w} clk" for w in got[:k]) +
+                  "; response latencies: " + ", ".join(f"{w} clk" for w in got[k:]))
+        check("the model's words are the widths and latencies", got, list(MEASURE_LOOP_CLK + MEASURE_LOOP_LAT))
+
+
 LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": layer_engine,
           "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
           "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
           "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
-          "measure": layer_measure, "debug": layer_debug,
+          "measure": layer_measure, "measure-loop": layer_measure_loop, "debug": layer_debug,
           "library": layer_library, "random": layer_random,
           "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table,
           "campaign-external": layer_campaign_external}

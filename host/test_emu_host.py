@@ -395,6 +395,21 @@ def test_debug_layers_programs_and_records_come_from_the_model():
     assert et.halted and et.regs[1] == 5
 
 
+def test_measure_loop_image_measures_each_width_exactly_in_both_roles():
+    """F9 under LOOPBACK: the meter's MEAS words are the src party's pulse widths, then its
+    response latencies, to the clk, whichever engine meters; the src pushes nothing; both halt
+    with no violation."""
+    import bringup
+    from emu.isa import Role
+    img = bringup.measure_loop_image()
+    for roles in ((Role.P0, Role.P1), (Role.P1, Role.P0)):
+        t = bringup.two_engine_case(img, roles, [[], []])[3]
+        meter = roles.index(Role.P0)
+        assert list(t.engines[meter].rx) == list(bringup.MEASURE_LOOP_CLK + bringup.MEASURE_LOOP_LAT)
+        assert list(t.engines[1 - meter].rx) == []
+        assert all(e.halted and not e.violations for e in t.engines)
+
+
 def test_measure_layer_checks_each_width_against_the_sources_within_2_percent(monkeypatch):
     """F9: the chip's MEAS words are the pulses' high times in clk; each must be one of the
     source's widths within 2 % plus 2 clk, in any order."""
@@ -439,6 +454,9 @@ class CampaignChip:
     def status(self, e):
         return {"running": 0, "halted": 1, "pc": 0, "viol": 0}
 
+    def now(self, e):
+        return 1500
+
 
 def test_campaign_run_loops_both_engines_under_loopback_and_checks_the_unit_against_the_oracle(monkeypatch):
     """Demo step 13's host side: SOFT_RESET, the unit set up (clear and reset first), the looping
@@ -481,6 +499,7 @@ def test_campaign_in_chunks_reruns_the_image_and_compares_the_unit_after_each(mo
     chip = CampaignChip()
     r = bringup.campaign_run(chip, "unlock", 5, 0xACE1, every=2)
     assert units == [2, 4, 5] and [c[0] for c in r["curve"]] == [2, 4, 5]
+    assert r["clk"] == 3 * 1500   # NOW at each chunk's HALT, summed
     assert chip.ops.count("load") == 3 and chip.ops.count((bringup.FZ + bringup.FZ_CTRL, [0b11])) == 1
 
 
