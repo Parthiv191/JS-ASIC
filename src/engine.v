@@ -623,6 +623,22 @@ module engine #(
   reg               in_win;
   reg [15:0]        rxs;           // the bits received so far, after this cycle (s_rx's next)
 
+  // TIMEOUT: with ABORT an abort; else to := 1, tb moves (tbn is its next age) and re-anchors.
+  // A COND's MEAS writes 0xFFFF; a clocked XFER writes no dst and registers its OD let-go.
+  task timeout;
+    input signed [23:0] tbn;
+    input               xfer;
+    begin
+      ev[TIMEOUT] = 1'b1; done = 1'b1;
+      if (c_abort) abort_now = 1'b1;
+      else begin
+        to_set = 1'b1; tb_upd = 1'b1; tb_nx = tbn; anc_upd = 1'b1; acc_clr = 1'b1;
+        if (xfer) begin nodst = 1'b1; lg_reg = 1'b1; end
+        else begin value = c_meas ? 16'hFFFF : 16'h0; if (c_meas) wr_en = 1'b1; end
+      end
+    end
+  endtask
+
   always @* begin
     done = 1'b0; abort_now = 1'b0; to_set = 1'b0; ev = 11'h0; fpush = 1'b0;
     drv_en = 1'b0; drv_v = 1'b0;
@@ -661,33 +677,13 @@ module engine #(
                 tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                 acc_clr = 1'b1;
                 wt_nx = 1'b0; done = 1'b1;
-              end else if (cond_to) begin
-                ev[TIMEOUT] = 1'b1;
-                if (c_abort) abort_now = 1'b1;
-                else begin
-                  to_set = 1'b1;
-                  tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                  value = c_meas ? 16'hFFFF : 16'h0;
-                  if (c_meas) wr_en = 1'b1;
-                end
-                wt_nx = 1'b0; done = 1'b1;
-              end
+              end else if (cond_to) begin timeout(24'sd1, 1'b0); wt_nx = 1'b0; end
             end else if (tbx >= nom) begin   // at max(now, tb + nom)
               if (bounded && tbx - nom > ((c_nom == 16'h0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
               drv_en = 1'b1; drv_v = c_level;
               if (c_strc && c_level) begin   // released a stretch clock: wait until it reads 1
                 wt_nx = 1'b1; samp_nx = 24'sd1;
-                if (cond_to) begin   // already past the bound
-                  ev[TIMEOUT] = 1'b1;
-                  if (c_abort) abort_now = 1'b1;
-                  else begin
-                    to_set = 1'b1;
-                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                    value = c_meas ? 16'hFFFF : 16'h0;
-                    if (c_meas) wr_en = 1'b1;
-                  end
-                  wt_nx = 1'b0; done = 1'b1;
-                end
+                if (cond_to) begin timeout(24'sd1, 1'b0); wt_nx = 1'b0; end   // already past the bound
               end else begin
                 value  = c_meas ? clamp16(tbx) : 16'h0;
                 if (c_meas) wr_en = 1'b1;
@@ -709,18 +705,7 @@ module engine #(
               tb_upd = 1'b1; tb_nx = c_bus ? (c_level ? stop_p1 : start_p1) : EDGE_LAT + 24'sd1; anc_upd = 1'b1;   // et + 1
               acc_clr = 1'b1; bus_clr = c_bus;
               done = 1'b1;
-            end else if (cond_to) begin
-              ev[TIMEOUT] = 1'b1;
-              if (c_abort) abort_now = 1'b1;
-              else begin
-                to_set = 1'b1;
-                tb_upd = 1'b1; tb_nx = tbx_p1 - nom; anc_upd = 1'b1;
-                acc_clr = 1'b1;
-                value  = c_meas ? 16'hFFFF : 16'h0;
-                if (c_meas) wr_en = 1'b1;
-              end
-              done = 1'b1;
-            end
+            end else if (cond_to) timeout(tbx_p1 - nom, 1'b0);
           end
 
         // HOLD (isa §4.2)
@@ -784,14 +769,7 @@ module engine #(
                       tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                     end
                   end else if (bounded && samp_age + nom > u16(c_max) + (EDGE_LAT + QUANT)) begin
-                    ev[TIMEOUT] = 1'b1;
-                    if (c_abort) abort_now = 1'b1;
-                    else begin
-                      to_set = 1'b1; nodst = 1'b1;
-                      tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                      lg_reg = 1'b1;
-                    end
-                    wt_nx = 1'b0; done = 1'b1;
+                    timeout(24'sd1, 1'b1); wt_nx = 1'b0;
                   end
                 end else begin
                   slot_nx = slot_age + 24'sd1;
@@ -814,16 +792,7 @@ module engine #(
                     ev[CLK_PHASE] = 1'b1;
                     if (c_abort) abort_now = 1'b1;
                   end
-                end else if (busy && bounded && et > u16(c_max) + QUANT) begin   // an edge wins
-                  ev[TIMEOUT] = 1'b1;
-                  if (c_abort) abort_now = 1'b1;
-                  else begin
-                    to_set = 1'b1; nodst = 1'b1;
-                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                    lg_reg = 1'b1;
-                  end
-                  done = 1'b1;
-                end
+                end else if (busy && bounded && et > u16(c_max) + QUANT) timeout(24'sd1, 1'b1);   // an edge wins
                 // a data owner without the clock: an empty src = FIFO sends ONES (isa §4.3)
                 if (sel && c_drv && c_srcfifo && !tx_ne) ev[UNDERRUN] = 1'b1;
               end
