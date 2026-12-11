@@ -170,11 +170,10 @@ module engine #(
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
   // The engine acts only while RUN is 1. Every effect comes from a start (running) or from the step
-  // block (c_on = st | busy & live): a step still busy when RUN falls stops there, and nothing it
+  // block (c_on = st | busy & run): a step still busy when RUN falls stops there, and nothing it
   // would do in the first stopped cycle happens (what the last running cycle did is in flops and
-  // still lands). busy implies started and not halted. live is RUN alone, a flop: SOFT_RESET is a
-  // host decode, too deep for the head of the step block, and its branch wins at every flop.
-  wire live  = run;
+  // still lands). busy implies started and not halted. c_on reads RUN alone, a flop: SOFT_RESET is
+  // a host decode, too deep for the head of the step block, and its branch wins at every flop.
   wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
   wire start = bound & ~dbg_halt;
   wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
@@ -436,7 +435,7 @@ module engine #(
   // In the start cycle the fields come from pf; after it, from the latched s_*. Selecting on
   // busy (a flop) instead of st keeps the instruction decode off every datapath.
   wire        sel     = ~busy;
-  wire        c_on    = st | (busy & live);
+  wire        c_on    = st | (busy & run);
   wire [1:0]  c_kind  = sel ? (op == OP_COND ? K_COND : op == OP_HOLD ? K_HOLD : K_XFER) : s_kind;
   wire        c_do    = sel ? t_does : s_do;
   wire [2:0]  c_line  = sel ? st_line : s_line;
@@ -506,7 +505,6 @@ module engine #(
   wire [15:0] c_rx    = sel ? 16'h0 : s_rx;
   wire [3:0]  c_k     = sel ? 4'd0 : s_k;
   wire [4:0]  c_j     = sel ? 5'd0 : s_j;
-  wire        c_first = sel;
 
   wire signed [23:0] nom   = u16(c_nom);
   wire signed [23:0] half  = u16({1'b0, c_nom[15:1]});
@@ -733,7 +731,7 @@ module engine #(
               done = 1'b1;
             end
           end else begin
-            if (c_first && tbx > half + EDGE_LAT) ev[OVERRUN] = 1'b1;
+            if (sel && tbx > half + EDGE_LAT) ev[OVERRUN] = 1'b1;
             if (tbx >= half + EDGE_LAT) begin  // the midpoint of the owner's slot
               sample_tr = 1'b1;
               value = {15'h0, inp};
@@ -824,7 +822,7 @@ module engine #(
                   done = 1'b1;
                 end
                 // a data owner without the clock: an empty src = FIFO sends ONES (isa §4.3)
-                if (c_first && c_drv && c_srcfifo && !tx_ne) ev[UNDERRUN] = 1'b1;
+                if (sel && c_drv && c_srcfifo && !tx_ne) ev[UNDERRUN] = 1'b1;
               end
               if (ck_ev) begin
                 e_nx = c_e + 6'd1;
