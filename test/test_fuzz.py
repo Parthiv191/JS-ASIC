@@ -503,8 +503,9 @@ async def test_fuzz_abort_while_disarmed(dut):
     seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, False) for k in range(4)}
     aborts = []
 
-    async def viol(it, host, unit):   # engine 0's VIOL: TIMEOUT (2) and ABORT (6), sticky
+    async def viol(it, host, unit):   # engine 0's VIOL: TIMEOUT (2) and ABORT (6); W1C, so each read is its own iteration's
         aborts.append(await eng_read(host, E_VIOL, 2) & 0x44 == 0x44)
+        await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
 
     st = {}
     await campaign(dut, cfg, seeds, 4, nbytes=3, check_every=1, stats=st, img=fz_abort_after_end(), between=viol)

@@ -65,6 +65,18 @@ def test_r1_rejects_another_owner_on_a_party_owned_od_line(owner):
 
 
 @pytest.mark.parametrize("owner", ["a", "b"])
+def test_r1_rejects_any_party_on_a_push_pull_line_declared_shared(owner):
+    """isa §5 R1-owner: SHARED is for OD lines. A push-pull line declared shared takes no party's
+    step, or two parties would drive it against each other (the first R1-owner rewrite for review
+    #133 let it through, and a COND on it crashed the analysis)."""
+    d, pp, od, p = base()
+    q = d.line("q", "pp", owner="shared", idle=1)
+    d.hold(q, 0, owner=owner, prof=p)
+    d.cond("fall", q, owner="b", prof=d.profile("W", nom=10, min=5, max=20))
+    assert "R1-owner" in rules(d)
+
+
+@pytest.mark.parametrize("owner", ["a", "b"])
 def test_r1_accepts_either_party_on_a_shared_od_line(owner):
     d, pp, od, p = base()
     d.hold(od, 0, owner=owner, prof=p)

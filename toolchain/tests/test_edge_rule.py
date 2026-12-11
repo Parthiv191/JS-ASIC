@@ -453,13 +453,27 @@ LATE_RELEASE = {
 }
 
 
+# the R2-edge diagnostic each case is about (a case can raise others, e.g. for its COND STOP)
+LATE_RELEASE_DIAG = {
+    "SCL low and high, then the START, too soon after the byte": "rises while a let-go may still release SDA",
+    "the START long after, but SCL rose first": "rises while a let-go may still release SDA",
+    "a HOLD at SCL's own level": "COND START by P0: sda may not be high here",
+    "the edges made by a party that doesn't own the clock": "which may take the let-go on SDA",
+}
+
+
 @pytest.mark.parametrize("src", ["r1", "zero"])
 @pytest.mark.parametrize("case", LATE_RELEASE)
 def test_a_let_go_not_yet_released_is_rejected(case, src):
     """Each compiled with every rule on before this fix. On the model the repeated START makes no
     edge and the followers hang, or the release comes with SCL high: a STOP no COND STOP made."""
     d = od_byte(src=src, **LATE_RELEASE[case])
-    assert "R2-edge" in rules(d)
+    try:
+        compile_desc(d)
+        msgs = []
+    except CompileError as e:
+        msgs = [x.msg for x in e.diags if x.rule == "R2-edge"]
+    assert any(LATE_RELEASE_DIAG[case] in m for m in msgs), msgs
     assert model_goes_wrong(od_byte(src=src, **LATE_RELEASE[case]))
 
 

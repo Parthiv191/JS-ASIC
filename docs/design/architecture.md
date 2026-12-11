@@ -152,7 +152,7 @@ DBG_HALT):
 | PINS | the synchronized value the engines see (§2's formula), so LOOPBACK can be checked from the host alone |
 | PIN_OE | what the chip drives, before the LOOPBACK mask |
 | read-only registers | writes are ignored and don't set host_err |
-| FZ_CTRL | bit 0 clear (§3; only with `MEM2_MODE` = 0), bit 1 reset: clears the findings ring, FINDINGS_COUNT, the iteration count, `token_lost` and the IRQ. Reset doesn't reload the LFSR. Both bits disarm the unit, and so does `MEM2_MODE` = 1: the unit is armed only while it is enabled |
+| FZ_CTRL | bit 0 clear (§3; only with `MEM2_MODE` = 0), bit 1 reset: clears the findings ring, FINDINGS_COUNT, the iteration count, `token_lost` and the IRQ. Reset doesn't reload the LFSR. Both bits disarm the unit, and so does `MEM2_MODE` = 1: the unit is armed only while it is enabled (decisions 12-11; until devOps's RTL change, the chip keeps `armed` through both) |
 | FZ_STATUS | bit 0 busy (the sequencer runs), 1 ready (a clear finished: with `MEM2_MODE` = 0 the FZ ops act, `isa.md` §4.6), 2 token_lost, 3 armed (only while the unit is enabled, `isa.md` §4.6) |
 | FZ_MODE | bit 0 wire mode; bits [2:1] the bitmap size, 1K << size. Size 3 (8K) acts as 4K, since column 2 holds 4K bits with 32 slots |
 | LFSR_SEED | a byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half, so it shows the live state |

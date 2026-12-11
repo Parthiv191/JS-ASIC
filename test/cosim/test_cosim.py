@@ -1281,13 +1281,15 @@ async def test_back_to_back(dut, k):
     them, from the lines and I2C families in turn. What a run leaves carries into the next (isa §1, §4.1, §4.5, architecture §4): r0-r7,
     `evt` (the bus flags included), the TX words it didn't pop and IRQ_ID. The model starts each
     run from what the last one left; the host stops the engine and clears VIOL and IRQ between.
-    The roles alternate P0 and P1 (a monitor pops nothing, so the FIFO's words would outlive it).
+    I2C runs play the target, the others P0 and P1 in turn (a monitor pops nothing, so the FIFO's
+    words would outlive it).
     Every other co-sim test resets first, so none checks that the chip keeps exactly this state
     and nothing else: a pending let-go, a bus detector's or a FIFO's state left from the last run."""
     regs, evt, kept, irq_id = None, 0, [], 0
     for j in range(3):
-        role = (Role.P0, Role.P1)[(k + j) % 2]
-        family = ("i2c", "lines")[(k // 2 + j) % 2]   # I2C's START and STOP flags carry in evt
+        family = ("i2c", "lines")[(k // 2 + j) % 2]
+        # an I2C target, so its detector's START and STOP flags can carry in evt
+        role = Role.P1 if family == "i2c" else (Role.P0, Role.P1)[(k + j) % 2]
         r, rep, role = random_case(200 + 3 * k + j, family, role=role, start=(regs, evt, kept))
         assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
         await cosim(dut, rep, role, fresh=j == 0, tx_kept=len(kept), irq_id_kept=irq_id)
@@ -1303,32 +1305,35 @@ async def test_back_to_back(dut, k):
 def select_cs(name: str):
     d = Description(name, parties=("a", "b"))
     cs = d.line("cs", owner="a", idle=1)
+    u = d.line("u", owner="a", idle=1)
     d.bus("select", cs)
-    return d, cs
+    return d, cs, u
 
 
 @cocotb.test(skip=GATES)
 async def test_back_to_back_flags(dut):
-    """What only a run after a run shows (isa §4.1, §4.5, §4.7). Run A: a glitch on CS that no step
-    follows leaves START and STOP set in `evt`, and a MARK with IRQ leaves IRQ_ID. Run B, with no
-    reset: RAW EVT reads both flags, and a followed START completes at once (m = 0) on the kept
-    flag, where after a reset it would wait for an edge that never comes. IRQ_ID still reads A's id
-    (only the IRQ was cleared). The random programs above never leave a flag or an IRQ_ID."""
-    d, cs = select_cs("flags_a")
+    """What only a run after a run shows (isa §4.1, §4.5, §4.7). Run A: a followed FALL on a line
+    nobody drives times out (`evt` TIMEOUT), a glitch on CS that no step follows leaves START and
+    STOP set, and a MARK with IRQ leaves IRQ_ID. Run B, with no reset: RAW EVT reads all three, and
+    a followed START completes at once (m = 0) on the kept flag, where after a reset it would wait
+    for an edge that never comes. IRQ_ID still reads A's id (only the IRQ was cleared). The random
+    programs above never leave an `evt` bit or an IRQ_ID."""
+    d, cs, u = select_cs("flags_a")
+    d.cond("fall", u, owner="a", prof=d.profile("T", nom=10, min=0, max=30))
     d.raw_delay(300)
     d.mark(0x123, irq=True)
     d.halt()
-    rep_a = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 50, 40, 0)])
+    rep_a = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 60, 40, 0)])
     ea = rep_a.trace.engines[0]
-    assert ea.evt == 0b11 and status(rep_a.trace, 0, rep_a.image).irq_id == 0x123, (ea.evt, ea.events)
+    assert ea.evt == 0b111 and status(rep_a.trace, 0, rep_a.image).irq_id == 0x123, (ea.evt, ea.events)
     await cosim(dut, rep_a, Role.P1)
-    d, cs = select_cs("flags_b")
+    d, cs, u = select_cs("flags_b")
     d.raw_evt("r2", 0)
     d.cond("start", owner="a", prof=d.profile("W", nom=60, min=0, max=INF), meas="r1")
     d.halt()
     rep_b = model(compile_desc(d), Role.P1, peers=False, regs=tuple(ea.regs), evt=ea.evt)
     eb = rep_b.trace.engines[0]
-    assert eb.halted and eb.regs[1:3] == [0, 0b11] and eb.records[0].tb == 0, (eb.regs, eb.records)
+    assert eb.halted and eb.regs[1:3] == [0, 0b111] and eb.records[0].tb == 0, (eb.regs, eb.records)
     await cosim(dut, rep_b, Role.P1, fresh=False, irq_id_kept=0x123)
 
 

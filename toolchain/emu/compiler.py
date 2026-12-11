@@ -364,10 +364,11 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
             else:
                 data, clk = ref.index, None
         ln = lines[data]
-        # A step's owner is its data line's owner; only a SHARED (OD) line takes either party.
+        # A step's owner is its data line's owner; only a SHARED OD line takes either party (a
+        # push-pull line declared shared takes none: two parties would fight over it)
         if s.owner == SHARED and ln.kind == "pp":
             err("R1-shared", s, f"shared step on push-pull line {ln.name!r}")
-        elif ln.owner in (Owner.P0, Owner.P1) and ln.owner != _owner(desc, s.owner):
+        elif (ln.kind == "pp" or ln.owner in (Owner.P0, Owner.P1)) and ln.owner != _owner(desc, s.owner):
             err("R1-owner", s, f"{s.owner!r} drives {ln.kind.upper()} line {ln.name!r} owned by "
                                f"{_name(desc, ln.owner)!r}")
         if clk is not None and lines[clk].owner not in (Owner.P0, Owner.P1):

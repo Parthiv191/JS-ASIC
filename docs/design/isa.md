@@ -396,7 +396,7 @@ program sees.
   Any other sender reads 0. The unit serves a byte every 2 cycles, and an engine issues at most
   one step every 2 cycles (§4.0), so no program outruns it.
 - **While the unit is armed**, engine 0 (it is armed only while enabled: `MEM2_MODE` = 1 and
-  FZ_CTRL's clear and reset disarm it, architecture §4):
+  FZ_CTRL's clear and reset disarm it, architecture §4; the RTL follows, decisions 12-11):
   - queues a step's tokens when it completes: what the engine received from the other party.
     - An XFER gives the bits of each data line the engine follows. On one data line that is
       `value[7:0]`, then `value[15:8]` if `n` > 8, and nothing for the line's owner. On a duplex
