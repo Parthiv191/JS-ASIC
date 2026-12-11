@@ -4,7 +4,7 @@ Owner: supervisor role. Maps every requirement in the brief and every Tiny Tapeo
 submission rule to where the repo meets it. Re-checked against `main` weekly.
 
 Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted Sep 10, 2026;
-"Update November 9th" read on 2026-11-10; re-checked 2026-11-21, no newer update and no submission form yet). Status: **Met**, **Partial**, **Not yet**, **Open**
+"Update November 9th" read on 2026-11-10; re-checked 2026-12-10: no newer update and no submission form yet). Status: **Met**, **Partial**, **Not yet**, **Open**
 (a question to ask).
 
 ## 1. Facts from the brief
@@ -12,7 +12,7 @@ Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted S
 | Fact | Source |
 |---|---|
 | 8x4 tiles is the limit, confirmed Nov 9 for the March 2027 CMOS5L shuttle; tile sizes are final | update of Nov 9 |
-| Submissions close **Jan 18, 2027**; we submit by Jan 17 (chip-spec §4) | rules |
+| Submissions close **11:59 pm AoE, Jan 18, 2027**; we submit by Jan 17 (chip-spec §4) | rules |
 | A final submission form appears on the brief closer to the deadline; nothing to submit yet | submission |
 | The chip must be reprogrammable after fabrication, within its timing and I/O limits | challenge |
 | Start with UART, SPI, I2C. Stretch goals: low-speed USB and 10 Mbit Ethernet | challenge |
@@ -20,25 +20,30 @@ Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted S
 | Judging has no fixed weights: flexibility first (protocols it wasn't designed for), then protocols shown, what the architecture uniquely enables, how it was designed and verified. The write-up weighs heavily | judging |
 | Selected designs announced early February 2027; tapeout on the March 2027 shuttle | dates |
 | After the deadline only small non-functional fixes (e.g. a re-harden) are allowed | rules |
+| What to submit: a link to the public repo with RTL, tests and a passing GDS and precheck; docs of the architecture and ISA; the toolchain with example programs; a write-up of the verification approach | FAQ, submission |
+| A video or demo isn't required, but they'll look at one | FAQ |
+| Tests on open-source tools (like the template's cocotb tests) help them run them; AI use and own tools are described in the write-up | FAQ |
+| The write-up is weighed heavily: how easy it is to read, and how clearly it explains new techniques or flows | FAQ, judging |
+| About four designs will be taped out | dates |
 
 ## 2. Requirements
 
 | # | Requirement | Where we meet it | Status |
 |---|---|---|---|
-| R1 | Open-source, general-purpose protocol emulator | timing-engine ISA, no fixed protocol logic (chip-spec §1); Apache 2.0 `LICENSE` | Partial: engine 0 on `main` with timed steps, FIFOs, clocked lanes, duplex, clock stretching, the bus detector and gated lines (#13, #14, #38, #48, #50, #51); engine 1 to come (plan risk 1) |
-| R2 | Reprogrammable after fabrication | programs load over host SPI into the program SRAM (architecture §4); standalone boot from flash is Plus | Partial: the host loads the program SRAM and tables over SPI on `main` (#11, #13, #14); host software (R8) to come |
-| R3 | UART, SPI, I2C | all three in every role (chip-spec §5) | Partial: library UART, SPI and I2C (with a register read) in every role (#42, #73); the RTL matches the model on all three in co-sim (#25, #53, #56); not yet on the FPGA (#46) |
-| R4 | Stretch: low-speed USB, 10 Mbit Ethernet | USB-LS sniffer is Stretch (chip-spec §4); Ethernet not planned | Not yet; Ethernet out of scope |
-| R5 | Controller and target roles (a plus) | role switching: one description, every role | Partial |
+| R1 | Open-source, general-purpose protocol emulator | timing-engine ISA, no fixed protocol logic (chip-spec §1); Apache 2.0 `LICENSE` | Met: both engines on `main` with every Core feature (#48–#51, #91, #92); the Novel fuzz unit too (#100) |
+| R2 | Reprogrammable after fabrication | programs load over host SPI into the program SRAM (architecture §4); standalone boot from flash is Plus | Met: the host loads the program SRAM and tables over SPI (`host/`, #46), on the FPGA 100 times in a row; standalone boot (Plus) not built |
+| R3 | UART, SPI, I2C | all three in every role (chip-spec §5) | Met in simulation, partly on the FPGA: every role at RTL, a subset at gate level (#25, #53, #56, #115); on the board both ways under LOOPBACK (F2, #46). Against real devices: M2, Dec 13 |
+| R4 | Stretch: low-speed USB, 10 Mbit Ethernet | USB-LS sniffer is Stretch (chip-spec §4); Ethernet not planned | Not planned: USB-LS is Stretch and isn't built; Ethernet out of scope |
+| R5 | Controller and target roles (a plus) | role switching: one description, every role | Met: every library protocol runs as controller, target and monitor from one description (#109, #115) |
 | R6 | IHP 130 nm CMOS5L through the TT IHP Verilog template | decisions 11-02; CI on the CMOS5L template | Met |
 | R7 | At most 8x4 tiles | `info.yaml` `tiles: "8x4"` | Met |
-| R8 | Program loading is part of the design; any documented host | host SPI (architecture §4); host software in `host/` | Not yet: the host driver is in draft #46 |
+| R8 | Program loading is part of the design; any documented host | host SPI (architecture §4); host software in `host/` | Met: `host/emu_host.py` (driver) and `host/bringup.py` (#46), from a PC through the FPGA bridge; a port to the demo board's RP2350 is optional |
 | R9 | Use `rst_n`; state is lost when deselected, so programs reload | reset sync and safe reset (architecture §2) | Met in the RTL (#11); programs reload after reset through the host |
-| R10 | Software side: assembler or toolchain plus example programs | `toolchain/` (compiler, model); `toolchain/emu/protocols/` | Partial: UART, SPI, I2C and an I2C register read (`toolchain/emu/protocols/`); more protocols planned |
-| R11 | Public repo with RTL, tests and a passing GDS and precheck from the TT flow | CI `gds.yaml` (harden, precheck, `gl_test`) | Partial: gds, precheck and `gl_test` pass on `main` with engine 0 (latest 7085811); engine 1 to come |
+| R10 | Software side: assembler or toolchain plus example programs | `toolchain/` (compiler, model); `toolchain/emu/protocols/` | Met: the compiler and model (`toolchain/`) and 11 protocols in `toolchain/emu/protocols/` (#42, #73, #103, #109) |
+| R11 | Public repo with RTL, tests and a passing GDS and precheck from the TT flow | CI `gds.yaml` (harden, precheck, `gl_test`) | Met: gds, precheck, `gl_test` and gate-level co-sim pass on `main` (0c490e8, 12-10) |
 | R12 | Architecture and ISA documentation | `docs/design/architecture.md`, `isa.md` | Met (kept current by verification) |
-| R13 | Verification write-up | `docs/design/verification.md`; `docs/writeup.md` | Partial: co-sim per pin and cycle at RTL and gate level (#16, #25), random programs with a rule cross-check (#58, #77, #79), mutation testing of the model (#62–#74); `writeup.md` to fill in |
-| R14 | Describe AI use in the write-up | `decisions.md` "Claude (delegated)" rows; `docs/writeup.md` | Partial |
+| R13 | Verification write-up | `docs/design/verification.md`; `docs/writeup.md` | Partial: `design/verification.md` has 11 layers and the 89 bugs they caught (#104); `writeup.md` §6 drafted (12-10) |
+| R14 | Describe AI use in the write-up | `decisions.md` "Claude (delegated)" rows; `docs/writeup.md` | Partial: `writeup.md` §8 drafted (12-10); finished at freeze |
 | R15 | Document any external parts the design needs | architecture §8 (pull-ups); `docs/info.md` | Met: no on-chip pull-ups (TT, 11-21, Q3), so `info.md` lists every pull-up the board must supply |
 | R16 | Stick to the TT flow; a custom GDS action only for the 6-hour limit, still passing precheck | CI uses the TT flow | Met |
 | R17 | Gate-level simulation strongly recommended | CI `gl_test` | Met |
@@ -54,9 +59,10 @@ Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted S
 | Pins: 8 in, 8 out, 8 bidirectional, plus clock and reset; no analog pads | architecture §8 | Met (#26) |
 | Pad speed (TT Discord, 11-10): ~60 MHz out, ~75 MHz in; estimates until the first CMOS5L chips return, end of 2027 (TT, 11-21) | the fastest pin toggles at clk/2 = 20 MHz at 40 MHz; host SPI and flash SCK at ≤ clk/8 | Met |
 | Demo board I/O is 3.3 V; external parts go on a Pmod | architecture §8 | Partial: no on-chip pull-ups or pull-downs (TT, 11-21); the rest of architecture §8 "Verify against the TT demo-board docs" still to check |
-| IHP SRAM macros allowed, several, if they fit and pass precheck | 2 × `RM_IHPSG13_1P_512x32` (architecture §3) | Met on the harness (#10 re-checks at 8x4) |
+| IHP SRAM macros allowed, several, if they fit and pass precheck | 2 × `RM_IHPSG13_1P_512x32` (architecture §3) | Met: both macros at 8x4 in every passing gds run (architecture §9) |
 | Precheck clean | CI `gds.yaml` | Met on every passing gds run |
-| Timing at `clock_hz` (40 MHz) | sign-off clock 40 MHz (verification, 11-11, #45); slow corner on `main` (one engine) +2.24 ns at 25 ns; devOps's local two-engine run about +0.5 ns | Met on `main`; the two-engine margin is thin (plan risk 2) |
+| Flow: "use the latest ttihp27a release" of TT's action (FAQ, on the custom GDS route) | CI pins tt-gds-action `df73a1e7` (11-24) | **Behind (12-10):** the `ttihp27a` tag is 4 commits ahead (12-03 to 12-08: an IHP PDK and LibreLane bump, LibreLane 3.1.0rc1 for CMOS5L). Moving needs a full harden (plan A22) |
+| Timing at `clock_hz` (40 MHz) | sign-off clock 40 MHz (verification, 11-11, #45); both corners reported in every hardware PR | Met: slow corner +4.09 ns at 25 ns, fast hold +0.10 ns, with everything on (#108) |
 | Open-source license: **Apache 2.0 is required** for TT designs (11-21) | `LICENSE` (Apache 2.0), `NOTICE` (our copyright and the third-party files); every file in the repo is Apache-2.0 (§6) | Met |
 
 ## 4. Open questions

@@ -9,8 +9,8 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-A programmable emulator for serial buses (UART, SPI, I2C), built for debugging and reverse
-engineering. Each protocol is a short program for a timing engine, written once as an
+A programmable emulator for serial buses (UART, SPI, I2C, and protocols it wasn't designed for,
+such as JTAG, MDIO, LIN or WS2812), built for debugging and reverse engineering. Each protocol is a short program for a timing engine, written once as an
 owner-labelled description. The same program runs in any role: controller, target or monitor.
 
 - **Two identical engines** share a 512-instruction program SRAM (engine 0 fetches on even
@@ -20,10 +20,15 @@ owner-labelled description. The same program runs in any role: controller, targe
   comes straight from a flop.
 - **A host** (the demo board's microcontroller, or a PC through an FPGA bridge) loads the program
   and tables over SPI, starts the engines and moves data through the FIFOs.
-- **Debug:** TESTMODE pad test, LOOPBACK (the two engines talk on-chip), GPIO override, halt and
-  register readback.
-- **Planned, behind build parameters:** an on-chip learning bus fuzzer, a capture log with
-  timing, standalone boot from SPI flash with a text report on `uo[6]`.
+- **Learning bus fuzzer** on engine 0: it mutates the bytes the chip sends and keeps the inputs
+  that make the device respond in a new way (reply, ACK, timing). Its corpus and coverage bitmap
+  live in the second SRAM. (Novel tier: if the Dec 15 gate disables it, the host runs the same
+  algorithm over SPI.)
+- **Capture log:** timestamped records of one engine's bus events, read back by the host.
+- **Debug:** TESTMODE pad test, LOOPBACK (the two engines talk on-chip), GPIO override, DBG_HALT
+  and register readback.
+- **Planned, behind build parameters:** standalone boot from SPI flash with a text report on
+  `uo[6]`.
 
 Full design: `docs/design/` in the repository (chip spec, architecture, ISA).
 
