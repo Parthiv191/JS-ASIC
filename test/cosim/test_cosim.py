@@ -58,6 +58,78 @@ def kinds(rep):
     return {ev.kind for ev in rep.trace.engines[0].events}
 
 
+# ---- reset: every flop reset, and the host's reset values ----------------------------------------
+# The SRAM macros aren't reset (architecture §2): their contents, and the nets that carry a word
+# read from them, are X until the first read.
+SRAM_X = ("user_project.col1_dout", "user_project.col2_dout", "user_project.g_fz.u_fz.m_dout",
+          "user_project.u_col1.dout", "user_project.u_col1.u_pm.rdata", "user_project.u_col2.dout",
+          "user_project.u_col2.u_pm.rdata", "user_project.u_eng0.sram_dout", "user_project.u_eng1.sram_dout")
+
+
+def x_signals(h, path: str, out: list[str]) -> list[str]:
+    """Every signal or memory word under `h` with an X or Z bit, but the SRAMs' (SRAM_X, u_sram)."""
+    from cocotb.handle import ArrayObject, HierarchyArrayObject, HierarchyObject, LogicArrayObject, LogicObject
+    for c in h:
+        name = f"{path}.{c._name}"
+        if name in SRAM_X or c._name == "u_sram":
+            continue
+        if isinstance(c, (LogicObject, LogicArrayObject)):
+            if not c.value.is_resolvable:
+                out.append(f"{name} = {c.value}")
+        elif isinstance(c, ArrayObject):
+            bad = [k for k, e in enumerate(c) if not e.value.is_resolvable]
+            if bad:
+                out.append(f"{name}[{bad[0]}] (and {len(bad) - 1} more)")
+        elif isinstance(c, (HierarchyObject, HierarchyArrayObject)):
+            x_signals(c, name, out)
+    return out
+
+
+@cocotb.test(skip=GATES)
+async def test_reset_state(dut):
+    """architecture §2: reset asserts asynchronously and every flop is reset. At power-on (so this
+    is the module's first test: after any other, every flop holds what that test left), with reset
+    asserted before the first clock edge: three cycles into the reset, and ten after it, no signal
+    in the chip has an X bit (an X is a flop the reset branch left out, which RTL sees as X and
+    silicon as a random value), but the SRAM macros' read data. Then the host's reset values
+    (architecture §4, isa §1): each engine's page reads 0 but STATUS, TX_EMPTY | RX_EMPTY, and
+    r0-r7 read 0. Every other test compares the page with one read after a reset, so a wrong
+    reset value would be the expected one there."""
+    from chip import CS_N, E_RX_EMPTY, E_STATUS, E_TX_EMPTY, ENG0, Host, get_reg
+    from cocotb.clock import Clock
+    from cocotb.triggers import Timer
+
+    if dut.rst_n.value.is_resolvable:
+        raise RuntimeError("test_reset_state must run first, at power-on: a test before it drove rst_n")
+    dut.ena.value = 1
+    dut.ui_in.value = CS_N   # as chip.reset: the straps 0
+    dut.uio_in.value = 0
+    dut.rst_n.value = 0
+    await Timer(5, unit="ns")   # reset asserted before the clock's first edge
+    cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
+    errs = []
+    await ClockCycles(dut.clk, 3)
+    await Timer(1, unit="ns")
+    errs += [f"in reset: {x}" for x in x_signals(dut.user_project, "user_project", [])]
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 10)
+    await Timer(1, unit="ns")
+    errs += [f"after reset: {x}" for x in x_signals(dut.user_project, "user_project", [])]
+    host = Host(dut)
+    want = [0] * 0x1D
+    want[E_STATUS] = E_TX_EMPTY | E_RX_EMPTY
+    for e in (0, 1):
+        page = await host.read(ENG0 + 0x100 * e, 0x1D)
+        if page != want:
+            errs.append(f"engine {e}'s page after reset: " + ", ".join(
+                f"{k:#04x}: {g:#04x}" for k, (g, w) in enumerate(zip(page, want)) if g != w) + " (want 0"
+                f" but STATUS {want[E_STATUS]:#04x})")
+        regs = [await get_reg(host, i, e) for i in range(8)]
+        if any(regs):
+            errs.append(f"engine {e}'s r0-r7 after reset: {[hex(r) for r in regs]}")
+    assert not errs, "\n  ".join(["after a reset:"] + errs[:20]) + (f"\n  ({len(errs)} in all)" if len(errs) > 20 else "")
+
+
 @cocotb.test()
 async def test_untimed(dut):
     """LI, every ALU op (each result folded into r2 as r2 := 3·r2 ^ result, so all of them reach

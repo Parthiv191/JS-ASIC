@@ -369,7 +369,7 @@ def diff(text: str, index: int, context: int = 2) -> str:
 # test name regexes for cocotb's COCOTB_TEST_FILTER (re.search on "module.test/params"); no ' or $
 _DIRECTED = (r"test_cosim\.test_(untimed|input_at_now_1|idle_0_start|hold_cond|cond_\w+|xfer_follower|"
              r"raw_evt|od_readback|od_release|mark_irq|illegal|role_branches|glitch_on_the_receiver|"
-             r"back_to_back_flags|both_engines_status|rxdata_polled|soft_reset|no_invariant_fired)\b")
+             r"back_to_back_flags|both_engines_status|rxdata_polled|soft_reset|reset_state|no_invariant_fired)\b")
 _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|random_program|random_bus_program|"
               r"random_lead_program|random_spi_program|random_program_captured|random_stop|"
               r"no_invariant_fired)\b")
