@@ -101,8 +101,6 @@ module host_spi (
             ADDR_L: begin
               addr[7:0] <= byte_in;
               phase     <= DATA;
-              tx        <= 8'd0;     // the dummy byte
-              tx_valid  <= 1'b0;
               rd        <= is_read;
             end
             DATA: begin
