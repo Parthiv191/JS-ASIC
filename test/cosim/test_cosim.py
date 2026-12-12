@@ -12,12 +12,12 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from harness import GATES, CosimMismatch, cosim
+from harness import GATES, RUN_S0, CosimMismatch, cosim
 
 import fz   # after harness, which puts test/ (chip.py) on the path
 
 from emu.compiler import compile_desc
-from emu.cosim import Kind, pulse, replay, status
+from emu.cosim import Kind, cut, pulse, replay, status
 from emu.desc import Description
 from emu.isa import EDGE_LAT, F_IRQ, INF, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
 from emu.model.system import EngineSpec, Glitch
@@ -905,8 +905,10 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
 
     def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
-        return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
-                             for f in r.frames if f.owner == party)
+        d2 = r.lines[r.lane.data2].owner if r.lane is not None and r.lane.data2 is not None else None
+        return r.loops * sum((sum(p[0] == "pop" for p in f.prep) if f.owner == party else 0)
+                             + (f.src == "fifo" and (f.owner == party or f.kind == "clocked" and d2 == party))
+                             for f in r.frames)   # on a duplex lane data2's owner sends `src` too
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
@@ -1073,6 +1075,21 @@ async def test_random_bus_program(dut, k):
     await cosim(dut, rep, role)
 
 
+RANDOM_SPI_RUNS = int(os.environ.get("COSIM_RANDOM_SPI", "1" if GATES else "12"))
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_SPI_RUNS)))
+async def test_random_spi_program(dut, k):
+    """A random SPI program (emu/gen's spi family: a SELECT bus on CS, a duplex lane, MISO gated
+    or not, every clock mode) in one role: the RTL's SELECT detector, duplex XFERs and gated MISO
+    against the model's. COSIM_RANDOM_SPI sets the count."""
+    r, rep, role = random_case(k, "spi")
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too
+
+
 @cocotb.test()
 @cocotb.parametrize(k=list(range(RANDOM_LEAD_RUNS)))
 async def test_random_lead_program(dut, k):
@@ -1085,6 +1102,64 @@ async def test_random_lead_program(dut, k):
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)
+
+
+RANDOM_STOP_RUNS = int(os.environ.get("COSIM_RANDOM_STOP", "2" if GATES else "16"))
+
+
+def _visible(c):
+    """What the host reads of model engine 0 in a cut run (`emu.cosim.cut`), but PC, NOW and TB."""
+    et = c.trace.engines[0]
+    return et.regs, et.rx, et.tx_left, et.evt, [(ev.kind, ev.pc) for ev in et.events]
+
+
+def random_stop_case(k: int):
+    """The k-th RUN stop case: a random program as `random_case` draws them (the lines family for
+    k mod 8 in 0-3, the I2C family for 4-7, from seeds past the ones test_random_program and
+    test_random_bus_program use), and the tick at which the host writes RUN 0. The harness's write
+    stops the engine RUN_S0 or RUN_S0 + 1 ticks after it starts (the same host write as RUN 1's): a
+    RUN write takes effect on a ph = 0 cycle (isa §4.0), so the first stopped cycle has an even
+    tick. On even k the tick is drawn from the run, so the stop mostly lands inside a timed step.
+    On odd k it is aimed at a cycle that changes what the host reads (a register write, a push, a
+    pop, an event): on k mod 4 = 1 the last running cycle is one, where a write still in flight
+    would be lost; on k mod 4 = 3 the first stopped cycle is, where a stopped engine that still
+    acts would show. Returns the tick the stop must land at for aimed cases, or else None."""
+    rng = random.Random(9000 + k)
+    j = k
+    while True:
+        family = ("lines", "i2c")[k // 4 % 2]
+        r, rep, role = random_case(RANDOM_RUNS + RANDOM_BUS_RUNS + j, family)
+        et = rep.trace.engines[0]
+        end = min(rep.trace.ticks, et.halt_cycle if et.halt_cycle is not None else rep.trace.ticks)
+        hi = end - RUN_S0 - 2
+        if hi > 10:
+            if k % 2 == 0:
+                return r, rep, role, rng.randint(3, hi), None
+            last = k % 4 == 1                    # aim the last running cycle, or the first stopped one
+            cands = sorted({now + d for _, now in et.starts for d in (0, 1)} | {rec.cycle for rec in et.records})
+            cands = [t for t in cands if t % 2 == (1 if last else 0) and RUN_S0 + 4 <= t <= end - 2]
+            rng.shuffle(cands)
+            for t in cands[:60]:
+                if _visible(cut(rep, t)) != _visible(cut(rep, t + 1)):   # cycle t changes it
+                    aim = t + 1 if last else t
+                    return r, rep, role, aim - RUN_S0, aim
+        j += 50
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_STOP_RUNS)))
+async def test_random_stop(dut, k):
+    """A random program stopped by the host mid-run (RUN 1 -> 0, architecture §4's RUN row): what
+    the RTL shows after the stop must be the model's state cut after the last cycle it ran
+    (`emu.cosim.cut`): its pulses, pins and ACT up to there, every line released after, and r0-r7,
+    the FIFOs, VIOL, FIRST_VIOL, IRQ_ID, EVT, PC, NOW and TB. On odd k the stop is aimed so that
+    the last running cycle, or the first stopped one, changes what the host reads.
+    COSIM_RANDOM_STOP sets the count."""
+    r, rep, role, stop_at, aim = random_stop_case(k)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    end = await cosim(dut, rep, role, stop_at=stop_at)
+    assert aim is None or end == aim, f"the stop landed at tick {end}, not the aimed {aim}: has the host write's timing changed?"
 
 
 # ---------------------------------------------------------------- known gaps (README §3): none open
@@ -1268,6 +1343,56 @@ async def test_fuzz_campaign_loops_on_the_chip(dut):
     assert not bad, bad
     dut._log.info(f"{LOOP_ITERS} iterations: {st.new} new, {st.saves} saves, {st.hangs} hangs, "
                   f"coverage {unit.coverage}, all as the model")
+
+
+# ---- the capture writer on, under random programs --------------------------------------------
+CAPTURE_RUNS = int(os.environ.get("COSIM_CAPTURE", "1" if GATES else "12"))
+MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x0A, 0x10, 0x12, 0x14   # global registers (architecture §4)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(CAPTURE_RUNS)))
+async def test_random_program_captured(dut, k):
+    """A random program (lines and I2C in turn, a monitor or a follower) with the capture writer
+    on engine 0 (MEM2_MODE 1, CAP_CTRL with a Δt shift of k mod 3). Besides every co-sim check,
+    column 2's records and CAP_LOST must be the model's (emu/capture.py; isa §7, architecture §7),
+    as the board's debug layer checks them for two library cases. The first record's Δt counts
+    from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it."""
+    from chip import COL2
+    from emu.capture import T_TIME_EXT, parse, records, same
+    family, role, shift = ("lines", "i2c")[k % 2], (Role.MON, Role.P1)[k // 2 % 2], k % 3
+    j = 300 + k
+    while True:   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
+        r, rep, role = random_case(j, family, role=role)   # the model can't place
+        try:
+            want, want_lost = records(rep.trace, 0, rep.image, role, shift)
+            if want:
+                break
+        except ValueError:
+            pass
+        j += 100
+
+    async def before(host):
+        await host.write(MEM2_MODE, [1])
+        await host.write(CAP_CTRL, [1 | shift << 2])   # enable, engine 0
+
+    async def after(host):
+        await host.write(CAP_CTRL, [0])
+        b = await host.read(CAP_COUNT, 2)
+        n = b[0] | b[1] << 8
+        raw = bytes(await host.read(COL2, 4 * n)) if n else b""
+        got = parse(int.from_bytes(raw[4 * i:4 * i + 4], "little") for i in range(n))
+        while got and got[0][0] == T_TIME_EXT:
+            got.pop(0)
+        b = await host.read(CAP_LOST, 2)
+        lost = b[0] | b[1] << 8
+        await host.write(MEM2_MODE, [0])
+        if same(got, want) and lost == want_lost:
+            return []
+        return [f"records (CAP_LOST {lost}): {got}", f"the model's (CAP_LOST {want_lost}): {want}"]
+
+    await cosim(dut, rep, role, before_run=before, after_run=after)
+    dut._log.info(f"recipe {r.seed} as {role.name}: {len(want)} records, CAP_LOST {want_lost}, shift {shift}")
 
 
 # ---- programs back to back: no reset between runs, as the board runs them --------------------

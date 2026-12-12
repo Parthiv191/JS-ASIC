@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from emu.compiler import compile_desc
-from emu.cosim import Kind, Pulse, act, compare, compare_pins, expected, pins, replay, status
+from emu.cosim import Kind, Pulse, act, compare, compare_pins, cut, expected, pins, replay, status
 from emu.desc import Description
 from emu.isa import Role
 from emu.model.engine import Event
@@ -177,6 +177,49 @@ def test_replay_host_reads_rx_only_after_the_run():
     rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)], 0)
     peer = rep.trace.engines[1]
     assert peer.rx == list(range(8)) and [e.kind for e in peer.events] == ["OVERFLOW"]
+
+
+def _uart_replay():
+    """The library UART, P0 sending 2 words to P1 and a MON, and P1 checking its frames."""
+    from emu.protocols import get
+    img = compile_desc(get("uart").build())
+    specs = [EngineSpec(img, r) for r in (Role.P1, Role.P0, Role.MON)]
+    return replay(specs, 0, tx={1: [0xA5, 0x3C]})
+
+
+def test_cut_at_the_end_is_the_run():
+    rep = _uart_replay()
+    c = cut(rep, rep.trace.ticks)
+    full, et = rep.trace.engines[0], c.trace.engines[0]
+    assert (et.regs, et.rx, et.evt, et.records, et.events) == (full.regs, full.rx, full.evt, full.records, full.events)
+    assert full.rx == [0xA5, 0x3C] and c.now == rep.trace.ticks - 1
+
+
+def test_cut_is_the_run_up_to_a_tick():
+    """A RUN stop after the cycle in tick t - 1 (architecture §4's RUN row): the pulses are the full
+    run's before t, every one of them made by then, and r0-r7 and RX change only at what the full
+    run did before t."""
+    rep = _uart_replay()
+    full = rep.trace.engines[0]
+    pushes = 0
+    for t in range(1, rep.trace.ticks, 7):
+        c = cut(rep, t)
+        et = c.trace.engines[0]
+        assert c.trace.ticks == t and c.now == t - 1
+        assert expected(c.trace, 0) == [p for p in rep.expected if p.now < t], t
+        assert et.rx == full.rx[:len(et.rx)] and len(et.rx) >= pushes
+        pushes = len(et.rx)
+    assert pushes == 2
+
+
+def test_cut_rejects_a_fuzz_unit_and_a_tick_past_the_run():
+    from emu.fuzz.unit import FuzzUnit
+    rep = _uart_replay()
+    with pytest.raises(ValueError, match="ticks"):
+        cut(rep, rep.trace.ticks + 1)
+    rep.specs[0] = replace(rep.specs[0], fuzz=FuzzUnit())
+    with pytest.raises(ValueError, match="fuzz"):
+        cut(rep, 10)
 
 
 # ---------------------------------------------------------------- pins

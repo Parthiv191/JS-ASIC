@@ -35,6 +35,7 @@ class Monitor:
         self.act = bytearray()                        # ACT per edge
         self.pulses: list[Pulse] = []
         self.run_edge: int | None = None
+        self.last_running: int | None = None          # the tick of the last cycle the engine ran
         self.bad_now: tuple[int, int] | None = None   # (tick, tr_now)
         self.halted = False
         self.pulses1: list[Pulse] = []                # engine 1's, with `both`
@@ -97,6 +98,8 @@ class Monitor:
         tick = mine + self.index[k]
         add = (self.pulses if k == 0 else self.pulses1).append
         now, pc, halted = int(e.tr_now.value), int(e.tr_pc.value), int(e.tr_halted.value)
+        if int(e.running.value):
+            self.last_running = tick
         if int(e.run.value):
             if k == 0 and self.run_edge is None:
                 self.run_edge = self.clk
