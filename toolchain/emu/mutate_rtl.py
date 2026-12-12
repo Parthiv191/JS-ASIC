@@ -26,8 +26,9 @@ sensitivity lists, numbers inside `[...]` (bit and part selects), `initial` bloc
 under an `ifdef` naming FORMAL.
 
 Each mutant runs the stages in order and stops at the first that fails (STAGES: the fast directed
-co-sim tests, then the protocol and random ones, then the whole co-sim module, then devOps's RTL
-tests). Each worker has its own copy of src/, test/ and the model, so builds and the testbench's
+co-sim tests, the protocol and random ones, the library protocols, the FZ programs and the two
+engines together, which between them are the whole co-sim module, then devOps's RTL tests).
+`--survivors` reruns an earlier run's survivors, found again by their code, on later stages. Each worker has its own copy of src/, test/ and the model, so builds and the testbench's
 files never collide; at most 4 workers on a 16 GB machine (as for mutate.py). A stage's time
 limit is 3 x its clean run under the same load, plus a minute for the build."""
 from __future__ import annotations
@@ -370,10 +371,19 @@ _DIRECTED = (r"test_cosim\.test_(untimed|input_at_now_1|idle_0_start|hold_cond|c
              r"raw_evt|od_readback|od_release|mark_irq|illegal|role_branches|glitch_on_the_receiver|"
              r"back_to_back_flags|both_engines_status|rxdata_polled|no_invariant_fired)\b")
 _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|random_program|random_bus_program|"
-              r"random_lead_program|random_stop|no_invariant_fired)\b")
+              r"random_lead_program|random_spi_program|random_program_captured|random_stop|"
+              r"no_invariant_fired)\b")
+_LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"
+            r"uart_protocol|uart_parity_protocol|lin_protocol|dmx512_\w+|onewire_\w+|mdio_\w+|jtag_\w+|"
+            r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|no_invariant_fired)\b")
+_FZ = r"test_cosim\.test_(random_fz_program|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
+_BOTH = r"test_cosim\.test_(both_engines|random_program_both_engines|no_invariant_fired)\b"
 STAGES = {  # name: (directory under the repo, filter); each runs if the stages before it passed
     "directed": ("test/cosim", _DIRECTED),
     "protocols": ("test/cosim", _PROTOCOLS),
+    "library": ("test/cosim", _LIBRARY),     # directed .. both together are every co-sim test
+    "fz": ("test/cosim", _FZ),
+    "both": ("test/cosim", _BOTH),
     "cosim": ("test/cosim", ""),
     "rtl": ("test", ""),
 }
@@ -550,6 +560,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--op", help="only these operators (comma-separated)")
     ap.add_argument("--only", help="comma-separated mutant indices")
+    ap.add_argument("--survivors", type=Path, help="only the survivors in this --json file (found by their code)")
     ap.add_argument("--list", action="store_true", help="list the mutants and stop")
     ap.add_argument("--show", action="store_true", help="print each mutant as a diff and stop")
     ap.add_argument("--stages", default="directed,protocols", help=f"comma-separated, from {', '.join(STAGES)}")
@@ -572,6 +583,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.only:
         want = {int(k) for k in args.only.split(",")}
         ms = [m for m in ms if m.index in want]
+    if args.survivors:
+        data, outs = _load(args.survivors)
+        want_keys = {o.mutant.key(data["file"]) for o in outs if o.status == "survived"}
+        ms = [m for m in ms if m.key(args.target) in want_keys]
+        if len(ms) != len(want_keys):
+            print(f"{len(want_keys) - len(ms)} of {len(want_keys)} survivors are no longer in {args.target}")
     if args.sample and args.sample < len(ms):
         ms = sorted(random.Random(args.seed).sample(ms, args.sample), key=lambda m: m.index)
     if args.list:

@@ -100,6 +100,21 @@ def test_review_keys_are_unique():
     assert len(set(keys)) == len(keys)
 
 
+def test_the_cosim_stages_split_the_cosim_module():
+    """directed .. both run every co-sim test, each in one stage (the global invariant check in all)."""
+    import re
+    names = re.findall(r"^async def (test_\w+)\(", (REPO / "test" / "cosim" / "test_cosim.py")
+                       .read_text(encoding="utf-8"), re.M)
+    assert len(names) > 40
+    split = ("directed", "protocols", "library", "fz", "both")
+    for name in names:
+        hits = [s for s in split if re.search(mr.STAGES[s][1], f"test_cosim.{name}")]
+        want = len(split) if name == "test_no_invariant_fired" else 1
+        assert len(hits) == want, (name, hits)
+    for s in split:
+        assert "'" not in mr.STAGES[s][1] and "$" not in mr.STAGES[s][1]
+
+
 def test_int_mutants():
     assert mr._int_mutants("1'b0") == ["1'b1"]
     assert mr._int_mutants("4'hF") == ["4'h0", "4'hE"]
