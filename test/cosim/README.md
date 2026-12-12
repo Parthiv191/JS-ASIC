@@ -180,6 +180,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | od release | rx | HALT and an abort release the OD lines and keep the PP drives, with the lines on pins 5, 2 and 6. It found the unused-slot collision that #24 fixes. |
 | time clamp | tx | after a gap of about 4.2 M cycles, `tb` trails `now` by 2^22 (slow: `COSIM_SLOW=1`) |
 | illegal | P0 | a reserved code halts as ILLEGAL |
+| raw delay 0 | P0 | RAW DELAY 0 takes `U`, as RAW DELAY 1 does (isa §4.1; raw words: the compiler doesn't emit 0), seen in when ACT falls |
 | mark irq | P0 | two MARKs with IRQ, then one without: IRQ_ID is the second's id and the IRQ pin is up (raw words: a description can't ask for IRQ yet) |
 | role branches | P0 | `tr_br` pulses for ROLE_IF and RAW JPIN (both gaps in #13 were fixed in #14) |
 | uart protocol | tx, rx, mon | the library UART (`emu/protocols/uart.py`) from the FIFOs: tx POPs its host's 4 words (the RTL's from TXDATA), rx and mon push them into RX (the RTL's read over RXDATA); peers up to 2% slow |

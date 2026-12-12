@@ -9,6 +9,14 @@
  },
  {
   "file": "src/engine.v",
+  "line": 320,
+  "desc": "del: taken = 1'b0;",
+  "code": "default:   taken = 1'b0;",
+  "nth": 0,
+  "why": "without the default, taken keeps its last value only for BR sub-codes 5-15, which are ILLEGAL: they halt with no fetch (fetch needs ~stop_op), xpc takes fpc, and the trace's branch record needs ~illegal; every other read of taken is behind op == OP_BR with sub 0-4"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1132,
   "desc": "8'h00 -> 8'h1",
   "code": "sync_p   <= 8'h00;",

@@ -933,6 +933,18 @@ async def test_illegal(dut):
 
 
 @cocotb.test()
+async def test_raw_delay_0(dut):
+    """isa §4.1: RAW DELAY 0 takes U, as RAW DELAY 1 does (raw words: the compiler doesn't emit 0).
+    The harness compares when ACT falls at the HALT; a mutant that waited 4096 cycles for a 0
+    survived RTL mutation testing."""
+    words = [Instr(Op.RAW, sub=RawOp.DELAY, operand=0), Instr(Op.RAW, sub=RawOp.DELAY, operand=0),
+             Instr(Op.RAW, sub=RawOp.DELAY, operand=1), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = model(img, Role.P0, peers=False)
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
 async def test_mark_irq(dut):
     """isa §4.5, §7: a MARK with IRQ raises the IRQ pin and latches its id, a later one's id
     replaces it, and a MARK without IRQ changes neither; the harness compares IRQ_ID and the pin.
