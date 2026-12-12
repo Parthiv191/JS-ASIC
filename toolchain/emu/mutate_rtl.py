@@ -458,8 +458,8 @@ def _stage(work: Path, stage: str, timeout: float) -> tuple[str, float, str]:
 
 
 def run(repo: Path, target: str, mutants: list[Mutant], stages: list[str], workers: int = 4,
-        work: Path | None = None, progress=None, limits: dict[str, float] | None = None
-        ) -> tuple[dict[str, float], list[Outcome]]:
+        work: Path | None = None, progress=None, limits: dict[str, float] | None = None,
+        on_clean=None) -> tuple[dict[str, float], list[Outcome]]:
     """Runs every mutant through the stages; returns each stage's clean seconds and the outcomes
     in mutant order. The clean run goes on every worker at once, so each limit is measured under
     the load the mutants run with."""
@@ -483,6 +483,8 @@ def run(repo: Path, target: str, mutants: list[Mutant], stages: list[str], worke
                         raise RuntimeError(f"stage {stage} fails with no mutant ({status}: {first})")
                 clean[stage] = round(max(dt for _, dt, _ in res), 1)
             limits = {s: 3 * clean[s] + 60 for s in stages}
+            if on_clean:
+                on_clean(clean)
         else:
             clean = {s: (limits[s] - 60) / 3 for s in stages}
         for d in copies:
@@ -547,6 +549,17 @@ def summary(outcomes: list[Outcome], file: str = "", equivalents: dict[tuple, st
     return "\n".join(lines)
 
 
+def resume(path: Path, target: str, stages: list[str], mutants: list[Mutant]
+           ) -> tuple[list[Outcome], list[Mutant], dict[str, float]]:
+    """An interrupted run's --json file: the outcomes it has, the mutants still to run, and its
+    clean times (empty if it stopped before they were measured)."""
+    data, outs = _load(path)
+    if data["file"] != target or data["stages"] != stages:
+        raise SystemExit(f"{path} is a run of {data['file']} on {','.join(data['stages'])}")
+    have = {o.mutant.key(target) for o in outs}
+    return outs, [m for m in mutants if m.key(target) not in have], data.get("clean") or {}
+
+
 def _load(path: Path) -> tuple[dict, list[Outcome]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     return data, [Outcome(Mutant(**o["mutant"]), o["status"], o["stage"], o["seconds"], o["first_fail"])
@@ -568,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limits", help="stage=seconds,... instead of measuring a clean run")
     ap.add_argument("--work", type=Path, help="where the workers' copies go (default: the temp dir)")
     ap.add_argument("--json", type=Path, help="write the outcomes here (rewritten after each mutant)")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the outcomes already in --json and run the rest, with its clean times")
     ap.add_argument("--report", type=Path, help="summarise outcomes written by --json, and stop")
     args = ap.parse_args(argv)
     equivalents = load_equivalents()
@@ -612,26 +627,40 @@ def main(argv: list[str] | None = None) -> int:
     if args.limits:
         limits = {k: float(v) for k, v in (kv.split("=") for kv in args.limits.split(","))}
     done: list[Outcome] = []
+    kept: dict[str, float] = {}
+    total = len(ms)
+    if args.resume:
+        if not (args.json and args.json.exists()):
+            ap.error("--resume needs the --json file of the run it resumes")
+        done, ms, kept = resume(args.json, args.target, stages, ms)
+        if kept and limits is None:
+            limits = {s: 3 * kept[s] + 60 for s in stages}
+        print(f"resuming: {len(done)} done, {len(ms)} to run", flush=True)
     lock = threading.Lock()
     t0 = time.monotonic()
 
-    def save(clean=None):
+    def save():
         if args.json:
-            data = {"file": args.target, "stages": stages, "clean": clean or {},
+            data = {"file": args.target, "stages": stages, "clean": kept,
                     "outcomes": [{**asdict(o)} for o in sorted(done, key=lambda o: o.mutant.index)]}
             args.json.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     def progress(o: Outcome):
         with lock:
             done.append(o)
-            print(f"[{len(done)}/{len(ms)}] #{o.mutant.index} {o.status} {o.stage} {o.seconds}s "
+            print(f"[{len(done)}/{total}] #{o.mutant.index} {o.status} {o.stage} {o.seconds}s "
                   f"line {o.mutant.line} {o.mutant.op} {o.mutant.desc[:50]!r} {o.first_fail}", flush=True)
             save()
     print(f"{len(ms)} mutants of {args.target}, stages {', '.join(stages)}, {args.workers} workers", flush=True)
-    clean, outs = run(REPO, args.target, ms, stages, args.workers, args.work, progress, limits)
-    save(clean)
-    print(f"clean run: {clean}; {time.monotonic() - t0:.0f} s in all")
-    print(summary(outs, args.target, equivalents))
+    def measured(clean):
+        kept.update(clean)
+        print(f"clean run: {clean}", flush=True)
+        save()
+    clean, _ = run(REPO, args.target, ms, stages, args.workers, args.work, progress, limits, measured)
+    kept.update(clean)
+    save()
+    print(f"clean run: {kept}; {time.monotonic() - t0:.0f} s in all")
+    print(summary(sorted(done, key=lambda o: o.mutant.index), args.target, equivalents))
     return 0
 
 

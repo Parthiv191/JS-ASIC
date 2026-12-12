@@ -115,6 +115,31 @@ def test_the_cosim_stages_split_the_cosim_module():
         assert "'" not in mr.STAGES[s][1] and "$" not in mr.STAGES[s][1]
 
 
+def test_resume_keeps_the_outcomes_and_runs_the_rest(tmp_path):
+    import json
+    from dataclasses import asdict
+    ms = mr.sites(SNIPPET)
+    outs = [mr.Outcome(ms[0], "killed", "directed", 10.0, "test_x"), mr.Outcome(ms[2], "survived", "both", 99.0, "")]
+    f = tmp_path / "run.json"
+    f.write_text(json.dumps({"file": "src/m.v", "stages": ["directed", "both"], "clean": {"directed": 5.0},
+                             "outcomes": [asdict(o) for o in outs]}), encoding="utf-8")
+    done, rest, clean = mr.resume(f, "src/m.v", ["directed", "both"], ms)
+    assert [o.mutant.index for o in done] == [ms[0].index, ms[2].index] and done[1].status == "survived"
+    assert [m.index for m in rest] == [m.index for m in ms if m.index not in (ms[0].index, ms[2].index)]
+    assert clean == {"directed": 5.0}
+    with pytest.raises(SystemExit):
+        mr.resume(f, "src/m.v", ["directed"], ms)
+
+
+def test_the_reviewed_equivalents_are_still_in_the_code():
+    """Each entry names a mutant the runner still makes, with its reason, so none goes stale."""
+    eq = mr.load_equivalents()
+    files = {k[0] for k in eq}
+    keys = {m.key(f) for f in files for m in mr.sites((REPO / f).read_text(encoding="utf-8"))}
+    assert set(eq) <= keys, sorted(set(eq) - keys)
+    assert all(len(why) > 20 for why in eq.values())
+
+
 def test_int_mutants():
     assert mr._int_mutants("1'b0") == ["1'b1"]
     assert mr._int_mutants("4'hF") == ["4'h0", "4'hE"]
