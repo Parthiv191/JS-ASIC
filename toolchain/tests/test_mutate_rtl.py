@@ -1,0 +1,176 @@
+"""emu/mutate_rtl.py: which Verilog it mutates, and that each mutant changes only its own span."""
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from emu import mutate_rtl as mr
+
+REPO = Path(__file__).resolve().parents[2]
+
+SNIPPET = """`default_nettype none
+module m #(parameter W = 4) (
+    input  wire       clk,
+    input  wire [3:0] a, b,
+    output reg  [3:0] q
+);
+  localparam [1:0] K = 2'd1;
+  reg  [7:0] r;   // a <= b in a comment
+  wire       lt = a <= b;
+  assign r[3:0] = a + b;
+  always @(posedge clk) begin : named
+    q <= a;
+    if (a == b) q <= {b[1 +: 2], 2'b0};
+    else q <= ~b;
+  end
+  always @*
+    case (a[1:0])
+      2'd0: r = 8'hFF;
+      default: r = 8'h0;
+    endcase
+  function [3:0] inc;
+    input [3:0] x;
+    inc = x + 4'd1;
+  endfunction
+  initial q = 4'd0;
+`ifdef MY_FORMAL
+  always @* assert (q != 4'd15);
+`endif
+endmodule
+"""
+
+
+def _descs(text: str) -> list[tuple[int, str, str]]:
+    return [(m.line, m.op, m.desc) for m in mr.sites(text)]
+
+
+def test_the_snippets_sites_exactly():
+    assert _descs(SNIPPET) == [
+        (7, "int", "2'd1 -> 2'd0"), (7, "int", "2'd1 -> 2'd2"),
+        (9, "cmp", "<= -> <"),                       # after the declaration's '=': a compare
+        (10, "bin", "+ -> -"),
+        (12, "del", "del: q <= a;"),                 # after `begin : named`, the statement is `q <= a`
+        (13, "cmp", "== -> !="),
+        (13, "if", "if (c) -> if (1'b0)"), (13, "if", "if (c) -> if (1'b1)"),
+        (13, "del", "del: q <= {b[1 +: 2], 2'b0};"),
+        (13, "int", "2'b0 -> 2'b1"), (13, "int", "2'b0 -> 2'b11"),
+        (14, "del", "del: q <= ~b;"),
+        (14, "not", "~x -> x"),
+        (18, "int", "2'd0 -> 2'd1"), (18, "int", "2'd0 -> 2'd3"),
+        (18, "del", "del: r = 8'hFF;"),
+        (18, "int", "8'hFF -> 8'h0"), (18, "int", "8'hFF -> 8'hFE"),
+        (19, "del", "del: r = 8'h0;"),
+        (19, "int", "8'h0 -> 8'h1"), (19, "int", "8'h0 -> 8'hff"),
+        (23, "del", "del: inc = x + 4'd1;"),
+        (23, "bin", "+ -> -"),
+        (23, "int", "4'd1 -> 4'd0"), (23, "int", "4'd1 -> 4'd2"),
+    ]
+
+
+def test_a_ternarys_condition_runs_back_to_the_expressions_start():
+    text = ("module t;\n"
+            "  wire [3:0] y = a ? b : c ? d : e;\n"
+            "  always @* z <= (p & q) ? 1'b1 : {r ? s : u, v};\n"
+            "  always @* w = m <= n ? 1 : 0;\n"
+            "endmodule\n")
+    got = [text[m.start:m.end] for m in mr.sites(text) if m.op == "tern" and m.new == "1'b1"]
+    assert got == ["a", "c", "(p & q)", "r", "m <= n"]
+
+
+def test_left_alone():
+    # the header, widths, part selects ([1 +: 2] keeps its 1 and 2), the initial block, the
+    # FORMAL block and the comment have no mutants
+    lines = {m.line for m in mr.sites(SNIPPET)}
+    assert not lines & {1, 2, 3, 4, 5, 6, 8, 11, 15, 16, 17, 20, 21, 22, 24, 25, 26, 27, 28, 29}
+
+
+def test_each_mutant_changes_only_its_span():
+    ms = mr.sites(SNIPPET)
+    for m in ms:
+        out = mr.apply(SNIPPET, m.index)
+        assert out[:m.start] == SNIPPET[:m.start]
+        assert out[m.start + len(m.new):] == SNIPPET[m.end:]
+        assert out != SNIPPET
+
+
+def test_review_keys_are_unique():
+    ms = mr.sites((REPO / "src" / "engine.v").read_text(encoding="utf-8"))
+    keys = [m.key("src/engine.v") for m in ms]
+    assert len(set(keys)) == len(keys)
+
+
+def test_the_cosim_stages_split_the_cosim_module():
+    """directed .. both run every co-sim test, each in one stage (the global invariant check in all)."""
+    import re
+    names = re.findall(r"^async def (test_\w+)\(", (REPO / "test" / "cosim" / "test_cosim.py")
+                       .read_text(encoding="utf-8"), re.M)
+    assert len(names) > 40
+    split = ("directed", "protocols", "library", "fz", "both")
+    for name in names:
+        hits = [s for s in split if re.search(mr.STAGES[s][1], f"test_cosim.{name}")]
+        want = len(split) if name == "test_no_invariant_fired" else 1
+        assert len(hits) == want, (name, hits)
+    for s in split:
+        assert "'" not in mr.STAGES[s][1] and "$" not in mr.STAGES[s][1]
+
+
+def test_resume_keeps_the_outcomes_and_runs_the_rest(tmp_path):
+    import json
+    from dataclasses import asdict
+    ms = mr.sites(SNIPPET)
+    outs = [mr.Outcome(ms[0], "killed", "directed", 10.0, "test_x"), mr.Outcome(ms[2], "survived", "both", 99.0, "")]
+    f = tmp_path / "run.json"
+    f.write_text(json.dumps({"file": "src/m.v", "stages": ["directed", "both"], "clean": {"directed": 5.0},
+                             "outcomes": [asdict(o) for o in outs]}), encoding="utf-8")
+    done, rest, clean = mr.resume(f, "src/m.v", ["directed", "both"], ms)
+    assert [o.mutant.index for o in done] == [ms[0].index, ms[2].index] and done[1].status == "survived"
+    assert [m.index for m in rest] == [m.index for m in ms if m.index not in (ms[0].index, ms[2].index)]
+    assert clean == {"directed": 5.0}
+    with pytest.raises(SystemExit):
+        mr.resume(f, "src/m.v", ["directed"], ms)
+
+
+def test_the_reviewed_equivalents_are_still_in_the_code():
+    """Each entry names a mutant the runner still makes, with its reason, so none goes stale."""
+    eq = mr.load_equivalents()
+    files = {k[0] for k in eq}
+    keys = {m.key(f) for f in files for m in mr.sites((REPO / f).read_text(encoding="utf-8"))}
+    assert set(eq) <= keys, sorted(set(eq) - keys)
+    assert all(len(why) > 20 for why in eq.values())
+
+
+def test_int_mutants():
+    assert mr._int_mutants("1'b0") == ["1'b1"]
+    assert mr._int_mutants("4'hF") == ["4'h0", "4'hE"]
+    assert mr._int_mutants("24'sd3") == ["24'sd2", "24'sd4"]
+    assert mr._int_mutants("4'bx01") == []
+    assert mr._int_mutants("0") == ["1"]
+    assert mr._int_mutants("1_0") == ["11", "9"]
+
+
+def test_engine_v_has_no_mutant_under_formal():
+    text = (REPO / "src" / "engine.v").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    formal = [k + 1 for k, ln in enumerate(lines) if ln.startswith("`ifdef") and "FORMAL" in ln]
+    assert formal, "engine.v's formal block moved: update this test"
+    end = next(k + 1 for k in range(formal[0], len(lines)) if lines[k].startswith("`endif"))
+    ms = mr.sites(text)
+    assert ms and not [m for m in ms if formal[0] <= m.line <= end]
+    assert {m.op for m in ms} >= {"cmp", "bool", "bin", "not", "if", "int", "del"}
+
+
+@pytest.mark.skipif(shutil.which("iverilog") is None, reason="needs Icarus Verilog")
+def test_a_sample_of_engine_v_mutants_elaborates(tmp_path):
+    src = REPO / "src"
+    text = (src / "engine.v").read_text(encoding="utf-8")
+    ms = mr.sites(text)
+    files = [str(REPO / "test" / "sram" / f) for f in ("RM_IHPSG13_1P_512x32_c2_bm_bist.v",
+                                                       "RM_IHPSG13_1P_core_behavioral_bm_bist.v")]
+    files += [str(src / f) for f in ("project.v", "host_spi.v", "prog_mem.v", "capture.v", "fuzz.v")]
+    for m in ms[::len(ms) // 12]:
+        f = tmp_path / "engine.v"
+        f.write_text(text[:m.start] + m.new + text[m.end:], encoding="utf-8", newline="\n")
+        p = subprocess.run(["iverilog", "-g2012", "-DFUNCTIONAL", "-t", "null", "-I", str(src), "-s", "tb",
+                            *files, str(f), str(REPO / "test" / "tb.v")], capture_output=True, text=True)
+        assert p.returncode == 0, (m, p.stdout + p.stderr)

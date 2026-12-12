@@ -58,6 +58,78 @@ def kinds(rep):
     return {ev.kind for ev in rep.trace.engines[0].events}
 
 
+# ---- reset: every flop reset, and the host's reset values ----------------------------------------
+# The SRAM macros aren't reset (architecture §2): their contents, and the nets that carry a word
+# read from them, are X until the first read.
+SRAM_X = ("user_project.col1_dout", "user_project.col2_dout", "user_project.g_fz.u_fz.m_dout",
+          "user_project.u_col1.dout", "user_project.u_col1.u_pm.rdata", "user_project.u_col2.dout",
+          "user_project.u_col2.u_pm.rdata", "user_project.u_eng0.sram_dout", "user_project.u_eng1.sram_dout")
+
+
+def x_signals(h, path: str, out: list[str]) -> list[str]:
+    """Every signal or memory word under `h` with an X or Z bit, but the SRAMs' (SRAM_X, u_sram)."""
+    from cocotb.handle import ArrayObject, HierarchyArrayObject, HierarchyObject, LogicArrayObject, LogicObject
+    for c in h:
+        name = f"{path}.{c._name}"
+        if name in SRAM_X or c._name == "u_sram":
+            continue
+        if isinstance(c, (LogicObject, LogicArrayObject)):
+            if not c.value.is_resolvable:
+                out.append(f"{name} = {c.value}")
+        elif isinstance(c, ArrayObject):
+            bad = [k for k, e in enumerate(c) if not e.value.is_resolvable]
+            if bad:
+                out.append(f"{name}[{bad[0]}] (and {len(bad) - 1} more)")
+        elif isinstance(c, (HierarchyObject, HierarchyArrayObject)):
+            x_signals(c, name, out)
+    return out
+
+
+@cocotb.test(skip=GATES)
+async def test_reset_state(dut):
+    """architecture §2: reset asserts asynchronously and every flop is reset. At power-on (so this
+    is the module's first test: after any other, every flop holds what that test left), with reset
+    asserted before the first clock edge: three cycles into the reset, and ten after it, no signal
+    in the chip has an X bit (an X is a flop the reset branch left out, which RTL sees as X and
+    silicon as a random value), but the SRAM macros' read data. Then the host's reset values
+    (architecture §4, isa §1): each engine's page reads 0 but STATUS, TX_EMPTY | RX_EMPTY, and
+    r0-r7 read 0. Every other test compares the page with one read after a reset, so a wrong
+    reset value would be the expected one there."""
+    from chip import CS_N, E_RX_EMPTY, E_STATUS, E_TX_EMPTY, ENG0, Host, get_reg
+    from cocotb.clock import Clock
+    from cocotb.triggers import Timer
+
+    if dut.rst_n.value.is_resolvable:
+        raise RuntimeError("test_reset_state must run first, at power-on: a test before it drove rst_n")
+    dut.ena.value = 1
+    dut.ui_in.value = CS_N   # as chip.reset: the straps 0
+    dut.uio_in.value = 0
+    dut.rst_n.value = 0
+    await Timer(5, unit="ns")   # reset asserted before the clock's first edge
+    cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
+    errs = []
+    await ClockCycles(dut.clk, 3)
+    await Timer(1, unit="ns")
+    errs += [f"in reset: {x}" for x in x_signals(dut.user_project, "user_project", [])]
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 10)
+    await Timer(1, unit="ns")
+    errs += [f"after reset: {x}" for x in x_signals(dut.user_project, "user_project", [])]
+    host = Host(dut)
+    want = [0] * 0x1D
+    want[E_STATUS] = E_TX_EMPTY | E_RX_EMPTY
+    for e in (0, 1):
+        page = await host.read(ENG0 + 0x100 * e, 0x1D)
+        if page != want:
+            errs.append(f"engine {e}'s page after reset: " + ", ".join(
+                f"{k:#04x}: {g:#04x}" for k, (g, w) in enumerate(zip(page, want)) if g != w) + " (want 0"
+                f" but STATUS {want[E_STATUS]:#04x})")
+        regs = [await get_reg(host, i, e) for i in range(8)]
+        if any(regs):
+            errs.append(f"engine {e}'s r0-r7 after reset: {[hex(r) for r in regs]}")
+    assert not errs, "\n  ".join(["after a reset:"] + errs[:20]) + (f"\n  ({len(errs)} in all)" if len(errs) > 20 else "")
+
+
 @cocotb.test()
 async def test_untimed(dut):
     """LI, every ALU op (each result folded into r2 as r2 := 3·r2 ^ result, so all of them reach
@@ -198,6 +270,20 @@ async def test_cond_meas_timeout(dut):
     """No owner: the COND times out (no ABORT), so its value and register are 0xFFFF."""
     rep = model(meas(timeout_only=True), Role.P1, peers=False)
     assert "TIMEOUT" in kinds(rep) and cond_values(rep) == [0xFFFF] == [rep.trace.engines[0].regs[2]]
+    await cosim(dut, rep, Role.P1)
+
+
+@cocotb.test()
+async def test_cond_meas_clamp(dut):
+    """MEAS clamps at 0xFFFF (isa §4.2: min(max(m, 0), 0xFFFF)): an unbounded COND whose edge comes
+    70000 ticks after the window opens. No other test's latency reaches 16 bits, so a clamp to 0
+    survived RTL mutation testing."""
+    d = Description("measclamp", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    d.cond("fall", ln, owner="a", prof=d.profile("U", nom=20, min=0, max=INF), meas="r2")
+    d.halt()
+    rep = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 70_000, 400, 0)], max_ticks=80_000)
+    assert "TIMEOUT" not in kinds(rep) and cond_values(rep) == [0xFFFF] == [rep.trace.engines[0].regs[2]]
     await cosim(dut, rep, Role.P1)
 
 
@@ -847,6 +933,18 @@ async def test_illegal(dut):
 
 
 @cocotb.test()
+async def test_raw_delay_0(dut):
+    """isa §4.1: RAW DELAY 0 takes U, as RAW DELAY 1 does (raw words: the compiler doesn't emit 0).
+    The harness compares when ACT falls at the HALT; a mutant that waited 4096 cycles for a 0
+    survived RTL mutation testing."""
+    words = [Instr(Op.RAW, sub=RawOp.DELAY, operand=0), Instr(Op.RAW, sub=RawOp.DELAY, operand=0),
+             Instr(Op.RAW, sub=RawOp.DELAY, operand=1), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = model(img, Role.P0, peers=False)
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
 async def test_mark_irq(dut):
     """isa §4.5, §7: a MARK with IRQ raises the IRQ pin and latches its id, a later one's id
     replaces it, and a MARK without IRQ changes neither; the harness compares IRQ_ID and the pin.
@@ -1460,6 +1558,122 @@ async def test_back_to_back_flags(dut):
     eb = rep_b.trace.engines[0]
     assert eb.halted and eb.regs[1:3] == [0, 0b111] and eb.records[0].tb == 0, (eb.regs, eb.records)
     await cosim(dut, rep_b, Role.P1, fresh=False, irq_id_kept=0x123)
+
+
+# ---- SOFT_RESET: the engine as a reset left it ------------------------------------------------
+def soft_reset_programs():
+    """Run A leaves everything SOFT_RESET clears (isa §1, §4.1, §4.5; architecture §4, §5): r3,
+    r4 and r7 set, `evt` START, STOP, TIMEOUT and OVERFLOW, IRQ_ID and the engine's IRQ, VIOL and
+    FIRST_VIOL, a full RX FIFO, 2 TX words left, and pin v driven high (b's push-pull line, at
+    idle from RUN), most of it before a 2000-cycle delay, so a SOFT_RESET can land in it. Run B
+    reads `evt` into r2 and halts. A is run with the host's 3 TX words."""
+    def lines(name):
+        d, cs, u = select_cs(name)
+        return d, cs, u, d.line("v", owner="b", idle=1)
+
+    d, cs, u, v = lines("soft_reset_a")
+    d.li("r3", 0x5A5A)
+    d.li("r7", 0x00FF)
+    d.cond("fall", u, owner="a", prof=d.profile("T", nom=10, min=0, max=30))
+    d.pop("r4")          # after the timed steps (a POP can stall: T5-stall)
+    for _ in range(9):   # RX holds 8: the 9th overflows
+        d.push("r3")
+    d.raw_delay(2000)
+    d.mark(0x2C5, irq=True)
+    d.halt()
+    rep_a = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 60, 40, 0)],
+                  host={Role.P1: [0x1111, 0x2222, 0x3333]})
+    d, cs, u, v = lines("soft_reset_b")
+    d.raw_evt("r2", 0)
+    d.li("r1", 7)
+    d.halt()
+    rep_b = model(compile_desc(d), Role.P1, peers=False)
+    return rep_a, rep_b
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(k=[0, 1, 2, 3])
+async def test_soft_reset(dut, k):
+    """SOFT_RESET clears the engine's state and FIFOs and its RUN bit (architecture §4, §5; isa §1:
+    r0-r7, `evt`, IRQ_ID). Run A (soft_reset_programs) leaves every piece of that state set and
+    halts (the harness has read RX out); SOFT_RESET then: from the write on, the pins are never
+    driven beyond what A drove, and are all released after it; the engine's page reads as after a
+    chip reset; r0-r7 read 0; RUN, IRQ and the ERR and IRQ pins read 0. Run B, with no chip reset,
+    must then match the model run from a fresh engine. Then A runs again and SOFT_RESET lands
+    mid-run, at 4 alignments by k (in A's delay: pin v driven, the RX FIFO full, 2 TX words left),
+    with the same checks, and B runs again.
+    The other co-sim tests never SOFT_RESET; devOps's test_soft_reset_leaves_other_engine compares
+    the page, but after a run with no `evt` bit, IRQ or violation."""
+    from chip import E_FIFO_COUNTS, E_ROLE, E_RUNNING, E_STATUS, E_TXDATA, ENG0, IRQ, RUN, SOFT_RESET, Host, \
+        eng_read, get_reg
+    from cocotb.triggers import RisingEdge
+
+    rep_a, rep_b = soft_reset_programs()
+    ea, st = rep_a.trace.engines[0], status(rep_a.trace, 0, rep_a.image)
+    assert ea.halted and ea.evt == 0b10111 and st.irq and st.irq_id == 0x2C5 and st.viol and len(ea.rx) == 8, \
+        (ea.evt, st, ea.events)
+    assert ea.tx_left == 2 and all(ea.regs[i] for i in (3, 4, 7)), (ea.tx_left, ea.regs)
+    page = []
+
+    async def before(host):
+        page.append(await host.read(ENG0, 0x1D))
+
+    async def soft_reset(host, when):
+        oe = []
+        stop = []
+
+        async def watch():
+            while not stop:
+                await RisingEdge(dut.clk)
+                oe.append(int(dut.uio_oe.value))
+
+        before_oe = int(dut.uio_oe.value)
+        if not before_oe:
+            raise RuntimeError(f"{when}: no pin driven before the SOFT_RESET: no case")
+        w = cocotb.start_soon(watch())
+        await host.write(SOFT_RESET, [1])
+        await ClockCycles(dut.clk, 4)
+        stop.append(True)
+        await w
+        errs = []
+        extra = next(((n, x) for n, x in enumerate(oe) if x & ~before_oe), None)
+        if extra is not None:
+            errs.append(f"uio_oe {extra[1]:#04x} at clk {extra[0]} of the SOFT_RESET write: more than the "
+                        f"{before_oe:#04x} driven before it")
+        if oe[-1]:
+            errs.append(f"uio_oe {oe[-1]:#04x} after the SOFT_RESET")
+        got = await host.read(ENG0, 0x1D)
+        if got != page[0]:
+            errs.append(f"engine 0's page {[hex(b) for b in got]}, after a chip reset {[hex(b) for b in page[0]]}")
+        regs = [await get_reg(host, i) for i in range(8)]
+        if any(regs):
+            errs.append(f"r0-r7 {[hex(r) for r in regs]}")
+        run, irq = (await host.read(RUN, 1))[0], (await host.read(IRQ, 1))[0]
+        uo = int(dut.uo_out.value)
+        if run or irq or uo & 0b110:
+            errs.append(f"RUN {run:#x}, IRQ {irq:#x}, (ERR, IRQ) pins {((uo >> 2) & 1, (uo >> 1) & 1)}")
+        if errs:
+            raise CosimMismatch(f"{when}:\n  " + "\n  ".join(errs))
+
+    await cosim(dut, rep_a, Role.P1, before_run=before)
+    host = Host(dut)
+    await soft_reset(host, "SOFT_RESET after run A halted")
+    await cosim(dut, rep_b, Role.P1, fresh=False)
+    # A again, after B (stopped first: a 0 -> 1 RUN starts it), and SOFT_RESET mid-run
+    await host.write(RUN, [0])
+    for addr, data in rep_a.image.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+    await host.write(ENG0 + E_TXDATA, [b for w in rep_a.tx for b in (w & 0xFF, w >> 8)], pair=True)
+    await host.write(RUN, [1])
+    await ClockCycles(dut.clk, 100 + 3 * k)
+    running, counts = await eng_read(host, E_STATUS) & E_RUNNING, await eng_read(host, E_FIFO_COUNTS)
+    if not running or counts != 2 | 8 << 4:
+        raise RuntimeError(f"k={k}: running {running}, FIFO counts {counts:#04x} before the SOFT_RESET: no case")
+    await soft_reset(host, f"SOFT_RESET mid-run (k={k})")
+    await cosim(dut, rep_b, Role.P1, fresh=False)
+    dut._log.info(f"SOFT_RESET after a halt and mid-run (k={k}): pins, the page, r0-r7, RUN, IRQ and the pins "
+                  f"read as after a reset, and run B matches a fresh engine both times")
 
 
 # ---------------------------------------------------------------- last: tb.v's invariants
