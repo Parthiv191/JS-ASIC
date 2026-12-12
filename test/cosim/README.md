@@ -166,6 +166,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 
 | Test | RTL role | Covers |
 |---|---|---|
+| reset state | (none) | first in the module, at power-on: with reset asserted before the first clock edge, no signal has an X bit 3 cycles into the reset or 10 after it, but the SRAMs' read data (architecture §2: every flop is reset); then each engine's page and r0–r7 read their reset values, which every other test only compares with a page read after a reset |
 | untimed | P0 | LI, every ALU op (results folded into one register), a BR NZ loop, MARK, RAW DELAY and GET, HALT |
 | input at now 1 | P1 | `uio_in` during `now = 1` is the stimulus at tick 1 |
 | idle 0 start | P0, P1 | the idle drive lands at `now = 1`: owner and follower read 1 at `now = 2`, then 0 |
@@ -196,6 +197,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | random spi | P0, P1 or MON | `COSIM_RANDOM_SPI` (12; 1 at gate level) random programs from `emu/gen`'s spi family: a SELECT bus on CS, a duplex lane (MOSI or MISO as its data line), MISO gated or not, every clock mode; MON's data2 samples are compared too (`sample2`) |
 | capture on | MON or P1 | `COSIM_CAPTURE` (12; 1 at gate level) random programs, lines and I2C in turn, with the capture writer on engine 0 (MEM2_MODE 1, a Δt shift of k mod 3): column 2's records and CAP_LOST must be `emu/capture.py`'s for the model run. The first record's Δt counts from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it. A capture prescaler that starts one count off (planted) fails 4 of 12 |
 | back to back | P1 for I2C, else P0 and P1 in turn | `COSIM_B2B` (4) triples of random programs, lines and I2C in turn, with no reset between: the model starts each run from the r0–r7, `evt`, TX words and IRQ_ID the last left, and the host clears VIOL and IRQ between runs (`cosim(fresh=False)`). `test_back_to_back_flags`: a timed-out COND and a CS glitch no step follows leave TIMEOUT, START and STOP in `evt`; the next run reads them and its followed START completes at once on the kept flag; `evt` cleared while stopped (planted) fails it |
+| soft reset | P1 | SOFT_RESET after a run that leaves r0–r7, `evt`, IRQ_ID and the IRQ, VIOL and FIRST_VIOL, 2 TX words and a driven pin, then mid-run at 4 alignments with RX full: from the write on, no pin is driven beyond what was, then all are released; the page reads as after a chip reset; r0–r7, RUN, IRQ and the ERR and IRQ pins read 0; the next run matches the model from a fresh engine |
 | invariants | (all) | last in the module: none of `tb.v`'s always-on invariants (test/test_inv.py's rules) fired in any co-sim test |
 | rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Before devOps's RXDATA fix (#83), a push during a read of an empty RX tore the word or popped it unseen, and the host lost 4 of the 8 |
 
@@ -216,7 +218,13 @@ COSIM_SLOW=1 COCOTB_TEST_FILTER=test_time_clamp make WAVES=0   # the clamp test,
 COSIM_SEED_BASE=100000 COCOTB_TEST_FILTER=test_random make WAVES=0   # new random programs: the base is added to every first seed
 COSIM_B2B=16 COCOTB_TEST_FILTER=test_back_to_back make WAVES=0       # more back-to-back triples (default 4)
 make GATES=yes PDK_ROOT=<pdk> GL_NETLIST=<netlist.v>            # gate level (default: ../gate_level_netlist.v)
+cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages directed,protocols --json out.json   # RTL mutants
 ```
+
+- `emu/mutate_rtl.py` plants one bug at a time in a file under `src/` and runs these tests on it
+  in stages (directed, protocols, library, fz, both: the whole module between them; a toolchain
+  test keeps every co-sim test in exactly one), stopping at the first that fails. A new test
+  belongs in the stage its name matches; `test_the_cosim_stages_split_the_cosim_module` says which.
 
 - The Makefile builds devOps's `PROJECT_SOURCES`, read from `../Makefile` so co-sim builds what
   the RTL tests build, plus the SRAM models in `../sram/` and `../tb.v`, with `TOPLEVEL = tb`.

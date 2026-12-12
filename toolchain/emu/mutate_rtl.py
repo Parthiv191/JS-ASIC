@@ -28,9 +28,10 @@ under an `ifdef` naming FORMAL.
 Each mutant runs the stages in order and stops at the first that fails (STAGES: the fast directed
 co-sim tests, the protocol and random ones, the library protocols, the FZ programs and the two
 engines together, which between them are the whole co-sim module, then devOps's RTL tests).
-`--survivors` reruns an earlier run's survivors, found again by their code, on later stages. Each worker has its own copy of src/, test/ and the model, so builds and the testbench's
-files never collide; at most 4 workers on a 16 GB machine (as for mutate.py). A stage's time
-limit is 3 x its clean run under the same load, plus a minute for the build."""
+`--survivors` reruns an earlier run's survivors, found again by their code, on later stages.
+Each worker has its own copy of src/, test/ and the model, so builds and the testbench's files
+never collide; at most 4 workers on a 16 GB machine (as for mutate.py). A stage's time limit is
+3 x its clean run under the same load, plus a minute for the build."""
 from __future__ import annotations
 
 import argparse
