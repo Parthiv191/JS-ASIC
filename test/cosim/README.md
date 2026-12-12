@@ -171,7 +171,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | input at now 1 | P1 | `uio_in` during `now = 1` is the stimulus at tick 1 |
 | idle 0 start | P0, P1 | the idle drive lands at `now = 1`: owner and follower read 1 at `now = 2`, then 0 |
 | hold, cond | P0, P1 | HOLD and COND do and follow; EARLY, TIMEOUT, ABORT into `abort_pc` |
-| cond meas | P0, P1, MON | COND with MEAS, unbounded and bounded, against peers up to 2% slow: the step's trace value is the measurement MEAS writes; a TIMEOUT writes and traces 0xFFFF |
+| cond meas | P0, P1, MON | COND with MEAS, unbounded and bounded, against peers up to 2% slow: the step's trace value is the measurement MEAS writes; a TIMEOUT writes and traces 0xFFFF; an edge 70000 ticks into an unbounded window clamps to 0xFFFF (`test_cond_meas_clamp`) |
 | xfer follower | P1 | unclocked XFER, every MSB/CHK/RESYNC combination, against a 2% slow sender with a glitch |
 | uart frame | tx, rx, mon | a UART frame with register src/dst, peers up to 2% slow and out of phase (model clocks only run slower) |
 | glitch | rx | an out-of-window edge (EDGE, data kept), a flipped sample (data 0xA0), a glitch in the start bit (LEVEL) |

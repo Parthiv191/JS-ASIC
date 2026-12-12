@@ -273,6 +273,20 @@ async def test_cond_meas_timeout(dut):
     await cosim(dut, rep, Role.P1)
 
 
+@cocotb.test()
+async def test_cond_meas_clamp(dut):
+    """MEAS clamps at 0xFFFF (isa §4.2: min(max(m, 0), 0xFFFF)): an unbounded COND whose edge comes
+    70000 ticks after the window opens. No other test's latency reaches 16 bits, so a clamp to 0
+    survived RTL mutation testing."""
+    d = Description("measclamp", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    d.cond("fall", ln, owner="a", prof=d.profile("U", nom=20, min=0, max=INF), meas="r2")
+    d.halt()
+    rep = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 70_000, 400, 0)], max_ticks=80_000)
+    assert "TIMEOUT" not in kinds(rep) and cond_values(rep) == [0xFFFF] == [rep.trace.engines[0].regs[2]]
+    await cosim(dut, rep, Role.P1)
+
+
 def frame(msb=False, check=True, resync=False, kind="pp"):
     """A UART frame with register src/dst: LI r0 · COND fall · HOLD 0 · XFER 8 · HOLD 1 · MARK · HALT."""
     d = Description("frame", parties=("a", "b"))
