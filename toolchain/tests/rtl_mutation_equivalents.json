@@ -1,6 +1,14 @@
 [
  {
   "file": "src/engine.v",
+  "line": 126,
+  "desc": "10 -> 11",
+  "code": "OVERFLOW = 7, UNDERRUN = 8, BUS = 9, ILLEGAL = 10;",
+  "nth": 0,
+  "why": "the ILLEGAL localparam has no use: the illegal event's bit 10 comes from {ill, 10'h0} (evs) and fv_any's ev_q[10], both literal"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1132,
   "desc": "8'h00 -> 8'h1",
   "code": "sync_p   <= 8'h00;",
@@ -42,14 +50,6 @@
  {
   "file": "src/engine.v",
   "line": 1149,
-  "desc": "16'h0 -> 16'hffff",
-  "code": "s_min <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;",
-  "nth": 2,
-  "why": "s_v is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (c_v takes it only when not sel and not take; take_late loads it too)"
- },
- {
-  "file": "src/engine.v",
-  "line": 1149,
   "desc": "16'h0 -> 16'h1",
   "code": "s_min <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;",
   "nth": 3,
@@ -57,11 +57,11 @@
  },
  {
   "file": "src/engine.v",
-  "line": 1150,
-  "desc": "5'd0 -> 5'd31",
-  "code": "s_k <= 4'd0; s_j <= 5'd0; slot_age <= 24'sd0; samp_age <= 24'sd0;",
-  "nth": 0,
-  "why": "s_j is written at every c_on from c_j, which is 0 in the start cycle (sel); read only through c_j while busy"
+  "line": 1149,
+  "desc": "16'h0 -> 16'hffff",
+  "code": "s_min <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;",
+  "nth": 2,
+  "why": "s_v is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (c_v takes it only when not sel and not take; take_late loads it too)"
  },
  {
   "file": "src/engine.v",
@@ -70,6 +70,14 @@
   "code": "s_k <= 4'd0; s_j <= 5'd0; slot_age <= 24'sd0; samp_age <= 24'sd0;",
   "nth": 1,
   "why": "samp_age is rewritten every running cycle (sat(samp_nx)) and read only while busy (c_samp when not fresh, the stretch wait under s_wt), after a start cycle that wrote it; never while stopped"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1150,
+  "desc": "5'd0 -> 5'd31",
+  "code": "s_k <= 4'd0; s_j <= 5'd0; slot_age <= 24'sd0; samp_age <= 24'sd0;",
+  "nth": 0,
+  "why": "s_j is written at every c_on from c_j, which is 0 in the start cycle (sel); read only through c_j while busy"
  },
  {
   "file": "src/engine.v",
