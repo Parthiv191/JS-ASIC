@@ -29,7 +29,7 @@
   "desc": "< -> <=",
   "code": "for (gi = 0; gi < 8; gi = gi + 1)",
   "nth": 0,
-  "why": "the extra iteration reads line_cfg[71], past its 64 bits: X in Verilog, so its if is never taken (a synthesis tool may resolve that X freely, which gate level, not co-sim, would see)"
+  "why": "the extra iteration reads line_cfg[71], past its 64 bits: X in Verilog, so its if is never taken. Synthesis agrees: a SAT miter of the two Yosys 0.71 netlists on their ports, X modelled, proves them equal, and the mutant's has no x constant (#143's review); a tool that resolved that X otherwise would differ only at gate level"
  },
  {
   "file": "src/engine.v",

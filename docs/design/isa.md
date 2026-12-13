@@ -255,7 +255,8 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - The timeout check uses `now − EDGE_LAT − bus_confirm`. MEAS uses `max(m, 0)`.
   - A followed START ignores STOP. A followed STOP that sees START is a bus event (§4.7); without
     ABORT it keeps waiting.
-- **MEAS:** on completion, `rd := min(max(m, 0), 0xFFFF)`. A do uses `action − tb`; a TIMEOUT writes
+- **MEAS:** on completion, `rd := min(max(m, 0), 0xFFFF)`. A do uses `action − tb` (a COND RISE on a
+  stretch clock: the real rise `e`, §4.3); a TIMEOUT writes
   `0xFFFF`; an abort writes nothing. `rd` is tainted.
 - **HOLD do:** at `max(now, tb)` drive `level`, then `tb := tb + nom`. The timeline doesn't move
   inside the issue slot. Completes that cycle.
@@ -353,7 +354,7 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - RTL note: when `e > t`, add the shift to the step's offset counter; don't re-add it to
     every planned time.
   - `COND RISE clk` done on a stretch lane's clock waits the same way, and its `tb` is the real
-    rise. `HOLD clk 1` there is rejected (`S-bus`): a HOLD's followers sample its midpoint
+    rise `e`. MEAS gives `e − tb`, with `tb` the step's before the wait: the stretch counts in it. `HOLD clk 1` there is rejected (`S-bus`): a HOLD's followers sample its midpoint
     rather than anchor on the edge, so they would keep the unstretched timeline.
   - **The chip never stretches as a target** (v1).
 
