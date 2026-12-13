@@ -46,6 +46,14 @@ make -B GATES=yes PDK_ROOT=/path/to/pdk
 Use Icarus for gate-level runs. It is 4-state, so it shows X propagation that
 Verilator's 2-state simulation hides. CI's `gl_test` job does the same.
 
+CI splits the slow suites (`gl_test`, `cosim_gl`, `test_fuzz`, `test16`) into shards with
+[shard.py](shard.py): shard `k` of `N` (`k` from 0, the matrix entry minus 1) runs every Nth test,
+then `test_inv`. To rerun a failed shard:
+
+```sh
+COCOTB_SHARD=2/8 make -B GATES=yes PDK_ROOT=/path/to/pdk COCOTB_TEST_MODULES=<the Makefile's list, with shard before test_inv>
+```
+
 If you wish to save the waveform in VCD format instead of FST format, edit tb.v
 to use `$dumpfile("tb.vcd");` and then run:
 
