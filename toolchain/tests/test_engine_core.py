@@ -370,3 +370,22 @@ def test_an_image_that_runs_past_its_last_word_halts_there():
     full = img(lambda d, ln: (d.li("r1", 5), d.halt()))
     e = run(Engine(replace(full, words=full.words[:1]), Role.P0), 40)
     assert e.halted and e.regs[1] == 5 and e.halt_cycle == 4 and [pc for pc, _ in e.starts] == [0]
+
+
+@pytest.mark.parametrize("word", [encode(Instr(Op.CRC, sub=0)), encode(Instr(Op.PROF, sub=7))],
+                         ids=["CRC", "PROF"])
+def test_unbuilt_crc_and_prof_halt_as_illegal(word):
+    """CRC and PROF aren't built (isa's status line): the chip halts on them as ILLEGAL, and so does
+    the model, which raised NotImplementedError (review #133). ILLEGAL sets a VIOL bit (isa §7), so
+    it is one of the model's violations."""
+    e = run(Engine(with_words([word, HALT]), Role.P0), 20)
+    assert e.starts == [(0, 2)]
+    assert [(ev.kind, ev.pc, ev.cycle) for ev in e.events] == [("ILLEGAL", 0, 2)]
+    assert e.halted and e.halt_cycle == 2 and e.events[0].violation
+
+
+def test_the_models_violations_are_the_viol_kinds():
+    """isa §7: every event kind but a bus exit sets a VIOL bit, so `violations` holds them all."""
+    from emu.cosim import EVENT_CODES
+    from emu.model.engine import VIOLATIONS
+    assert VIOLATIONS == set(EVENT_CODES) - {"BUS"}

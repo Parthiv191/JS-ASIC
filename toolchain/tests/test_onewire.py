@@ -304,3 +304,9 @@ def test_every_onewire_space_point_compiles():
     keys = sorted(spec.space)
     for values in itertools.product(*(spec.space[k] for k in keys)):
         compile_desc(spec.build(**dict(zip(keys, values))))
+
+
+def test_a_byte_count_of_0_is_refused():
+    """wbytes = 0 would wrap the 16-bit count to 65536 bytes (review #133)."""
+    with pytest.raises(ValueError, match="wbytes"):
+        get("onewire").build(wbytes=0)

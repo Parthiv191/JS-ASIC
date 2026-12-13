@@ -136,7 +136,7 @@ DBG_HALT):
 | 0x0000–0x000F | 1-byte registers |
 | VERSION | 0x01 |
 | STATUS | bit 0 boot_done (1 when no boot runs), 1 boot_err, 2 host_err, 3 mem2_busy, 4 testmode, 5 loopback |
-| RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it at a cycle boundary and releases its lines: what the last running cycle does all lands (its register write, `evt` and VIOL bits, pushes), and the stopped engine does nothing more (no step, push, capture record, VIOL bit or fuzz token). Its state stays readable. r0–r7 keep their values (`isa.md` §1). |
+| RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it at a cycle boundary and releases its lines: what the last running cycle does all lands (its register write, `evt` and VIOL bits, pushes), and the stopped engine does nothing more (no step, push, capture record, VIOL bit or fuzz token). Its state stays readable. r0–r7 keep their values (`isa.md` §1). A RUN write takes effect on a ph = 0 cycle (`isa.md` §4.0), so the last running cycle is always odd. |
 | SOFT_RESET | also clears that engine's RUN bit, so the engine is left stopped |
 | CAP_CTRL | bit 0 enable, bit 1 engine, bits [5:2] the Δt prescale exponent; `report_en` (Plus) isn't built yet. A write with enable set restarts the log |
 | IRQ | bit `e` = engine `e`, bit 2 = a fuzz unit finding; W1C. The IRQ pin is their OR |
@@ -144,6 +144,7 @@ DBG_HALT):
 | ERR pin | the OR of the VIOL bits under ERR_MASK (all bits until ERR_MASK is built) |
 | FIRST_VIOL_PC/KIND | re-arm when the host clears VIOL to 0 |
 | engine STATUS | bit 0 running, 1 halted, 2 TX full, 3 TX empty, 4 RX full, 5 RX empty |
+| PC, NOW (stopped) | after a RUN stop, PC is the last instruction that started, and NOW the tick after the last running cycle (the count of cycles from `s0`) |
 | FIFO counts | TX count in [2:0] (0–4), RX count in [7:4] (0–8); bit 3 reads 0 |
 | RXDATA | A word is its low byte, then its high byte, in one frame. The low byte's fetch (a byte ahead) takes the head word, or the next one in a pair-mode stream whose previous word is about to pop. The high byte reads that same word, which pops once the high byte's last bit has shifted out. If RX had no word for it, both bytes read 0 and nothing pops, even if the engine pushes during the read. A high byte with no low byte just before it reads 0 and pops nothing. |
 | REG_DATA | a write commits on the high byte |
@@ -152,8 +153,8 @@ DBG_HALT):
 | PINS | the synchronized value the engines see (§2's formula), so LOOPBACK can be checked from the host alone |
 | PIN_OE | what the chip drives, before the LOOPBACK mask |
 | read-only registers | writes are ignored and don't set host_err |
-| FZ_CTRL | bit 0 clear (§3; only with `MEM2_MODE` = 0), bit 1 reset: disarms, and clears the findings ring, FINDINGS_COUNT, the iteration count, `token_lost` and the IRQ. Reset doesn't reload the LFSR |
-| FZ_STATUS | bit 0 busy (the sequencer runs), 1 ready (a clear finished: with `MEM2_MODE` = 0 the FZ ops act, `isa.md` §4.6), 2 token_lost, 3 armed |
+| FZ_CTRL | bit 0 clear (§3; only with `MEM2_MODE` = 0), bit 1 reset: clears the findings ring, FINDINGS_COUNT, the iteration count, `token_lost` and the IRQ. Reset doesn't reload the LFSR. Both bits disarm the unit, and so does `MEM2_MODE` = 1: the unit is armed only while it is enabled (decisions 12-11; until devOps's RTL change, the chip keeps `armed` through both) |
+| FZ_STATUS | bit 0 busy (the sequencer runs), 1 ready (a clear finished: with `MEM2_MODE` = 0 the FZ ops act, `isa.md` §4.6), 2 token_lost, 3 armed (only while the unit is enabled, `isa.md` §4.6) |
 | FZ_MODE | bit 0 wire mode; bits [2:1] the bitmap size, 1K << size. Size 3 (8K) acts as 4K, since column 2 holds 4K bits with 32 slots |
 | LFSR_SEED | a byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half, so it shows the live state |
 | FINDING[k] | finding n (from 0) is FINDING[n & 1]; the newest is FINDING[(FINDINGS_COUNT − 1) & 1]. Bytes 0–1 the iteration, byte 2 the slot (0x3F: none), byte 3 [1:0] the kind (1 new, 2 hang, 3 hang not saved) |

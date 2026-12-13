@@ -12,14 +12,14 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from harness import GATES, CosimMismatch, cosim
+from harness import GATES, RUN_S0, CosimMismatch, cosim
 
 import fz   # after harness, which puts test/ (chip.py) on the path
 
 from emu.compiler import compile_desc
-from emu.cosim import Kind, pulse, replay, status
+from emu.cosim import Kind, cut, pulse, replay, status
 from emu.desc import Description
-from emu.isa import EDGE_LAT, F_IRQ, INF, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
+from emu.isa import EDGE_LAT, F_ABORT, F_IRQ, INF, U, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.hd44780 import NIBBLE as HD_NIBBLE, RS as HD_RS
@@ -42,11 +42,12 @@ def gl_one(roles):
 
 
 def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
-          fuzz=None):
+          fuzz=None, regs=None, evt=0):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
     `host` maps a party role to its host's TX words (the RTL's are written before RUN). `fuzz`:
-    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN."""
-    specs = [EngineSpec(img, role, fuzz=fuzz)]
+    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN. `regs`
+    and `evt`: what an earlier run left in the RTL's engine (isa §1, §4.1); the peers start clean."""
+    specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -55,6 +56,78 @@ def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), h
 
 def kinds(rep):
     return {ev.kind for ev in rep.trace.engines[0].events}
+
+
+# ---- reset: every flop reset, and the host's reset values ----------------------------------------
+# The SRAM macros aren't reset (architecture §2): their contents, and the nets that carry a word
+# read from them, are X until the first read.
+SRAM_X = ("user_project.col1_dout", "user_project.col2_dout", "user_project.g_fz.u_fz.m_dout",
+          "user_project.u_col1.dout", "user_project.u_col1.u_pm.rdata", "user_project.u_col2.dout",
+          "user_project.u_col2.u_pm.rdata", "user_project.u_eng0.sram_dout", "user_project.u_eng1.sram_dout")
+
+
+def x_signals(h, path: str, out: list[str]) -> list[str]:
+    """Every signal or memory word under `h` with an X or Z bit, but the SRAMs' (SRAM_X, u_sram)."""
+    from cocotb.handle import ArrayObject, HierarchyArrayObject, HierarchyObject, LogicArrayObject, LogicObject
+    for c in h:
+        name = f"{path}.{c._name}"
+        if name in SRAM_X or c._name == "u_sram":
+            continue
+        if isinstance(c, (LogicObject, LogicArrayObject)):
+            if not c.value.is_resolvable:
+                out.append(f"{name} = {c.value}")
+        elif isinstance(c, ArrayObject):
+            bad = [k for k, e in enumerate(c) if not e.value.is_resolvable]
+            if bad:
+                out.append(f"{name}[{bad[0]}] (and {len(bad) - 1} more)")
+        elif isinstance(c, (HierarchyObject, HierarchyArrayObject)):
+            x_signals(c, name, out)
+    return out
+
+
+@cocotb.test(skip=GATES)
+async def test_reset_state(dut):
+    """architecture §2: reset asserts asynchronously and every flop is reset. At power-on (so this
+    is the module's first test: after any other, every flop holds what that test left), with reset
+    asserted before the first clock edge: three cycles into the reset, and ten after it, no signal
+    in the chip has an X bit (an X is a flop the reset branch left out, which RTL sees as X and
+    silicon as a random value), but the SRAM macros' read data. Then the host's reset values
+    (architecture §4, isa §1): each engine's page reads 0 but STATUS, TX_EMPTY | RX_EMPTY, and
+    r0-r7 read 0. Every other test compares the page with one read after a reset, so a wrong
+    reset value would be the expected one there."""
+    from chip import CS_N, E_RX_EMPTY, E_STATUS, E_TX_EMPTY, ENG0, Host, get_reg
+    from cocotb.clock import Clock
+    from cocotb.triggers import Timer
+
+    if dut.rst_n.value.is_resolvable:
+        raise RuntimeError("test_reset_state must run first, at power-on: a test before it drove rst_n")
+    dut.ena.value = 1
+    dut.ui_in.value = CS_N   # as chip.reset: the straps 0
+    dut.uio_in.value = 0
+    dut.rst_n.value = 0
+    await Timer(5, unit="ns")   # reset asserted before the clock's first edge
+    cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
+    errs = []
+    await ClockCycles(dut.clk, 3)
+    await Timer(1, unit="ns")
+    errs += [f"in reset: {x}" for x in x_signals(dut.user_project, "user_project", [])]
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 10)
+    await Timer(1, unit="ns")
+    errs += [f"after reset: {x}" for x in x_signals(dut.user_project, "user_project", [])]
+    host = Host(dut)
+    want = [0] * 0x1D
+    want[E_STATUS] = E_TX_EMPTY | E_RX_EMPTY
+    for e in (0, 1):
+        page = await host.read(ENG0 + 0x100 * e, 0x1D)
+        if page != want:
+            errs.append(f"engine {e}'s page after reset: " + ", ".join(
+                f"{k:#04x}: {g:#04x}" for k, (g, w) in enumerate(zip(page, want)) if g != w) + " (want 0"
+                f" but STATUS {want[E_STATUS]:#04x})")
+        regs = [await get_reg(host, i, e) for i in range(8)]
+        if any(regs):
+            errs.append(f"engine {e}'s r0-r7 after reset: {[hex(r) for r in regs]}")
+    assert not errs, "\n  ".join(["after a reset:"] + errs[:20]) + (f"\n  ({len(errs)} in all)" if len(errs) > 20 else "")
 
 
 @cocotb.test()
@@ -200,6 +273,20 @@ async def test_cond_meas_timeout(dut):
     await cosim(dut, rep, Role.P1)
 
 
+@cocotb.test()
+async def test_cond_meas_clamp(dut):
+    """MEAS clamps at 0xFFFF (isa §4.2: min(max(m, 0), 0xFFFF)): an unbounded COND whose edge comes
+    70000 ticks after the window opens. No other test's latency reaches 16 bits, so a clamp to 0
+    survived RTL mutation testing."""
+    d = Description("measclamp", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    d.cond("fall", ln, owner="a", prof=d.profile("U", nom=20, min=0, max=INF), meas="r2")
+    d.halt()
+    rep = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 70_000, 400, 0)], max_ticks=80_000)
+    assert "TIMEOUT" not in kinds(rep) and cond_values(rep) == [0xFFFF] == [rep.trace.engines[0].regs[2]]
+    await cosim(dut, rep, Role.P1)
+
+
 def frame(msb=False, check=True, resync=False, kind="pp"):
     """A UART frame with register src/dst: LI r0 · COND fall · HOLD 0 · XFER 8 · HOLD 1 · MARK · HALT."""
     d = Description("frame", parties=("a", "b"))
@@ -224,6 +311,339 @@ def follower(**flags):
     where each of MSB, CHK and RESYNC changes what the RTL sees or must produce."""
     return model(frame(**flags), Role.P1, peer_clock=(49, 50), glitches=[Glitch(0, 72, 3, 0)])
 
+
+@cocotb.test()
+@cocotb.parametrize(nom=gl_one([0, 1]))
+async def test_cond_do_slack(dut, nom):
+    """isa §4.1-4.2: a bounded COND done with nom 0 may start ISSUE cycles after its tb, as it
+    follows a step, with no OVERRUN; with nom 1 the same start is late, so OVERRUN. Two such CONDs
+    after a COND FALL. No co-sim test did a bounded COND with nom 0 or 1: a mutant that gave nom 1
+    the slack survived RTL mutation testing."""
+    d = Description("slack", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    d.cond("fall", ln, owner="a", prof=d.profile("A", nom=10, min=10, max=10))
+    z = d.profile("Z", nom=nom, min=0, max=nom + 4)
+    d.cond("rise", ln, owner="a", prof=z)
+    d.cond("fall", ln, owner="a", prof=z)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P0, peers=False)
+    assert kinds(rep) == ({"OVERRUN"} if nom else set()), kinds(rep)   # the model first
+    await cosim(dut, rep, Role.P0)
+
+def reanchor_img(case: str):
+    """Bits accumulated since the anchor (a followed HOLD), a COND that times out, then a 4-bit
+    frame with CHK on x, its edges from a glitch. `follow`: a bounded COND FALL that nobody makes,
+    followed. `late_rise`: SCL held low, then a COND RISE on the stretch clock that starts past its
+    bound (after a RAW DELAY), done."""
+    d = Description("reanchor", parties=("a", "b"))
+    bit = d.profile("BIT", nom=12, min=11, max=13)
+    if case == "follow":
+        x = d.line("x", owner="a", idle=1)
+        d.hold(x, 1, owner="a", prof=bit)
+        d.cond("fall", x, owner="a", prof=d.profile("W", nom=10, min=0, max=14))
+        d.xfer(4, x, owner="a", prof=bit, src="zero", dst="r3", check=True)
+    else:
+        scl = d.line("scl", "od", owner="a", idle=1)
+        sda = d.line("sda", "od", owner="shared", idle=1)
+        x = d.line("x", owner="b", idle=1)
+        d.lane("L", sda, clk=scl, cpol=1, cpha=1, stretch=True)
+        d.hold(x, 1, owner="b", prof=bit)
+        d.hold(scl, 0, owner="a", prof=bit)
+        d.raw_delay(40)
+        d.cond("rise", scl, owner="a", prof=d.profile("H", nom=8, min=7, max=12))
+        d.xfer(4, x, owner="b", prof=bit, src="zero", dst="r3", check=True)
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["follow", "late_rise"]))
+async def test_cond_timeout_reanchors(dut, case):
+    """isa §4.1-4.3: a COND that times out without ABORT re-anchors at its new tb (tb + nom when
+    followed, now for a stretch wait) and drops the bits accumulated since the last anchor, so the
+    next frame's CHK windows count from there. The frame's edges come on time (a glitch, bits 1 and
+    2 low): no EDGE. A timeout that kept those bits, or the old anchor, logs EDGE twice (planted in
+    the model) and survived RTL mutation testing. The RTL: P1 following, P0 the clock owner."""
+    img = reanchor_img(case)
+    role, x = (Role.P1, 0) if case == "follow" else (Role.P0, 2)
+    tb = next(r.tb for r in model(img, role, peers=False).trace.engines[0].records if r.op == "COND")
+    rep = model(img, role, peers=False, glitches=[Glitch(x, tb + 12, 24, 0)])
+    # the model first: the frame read as sent; the OVERRUN is its late start, after the timeout
+    assert kinds(rep) == {"TIMEOUT", "OVERRUN"} and rep.trace.engines[0].regs[3] == 0b1001, kinds(rep)
+    await cosim(dut, rep, role)
+
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["unclocked", "clocked"]))
+async def test_fifo_src_empty(dut, case):
+    """isa §4.3: a data owner whose src = FIFO is empty. An unclocked XFER's owner (the RTL as P0)
+    waits for the word: none comes here, so it never starts. A clocked XFER's data owner that
+    doesn't own the clock (P1) can't wait: UNDERRUN, and it sends ONES. Every other co-sim test
+    writes its host words before RUN, so a mutant that swapped who waits survived RTL mutation
+    testing."""
+    d = Description("und", parties=("a", "b"))
+    if case == "clocked":
+        sck = d.line("sck", owner="a", idle=0)
+        dat = d.line("d", owner="b", idle=1)
+        lane = d.lane("L", dat, clk=sck, cpol=0, cpha=0)
+        d.xfer(8, lane, owner="b", prof=d.profile("H", nom=4, min=3, max=INF), src="fifo", dst="r1")
+    else:
+        x = d.line("x", owner="a", idle=1)
+        d.xfer(8, x, owner="a", prof=d.profile("BIT", nom=12, min=11, max=13), src="fifo", dst="r1")
+    d.halt()
+    role = Role.P1 if case == "clocked" else Role.P0
+    rep = model(compile_desc(d, check_timing=False), role, max_ticks=3000)
+    et = rep.trace.engines[0]
+    if case == "clocked":   # the model first
+        assert kinds(rep) == {"UNDERRUN"} and et.regs[1] == 0xFF and et.halted
+    else:
+        assert not et.events and not et.halted and [pc for pc, _ in et.starts] == [0]
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_master_runs_no_detector(dut):
+    """isa §4.7: the bus's master line's owner runs no detector. b owns CS (SELECT) and makes a
+    START and a STOP: P0 and MON detect both, and the RTL as P1 logs neither in EVT. Every other
+    co-sim program has P0 as the master, so a detector that ran in P1 survived RTL mutation testing."""
+    d = Description("mst", parties=("a", "b"))
+    d.bus("select", d.line("cs", owner="b", idle=1))
+    p = d.profile("W", nom=20, min=0, max=INF)
+    d.cond("start", owner="b", prof=p)
+    d.cond("stop", owner="b", prof=p)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P1)
+    ets = rep.trace.engines   # the model first: P1 detects nothing, the others both
+    assert ets[0].bus_events == [] and all([k for _, k in et.bus_events] == ["START", "STOP"] for et in ets[1:])
+    await cosim(dut, rep, Role.P1)
+
+@cocotb.test()
+async def test_xfer_owner_late(dut):
+    """isa §4.3: an unclocked XFER's owner that starts late (a RAW DELAY 30 after the COND that set
+    its tb) drives its overdue bits one a cycle, logging OVERRUN for each: bits 0-2 here, bit 3 on
+    time. r1 = 0b0101 makes every bit an edge, so the pins show when each went out. No co-sim test
+    started an owner's XFER late: a mutant that dropped that OVERRUN survived RTL mutation testing."""
+    d = Description("olate", parties=("a", "b"))
+    x = d.line("x", owner="a", idle=1)
+    d.li("r1", 0b0101)
+    d.cond("fall", x, owner="a", prof=d.profile("W", nom=10, min=10, max=10))
+    d.raw_delay(30)
+    d.xfer(4, x, owner="a", prof=d.profile("BIT", nom=12, min=11, max=13), src="r1", dst="discard")
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P0)
+    ov = [ev for ev in rep.trace.engines[0].events if ev.kind == "OVERRUN"]
+    late = [ev.measured for ev in ov]
+    # the model first: 3 late bits, less late each; each on the wire the cycle after its OVERRUN,
+    # then bit 3 later, on time (x's edges: the COND's fall, 4 bits)
+    assert kinds(rep) == {"OVERRUN"} and len(late) == 3 and late == sorted(late, reverse=True), late
+    edges = rep.trace.wire_edges[0]
+    assert len(edges) == 5 and edges[1:4] == [ev.cycle + 1 for ev in ov] and edges[4] > edges[3] + 1, edges
+    await cosim(dut, rep, Role.P0)
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_shared_step(dut, role):
+    """isa §2-3: a SHARED step is done by both parties and followed by MON: HOLD 0 then HOLD 1 on an
+    OD line, so P0 and P1 each pull it low (the other's pull alone would hold the wire, but the RTL's
+    own drive is compared) and MON drives nothing. No co-sim program had the RTL in a SHARED step: a
+    mutant that took SHARED for the reserved owner code survived RTL mutation testing."""
+    d = Description("shared", parties=("a", "b"))
+    ln = d.line("l", "od", owner="shared", idle=1)
+    p = d.profile("P", nom=20, min=20, max=20)
+    d.hold(ln, 0, owner="shared", prof=p)
+    d.hold(ln, 1, owner="shared", prof=p)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), role)
+    assert not kinds(rep) and [r.mode for r in rep.trace.engines[0].records] == ["follow" if role == Role.MON else "do"] * 2
+    await cosim(dut, rep, role)
+
+def stretch_rise(case: str):
+    """a clocks an OD SCL on a stretch lane (I2C-like, isa §4.3): COND FALL, COND RISE, then in
+    `stretch` b's 4-bit frame on x with CHK (0b1001: its first edge is bit 1's, on time), which a
+    follows on windows anchored at the RISE's real rise; else a BR TO in a's block (r5 := 1 if not
+    taken) and a COND FALL. `stretch`: MEAS r4, max INF; `timeout` and `abort`: MEAS r4, max H + 4,
+    and `abort` sets ABORT in the RISE's word (S-flags allows an unclocked ABORT only on a bus);
+    `late`: no MEAS, max H + 4, a RAW DELAY before the RISE, which then starts past its bound
+    (`late_abrt`: with ABORT)."""
+    d = Description("strise", parties=("a", "b"))
+    scl = d.line("scl", "od", owner="a", idle=1)
+    sda = d.line("sda", "od", owner="shared", idle=1)
+    x = d.line("x", owner="b", idle=1)
+    d.lane("L", sda, clk=scl, cpol=1, cpha=1, stretch=True)
+    prof = d.profile("H", nom=8, min=7, max=INF if case == "stretch" else 12)
+    d.abort_to("end")
+    with d.only("b"):
+        d.li("r6", 0b1001)
+    d.cond("fall", scl, owner="a", prof=prof)
+    late = case.startswith("late")
+    if late:
+        d.raw_delay(40)
+    d.cond("rise", scl, owner="a", prof=prof, **({} if late else {"meas": "r4"}))
+    if case == "stretch":
+        d.xfer(4, x, owner="b", prof=d.profile("BIT", nom=12, min=11, max=13), src="r6", dst="r3", check=True)
+    else:
+        with d.only("a"):   # `to` is the role's own (R2-branch); the next timed step clears it
+            d.br("ok", cond="to")
+            d.li("r5", 1)
+            d.label("ok")
+            d.nop()
+        d.cond("fall", scl, owner="a", prof=prof)
+    d.label("end")
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    if case in ("abort", "late_abrt"):
+        ws = list(img.words)
+        k = [i for i, w in enumerate(ws) if decode(w).op == Op.COND][1]
+        ws[k] = encode(replace(decode(ws[k]), flags=decode(ws[k]).flags | F_ABORT))
+        img = replace(img, words=ws)
+    return img
+
+
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["stretch", "timeout", "abort", "late", "late_abrt"]))
+async def test_cond_rise_stretch(dut, case):
+    """isa §4.3: a COND RISE done on a stretch lane's clock waits until it reads the clock 1 (a
+    target holding SCL low: a glitch here); its tb, MEAS and window anchor are the real rise, so a
+    frame that follows it is read on time. Held past max: TIMEOUT, 0xFFFF and `to` set, or with
+    ABORT a jump to abort_pc. A RISE that starts past its bound times out at once. The RTL is the
+    clock owner, the only role that waits. No co-sim test stretched a clock: RTL mutation testing
+    left this path's mutants alive."""
+    img = stretch_rise(case)
+    plain = model(img, Role.P0)
+    rise = plain.trace.wire_edges[0][1]
+    late = case.startswith("late")
+    rep = model(img, Role.P0, glitches=[] if late else [Glitch(0, rise, 9 if case == "stretch" else 60, 0)])
+    et = rep.trace.engines[0]
+    want = {"stretch": set(), "timeout": {"TIMEOUT"}, "abort": {"TIMEOUT", "ABORT"}, "late": {"OVERRUN", "TIMEOUT"},
+            "late_abrt": {"OVERRUN", "TIMEOUT", "ABORT"}}
+    assert kinds(rep) == want[case], kinds(rep)
+    # the model first: the rise 9 late, its tb 9 later than unstretched, MEAS counted to it (isa
+    # §4.3: e - tb), the frame read; or `to` set (BR TO taken)
+    if case == "stretch":
+        assert rep.trace.wire_edges[0][1] == rise + 9 and et.records[1].tb == plain.trace.engines[0].records[1].tb + 9
+        assert et.regs[4] == et.records[1].tb - et.records[0].tb > 8
+        assert et.regs[3] == 0b1001
+    elif case in ("timeout", "late"):
+        assert et.regs[5] == 0 and et.records[1].value == (0xFFFF if case == "timeout" else None)
+    await cosim(dut, rep, Role.P0)
+
+
+H_CLK = 4
+
+
+def clocked_xfer(check=False, abort=False, lo=H_CLK - 1, hi=INF):
+    """P0 (a) owns SCK and the data line, cpol 0 / cpha 0: LI r0 0x4B, LI r1 0x5A5A, an 8-bit XFER
+    r0 -> r1 (test_engine_clocked's `spi`), then b's BR TO over LI r5 1."""
+    d = Description("clk", parties=("a", "b"))
+    sck = d.line("sck", owner="a", idle=0)
+    dat = d.line("d", owner="a", idle=1)
+    lane = d.lane("L", dat, clk=sck, cpol=0, cpha=0)
+    half = d.profile("H", nom=H_CLK, min=lo, max=hi)
+    d.abort_to("end")
+    d.li("r0", 0x4B)
+    d.li("r1", 0x5A5A)   # a timeout writes no dst
+    d.xfer(8, lane, owner="a", prof=half, src="r0", dst="r1", check=check, abort=abort)
+    with d.only("b"):   # `to`, the role's own (R2-branch): r5 := 1 unless it is set
+        d.br("ok", cond="to")
+        d.li("r5", 1)
+        d.label("ok")
+        d.nop()
+    d.label("end")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+# case names of 10 characters at most: cocotb names a case by its value only then
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["phase", "phase_abrt", "to_start", "to_edge", "to_abort", "edge_wins"]))
+async def test_clocked_follower_checks(dut, case):
+    """isa §4.3, the RTL a clocked XFER's follower (P1). With CHK, a 1-tick pulse on SCK mid-byte
+    makes phases below min - QUANT: CLK_PHASE (with ABORT, abort_pc). Bounded by max, no clock at
+    all, or SCK held from its first trailing edge on, is a TIMEOUT counted from the start or from
+    that edge: no dst (with ABORT, abort_pc). An edge in the cycle max runs out wins. The model's
+    cases (test_engine_clocked), which no co-sim test ran: RTL mutation testing left their paths'
+    mutants alive."""
+    phase = case.startswith("phase")
+    img = clocked_xfer(check=phase, abort=case in ("phase_abrt", "to_abort"), lo=H_CLK if phase else H_CLK - 1,
+                       hi=5 if case == "edge_wins" else H_CLK + 2)
+    sck = model(img, Role.P1).trace.wire_edges[0]   # [0] the start-up drive, then rise, fall, ...
+    glitches = ([Glitch(0, sck[4] + 1, 1, 1)] if phase else
+                [Glitch(0, sck[1] + H_CLK, 400, 1)] if case == "to_edge" else [])
+    rep = model(img, Role.P1, peers=case not in ("to_start", "to_abort"), glitches=glitches)
+    want = {"phase": {"CLK_PHASE"}, "phase_abrt": {"CLK_PHASE", "ABORT"}, "to_start": {"TIMEOUT"},
+            "to_edge": {"TIMEOUT"}, "to_abort": {"TIMEOUT", "ABORT"}, "edge_wins": set()}
+    assert kinds(rep) == want[case], kinds(rep)
+    timeout = next((ev.cycle for ev in rep.trace.engines[0].events if ev.kind == "TIMEOUT"), None)
+    # the model first: max + QUANT + 1 (8) after the start (6, after two LIs), or after the first
+    # rise, driven at 6 + H, is seen
+    assert timeout == {"to_start": 6 + 8, "to_abort": 6 + 8, "to_edge": 6 + H_CLK + EDGE_LAT + 8}.get(case)
+    regs = rep.trace.engines[0].regs   # no dst on a timeout, and `to` set; else the byte and r5 = 1
+    if case in ("to_start", "to_edge"):
+        assert regs[1] == 0x5A5A and regs[5] == 0
+    elif case == "edge_wins":
+        assert regs[1] == 0x4B and regs[5] == 1
+    await cosim(dut, rep, Role.P1)
+
+
+def stretch_xfer(hi=INF, abort=False, pp=False):
+    """a clocks 8 bits on an OD SCL with stretch (I2C-like: cpol 1, cpha 1): ONES on a shared OD
+    SDA, or with `pp` r0 = 0xA54B on a push-pull line of a's (which a doesn't sample); into r4
+    (0x5A5A before), then a BR TO over LI r5 1 in a's block."""
+    d = Description("stx", parties=("a", "b"))
+    scl = d.line("scl", "od", owner="a", idle=1)
+    sda = d.line("sd", owner="a", idle=1) if pp else d.line("sda", "od", owner="shared", idle=1)
+    lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1, stretch=True)
+    prof = d.profile("H", nom=8, min=7, max=hi)
+    d.abort_to("end")
+    d.li("r0", 0xA54B)
+    d.li("r4", 0x5A5A)   # a timeout writes no dst
+    d.xfer(8, lane, owner="a", prof=prof, src="r0" if pp else "ones", dst="r4", abort=abort)
+    with d.only("a"):    # `to`, the role's own (R2-branch): r5 := 1 unless it is set
+        d.br("ok", cond="to")
+        d.li("r5", 1)
+        d.label("ok")
+        d.nop()
+    d.label("end")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["shift", "shift_pp", "sample", "last", "last_pp", "timeout", "abort"]))
+async def test_xfer_stretch(dut, case):
+    """isa §4.3, the RTL the clock owner of a stretch lane: a target holding SCL low after a release
+    mid-byte (a glitch) shifts the rest of the step and its tb, and after the last release the step
+    ends at the real rise (`last`; `last_pp` on a push-pull data line, where a samples nothing, so
+    only the wait holds it, and the value is r0's low 8 bits); held past max, counted from the
+    previous edge, a TIMEOUT: no dst and `to` set (with ABORT, abort_pc). `shift_pp`: each launch
+    after the stretch moves with its edge (on the wire). `sample`: the target pulls SDA low before
+    the release and lets it go while it holds SCL, as an I2C target does, and the owner samples
+    that bit when it sees the real rise, so it reads 1: a mutant that sampled at the planned time
+    survived every other co-sim test (found by #143's review)."""
+    pp = case in ("shift_pp", "last_pp")
+    img = stretch_xfer(hi=12 if case in ("timeout", "abort") else INF, abort=case == "abort", pp=pp)
+    plain = model(img, Role.P0)
+    k = 15 if case.startswith("last") else 5   # SCL's edges: the first fall, then rise, fall, ...: 15 the last release
+    rel = plain.trace.wire_edges[0][k]
+    sda_dip = [Glitch(1, rel - 4, 10, 0)] if case == "sample" else []
+    rep = model(img, Role.P0, glitches=[Glitch(0, rel, 40 if case in ("timeout", "abort") else 10, 0)] + sda_dip)
+    want = {"timeout": {"TIMEOUT"}, "abort": {"TIMEOUT", "ABORT"}}
+    assert kinds(rep) == want.get(case, set()), kinds(rep)
+    et = rep.trace.engines[0]
+    # the model first: the release and all after it 10 late; the step's tb the real last rise; no dst
+    if case not in ("timeout", "abort"):
+        assert rep.trace.wire_edges[0][k] == rel + 10 and et.regs[4] == (0x4B if pp else 0xFF)
+        assert et.regs[5] == 1
+        tbs = [next(r.tb for r in t.trace.engines[0].records if r.op == "XFER") for t in (plain, rep)]
+        assert tbs[1] == tbs[0] + 10, tbs
+    if case == "shift_pp":   # a's launches on its own line: those after the release 10 later, the rest not
+        sd0, sd1 = plain.trace.wire_edges[1], rep.trace.wire_edges[1]
+        assert len(sd0) == len(sd1) and any(e > rel for e in sd0)
+        assert sd1 == [e + 10 if e > rel else e for e in sd0], (sd0, sd1)
+    elif case == "sample":   # the dip alone, unstretched, is in the sample's window: bit 2 reads 0
+        assert model(img, Role.P0, glitches=sda_dip).trace.engines[0].regs[4] == 0xFB
+    elif case == "timeout":
+        assert et.regs[4] == 0x5A5A and et.regs[5] == 0
+    await cosim(dut, rep, Role.P0)
 
 @cocotb.test()
 @cocotb.parametrize(msb=[False, True], check=[False, True], resync=[False, True])
@@ -846,6 +1266,20 @@ async def test_illegal(dut):
 
 
 @cocotb.test()
+async def test_raw_delay_0(dut):
+    """isa §4.1: RAW DELAY 0 takes U, as RAW DELAY 1 does (raw words: the compiler doesn't emit 0).
+    The harness compares when ACT falls at the HALT; a mutant that waited 4096 cycles for a 0
+    survived RTL mutation testing."""
+    words = [Instr(Op.RAW, sub=RawOp.DELAY, operand=0), Instr(Op.RAW, sub=RawOp.DELAY, operand=0),
+             Instr(Op.RAW, sub=RawOp.DELAY, operand=1), Instr(Op.HALT)]
+    img = replace(frame(), words=[encode(i) for i in words], debug={})
+    rep = model(img, Role.P0, peers=False)
+    starts = [c for pc, c in rep.trace.engines[0].starts if pc < 4]
+    assert [b - a for a, b in zip(starts, starts[1:])] == [U, U, U], starts   # the model first
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test()
 async def test_mark_irq(dut):
     """isa §4.5, §7: a MARK with IRQ raises the IRQ pin and latches its id, a later one's id
     replaces it, and a MARK without IRQ changes neither; the harness compares IRQ_ID and the pin.
@@ -881,29 +1315,41 @@ RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 # at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
 RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
 RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12"))
+# added to every family's first seed, so a run can draw programs no push has run (#133): a
+# nightly sets a new one; a failure names its recipe seed, and the same base reruns it
+SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
 
 
-def random_case(k: int, family: str = "lines", lead: bool = False):
+def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | None = None, start=None):
     """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
     before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
     are declared in an order and put on pins both drawn from the seed, so the RTL's line indices and
     line-to-pin map vary (the model's don't matter: `test_gen.py` checks it). `lead`:
-    only recipes with lead blocks, from seed 50000 + 1000 k (about one in forty compiles, so the
-    first accepted recipe is almost never one), and only runs where a bus exit to abort_pc is taken:
-    by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven)."""
-    from emu.gen.check import FAMILIES, compile_recipe
+    only recipes with lead blocks, from seed 50000 + 1000 k (in the i2c family about one in forty
+    compiles, so the first accepted recipe is almost never one; spi_lead has nothing else), and only
+    runs where a bus exit to abort_pc is taken: by the RTL's role, or for P0 (SCL's or CS's owner,
+    which takes none) by a peer (i2c: about one in seven); for spi_lead's P1 on even k, one where
+    the RTL leaves by its own block instead (it follows the STOP away: no bus exit).
+    `role` overrides k mod 3. `start` = (regs, evt, kept): the RTL's engine starts with what an
+    earlier run left, its TX FIFO holding `kept` before this run's words (4 in all)."""
+    from emu.gen.check import FAMILIES, compile_recipe, ran_own_exit
     random_recipe = FAMILIES[family]
-    role = (Role.P0, Role.P1, Role.MON)[k % 3]
+    role = role if role is not None else (Role.P0, Role.P1, Role.MON)[k % 3]
+    own = family == "spi_lead" and role == Role.P1 and k % 2 == 0
+    regs, evt, kept = start or (None, 0, [])
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
 
-    def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
-        return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
-                             for f in r.frames if f.owner == party)
+    def words_needed(r) -> int:  # an upper bound: every frame runs, every loop (a spi_lead retry: twice)
+        d2 = r.lines[r.lane.data2].owner if r.lane is not None and r.lane.data2 is not None else None
+        reps = 2 if family == "spi_lead" else r.loops
+        return reps * sum((sum(p[0] == "pop" for p in f.prep) if f.owner == party else 0)
+                          + (f.src == "fifo" and (f.owner == party or f.kind == "clocked" and d2 == party))
+                          for f in r.frames)   # on a duplex lane data2's owner sends `src` too
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
-    seed = 50000 + 1000 * k if lead else 1000 + 100 * k
+    seed = SEED_BASE + (50000 + 1000 * k if lead else 1000 + 100 * k)
     while True:
         r = random_recipe(seed)
         if not lead or r.abort is not None:
@@ -919,8 +1365,10 @@ def random_case(k: int, family: str = "lines", lead: bool = False):
                 peer = (lo, 1000) if k % 2 else (1, 1)
                 words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
                          for p in (Role.P0, Role.P1)}
-                rep = model(img, role, peer, host=words, max_ticks=400_000)
-                if not lead or bus_exit(rep):
+                if role in words:
+                    words[role] = list(kept) + words[role][:4 - len(kept)]
+                rep = model(img, role, peer, host=words, max_ticks=400_000, regs=regs, evt=evt)
+                if not lead or (ran_own_exit(rep.image, rep.trace.engines[0]) if own else bus_exit(rep)):
                     return r, rep, role
         seed += 1
 
@@ -938,7 +1386,7 @@ def random_both_case(k: int):
     def words_needed(r, party) -> int:  # an upper bound: every frame runs, every loop
         return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == party)
-    seed = 3000 + 100 * k
+    seed = SEED_BASE + 3000 + 100 * k
     while True:
         r = random_recipe(seed)
         img, rejected = compile_recipe(r)
@@ -967,7 +1415,7 @@ def random_fz_case(k: int):
     events while armed (the unit's event mask) and its tokens change."""
     from emu.gen.check import compile_recipe
     from emu.gen.randdesc import random_fz_recipe
-    seed = 7000 + 100 * k
+    seed = SEED_BASE + 7000 + 100 * k
     while True:
         r = random_fz_recipe(seed)
         need = r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
@@ -1064,6 +1512,21 @@ async def test_random_bus_program(dut, k):
     await cosim(dut, rep, role)
 
 
+RANDOM_SPI_RUNS = int(os.environ.get("COSIM_RANDOM_SPI", "1" if GATES else "12"))
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_SPI_RUNS)))
+async def test_random_spi_program(dut, k):
+    """A random SPI program (emu/gen's spi family: a SELECT bus on CS, a duplex lane, MISO gated
+    or not, every clock mode) in one role: the RTL's SELECT detector, duplex XFERs and gated MISO
+    against the model's. COSIM_RANDOM_SPI sets the count."""
+    r, rep, role = random_case(k, "spi")
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too
+
+
 @cocotb.test()
 @cocotb.parametrize(k=list(range(RANDOM_LEAD_RUNS)))
 async def test_random_lead_program(dut, k):
@@ -1076,6 +1539,85 @@ async def test_random_lead_program(dut, k):
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)
+
+
+RANDOM_SPI_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_SPI_LEAD", "6"))
+
+
+@cocotb.test()
+@cocotb.parametrize(k=[1] if GATES else list(range(RANDOM_SPI_LEAD_RUNS)))   # at gate level P1, which exits
+async def test_random_spi_lead_program(dut, k):
+    """A random SPI program with lead blocks (emu/gen's spi_lead family) in one role, where a bus
+    exit is taken: the controller's block ends a transaction early with its STOP, and the others,
+    in the XFER after the block, take it as a SELECT bus exit (MISO's gate shut) back to abort_pc,
+    the transaction's START again or the next one's. On k = 4 the RTL, as P1, leaves by its own
+    block instead, following the STOP away while the controller finishes alone.
+    COSIM_RANDOM_SPI_LEAD sets the count (1 at gate level, k = 1)."""
+    from emu.gen.check import ran_own_exit
+    r, rep, role = random_case(k, "spi_lead", lead=True)
+    assert r.abort is not None and (any(ev.kind == "BUS" for et in rep.trace.engines for ev in et.events)
+                                    or ran_own_exit(rep.image, rep.trace.engines[0]))
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too
+
+
+RANDOM_STOP_RUNS = int(os.environ.get("COSIM_RANDOM_STOP", "2" if GATES else "16"))
+
+
+def _visible(c):
+    """What the host reads of model engine 0 in a cut run (`emu.cosim.cut`), but PC, NOW and TB."""
+    et = c.trace.engines[0]
+    return et.regs, et.rx, et.tx_left, et.evt, [(ev.kind, ev.pc) for ev in et.events]
+
+
+def random_stop_case(k: int):
+    """The k-th RUN stop case: a random program as `random_case` draws them (the lines family for
+    k mod 8 in 0-3, the I2C family for 4-7, from seeds past the ones test_random_program and
+    test_random_bus_program use), and the tick at which the host writes RUN 0. The harness's write
+    stops the engine RUN_S0 or RUN_S0 + 1 ticks after it starts (the same host write as RUN 1's): a
+    RUN write takes effect on a ph = 0 cycle (isa §4.0), so the first stopped cycle has an even
+    tick. On even k the tick is drawn from the run, so the stop mostly lands inside a timed step.
+    On odd k it is aimed at a cycle that changes what the host reads (a register write, a push, a
+    pop, an event): on k mod 4 = 1 the last running cycle is one, where a write still in flight
+    would be lost; on k mod 4 = 3 the first stopped cycle is, where a stopped engine that still
+    acts would show. Returns the tick the stop must land at for aimed cases, or else None."""
+    rng = random.Random(9000 + k)
+    j = k
+    while True:
+        family = ("lines", "i2c")[k // 4 % 2]
+        r, rep, role = random_case(RANDOM_RUNS + RANDOM_BUS_RUNS + j, family)
+        et = rep.trace.engines[0]
+        end = min(rep.trace.ticks, et.halt_cycle if et.halt_cycle is not None else rep.trace.ticks)
+        hi = end - RUN_S0 - 2
+        if hi > 10:
+            if k % 2 == 0:
+                return r, rep, role, rng.randint(3, hi), None
+            last = k % 4 == 1                    # aim the last running cycle, or the first stopped one
+            cands = sorted({now + d for _, now in et.starts for d in (0, 1)} | {rec.cycle for rec in et.records})
+            cands = [t for t in cands if t % 2 == (1 if last else 0) and RUN_S0 + 4 <= t <= end - 2]
+            rng.shuffle(cands)
+            for t in cands[:60]:
+                if _visible(cut(rep, t)) != _visible(cut(rep, t + 1)):   # cycle t changes it
+                    aim = t + 1 if last else t
+                    return r, rep, role, aim - RUN_S0, aim
+        j += 50
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_STOP_RUNS)))
+async def test_random_stop(dut, k):
+    """A random program stopped by the host mid-run (RUN 1 -> 0, architecture §4's RUN row): what
+    the RTL shows after the stop must be the model's state cut after the last cycle it ran
+    (`emu.cosim.cut`): its pulses, pins and ACT up to there, every line released after, and r0-r7,
+    the FIFOs, VIOL, FIRST_VIOL, IRQ_ID, EVT, PC, NOW and TB. On odd k the stop is aimed so that
+    the last running cycle, or the first stopped one, changes what the host reads.
+    COSIM_RANDOM_STOP sets the count."""
+    r, rep, role, stop_at, aim = random_stop_case(k)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    end = await cosim(dut, rep, role, stop_at=stop_at)
+    assert aim is None or end == aim, f"the stop landed at tick {end}, not the aimed {aim}: has the host write's timing changed?"
 
 
 # ---------------------------------------------------------------- known gaps (README §3): none open
@@ -1259,3 +1801,251 @@ async def test_fuzz_campaign_loops_on_the_chip(dut):
     assert not bad, bad
     dut._log.info(f"{LOOP_ITERS} iterations: {st.new} new, {st.saves} saves, {st.hangs} hangs, "
                   f"coverage {unit.coverage}, all as the model")
+
+
+# ---- the capture writer on, under random programs --------------------------------------------
+CAPTURE_RUNS = int(os.environ.get("COSIM_CAPTURE", "1" if GATES else "12"))
+MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x0A, 0x10, 0x12, 0x14   # global registers (architecture §4)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(CAPTURE_RUNS)))
+async def test_random_program_captured(dut, k):
+    """A random program (lines and I2C in turn, a monitor or a follower) with the capture writer
+    on engine 0 (MEM2_MODE 1, CAP_CTRL with a Δt shift of k mod 3). Besides every co-sim check,
+    column 2's records and CAP_LOST must be the model's (emu/capture.py; isa §7, architecture §7),
+    as the board's debug layer checks them for two library cases. The first record's Δt counts
+    from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it."""
+    from chip import COL2
+    from emu.capture import T_TIME_EXT, parse, records, same
+    family, role, shift = ("lines", "i2c")[k % 2], (Role.MON, Role.P1)[k // 2 % 2], k % 3
+    j = 300 + k
+    while True:   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
+        r, rep, role = random_case(j, family, role=role)   # the model can't place
+        try:
+            want, want_lost = records(rep.trace, 0, rep.image, role, shift)
+            if want:
+                break
+        except ValueError:
+            pass
+        j += 100
+
+    async def before(host):
+        await host.write(MEM2_MODE, [1])
+        await host.write(CAP_CTRL, [1 | shift << 2])   # enable, engine 0
+
+    async def after(host):
+        await host.write(CAP_CTRL, [0])
+        b = await host.read(CAP_COUNT, 2)
+        n = b[0] | b[1] << 8
+        raw = bytes(await host.read(COL2, 4 * n)) if n else b""
+        got = parse(int.from_bytes(raw[4 * i:4 * i + 4], "little") for i in range(n))
+        while got and got[0][0] == T_TIME_EXT:
+            got.pop(0)
+        b = await host.read(CAP_LOST, 2)
+        lost = b[0] | b[1] << 8
+        await host.write(MEM2_MODE, [0])
+        if same(got, want) and lost == want_lost:
+            return []
+        return [f"records (CAP_LOST {lost}): {got}", f"the model's (CAP_LOST {want_lost}): {want}"]
+
+    await cosim(dut, rep, role, before_run=before, after_run=after)
+    dut._log.info(f"recipe {r.seed} as {role.name}: {len(want)} records, CAP_LOST {want_lost}, shift {shift}")
+
+
+# ---- programs back to back: no reset between runs, as the board runs them --------------------
+B2B_RUNS = int(os.environ.get("COSIM_B2B", "4"))
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(k=list(range(B2B_RUNS)))
+async def test_back_to_back(dut, k):
+    """Three random programs one after another with no reset between, as the board and a host run
+    them, from the lines and I2C families in turn. What a run leaves carries into the next (isa §1, §4.1, §4.5, architecture §4): r0-r7,
+    `evt` (the bus flags included), the TX words it didn't pop and IRQ_ID. The model starts each
+    run from what the last one left; the host stops the engine and clears VIOL and IRQ between.
+    I2C runs play the target, the others P0 and P1 in turn (a monitor pops nothing, so the FIFO's
+    words would outlive it).
+    Every other co-sim test resets first, so none checks that the chip keeps exactly this state
+    and nothing else: a pending let-go, a bus detector's or a FIFO's state left from the last run."""
+    regs, evt, kept, irq_id = None, 0, [], 0
+    for j in range(3):
+        family = ("i2c", "lines")[(k // 2 + j) % 2]
+        # an I2C target, so its detector's START and STOP flags can carry in evt
+        role = Role.P1 if family == "i2c" else (Role.P0, Role.P1)[(k + j) % 2]
+        r, rep, role = random_case(200 + 3 * k + j, family, role=role, start=(regs, evt, kept))
+        assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+        await cosim(dut, rep, role, fresh=j == 0, tx_kept=len(kept), irq_id_kept=irq_id)
+        et = rep.trace.engines[0]
+        regs, evt = tuple(et.regs), et.evt
+        kept = list(rep.tx[len(rep.tx) - et.tx_left:]) if et.tx_left else []
+        st = status(rep.trace, 0, rep.image)
+        irq_id = st.irq_id if st.irq else irq_id
+        dut._log.info(f"run {j}: {family} recipe {r.seed} as {role.name}, then r0-r7 {[hex(v) for v in regs]}, "
+                      f"evt {evt:#04x}, {len(kept)} TX words kept, IRQ_ID {irq_id:#05x}")
+
+
+def select_cs(name: str):
+    d = Description(name, parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    u = d.line("u", owner="a", idle=1)
+    d.bus("select", cs)
+    return d, cs, u
+
+
+@cocotb.test(skip=GATES)
+async def test_back_to_back_flags(dut):
+    """What only a run after a run shows (isa §4.1, §4.5, §4.7). Run A: a followed FALL on a line
+    nobody drives times out (`evt` TIMEOUT), a glitch on CS that no step follows leaves START and
+    STOP set, and a MARK with IRQ leaves IRQ_ID. Run B, with no reset: RAW EVT reads all three, and
+    a followed START completes at once (m = 0) on the kept flag, where after a reset it would wait
+    for an edge that never comes. IRQ_ID still reads A's id (only the IRQ was cleared). The random
+    programs above never leave an `evt` bit or an IRQ_ID."""
+    d, cs, u = select_cs("flags_a")
+    d.cond("fall", u, owner="a", prof=d.profile("T", nom=10, min=0, max=30))
+    d.raw_delay(300)
+    d.mark(0x123, irq=True)
+    d.halt()
+    rep_a = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 60, 40, 0)])
+    ea = rep_a.trace.engines[0]
+    assert ea.evt == 0b111 and status(rep_a.trace, 0, rep_a.image).irq_id == 0x123, (ea.evt, ea.events)
+    await cosim(dut, rep_a, Role.P1)
+    d, cs, u = select_cs("flags_b")
+    d.raw_evt("r2", 0)
+    d.cond("start", owner="a", prof=d.profile("W", nom=60, min=0, max=INF), meas="r1")
+    d.halt()
+    rep_b = model(compile_desc(d), Role.P1, peers=False, regs=tuple(ea.regs), evt=ea.evt)
+    eb = rep_b.trace.engines[0]
+    assert eb.halted and eb.regs[1:3] == [0, 0b111] and eb.records[0].tb == 0, (eb.regs, eb.records)
+    await cosim(dut, rep_b, Role.P1, fresh=False, irq_id_kept=0x123)
+
+
+# ---- SOFT_RESET: the engine as a reset left it ------------------------------------------------
+def soft_reset_programs():
+    """Run A leaves everything SOFT_RESET clears (isa §1, §4.1, §4.5; architecture §4, §5): r3,
+    r4 and r7 set, `evt` START, STOP, TIMEOUT and OVERFLOW, IRQ_ID and the engine's IRQ, VIOL and
+    FIRST_VIOL, a full RX FIFO, 2 TX words left, and pin v driven high (b's push-pull line, at
+    idle from RUN), most of it before a 2000-cycle delay, so a SOFT_RESET can land in it. Run B
+    reads `evt` into r2 and halts. A is run with the host's 3 TX words."""
+    def lines(name):
+        d, cs, u = select_cs(name)
+        return d, cs, u, d.line("v", owner="b", idle=1)
+
+    d, cs, u, v = lines("soft_reset_a")
+    d.li("r3", 0x5A5A)
+    d.li("r7", 0x00FF)
+    d.cond("fall", u, owner="a", prof=d.profile("T", nom=10, min=0, max=30))
+    d.pop("r4")          # after the timed steps (a POP can stall: T5-stall)
+    for _ in range(9):   # RX holds 8: the 9th overflows
+        d.push("r3")
+    d.raw_delay(2000)
+    d.mark(0x2C5, irq=True)
+    d.halt()
+    rep_a = model(compile_desc(d), Role.P1, peers=False, glitches=[Glitch(0, 60, 40, 0)],
+                  host={Role.P1: [0x1111, 0x2222, 0x3333]})
+    d, cs, u, v = lines("soft_reset_b")
+    d.raw_evt("r2", 0)
+    d.li("r1", 7)
+    d.halt()
+    rep_b = model(compile_desc(d), Role.P1, peers=False)
+    return rep_a, rep_b
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(k=[0, 1, 2, 3])
+async def test_soft_reset(dut, k):
+    """SOFT_RESET clears the engine's state and FIFOs and its RUN bit (architecture §4, §5; isa §1:
+    r0-r7, `evt`, IRQ_ID). Run A (soft_reset_programs) leaves every piece of that state set and
+    halts (the harness has read RX out); SOFT_RESET then: from the write on, the pins are never
+    driven beyond what A drove, and are all released after it; the engine's page reads as after a
+    chip reset; r0-r7 read 0; RUN, IRQ and the ERR and IRQ pins read 0. Run B, with no chip reset,
+    must then match the model run from a fresh engine. Then A runs again and SOFT_RESET lands
+    mid-run, at 4 alignments by k (in A's delay: pin v driven, the RX FIFO full, 2 TX words left),
+    with the same checks, and B runs again.
+    The other co-sim tests never SOFT_RESET; devOps's test_soft_reset_leaves_other_engine compares
+    the page, but after a run with no `evt` bit, IRQ or violation."""
+    from chip import E_FIFO_COUNTS, E_ROLE, E_RUNNING, E_STATUS, E_TXDATA, ENG0, IRQ, RUN, SOFT_RESET, Host, \
+        eng_read, get_reg
+    from cocotb.triggers import RisingEdge
+
+    rep_a, rep_b = soft_reset_programs()
+    ea, st = rep_a.trace.engines[0], status(rep_a.trace, 0, rep_a.image)
+    assert ea.halted and ea.evt == 0b10111 and st.irq and st.irq_id == 0x2C5 and st.viol and len(ea.rx) == 8, \
+        (ea.evt, st, ea.events)
+    assert ea.tx_left == 2 and all(ea.regs[i] for i in (3, 4, 7)), (ea.tx_left, ea.regs)
+    page = []
+
+    async def before(host):
+        page.append(await host.read(ENG0, 0x1D))
+
+    async def soft_reset(host, when):
+        oe = []
+        stop = []
+
+        async def watch():
+            while not stop:
+                await RisingEdge(dut.clk)
+                oe.append(int(dut.uio_oe.value))
+
+        before_oe = int(dut.uio_oe.value)
+        if not before_oe:
+            raise RuntimeError(f"{when}: no pin driven before the SOFT_RESET: no case")
+        w = cocotb.start_soon(watch())
+        await host.write(SOFT_RESET, [1])
+        await ClockCycles(dut.clk, 4)
+        stop.append(True)
+        await w
+        errs = []
+        extra = next(((n, x) for n, x in enumerate(oe) if x & ~before_oe), None)
+        if extra is not None:
+            errs.append(f"uio_oe {extra[1]:#04x} at clk {extra[0]} of the SOFT_RESET write: more than the "
+                        f"{before_oe:#04x} driven before it")
+        if oe[-1]:
+            errs.append(f"uio_oe {oe[-1]:#04x} after the SOFT_RESET")
+        got = await host.read(ENG0, 0x1D)
+        if got != page[0]:
+            errs.append(f"engine 0's page {[hex(b) for b in got]}, after a chip reset {[hex(b) for b in page[0]]}")
+        regs = [await get_reg(host, i) for i in range(8)]
+        if any(regs):
+            errs.append(f"r0-r7 {[hex(r) for r in regs]}")
+        run, irq = (await host.read(RUN, 1))[0], (await host.read(IRQ, 1))[0]
+        uo = int(dut.uo_out.value)
+        if run or irq or uo & 0b110:
+            errs.append(f"RUN {run:#x}, IRQ {irq:#x}, (ERR, IRQ) pins {((uo >> 2) & 1, (uo >> 1) & 1)}")
+        if errs:
+            raise CosimMismatch(f"{when}:\n  " + "\n  ".join(errs))
+
+    await cosim(dut, rep_a, Role.P1, before_run=before)
+    host = Host(dut)
+    await soft_reset(host, "SOFT_RESET after run A halted")
+    await cosim(dut, rep_b, Role.P1, fresh=False)
+    # A again, after B (stopped first: a 0 -> 1 RUN starts it), and SOFT_RESET mid-run
+    await host.write(RUN, [0])
+    for addr, data in rep_a.image.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+    await host.write(ENG0 + E_TXDATA, [b for w in rep_a.tx for b in (w & 0xFF, w >> 8)], pair=True)
+    await host.write(RUN, [1])
+    await ClockCycles(dut.clk, 100 + 3 * k)
+    running, counts = await eng_read(host, E_STATUS) & E_RUNNING, await eng_read(host, E_FIFO_COUNTS)
+    if not running or counts != 2 | 8 << 4:
+        raise RuntimeError(f"k={k}: running {running}, FIFO counts {counts:#04x} before the SOFT_RESET: no case")
+    await soft_reset(host, f"SOFT_RESET mid-run (k={k})")
+    await cosim(dut, rep_b, Role.P1, fresh=False)
+    dut._log.info(f"SOFT_RESET after a halt and mid-run (k={k}): pins, the page, r0-r7, RUN, IRQ and the pins "
+                  f"read as after a reset, and run B matches a fresh engine both times")
+
+
+# ---------------------------------------------------------------- last: tb.v's invariants
+@cocotb.test(skip=GATES)
+async def test_no_invariant_fired(dut):
+    """Last in the module: none of tb.v's always-on invariants (test/test_inv.py's rules, on both
+    engines every cycle) fired in any co-sim test before this one, the random programs included.
+    The RTL suite checks them over its own tests; until this, co-sim ran them unread."""
+    bad = []
+    for e in (dut.u_inv.u_e0, dut.u_inv.u_e1):
+        if int(e.n.value):
+            codes = [c for c in range(16) if int(e.codes.value) >> c & 1]
+            bad.append(f"{e._name}: {int(e.n.value)} hits of rules {codes}, the first rule "
+                       f"{int(e.first_code.value)} at {int(e.first_t.value)}")
+    assert not bad, "; ".join(bad) + " (grep the log for INV)"
