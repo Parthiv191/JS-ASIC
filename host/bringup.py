@@ -20,6 +20,7 @@
     python bringup.py --port COM5 monitor --link uart   # F8: follow a link (uart, spi, i2c)
     python bringup.py --port COM5 debug    # F10: the capture log, DBG_HALT and readback (LOOPBACK)
     python bringup.py --port COM5 measure --n 6 --widths 10,100,1000   # F9: pulse widths on JB pin 1
+    python bringup.py --port COM5 measure-latency --n 6   # F9: a device's answers to JB pin 2, on JB pin 1
 
 Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
 first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
@@ -1017,17 +1018,13 @@ def measure_image(batch: int = RX_DEPTH):
     return compile_desc(d)
 
 
-def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
-    """F9 (MEASURE L1, demo step 12): the high time of `n` pulses on JB pin 1, measured by the
-    chip in 25 ns cycles (COND MEAS). `widths_us`: the widths the source makes, in any order and
-    repeating; each measurement must match one within 2 % plus 2 cycles. The meter measures up
-    to RX_DEPTH pulses a run and halts; the host pops them and runs it again (RUN 0 -> 1, also
-    after a HALT: architecture §4) until it has `n`. Returns the cycles."""
+def run_meter(chip: Chip, image, n: int, batch: int, wait: float) -> list[int]:
+    """F9's meters: `image` on engine 0 as P0 measures `batch` and halts; the host pops them and
+    runs it again (RUN 0 -> 1, also after a HALT: architecture §4) until it has `n` words, or
+    `wait` seconds pass. Returns the first `n`."""
     from emu.isa import Role
-    batch = min(n, RX_DEPTH)
-    load_fresh(chip, measure_image(batch))
+    load_fresh(chip, image)
     chip.set_role(0, Role.P0)
-    print(f"     measuring {n} pulses on JB pin 1, {batch} a run: waiting {wait:.0f} s...")
     words: list[int] = []
     t0 = time.time()
     while len(words) < n and time.time() - t0 < wait:
@@ -1036,14 +1033,82 @@ def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) ->
         words += wait_rx(chip, batch, wait - (time.time() - t0))
     words = words[:n]
     settle(chip)
-    print("     high times: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
+    return words
+
+
+def check_measured(chip: Chip, words: list[int], n: int, want_us, what: str) -> None:
+    """No violations, `n` words, and each within 2 % plus MEASURE_SLACK clk of one of `want_us`
+    (any order, repeating; None: any)."""
     check("violations", chip.status(0)["viol"], 0)
-    check("pulses measured", len(words), n)
-    if widths_us:
-        want = [round(40 * u) for u in widths_us]
+    check(f"{what} measured", len(words), n)
+    if want_us:
+        want = [round(40 * u) for u in want_us]
         off = [w for w in words if not any(abs(w - x) <= x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK
                                            for x in want)]
-        check(f"widths within 2 % + {MEASURE_SLACK} clk of {list(widths_us)} us", off, [])
+        check(f"{what} within 2 % + {MEASURE_SLACK} clk of {list(want_us)} us", off, [])
+
+
+def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
+    """F9 (MEASURE L1, demo step 12): the high time of `n` pulses on JB pin 1, measured by the
+    chip in 25 ns cycles (COND MEAS). `widths_us`: the widths the source makes, in any order and
+    repeating; each measurement must match one within 2 % plus 2 cycles. The meter measures up
+    to RX_DEPTH pulses a run and halts (run_meter). Returns the cycles."""
+    batch = min(n, RX_DEPTH)
+    print(f"     measuring {n} pulses on JB pin 1, {batch} a run: waiting {wait:.0f} s...")
+    words = run_meter(chip, measure_image(batch), n, batch, wait)
+    print("     high times: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
+    check_measured(chip, words, n, widths_us, "pulses")
+    return words
+
+
+LATENCY_US = (50, 200, 1000)   # the Arduino peer's latency mode answers after these, in turn
+LATENCY_GAP = 4000             # clk from an answer's fall to the next request: the device's time to wait again
+
+
+def latency_image(batch: int = RX_DEPTH):
+    """F9's response latency: engine 0 (the meter) raises a request on IO1 (JB pin 2) and a
+    device answers with a rise on IO0 (JB pin 1); the follow COND RISE's MEAS (isa §4.2) is the
+    latency from the request in clk, pushed to RX. Then the meter lowers its request and waits for
+    the answer to fall. A first request isn't timed, since the device may not be waiting for it
+    yet; then `batch` are, then HALT, as measure_image."""
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    from emu.isa import INF
+    assert 1 <= batch <= RX_DEPTH
+    d = Description("latency", parties=("meter", "dev"), tolerance_ppm=MEASURE_TOL_PPM)
+    ans = d.line("ans", owner="dev", idle=0)
+    req = d.line("req", owner="meter", idle=0)
+    gap = d.profile("GAP", nom=LATENCY_GAP, min=0, max=INF)
+    lat = d.profile("LAT", nom=40, min=0, max=INF)
+    d.li("r2", batch)             # also T5-startup: not watching an idle-0 line at instruction 0
+
+    def request(meas):
+        d.cond("rise", req, owner="meter", prof=gap)
+        d.cond("rise", ans, owner="dev", prof=lat, **({"meas": "r1"} if meas else {}))
+        if meas:
+            with d.only("meter"):
+                d.push("r1")
+        d.cond("fall", req, owner="meter", prof=gap)
+        d.cond("fall", ans, owner="dev", prof=gap)
+    request(False)
+    d.label("loop")
+    request(True)
+    d.alu("sub", "r2", "r2", 1)
+    d.br("loop", cond="nz", reg="r2")
+    d.halt()
+    return compile_desc(d)
+
+
+def layer_measure_latency(chip: Chip, n: int = 3, lats_us=LATENCY_US, wait: float = 10.0) -> list[int]:
+    """F9 (MEASURE L1, demo step 12), response latency: engine 0 requests on JB pin 2 and times
+    a device's answer on JB pin 1 (the Arduino peer's `latency` mode), `n` times. Each must match
+    one of `lats_us` within 2 % plus 2 cycles: the device's own reaction, a few of its cycles, is
+    inside that. Returns the cycles."""
+    batch = min(n, RX_DEPTH)
+    print(f"     timing {n} answers on JB pin 1 to requests on JB pin 2, {batch} a run: waiting {wait:.0f} s...")
+    words = run_meter(chip, latency_image(batch), n, batch, wait)
+    print("     latencies: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
+    check_measured(chip, words, n, lats_us, "latencies")
     return words
 
 MEASURE_LOOP_CLK = (3, 40, 400, 4000)   # the pulses' high times: 75 ns (the shortest T5-watch allows) to 100 us
@@ -1106,7 +1171,8 @@ LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": laye
           "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
           "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
           "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
-          "measure": layer_measure, "measure-loop": layer_measure_loop, "debug": layer_debug,
+          "measure": layer_measure, "measure-latency": layer_measure_latency,
+          "measure-loop": layer_measure_loop, "debug": layer_debug,
           "library": layer_library, "random": layer_random,
           "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table}
 
@@ -1123,7 +1189,9 @@ def main() -> None:
                     help="i2c-read: bytes to read (1-4, 1); i2c-target: bytes written (1-4, 2); monitor: words "
                          "(1-4, one transaction's); measure: pulses (3)")
     ap.add_argument("--link", choices=list(MONITOR_LINKS), default="uart", help="monitor: the link")
-    ap.add_argument("--widths", default=None, help="measure: the source's pulse widths in us, e.g. 10,100,1000")
+    ap.add_argument("--widths", default=None,
+                    help="measure: the source's pulse widths in us, e.g. 10,100,1000; "
+                         "measure-latency: the device's latencies (50,200,1000)")
     ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
     ap.add_argument("--seed", type=num, default=None,
@@ -1135,8 +1203,8 @@ def main() -> None:
     ap.add_argument("--every", type=int, default=None,
                     help="campaign: run in chunks this long, checking the unit and printing coverage after each")
     args = ap.parse_args()
-    if args.n is not None and not (1 <= args.n <= (64 if args.layer == "measure" else 4)):
-        ap.error("--n: 1-4 (measure: 1-64)")
+    if args.n is not None and not (1 <= args.n <= (64 if args.layer.startswith("measure") else 4)):
+        ap.error("--n: 1-4 (measure, measure-latency: 1-64)")
     chip = Chip.open(args.port)
     global QUIET
     for run in range(args.repeat):
@@ -1157,6 +1225,9 @@ def main() -> None:
             elif name == "measure":
                 LAYERS[name](chip, args.n or 3,
                              [float(x) for x in args.widths.split(",")] if args.widths else None)
+            elif name == "measure-latency":
+                LAYERS[name](chip, args.n or 3,
+                             [float(x) for x in args.widths.split(",")] if args.widths else LATENCY_US)
             elif name == "random":
                 LAYERS[name](chip, args.programs, RANDOM_SEED if args.seed is None else args.seed)
             elif name == "fuzz":

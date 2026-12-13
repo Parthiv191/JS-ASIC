@@ -560,3 +560,29 @@ def test_monitor_layer_checks_a_uart_links_bytes(monkeypatch):
     assert bringup.layer_monitor(Mon([0x4A, 0x53, 0x00, 0xFF]), "uart") == [0x4A, 0x53, 0x00, 0xFF]
     with pytest.raises(SystemExit):
         bringup.layer_monitor(Mon([0x4A, 0x53, 0x00, 0xFE]), "uart")
+
+
+def test_latency_image_times_each_answer_but_the_first_on_the_model():
+    """F9's response latency: on the model, a device (the image's other party) answers each request
+    LAT's nom (40) clk after it; the meter skips the first, pushes the next `batch` and halts."""
+    import bringup
+    from emu.isa import Role
+    t = bringup.two_engine_case(bringup.latency_image(3), (Role.P0, Role.P1), [[], []])[3]
+    assert list(t.engines[0].rx) == [40, 40, 40] and not t.engines[1].rx
+
+
+def test_measure_latency_layer_checks_each_answer_within_2_percent(monkeypatch):
+    """F9: each latency must be one of the device's (LATENCY_US) within 2 % plus 2 clk."""
+    import bringup
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def status(self, e): return {"running": 0, "halted": 1, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2010, 8030, 40100][:n])
+    assert bringup.layer_measure_latency(Meter(), 3) == [2010, 8030, 40100]
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2050, 8030, 40100][:n])
+    with pytest.raises(SystemExit):
+        bringup.layer_measure_latency(Meter(), 3)

@@ -49,9 +49,9 @@ JB pins: 1 IO0, 2 IO1, 3 IO2, 4 IO3, 5 GND, 6 3.3 V (7–12: IO4–IO7, GND, 3.3
 |---|---|---|---|
 | RX (uart-tx) | D8 | D19 (RX1) | D0 (RX1) |
 | TX (uart-rx, monitor-uart, pulse; Timer1's OC1A) | D9 | D11 | D9 |
-| CS out (spi-ctl, monitor-spi, monitor-spi-dev) | D10 | D53 | D10 |
+| CS out (spi-ctl, monitor-spi, monitor-spi-dev; latency's answer) | D10 | D53 | D10 |
 | SS in (spi-flash) | D10 | D53 | PB0, the RX LED: on no Leonardo header |
-| MOSI, MISO, SCK | D11, D12, D13 | D51, D50, D52 | ICSP pins 4, 1, 3 |
+| MOSI, MISO, SCK (SCK also latency's request in) | D11, D12, D13 | D51, D50, D52 | ICSP pins 4, 1, 3 |
 | SDA, SCL | A4, A5 | D20, D21 | D2, D3 |
 
 ## Modes
@@ -74,6 +74,7 @@ a wire (above).
 | `M` monitor-spi-dev | `monitor --link spi` (7g, F8) | as `s`, plus an SPI flash at 3.3 V on JB1–4 (/WP, /HOLD high) | `GOT miso: FF EF 40 18` (a W25Q128), `OK a flash answered` | the `saw` its INFO line gives |
 | `I` monitor-i2c-dev | `monitor --link i2c` (7g, F8) | as `e`, plus a 24C02-style EEPROM (one address byte) at 0x50, 3.3 V | `GOT` 2 bytes, `OK the EEPROM at 0x50 answered` | the `saw` its INFO line gives |
 | `p` pulse | F9: `bringup.py measure --n 8 --widths 1,10,100,1000` (#122) | TX → JB1 (D) | `INFO high pulses …` | each high time within 2 % + 2 clk of a width |
+| `l` latency | F9: `bringup.py measure-latency --n 8` | CS → JB1 (D); SCK and JB2 on one divider (the chip drives its node, SCK reads it through the 1 kΩ) | `INFO answers a rise on pin 52 …` | each latency within 2 % + 2 clk of 50, 200 or 1000 µs |
 | `x` idle | — | — | every pin an input | — |
 
 Each monitor mode prints the line bringup.py should print, as `INFO bringup.py monitor should
@@ -91,7 +92,8 @@ print: saw [...]`.
 | spi-flash, all | If the Basys 3 loses power mid-frame, the frame loop waits with interrupts off for CS to rise: press the Arduino's reset |
 | i2c-eeprom | The AVR's TWI holds SCL low while its interrupt runs (a few µs a byte); the chip's controller waits that out (`i2c_reg`'s `stretch`, on by default; isa §4.3), so this also tests that. `SENT offered` lists what it would serve: Wire doesn't say how many bytes the controller took |
 | monitor-spi, monitor-i2c | One program plays both ends, bit-banged at about 100 kHz. The chip sees valid links, but both ends share one clock and one CPU, so these test the monitor's decoding, not two independent devices. That needs a second device: `M` and `I` with a real flash or EEPROM and the Arduino as controller, or two microcontrollers. UART needs none: the monitor only listens, and a receiver changes nothing on the wire |
-| pulse | Timer1 fast PWM, so the widths are exact in timer ticks (62.5 ns); their accuracy is the board's clock (the Uno R3's ATmega328P runs from a ceramic resonator, about ±0.5 %). The first period after picking the mode may be odd. F9's response latency isn't here yet |
+| pulse | Timer1 fast PWM, so the widths are exact in timer ticks (62.5 ns); their accuracy is the board's clock (the Uno R3's ATmega328P runs from a ceramic resonator, about ±0.5 %). The first period after picking the mode may be odd |
+| latency | Interrupts off from the wait to the answer; the wait polls SCK every few cycles and `__builtin_avr_delay_cycles` makes the latency, less the cycles the poll's exit and the CS write take (LATENCY_FIX), so an answer is a few cycles late at most, under 1 % of 50 µs. Each wait gives up after 2 Timer1 overflows (8 ms at 16 MHz) and lets interrupts in, for keys and this board's lines. The chip doesn't time its first request of a run: the board may not be waiting yet |
 
 ## Other boards
 
