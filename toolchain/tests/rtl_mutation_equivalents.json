@@ -17,6 +17,14 @@
  },
  {
   "file": "src/engine.v",
+  "line": 688,
+  "desc": "del: wt_nx = 1'b0;",
+  "code": "wt_nx = 1'b0; done = 1'b1;",
+  "nth": 2,
+  "why": "s_wt latches wt_nx & ~done, and this branch sets done = 1 with it: s_wt is 0 either way"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1132,
   "desc": "8'h00 -> 8'h1",
   "code": "sync_p   <= 8'h00;",

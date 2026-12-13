@@ -173,6 +173,11 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | hold, cond | P0, P1 | HOLD and COND do and follow; EARLY, TIMEOUT, ABORT into `abort_pc` |
 | cond meas | P0, P1, MON | COND with MEAS, unbounded and bounded, against peers up to 2% slow: the step's trace value is the measurement MEAS writes; a TIMEOUT writes and traces 0xFFFF; an edge 70000 ticks into an unbounded window clamps to 0xFFFF (`test_cond_meas_clamp`) |
 | xfer follower | P1 | unclocked XFER, every MSB/CHK/RESYNC combination, against a 2% slow sender with a glitch |
+| cond do slack | P0 | a bounded COND done with nom 0 starts ISSUE cycles after its tb with no OVERRUN; with nom 1 the same start logs OVERRUN (isa §4.1) |
+| cond rise stretch | P0 | COND RISE on a stretch lane's clock (isa §4.3), a glitch holding SCL low: `stretch` 9 ticks, with MEAS and the window anchor at the real rise (b's frame after it is read through CHK); `timeout` and `abort` held past max (0xFFFF and `to`, read by BR TO; or abort_pc); `late` starts past its bound and times out at once (`late_abrt`: with ABORT) |
+| clocked follower checks | P1 | a clocked XFER's follower (isa §4.3): CLK_PHASE from a 1-tick pulse on SCK, with and without ABORT; TIMEOUT with no clock, or with SCK held after its first edge, with and without ABORT, writing no dst and setting `to` (BR TO); an edge in the cycle max runs out wins |
+| xfer stretch | P0 | the clock owner of a stretch lane, SCL held low after a release mid-byte or the last one: the rest of the step and its tb shift; held past max, TIMEOUT with no dst and `to` set, with and without ABORT |
+| cond timeout reanchors | P1, P0 | a COND that times out re-anchors and drops the bits accumulated since the last anchor: a followed COND FALL nobody makes, and a stretch clock's COND RISE that starts past its bound; the next frame's CHK windows count from there, its edges (a glitch) on time |
 | uart frame | tx, rx, mon | a UART frame with register src/dst, peers up to 2% slow and out of phase (model clocks only run slower) |
 | glitch | rx | an out-of-window edge (EDGE, data kept), a flipped sample (data 0xA0), a glitch in the start bit (LEVEL) |
 | raw evt | rx | TIMEOUT and LEVEL set their `evt` bits; RAW EVT reads `evt`, then clears the masked bits |
