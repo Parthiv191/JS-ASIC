@@ -69,6 +69,7 @@ def test_a_planted_bug_fails_the_campaign_and_shrinks(flipped_followers):
 
 
 CORPUS_EXPECT = {   # each case's verdict and rules after its fix
+    "bus_oracle_start_in_the_issue_cycles": ("ok", set()),
     "halt_while_confirming_a_start": ("ok", set()),
     "halt_while_confirming_a_start_2": ("ok", set()),
     "r1_bus_scl_low_in_the_confirm_window": ("rejected", {"R1-bus"}),
@@ -421,6 +422,90 @@ def test_a_halt_that_does_nothing_fails_the_bus_campaign(monkeypatch):
     assert any("completion" in r.rules and "halt in its block" in r.detail for _, r in rep.failures)
 
 
+
+def test_the_bus_oracle_gives_an_event_in_the_issue_cycles_to_the_next_step():
+    """A STOP and then a START 2 cycles later on SELECT (the spi_lead family's first finding): a
+    follower's COND STOP completes on the STOP, and the START is confirmed in the issue cycles
+    before its COND START starts, which takes it. With lead blocks the oracle gave it to the COND
+    STOP, as a START that step ignores, and failed a correct run."""
+    from emu.gen.check import ROLES, MAX_TICKS, bus_mismatches
+    from emu.model.system import EngineSpec, System
+    case = Case.from_json((CORPUS / "bus_oracle_start_in_the_issue_cycles.json").read_text(encoding="utf-8"))
+    img, _ = compile_recipe(case.recipe)
+    t = System([EngineSpec(img, r, clock=case.env.clocks[i], phase=case.env.phases[i])
+                for i, r in enumerate(ROLES)]).run(MAX_TICKS)
+    p1 = t.engines[1]
+    stop_done = [r.cycle for r in p1.records if r.op == "COND" and img.instrs()[r.pc].operand == 3]
+    gap = [(c, k) for c, k in p1.bus_events if k == "START"
+           and any(d < c and not any(d < s <= c for _, s in p1.starts) for d in stop_done)]
+    assert gap, "the case no longer confirms a START between a COND STOP and the next step"
+    assert case.recipe.abort is not None and bus_mismatches(img, t, ignores=True) == []
+
+
+def test_spi_lead_programs_pass_the_oracles():
+    """The spi family with lead blocks: the controller's block before an XFER, whose exit (now and
+    then with fewer bits of its own on the lane) STOPs and branches to abort_pc, and b's block,
+    which follows the STOP away from a transaction a finishes alone; abort_pc the transaction's
+    START again or the next one's."""
+    from emu.gen.randdesc import random_spi_lead_recipe
+    rep = campaign(seed=2, iters=150, family="spi_lead")
+    assert rep.accepted >= 50 and rep.structural == []
+    assert [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+    drawn = [random_spi_lead_recipe(s) for s in range(80)]
+    leads = [f for r in drawn for f in r.frames if f.kind == "lead"]
+    assert {f.owner for f in leads} == {"a", "b"} and any(g.kind == "clocked" for f in leads for g in f.body)
+    first = [min(k for k, f in enumerate(r.frames) if f.kind == "lead") for r in drawn]
+    assert any(r.abort < k for r, k in zip(drawn, first)) and any(r.abort > k for r, k in zip(drawn, first))
+    regs = {p[1] for r in drawn for f in r.frames for p in f.prep + f.prep2 if p[0] in ("li", "pop")}
+    assert all(r.loops == 1 for r in drawn) and "r7" not in regs | {f.src for r in drawn for f in r.frames}
+
+
+def spi_lead_runs(n: int):
+    """(recipe, trace) for the first `n` accepted spi_lead recipes from seed 0, each party with the
+    host's words."""
+    from emu.gen.check import ROLES, MAX_TICKS
+    from emu.gen.randdesc import HOST_WORDS, random_spi_lead_recipe
+    from emu.model.system import EngineSpec, System
+    out, seed = [], 0
+    while len(out) < n:
+        r = random_spi_lead_recipe(seed)
+        img, rejected = compile_recipe(r)
+        seed += 1
+        if rejected is None:
+            s = System([EngineSpec(img, role) for role in ROLES])
+            for i in (0, 1):
+                s.host_push(i, [(37 * k + i) & 0xFFFF for k in range(HOST_WORDS)])
+            out.append((r, s.run(MAX_TICKS)))
+    return out
+
+
+def test_a_controller_block_makes_b_and_mon_take_a_bus_exit():
+    """Each run with a block of a's takes a bus exit in P1 and MON (from the XFER after the block,
+    on a's STOP), some with MISO gated; P0, CS's owner, runs no detector and takes none; and b's
+    blocks alone take none (b follows the STOP itself)."""
+    exits = {}
+    for r, t in spi_lead_runs(40):
+        took = tuple(any(e.kind == "BUS" for e in et.events) for et in t.engines)
+        led = {f.owner for f in r.frames if f.kind == "lead"}
+        exits.setdefault((frozenset(led), r.lines[3].gated), set()).add(took)
+        assert not took[0] and (took[2] if "a" in led else not any(took)), (r.seed, took)
+    assert (False, True, True) in exits.get((frozenset("a"), True), set())
+
+
+def test_select_bus_exits_only_on_a_start_fail_the_spi_lead_campaign(monkeypatch):
+    """A planted model bug: on SELECT a step with ABORT exits only on a START flag, so b and MON stay
+    in the XFER after a's block when its STOP comes. The oracles see it."""
+    from emu.isa import BusKind
+    orig = engine.Engine._exit_due
+
+    def bad(self, ins):
+        if self._bus_kind == BusKind.SELECT and not self.evt & engine.START_BIT:
+            return False
+        return orig(self, ins)
+    monkeypatch.setattr(engine.Engine, "_exit_due", bad)
+    rep = campaign(seed=2, iters=60, family="spi_lead")
+    assert len(rep.failures) >= 5
+
 def lead_cases(seed: int, iters: int):
     """(recipe, verdict) for the bus family's recipes with lead blocks: each accepted one run once."""
     import random
@@ -487,7 +572,7 @@ def test_planted_detector_bugs_fail_lead_programs(monkeypatch, plant):
     assert len(failed) >= 3
 
 
-@pytest.mark.parametrize("family", ["lines", "i2c", "spi"])
+@pytest.mark.parametrize("family", ["lines", "i2c", "spi", "spi_lead"])
 def test_the_line_order_changes_neither_the_verdict_nor_the_run(family):
     """Co-sim declares each random program's lines in a drawn order (test/cosim random_case), so
     the RTL sees other line indices; the compiler and the model must not care: a program compiles

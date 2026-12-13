@@ -37,7 +37,7 @@ from ..isa import F_ABORT, BusKind, CondKind, Dst, Op, Role, unpack_cond, unpack
 from ..model.engine import VIOLATIONS
 from ..model.system import EngineSpec, System
 from .randdesc import (HOST_WORDS, PARTIES, Recipe, build, expected_halts, expected_values, random_bus_recipe,
-                       random_spi_recipe,
+                       random_spi_lead_recipe, random_spi_recipe,
                        random_fz_recipe, random_recipe)
 
 ROLES = (Role.P0, Role.P1, Role.MON)
@@ -266,12 +266,32 @@ def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
     instrs = img.instrs()
     scl = img.bus.b if img.bus.kind == BusKind.I2C else img.bus.a   # the master line
 
-    def ignored(et, cycle: int, kind: str) -> bool:
-        """The flags are sticky: the event is the first step's to read them that runs at or after
-        its confirm (a followed START/STOP, or a step with ABORT), and that step ignores it if it is
-        a followed START and the event a STOP, or a followed STOP without ABORT and it a START."""
+    def ends(et) -> list[float]:
+        """Each start's last cycle: the cycle its record was made in (a timed step that completed),
+        else the next start's (a step cut by an exit, or one with no record)."""
+        out, recs = [], iter(et.records)
+        rec = next(recs, None)
+        for k, (pc, s) in enumerate(et.starts):
+            nxt = et.starts[k + 1][1] if k + 1 < len(et.starts) else float("inf")
+            while rec is not None and rec.cycle < s:
+                rec = next(recs, None)
+            if rec is not None and rec.pc == pc and rec.cycle < nxt:
+                out.append(rec.cycle)
+                rec = next(recs, None)
+            else:
+                out.append(nxt)
+        return out
+
+    def ignored(et, cycle: int, kind: str, last: list[float]) -> bool:
+        """The flags are sticky: the event is the first step's to read them (a followed START/STOP,
+        or a step with ABORT) that still runs when it is visible, the cycle after its confirm (one
+        that completed by then, such as a followed STOP whose next START comes in the issue cycles
+        before the next step, never saw it); and that step ignores it if it is a followed START and
+        the event a STOP, or a followed STOP without ABORT and it a START."""
         k = max(bisect_right([c for _, c in et.starts], cycle) - 1, 0)
-        for pc, _ in et.starts[k:]:
+        for (pc, _), end in zip(et.starts[k:], last[k:]):
+            if end <= cycle:
+                continue
             ins = instrs[pc]
             bus_cond = ins.op == Op.COND and unpack_cond(ins.operand)[0] in (CondKind.START, CondKind.STOP)
             if bus_cond or ins.op in (Op.COND, Op.HOLD, Op.XFER) and ins.flags & F_ABORT:
@@ -298,7 +318,8 @@ def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
             continue  # the master line's owner runs no detector (isa §4.7)
         # `ignores` (lead blocks): a detector event that came while the engine was in a followed
         # START, a STOP, or in a followed STOP without ABORT, a START, is that step's to ignore (§4.2)
-        seen = [k for c, k in et.bus_events if not (ignores and ignored(et, c, k))]
+        last = ends(et) if ignores else []
+        seen = [k for c, k in et.bus_events if not (ignores and ignored(et, c, k, last))]
         took = bus_conds(et)
         exits = sum(e.kind == "BUS" for e in et.events)
         rest = iter(seen)
@@ -371,7 +392,8 @@ def underrun_free(r: Recipe) -> bool:
                    for f in r.frames)
 
 
-FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe, "spi": random_spi_recipe}
+FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe, "spi": random_spi_recipe,
+            "spi_lead": random_spi_lead_recipe}
 
 
 def campaign(seed: int, iters: int, envs: int = 2, family: str = "lines") -> Report:

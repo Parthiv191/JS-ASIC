@@ -1,0 +1,325 @@
+{
+ "recipe": {
+  "seed": 619451273,
+  "lines": [
+   {
+    "name": "cs",
+    "kind": "pp",
+    "owner": "a",
+    "idle": 1,
+    "gated": false
+   },
+   {
+    "name": "sck",
+    "kind": "pp",
+    "owner": "a",
+    "idle": 1,
+    "gated": false
+   },
+   {
+    "name": "mosi",
+    "kind": "pp",
+    "owner": "a",
+    "idle": 1,
+    "gated": false
+   },
+   {
+    "name": "miso",
+    "kind": "pp",
+    "owner": "b",
+    "idle": 1,
+    "gated": false
+   }
+  ],
+  "frames": [
+   {
+    "kind": "start",
+    "owner": "a",
+    "line": 0,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": null,
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": [
+     [
+      "alu",
+      "shr",
+      "r6",
+      5
+     ]
+    ]
+   },
+   {
+    "kind": "stop",
+    "owner": "a",
+    "line": 0,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": [
+     29,
+     21
+    ],
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "start",
+    "owner": "a",
+    "line": 0,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": [
+     29,
+     21
+    ],
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "stop",
+    "owner": "a",
+    "line": 0,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": [
+     29,
+     21
+    ],
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "start",
+    "owner": "a",
+    "line": 0,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": [
+     2,
+     0
+    ],
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "clocked",
+    "owner": "a",
+    "line": 2,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": null,
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "clocked",
+    "owner": "a",
+    "line": 2,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": null,
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "stop",
+    "owner": "a",
+    "line": 0,
+    "n": 1,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": null,
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   }
+  ],
+  "P": 20,
+  "H": 17,
+  "lane": {
+   "data": 2,
+   "clk": 1,
+   "cpol": 1,
+   "cpha": 0,
+   "ldelay": 0,
+   "data2": 3
+  },
+  "ppm": 0,
+  "loops": 1,
+  "bus": "select",
+  "abort": 8,
+  "order": null,
+  "fz": null,
+  "win": null
+ },
+ "env": {
+  "clocks": [
+   [
+    1,
+    1
+   ],
+   [
+    1,
+    1
+   ],
+   [
+    1,
+    1
+   ]
+  ],
+  "phases": [
+   0,
+   0,
+   0
+  ],
+  "words": [
+   [
+    31057,
+    26001,
+    4019,
+    27860,
+    64183,
+    60026,
+    47689,
+    61563,
+    56111,
+    64,
+    55055,
+    31270,
+    49677,
+    34945,
+    3512,
+    42462,
+    14253,
+    32186,
+    56160,
+    33680,
+    16936,
+    61313,
+    48156,
+    33019
+   ],
+   [
+    15875,
+    11945,
+    45856,
+    53079,
+    57920,
+    47806,
+    55295,
+    57561,
+    65496,
+    49365,
+    3694,
+    6279,
+    63960,
+    42286,
+    30279,
+    13515,
+    2564,
+    45865,
+    10101,
+    23537,
+    62276,
+    16083,
+    30291,
+    18968
+   ]
+  ],
+  "late": null
+ }
+}

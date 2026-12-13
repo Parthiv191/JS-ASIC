@@ -993,9 +993,10 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
     are declared in an order and put on pins both drawn from the seed, so the RTL's line indices and
     line-to-pin map vary (the model's don't matter: `test_gen.py` checks it). `lead`:
-    only recipes with lead blocks, from seed 50000 + 1000 k (about one in forty compiles, so the
-    first accepted recipe is almost never one), and only runs where a bus exit to abort_pc is taken:
-    by the RTL's role, or for P0 (SCL's owner, which takes none) by a peer (about one in seven).
+    only recipes with lead blocks, from seed 50000 + 1000 k (in the i2c family about one in forty
+    compiles, so the first accepted recipe is almost never one; spi_lead has nothing else), and only
+    runs where a bus exit to abort_pc is taken: by the RTL's role, or for P0 (SCL's or CS's owner,
+    which takes none) by a peer (i2c: about one in seven).
     `role` overrides k mod 3. `start` = (regs, evt, kept): the RTL's engine starts with what an
     earlier run left, its TX FIFO holding `kept` before this run's words (4 in all)."""
     from emu.gen.check import FAMILIES, compile_recipe
@@ -1004,11 +1005,12 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     regs, evt, kept = start or (None, 0, [])
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
 
-    def words_needed(r) -> int:  # an upper bound: every frame runs, every loop
+    def words_needed(r) -> int:  # an upper bound: every frame runs, every loop (a spi_lead retry: twice)
         d2 = r.lines[r.lane.data2].owner if r.lane is not None and r.lane.data2 is not None else None
-        return r.loops * sum((sum(p[0] == "pop" for p in f.prep) if f.owner == party else 0)
-                             + (f.src == "fifo" and (f.owner == party or f.kind == "clocked" and d2 == party))
-                             for f in r.frames)   # on a duplex lane data2's owner sends `src` too
+        reps = 2 if family == "spi_lead" else r.loops
+        return reps * sum((sum(p[0] == "pop" for p in f.prep) if f.owner == party else 0)
+                          + (f.src == "fifo" and (f.owner == party or f.kind == "clocked" and d2 == party))
+                          for f in r.frames)   # on a duplex lane data2's owner sends `src` too
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
@@ -1202,6 +1204,23 @@ async def test_random_lead_program(dut, k):
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)
+
+
+RANDOM_SPI_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_SPI_LEAD", "1" if GATES else "6"))
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_SPI_LEAD_RUNS)))
+async def test_random_spi_lead_program(dut, k):
+    """A random SPI program with lead blocks (emu/gen's spi_lead family) in one role, where a bus
+    exit is taken: the controller's block ends a transaction early with its STOP, and the others,
+    in the XFER after the block, take it as a SELECT bus exit (MISO's gate shut) back to abort_pc,
+    the transaction's START again or the next one's. COSIM_RANDOM_SPI_LEAD sets the count."""
+    r, rep, role = random_case(k, "spi_lead", lead=True)
+    assert r.abort is not None and any(ev.kind == "BUS" for et in rep.trace.engines for ev in et.events)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too
 
 
 RANDOM_STOP_RUNS = int(os.environ.get("COSIM_RANDOM_STOP", "2" if GATES else "16"))

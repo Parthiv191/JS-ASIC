@@ -10,7 +10,7 @@ split so that R2 holds by construction:
 Everything else is left to chance, and the compiler's timing rules and R2-edge decide what is
 accepted.
 
-Four families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
+Five families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
 (from a stream of their own, so every seed's other draws stay as they were), and clocked XFERs on
 point-to-point lines;
 `random_fz_recipe` adds the fuzzer to them (isa §4.6): FZ ops in one party's prep blocks and
@@ -26,7 +26,9 @@ drawn too, back to abort_pc, a START.
 `random_spi_recipe` draws SPI with CS: a SELECT bus on CS (isa §4.7), a duplex lane MOSI/MISO
 (isa §4.3: each party sends `src` on its own data line, and dst = (v2 << n) | v1 in every role),
 MISO gated on about half the seeds (isa §2), every clock mode, the data line MOSI or MISO, and
-data2's owner's prep before each START."""
+data2's owner's prep before each START. `random_spi_lead_recipe` adds lead blocks to those: the
+controller's, ending a transaction with its STOP, so the others take a SELECT bus exit, and the
+peripheral's, following that STOP away."""
 from __future__ import annotations
 
 import random
@@ -304,6 +306,84 @@ def random_spi_recipe(seed: int) -> Recipe:
         frames.append(Frame("stop", "a", 0, 0, "zero", "discard", wait=rng.choice(waits)))
     return Recipe(seed, lines, tuple(frames), H=H, lane=lane, ppm=rng.choice((20000, 20000, 5000, 0)),
                   loops=rng.choice((1, 1, 1, 2)), bus="select")
+
+
+def random_spi_lead_recipe(seed: int) -> Recipe:
+    """`random_spi_recipe(seed)` with lead blocks (isa §5 R3-lead), drawn from a stream of their own,
+    so the spi family's recipes stay as they were. The controller a's block before a clocked XFER S:
+    a clocks S, so b and MON wait in it (S has ABORT); on its once flag (r7) a's exit clocks fewer
+    bits than S's now and then (as many or more on a few, which R3-lead rejects), makes its STOP and
+    branches to abort_pc, and b and MON take a bus exit on that STOP, MISO's gate shut by it (isa
+    §2, §4.7). Now and then b's block instead: on its flag b leaves the transaction, following the
+    STOP (min 0, max INF), while a runs S and the rest alone. abort_pc is the block's transaction's
+    START again (a retry, the block falling through the second time) or the next one's (or the final
+    HALT); with b's block the frame after the STOP that ends its exit, where a goes on at once. One
+    loop; each party's POPs and FIFO sources are cut to half the host's words, as a retry may run
+    them twice. The prep registers lose r7."""
+    r = random_spi_recipe(seed)
+    rng = random.Random(seed ^ 0x1EAD)
+    r7 = lambda x: "r6" if x == "r7" else x  # noqa: E731
+    fr = [replace(f, src=r7(f.src),
+                  prep=tuple((p[0], r7(p[1]), *p[2:]) if p[0] in ("li", "pop") else
+                             (p[0], p[1], r7(p[2]), p[3]) if p[0] == "alu" else p for p in f.prep),
+                  prep2=tuple((p[0], r7(p[1]), *p[2:]) if p[0] == "li" else
+                              (p[0], p[1], r7(p[2]), p[3]) for p in f.prep2)) for f in r.frames]
+    waits = sorted({f.wait for f in fr if f.kind in ("start", "stop") and f.wait})
+    owner = fr[[f.kind for f in fr].index("clocked")].owner   # the lane's data line's
+
+    def controller_block(s: Frame) -> Frame:
+        body = []
+        if rng.random() < 0.35:   # a's own bits on S's clock: fewer than S's, or b and MON finish S
+            m = rng.randint(1, s.n - 1) if s.n > 1 and rng.random() < 0.85 else rng.randint(s.n, min(8, s.n + 2))
+            body.append(Frame("clocked", owner, r.lane.data, m, rng.choice(("ones", "zero")), "discard",
+                              rng.random() < 0.5))
+        body.append(Frame("stop", "a", 0, 0, "zero", "discard", wait=rng.choice(waits)))
+        if rng.random() < 0.1:    # untimed after its own STOP: allowed
+            body.append(Frame("li", "a", 0, 0, "zero", "r6", imm=1))
+        return Frame("lead", "a", r.lane.data, 0, "zero", "discard", on="r7", body=tuple(body))
+
+    def target_block() -> Frame:
+        nom, lo = rng.choice(waits)
+        body = [Frame("stop", "a", 0, 0, "zero", "discard", wait=(nom, 0) if rng.random() < 0.85 else (nom, lo),
+                      abort=rng.random() < 0.15)]
+        if rng.random() < 0.1:    # anything after a followed exit COND: R3-lead rejects it
+            body.append(Frame("li", "b", 0, 0, "zero", "r6", imm=1))
+        return Frame("lead", "b", r.lane.data, 0, "zero", "discard", on="r7", body=tuple(body))
+
+    spots = [k for k, f in enumerate(fr) if f.kind == "clocked"]
+    picks = sorted(rng.sample(spots, 2 if len(spots) > 1 and rng.random() < 0.2 else 1), reverse=True)
+    for k in picks:
+        fr[k] = replace(fr[k], skip_on=None, prep=())
+        fr.insert(k, target_block() if rng.random() < 0.3 else controller_block(fr[k]))
+    firsts = [k for k, f in enumerate(fr) if f.kind == "lead"]
+    starts = [k for k, f in enumerate(fr) if f.kind == "start"]
+    stops = [k for k, f in enumerate(fr) if f.kind == "stop"]
+    tb = [k for k in firsts if fr[k].owner == "b"]
+    if tb:   # a goes on at abort_pc right after the STOP that ends b's exit (R3-lead)
+        abort = next(k for k in stops if k > tb[0]) + 1
+    else:
+        before = [k for k in starts if k < firsts[0]]
+        after = [k for k in starts if k > firsts[0]] + [len(fr)]
+        abort = before[-1] if rng.random() < 0.5 else after[0]
+    # every register is tainted at abort_pc (R2): no branch on a wire register from there on; and
+    # a bus exit re-anchors at abort_pc's START, whose min must then be 0 (T5-abort): mostly so
+    fr = [replace(f, skip_on=None) if k >= abort else f for k, f in enumerate(fr)]
+    if abort < len(fr) and fr[abort].kind == "start" and rng.random() < 0.85:
+        fr[abort] = replace(fr[abort], wait=(fr[abort].wait[0], 0))
+    left = {p: HOST_WORDS // 2 for p in PARTIES}
+    d2 = r.lines[r.lane.data2].owner
+    for k, f in enumerate(fr):
+        prep = []
+        for p in f.prep:
+            left[f.owner] -= p[0] == "pop"
+            prep.append(("li", p[1], 0) if p[0] == "pop" and left[f.owner] < 0 else p)
+        f = fr[k] = replace(f, prep=tuple(prep))
+        if f.kind == "clocked" and f.src == "fifo":   # duplex: data2's owner sends `src` too
+            for p in {f.owner, d2}:
+                left[p] -= 1
+            if min(left.values()) < 0:
+                fr[k] = replace(f, src="ones")
+    return replace(r, frames=tuple(fr), abort=abort, loops=1)
 
 
 def needs(f: Frame, p: str) -> bool:
