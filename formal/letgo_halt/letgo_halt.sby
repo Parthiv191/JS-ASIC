@@ -1,0 +1,30 @@
+# DBG_HALT and the OD let-go tracker (decisions 12-10): a let-go entry (lg_rq) never lands in a
+# halted cycle, so the tracker's freeze needs no case for one. The properties sit in src/engine.v
+# under LG_HALT_FORMAL; the engine is the top, every input free. Run: sby -f letgo_halt.sby.
+# prove_e0 and prove_e1 must pass (k-induction); cover must reach both covers.
+[tasks]
+prove_e0
+prove_e1
+cover
+
+[options]
+prove_e0: mode prove
+prove_e1: mode prove
+prove_e0: depth 6
+prove_e1: depth 6
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -formal -D LG_HALT_FORMAL engine.v
+prove_e0: chparam -set E 0 -set FZ 1 engine
+cover: chparam -set E 0 -set FZ 1 engine
+prove_e1: chparam -set E 1 -set FZ 0 engine
+prep -top engine
+async2sync
+
+[files]
+../../src/engine.v

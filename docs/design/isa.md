@@ -12,7 +12,8 @@ Tags: **[P]** Proposed, **[O]** Open. Everything else is Decided.
 (§4.1), an OD owner's readback (§4.3), the FIFO depths with OVERFLOW (§4.9) and the stall re-base
 (§4.1) and clocked XFER, duplex and OD data with the let-go included (§4.3, with CLK_PHASE,
 TIMEOUT and UNDERRUN) and clock stretching, the I2C and SELECT bus detector with COND START/STOP and
-bus exits (§4.7), COND MEAS, `gated` lines and lead blocks (`R3-lead`) are v1. The model keeps fractional clocks only to stand in for external devices.
+bus exits (§4.7), COND MEAS, `gated` lines and lead blocks (`R3-lead`) are v1. `CRC` and `PROF`
+aren't built: the model and the RTL halt on them as ILLEGAL (§3) until they are. The model keeps fractional clocks only to stand in for external devices.
 
 ## 1. Constants and per-engine state
 
@@ -254,7 +255,8 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - The timeout check uses `now − EDGE_LAT − bus_confirm`. MEAS uses `max(m, 0)`.
   - A followed START ignores STOP. A followed STOP that sees START is a bus event (§4.7); without
     ABORT it keeps waiting.
-- **MEAS:** on completion, `rd := min(max(m, 0), 0xFFFF)`. A do uses `action − tb`; a TIMEOUT writes
+- **MEAS:** on completion, `rd := min(max(m, 0), 0xFFFF)`. A do uses `action − tb` (a COND RISE on a
+  stretch clock: the real rise `e`, §4.3); a TIMEOUT writes
   `0xFFFF`; an abort writes nothing. `rd` is tainted.
 - **HOLD do:** at `max(now, tb)` drive `level`, then `tb := tb + nom`. The timeline doesn't move
   inside the issue slot. Completes that cycle.
@@ -352,7 +354,7 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - RTL note: when `e > t`, add the shift to the step's offset counter; don't re-add it to
     every planned time.
   - `COND RISE clk` done on a stretch lane's clock waits the same way, and its `tb` is the real
-    rise. `HOLD clk 1` there is rejected (`S-bus`): a HOLD's followers sample its midpoint
+    rise `e`. MEAS gives `e − tb`, with `tb` the step's before the wait: the stretch counts in it. `HOLD clk 1` there is rejected (`S-bus`): a HOLD's followers sample its midpoint
     rather than anchor on the edge, so they would keep the unstretched timeline.
   - **The chip never stretches as a target** (v1).
 
@@ -389,11 +391,13 @@ program sees.
   an XFER with `n` < 8 sends its low `n` bits, and one with `n` > 8 sends the byte
   zero-extended. In wire mode the length comes first. It reads 0 once the message is exhausted;
   before the first `fz.next` after power-up or FZ_CTRL.clear, when nothing is staged (not even
-  a length in wire mode); and always without a unit (engine 1 included). The fuzzing party sends
-  in every `src = FZ` XFER (`R3-fz`): as its owner, or as the owner of a duplex lane's data2.
+  a length in wire mode); while the unit is not enabled, even with a message staged; and always
+  without a unit (engine 1 included). The fuzzing party sends in every `src = FZ` XFER
+  (`R3-fz`): as its owner, or as the owner of a duplex lane's data2.
   Any other sender reads 0. The unit serves a byte every 2 cycles, and an engine issues at most
   one step every 2 cycles (§4.0), so no program outruns it.
-- **While the unit is armed**, engine 0:
+- **While the unit is armed**, engine 0 (it is armed only while enabled: `MEM2_MODE` = 1 and
+  FZ_CTRL's clear and reset disarm it, architecture §4; the RTL follows, decisions 12-11):
   - queues a step's tokens when it completes: what the engine received from the other party.
     - An XFER gives the bits of each data line the engine follows. On one data line that is
       `value[7:0]`, then `value[15:8]` if `n` > 8, and nothing for the line's owner. On a duplex
@@ -452,7 +456,8 @@ program sees.
 - Compiler: a `dynamic=(lo, hi)` profile skips T1–T5 in v1, with a note in the output.
 
 ### 4.9 FIFOs full or empty
-- **RX full:** a push (PUSH, or a followed XFER with `dst = FIFO`) drops the word, logs OVERFLOW
+- **RX full:** a push (PUSH, or an XFER with `dst = FIFO` in an engine that drives fewer than all
+  of its data lines, §4.3) drops the word, logs OVERFLOW
   (a data-loss kind, never an abort), and sets `evt` bit 4 and its VIOL bit. The chip never stalls on a
   full RX FIFO.
 - **TX empty:** `POP` stalls. Otherwise §4.3: the clock owner waits, and a non-owner of the clock
