@@ -131,6 +131,27 @@ def test_resume_keeps_the_outcomes_and_runs_the_rest(tmp_path):
         mr.resume(f, "src/m.v", ["directed"], ms)
 
 
+def test_resume_runs_crashes_again_and_needs_the_same_selection(tmp_path):
+    """A crash (no results: the machine, as a rule) is no outcome, nor is an older run's kill with
+    that reason; and a run that saved how it chose its mutants resumes only with the same choice."""
+    import json
+    from dataclasses import asdict
+    ms = mr.sites(SNIPPET)
+    outs = [mr.Outcome(ms[0], "crash", "fz", 10.0, "the simulator stopped with no results: x"),
+            mr.Outcome(ms[1], "killed", "fz", 10.0, "the simulator stopped with no results"),
+            mr.Outcome(ms[2], "killed", "fz", 10.0, "test_random_fz_program/k=1")]
+    sel = {"op": None, "only": "1,2", "sample": None, "seed": 0, "survivors": None}
+    f = tmp_path / "run.json"
+    f.write_text(json.dumps({"file": "src/m.v", "stages": ["fz"], "select": sel, "clean": {},
+                             "outcomes": [asdict(o) for o in outs]}), encoding="utf-8")
+    done, rest, _ = mr.resume(f, "src/m.v", ["fz"], ms, sel)
+    assert [o.mutant.index for o in done] == [ms[2].index]
+    assert ms[0] in rest and ms[1] in rest and ms[2] not in rest
+    with pytest.raises(SystemExit):
+        mr.resume(f, "src/m.v", ["fz"], ms, {**sel, "only": "1"})
+    assert "1 crashed" in mr.summary(outs[:1] + outs[2:], "src/m.v")
+
+
 def test_the_reviewed_equivalents_are_still_in_the_code():
     """Each entry names a mutant the runner still makes, with its reason, so none goes stale."""
     eq = mr.load_equivalents()

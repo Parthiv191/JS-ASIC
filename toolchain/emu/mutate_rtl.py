@@ -27,7 +27,11 @@ under an `ifdef` naming FORMAL.
 
 Each mutant runs the stages in order and stops at the first that fails (STAGES: the fast directed
 co-sim tests, the protocol and random ones, the library protocols, the FZ programs and the two
-engines together, which between them are the whole co-sim module, then devOps's RTL tests).
+engines together, which between them are the whole co-sim module but `test_time_clamp`, which runs
+only with COSIM_SLOW=1, then devOps's RTL tests). A stage whose simulator dies with no results is a
+crash, not a kill (most likely the machine, such as a worker out of memory), and `--resume` runs
+those again; cocotb's random seed is fixed (COCOTB_RANDOM_SEED, 1 unless set), so devOps's tests
+that draw from `random` draw the same in every run.
 `--survivors` reruns an earlier run's survivors, found again by their code, on later stages.
 Each worker has its own copy of src/, test/ and the model, so builds and the testbench's files
 never collide; at most 4 workers on a 16 GB machine (as for mutate.py). A stage's time limit is
@@ -396,7 +400,7 @@ _IGNORE = shutil.ignore_patterns("sim_build", "__pycache__", "*.pyc", "*.fst", "
 @dataclass(frozen=True)
 class Outcome:
     mutant: Mutant
-    status: str      # "killed" | "survived" | "timeout" | "error" (it doesn't build)
+    status: str      # "killed" | "survived" | "timeout" | "error" (it doesn't build) | "crash" (no results)
     stage: str       # the stage that killed it, or the last one run
     seconds: float
     first_fail: str  # the first failing test, when killed
@@ -431,6 +435,7 @@ def _stage(work: Path, stage: str, timeout: float) -> tuple[str, float, str]:
         cmd.append(f"COCOTB_TEST_FILTER='{filt}'")  # the recipe passes it unquoted, so quote it here
     env = {**os.environ, "PWD": cwd.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("COCOTB_TEST_FILTER", None)
+    env.setdefault("COCOTB_RANDOM_SEED", "1")   # test/test_clocked.py draws from `random`
     t0 = time.monotonic()
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -439,11 +444,16 @@ def _stage(work: Path, stage: str, timeout: float) -> tuple[str, float, str]:
         log, _ = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill(p)
-        p.communicate()
+        try:
+            p.communicate(timeout=60)
+        except subprocess.TimeoutExpired:   # a grandchild the kill missed holds the pipe
+            p.kill()
+            p.stdout.close()
         return "timeout", time.monotonic() - t0, ""
     dt = time.monotonic() - t0
     if not results.exists() and (cwd / "sim_build" / "m" / "sim.vvp").exists():
-        return "killed", dt, "the simulator stopped with no results"
+        tail = log.strip().splitlines()[-1] if log.strip() else ""
+        return "crash", dt, f"the simulator stopped with no results: {tail}"[:200]
     if not results.exists():
         errs = [ln for ln in log.splitlines() if "error" in ln.lower()]
         return "error", dt, (errs[0] if errs else log.strip().splitlines()[-1] if log.strip() else "no results")[:200]
@@ -530,8 +540,8 @@ def load_equivalents(path: Path = EQUIVALENTS) -> dict[tuple, str]:
 
 def summary(outcomes: list[Outcome], file: str = "", equivalents: dict[tuple, str] | None = None) -> str:
     equivalents = equivalents or {}
-    count = {k: sum(o.status == k for o in outcomes) for k in ("killed", "timeout", "error", "survived")}
-    built = len(outcomes) - count["error"]
+    count = {k: sum(o.status == k for o in outcomes) for k in ("killed", "timeout", "error", "survived", "crash")}
+    built = len(outcomes) - count["error"] - count["crash"]
     survivors = [o.mutant for o in outcomes if o.status == "survived"]
     open_ = [m for m in survivors if m.key(file) not in equivalents]
     equiv = len(survivors) - len(open_)
@@ -540,7 +550,8 @@ def summary(outcomes: list[Outcome], file: str = "", equivalents: dict[tuple, st
     for o in outcomes:
         if o.status in ("killed", "timeout"):
             by_stage[o.stage] = by_stage.get(o.stage, 0) + 1
-    lines = [f"{len(outcomes)} mutants: {count['error']} don't build; of {built} built, {count['killed']} killed, "
+    lines = [f"{len(outcomes)} mutants: {count['error']} don't build, {count['crash']} crashed (run them again); "
+             f"of {built} built, {count['killed']} killed, "
              f"{count['timeout']} timed out, {count['survived']} survived ({equiv} reviewed as equivalent); "
              f"score {100 * dead / max(1, built):.1f}%, {100 * dead / max(1, built - equiv):.1f}% without the equivalents",
              "  killed by stage: " + ", ".join(f"{s} {k}" for s, k in by_stage.items())]
@@ -549,13 +560,22 @@ def summary(outcomes: list[Outcome], file: str = "", equivalents: dict[tuple, st
     return "\n".join(lines)
 
 
-def resume(path: Path, target: str, stages: list[str], mutants: list[Mutant]
+def crashed(o: Outcome) -> bool:
+    """No results from the simulator: a crash (before the status, a kill with this reason)."""
+    return o.status == "crash" or o.first_fail == "the simulator stopped with no results"
+
+
+def resume(path: Path, target: str, stages: list[str], mutants: list[Mutant], select: dict | None = None
            ) -> tuple[list[Outcome], list[Mutant], dict[str, float]]:
-    """An interrupted run's --json file: the outcomes it has, the mutants still to run, and its
-    clean times (empty if it stopped before they were measured)."""
+    """An interrupted run's --json file: the outcomes it has (its crashes dropped, to run again), the
+    mutants still to run, and its clean times (empty if it stopped before they were measured).
+    `select`: the options that chose the mutants, which must be the run's (if it saved them)."""
     data, outs = _load(path)
     if data["file"] != target or data["stages"] != stages:
         raise SystemExit(f"{path} is a run of {data['file']} on {','.join(data['stages'])}")
+    if select is not None and data.get("select", select) != select:
+        raise SystemExit(f"{path} chose its mutants with {data['select']}, not {select}")
+    outs = [o for o in outs if not crashed(o)]
     have = {o.mutant.key(target) for o in outs}
     return outs, [m for m in mutants if m.key(target) not in have], data.get("clean") or {}
 
@@ -605,6 +625,9 @@ def main(argv: list[str] | None = None) -> int:
         ms = [m for m in ms if m.key(args.target) in want_keys]
         if len(ms) != len(want_keys):
             print(f"{len(want_keys) - len(ms)} of {len(want_keys)} survivors are no longer in {args.target}")
+        if not ms:
+            print(f"none to run: {args.survivors} is a run of {data['file']}")
+            return 1
     if args.sample and args.sample < len(ms):
         ms = sorted(random.Random(args.seed).sample(ms, args.sample), key=lambda m: m.index)
     if args.list:
@@ -629,10 +652,12 @@ def main(argv: list[str] | None = None) -> int:
     done: list[Outcome] = []
     kept: dict[str, float] = {}
     total = len(ms)
+    select = {"op": args.op, "only": args.only, "sample": args.sample, "seed": args.seed,
+              "survivors": args.survivors and args.survivors.resolve().as_posix()}
     if args.resume:
         if not (args.json and args.json.exists()):
             ap.error("--resume needs the --json file of the run it resumes")
-        done, ms, kept = resume(args.json, args.target, stages, ms)
+        done, ms, kept = resume(args.json, args.target, stages, ms, select)
         if kept and limits is None:
             limits = {s: 3 * kept[s] + 60 for s in stages}
         print(f"resuming: {len(done)} done, {len(ms)} to run", flush=True)
@@ -641,7 +666,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def save():
         if args.json:
-            data = {"file": args.target, "stages": stages, "clean": kept,
+            data = {"file": args.target, "stages": stages, "select": select, "clean": kept,
                     "outcomes": [{**asdict(o)} for o in sorted(done, key=lambda o: o.mutant.index)]}
             args.json.write_text(json.dumps(data, indent=1), encoding="utf-8")
 

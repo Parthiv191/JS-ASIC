@@ -19,7 +19,7 @@ import fz   # after harness, which puts test/ (chip.py) on the path
 from emu.compiler import compile_desc
 from emu.cosim import Kind, cut, pulse, replay, status
 from emu.desc import Description
-from emu.isa import EDGE_LAT, F_IRQ, INF, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
+from emu.isa import EDGE_LAT, F_IRQ, INF, U, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.hd44780 import NIBBLE as HD_NIBBLE, RS as HD_RS
@@ -941,6 +941,8 @@ async def test_raw_delay_0(dut):
              Instr(Op.RAW, sub=RawOp.DELAY, operand=1), Instr(Op.HALT)]
     img = replace(frame(), words=[encode(i) for i in words], debug={})
     rep = model(img, Role.P0, peers=False)
+    starts = [c for pc, c in rep.trace.engines[0].starts if pc < 4]
+    assert [b - a for a, b in zip(starts, starts[1:])] == [U, U, U], starts   # the model first
     await cosim(dut, rep, Role.P0)
 
 
