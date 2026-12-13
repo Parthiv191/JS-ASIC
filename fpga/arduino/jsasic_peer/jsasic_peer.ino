@@ -308,22 +308,37 @@ static void release_all() {       // every peripheral off, every pin an input wi
 }
 
 // ------------------------------------------------------------------------------------ UART
-// This board's UART to the chip, bit-banged on PIN_TX with Timer1: 8N1, back to back, at
-// F_CPU / BIT_TICKS (115108 baud at 16 MHz, 0.14 % from the chip's 115274).
-static void uart_send(const uint8_t *p, uint8_t n) {
+// This board's UART to the chip on PIN_TX, made by Timer1's output compare (OC1A): the timer
+// sets or clears the pin itself when TCNT1 reaches each bit's edge, so every edge lands on its
+// tick, rising or falling, whatever the code did before it. The chip checks a frame's edges to
+// 2 % (CHK); the bit-banged loop this replaced wrote each bit after the work before it, which
+// ended every start bit 0.28 bit early, and a 0 three cycles after a 1 (12-13, on the board).
+// 8N1, back to back, at F_CPU / BIT_TICKS (115108 baud at 16 MHz, 0.14 % from the chip's 115274).
+static void uart_line_begin() {           // uart-rx's and monitor-uart's line: OC1A, idle high
   FastPin tx = fast_pin(PIN_TX);
+  *tx.out |= tx.mask;                     // the port's level too, high, for when OC1A lets go
+  TCCR1A = _BV(COM1A1) | _BV(COM1A0);     // set on a match...
+  TCCR1C = _BV(FOC1A);                    // ...forced now, while the pin is still an input
+  *tx.ddr |= tx.mask;                     // the pin follows OC1A: high
+}
+
+static void uart_send(const uint8_t *p, uint8_t n) {
   uint8_t sreg = SREG;
   cli();
-  uint16_t t = TCNT1;
+  uint16_t t = TCNT1 + BIT_TICKS;         // the start bit's edge, an idle bit from now
   for (uint8_t i = 0; i < n; i++) {
     uint16_t frame = (uint16_t)p[i] << 1 | 0x200;     // start 0, 8 data bits LSB first, stop 1
     for (uint8_t b = 0; b < 10; b++) {
-      fp_write(tx, frame & 1);
+      TCCR1A = (frame & 1) ? _BV(COM1A1) | _BV(COM1A0) : _BV(COM1A1);   // set or clear...
+      OCR1A = t;                                                       // ...at tick t
+      TIFR1 = _BV(OCF1A);
+      while (!(TIFR1 & _BV(OCF1A))) {}
       frame >>= 1;
       t += BIT_TICKS;
-      wait_until(t);
     }
   }
+  wait_until(t);                          // the last stop bit's whole length
+  TCCR1A = _BV(COM1A1) | _BV(COM1A0);     // idle: OC1A stays 1
   SREG = sreg;
 }
 
@@ -836,7 +851,7 @@ static void setup_mode(uint8_t m) {
   switch (m) {
     case M_UART_TX: uart_tx_begin(); break;
     case M_UART_RX:
-    case M_MON_UART: pin_out(PIN_TX, HIGH); break;     // UART idle
+    case M_MON_UART: uart_line_begin(); break;         // UART idle
     case M_I2C_EEPROM: i2c_eeprom_begin(); break;
     case M_SPI_FLASH: spi_flash_begin(); break;
     case M_I2C_CTL_WRITE:

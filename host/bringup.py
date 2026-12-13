@@ -129,9 +129,13 @@ def layer_uart_tx(chip: Chip, text: bytes = b"Hello from the JS-ASIC engine\r\n"
     print("     the microcontroller should have printed the text above")
 
 
-def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> list[int]:
+UART_RX_BYTES = [0x4A, 0x53, 0x00, 0xFF]   # what fpga/arduino/jsasic_peer and fpga/sim's sender send
+
+
+def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0, expect=UART_RX_BYTES) -> list[int]:
     """The library UART (115200 baud at 40 MHz) as rx on engine 0: line 0 is JB pin 0 (IO0).
-    Have the microcontroller send `n` bytes to IO0 (3.3 V, 8N1); they arrive in RX. Returns them."""
+    Have the microcontroller send `n` bytes to IO0 (3.3 V, 8N1); they arrive in RX, and the
+    first `n` must be `expect`'s (None: any). Returns them."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -149,6 +153,8 @@ def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> list[int]:
     st = chip.status(0)
     check("violations", st["viol"], 0)
     check("bytes received", len(words) >= n, True)
+    if expect is not None:
+        check("the bytes sent", words[:n], expect[:n])
     return words
 
 
@@ -850,11 +856,14 @@ MONITOR_LINKS = {
 }
 
 
-def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: float = 10.0) -> list[int]:
+def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: float = 10.0,
+                  expect=None) -> list[int]:
     """F8, the chip as a monitor (MON) on engine 0: it follows a link between two other devices
     (MONITOR_LINKS) without driving it, and pushes what it sees into RX: UART bytes; SPI
-    (MISO << 8) | MOSI per byte; I2C the register number, then the bytes read. Returns the first
-    `n` words (default one transaction's: 4, 4, 3)."""
+    (MISO << 8) | MOSI per byte; I2C the register number, then the bytes read. The first `n`
+    words (default one transaction's: 4, 4, 3) must be `expect`'s, if given (on UART the default:
+    UART_RX_BYTES, which the Arduino peer and fpga/sim send; SPI and I2C depend on the device).
+    Returns them."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -869,6 +878,10 @@ def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: fl
     print(f"     saw {[hex(w) for w in words]}")
     check("violations", chip.status(0)["viol"], 0)
     check("words seen", len(words), n)
+    if expect is None and link == "uart":
+        expect = UART_RX_BYTES
+    if expect is not None:
+        check("the words sent", words[:n], list(expect)[:n])
     return words
 
 
@@ -975,36 +988,53 @@ MEASURE_TOL_PPM = 20_000   # the description's tolerance: 2 %, plus MEASURE_SLAC
 MEASURE_SLACK = 2
 
 
-def measure_image():
+RX_DEPTH = 8   # RX FIFO words per engine (architecture §1)
+
+
+def measure_image(batch: int = RX_DEPTH):
     """F9's program: engine 0 (the meter) follows a pulse source on IO0 (JB pin 1, idle low):
-    each rise, then the fall with COND MEAS (isa §4.2), m = the high time in clk, pushed to RX.
-    The model measures 2 clk and up exactly; MEAS saturates at 0xFFFF (1.64 ms at 40 MHz)."""
+    each rise, then the fall with COND MEAS (isa §4.2), m = the high time in clk, pushed to RX;
+    `batch` pulses, then HALT. Never more than RX holds, so RX can't overflow however slowly the
+    host pops: on the board a host read takes up to 16 ms (the USB serial chip's latency timer),
+    and a meter that ran on overflowed RX on pulses 4 ms apart (12-13). The model measures 2 clk
+    and up exactly; MEAS saturates at 0xFFFF (1.64 ms at 40 MHz)."""
     from emu.compiler import compile_desc
     from emu.desc import Description
     from emu.isa import INF
+    assert 1 <= batch <= RX_DEPTH
     d = Description("measure", parties=("meter", "src"), tolerance_ppm=MEASURE_TOL_PPM)
     p = d.line("p", owner="src", idle=0)
     w = d.profile("WIDTH", nom=40, min=0, max=INF)
-    d.nop()                       # T5-startup: not watching an idle-0 line at instruction 0
+    d.li("r2", batch)             # also T5-startup: not watching an idle-0 line at instruction 0
     d.label("loop")
     d.cond("rise", p, owner="src", prof=w)
     d.cond("fall", p, owner="src", prof=w, meas="r1")
     with d.only("meter"):
         d.push("r1")
-    d.br("loop")
+    d.alu("sub", "r2", "r2", 1)
+    d.br("loop", cond="nz", reg="r2")
+    d.halt()
     return compile_desc(d)
 
 
 def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
     """F9 (MEASURE L1, demo step 12): the high time of `n` pulses on JB pin 1, measured by the
     chip in 25 ns cycles (COND MEAS). `widths_us`: the widths the source makes, in any order and
-    repeating; each measurement must match one within 2 % plus 2 cycles. Returns the cycles."""
+    repeating; each measurement must match one within 2 % plus 2 cycles. The meter measures up
+    to RX_DEPTH pulses a run and halts; the host pops them and runs it again (RUN 0 -> 1, also
+    after a HALT: architecture §4) until it has `n`. Returns the cycles."""
     from emu.isa import Role
-    load_fresh(chip, measure_image())
+    batch = min(n, RX_DEPTH)
+    load_fresh(chip, measure_image(batch))
     chip.set_role(0, Role.P0)
-    chip.run(0b01)
-    print(f"     measuring {n} pulses on JB pin 1: waiting {wait:.0f} s...")
-    words = wait_rx(chip, n, wait)
+    print(f"     measuring {n} pulses on JB pin 1, {batch} a run: waiting {wait:.0f} s...")
+    words: list[int] = []
+    t0 = time.time()
+    while len(words) < n and time.time() - t0 < wait:
+        chip.run(0b00)
+        chip.run(0b01)
+        words += wait_rx(chip, batch, wait - (time.time() - t0))
+    words = words[:n]
     settle(chip)
     print("     high times: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
     check("violations", chip.status(0)["viol"], 0)

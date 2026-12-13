@@ -426,7 +426,48 @@ def test_measure_layer_checks_each_width_against_the_sources_within_2_percent(mo
     monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4100, 40, 400][:n])
     with pytest.raises(SystemExit):
         bringup.layer_measure(Meter(), 3, [1, 10, 100])
-    assert bringup.measure_image().instrs()[0].op.name == "NOP"
+    ops = [i.op.name for i in bringup.measure_image().instrs()]
+    assert ops[0] == "LI" and ops[-1] == "HALT"   # untimed at instruction 0 (T5-startup); a batch ends
+
+
+def test_measure_layer_runs_the_meter_again_until_it_has_n(monkeypatch):
+    """F9 on the board (12-13): a host read takes up to 16 ms there, and a meter that ran on
+    overflowed RX on pulses 4 ms apart. The meter halts after RX_DEPTH pulses; the layer pops
+    them and runs it again (RUN 0 -> 1) until it has n."""
+    import bringup
+    runs = []
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): runs.append(m)
+        def status(self, e): return {"running": 0, "halted": 1, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [40] * n)
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_measure(Meter(), 20, [1]) == [40] * 20
+    assert runs == [0, 1] * 3                       # 8 + 8 + 8 pulses, the last 4 dropped
+    runs.clear()
+    assert bringup.layer_measure(Meter(), 3, [1]) == [40] * 3 and runs == [0, 1]
+    with pytest.raises(AssertionError):
+        bringup.measure_image(bringup.RX_DEPTH + 1)
+
+
+def test_uart_rx_layer_checks_the_bytes_not_only_their_count(monkeypatch):
+    """F3: the bytes the device sent (the Arduino peer's and fpga/sim's 4A 53 00 FF), not
+    only that 4 arrived."""
+    import bringup
+    class Rx:
+        def __init__(self, words): self.words = words
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def fifo_counts(self, e): return (0, len(self.words))
+        def rx_pop(self, e, n): return self.words[:n]
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    assert bringup.layer_uart_rx(Rx([0x4A, 0x53, 0x00, 0xFF])) == [0x4A, 0x53, 0x00, 0xFF]
+    with pytest.raises(SystemExit):
+        bringup.layer_uart_rx(Rx([0x4A, 0x53, 0x01, 0xFF]))
 
 
 class CampaignChip:
@@ -501,3 +542,21 @@ def test_campaign_in_chunks_reruns_the_image_and_compares_the_unit_after_each(mo
     assert units == [2, 4, 5] and [c[0] for c in r["curve"]] == [2, 4, 5]
     assert r["clk"] == 3 * 1500   # NOW at each chunk's HALT, summed
     assert chip.ops.count("load") == 3 and chip.ops.count((bringup.FZ + bringup.FZ_CTRL, [0b11])) == 1
+
+
+def test_monitor_layer_checks_a_uart_links_bytes(monkeypatch):
+    """F8 on UART: the bytes the device sent (UART_RX_BYTES), not only that 4 came."""
+    import bringup
+    class Mon:
+        def __init__(self, words): self.words = words
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def fifo_counts(self, e): return (0, len(self.words))
+        def rx_pop(self, e, n): w, self.words = self.words[:n], self.words[n:]; return w
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_monitor(Mon([0x4A, 0x53, 0x00, 0xFF]), "uart") == [0x4A, 0x53, 0x00, 0xFF]
+    with pytest.raises(SystemExit):
+        bringup.layer_monitor(Mon([0x4A, 0x53, 0x00, 0xFE]), "uart")
