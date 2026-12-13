@@ -372,6 +372,84 @@ async def test_cond_timeout_reanchors(dut, case):
     assert kinds(rep) == {"TIMEOUT", "OVERRUN"} and rep.trace.engines[0].regs[3] == 0b1001, kinds(rep)
     await cosim(dut, rep, role)
 
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["unclocked", "clocked"]))
+async def test_fifo_src_empty(dut, case):
+    """isa §4.3: a data owner whose src = FIFO is empty. An unclocked XFER's owner (the RTL as P0)
+    waits for the word: none comes here, so it never starts. A clocked XFER's data owner that
+    doesn't own the clock (P1) can't wait: UNDERRUN, and it sends ONES. Every other co-sim test
+    writes its host words before RUN, so a mutant that swapped who waits survived RTL mutation
+    testing."""
+    d = Description("und", parties=("a", "b"))
+    if case == "clocked":
+        sck = d.line("sck", owner="a", idle=0)
+        dat = d.line("d", owner="b", idle=1)
+        lane = d.lane("L", dat, clk=sck, cpol=0, cpha=0)
+        d.xfer(8, lane, owner="b", prof=d.profile("H", nom=4, min=3, max=INF), src="fifo", dst="r1")
+    else:
+        x = d.line("x", owner="a", idle=1)
+        d.xfer(8, x, owner="a", prof=d.profile("BIT", nom=12, min=11, max=13), src="fifo", dst="r1")
+    d.halt()
+    role = Role.P1 if case == "clocked" else Role.P0
+    rep = model(compile_desc(d, check_timing=False), role, max_ticks=3000)
+    et = rep.trace.engines[0]
+    if case == "clocked":   # the model first
+        assert kinds(rep) == {"UNDERRUN"} and et.regs[1] == 0xFF and et.halted
+    else:
+        assert not et.events and not et.halted and [pc for pc, _ in et.starts] == [0]
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+async def test_master_runs_no_detector(dut):
+    """isa §4.7: the bus's master line's owner runs no detector. b owns CS (SELECT) and makes a
+    START and a STOP: P0 and MON detect both, and the RTL as P1 logs neither in EVT. Every other
+    co-sim program has P0 as the master, so a detector that ran in P1 survived RTL mutation testing."""
+    d = Description("mst", parties=("a", "b"))
+    d.bus("select", d.line("cs", owner="b", idle=1))
+    p = d.profile("W", nom=20, min=0, max=INF)
+    d.cond("start", owner="b", prof=p)
+    d.cond("stop", owner="b", prof=p)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P1)
+    ets = rep.trace.engines   # the model first: P1 detects nothing, the others both
+    assert ets[0].bus_events == [] and all([k for _, k in et.bus_events] == ["START", "STOP"] for et in ets[1:])
+    await cosim(dut, rep, Role.P1)
+
+@cocotb.test()
+async def test_xfer_owner_late(dut):
+    """isa §4.3: an unclocked XFER's owner that starts late (a RAW DELAY 30 after the COND that set
+    its tb) drives each overdue bit at once and logs OVERRUN for it: bits 0-2 here, bit 3 on time.
+    No co-sim test started an owner's XFER late: a mutant that dropped that OVERRUN survived RTL
+    mutation testing."""
+    d = Description("olate", parties=("a", "b"))
+    x = d.line("x", owner="a", idle=1)
+    d.cond("fall", x, owner="a", prof=d.profile("W", nom=10, min=10, max=10))
+    d.raw_delay(30)
+    d.xfer(4, x, owner="a", prof=d.profile("BIT", nom=12, min=11, max=13), src="zero", dst="discard")
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P0)
+    late = [ev.measured for ev in rep.trace.engines[0].events if ev.kind == "OVERRUN"]
+    assert kinds(rep) == {"OVERRUN"} and len(late) == 3 and late == sorted(late, reverse=True), late   # the model first
+    await cosim(dut, rep, Role.P0)
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_shared_step(dut, role):
+    """isa §2-3: a SHARED step is done by both parties and followed by MON: HOLD 0 then HOLD 1 on an
+    OD line, so P0 and P1 each pull it low (the other's pull alone would hold the wire, but the RTL's
+    own drive is compared) and MON drives nothing. No co-sim program had the RTL in a SHARED step: a
+    mutant that took SHARED for the reserved owner code survived RTL mutation testing."""
+    d = Description("shared", parties=("a", "b"))
+    ln = d.line("l", "od", owner="shared", idle=1)
+    p = d.profile("P", nom=20, min=20, max=20)
+    d.hold(ln, 0, owner="shared", prof=p)
+    d.hold(ln, 1, owner="shared", prof=p)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), role)
+    assert not kinds(rep) and [r.mode for r in rep.trace.engines[0].records] == ["follow" if role == Role.MON else "do"] * 2
+    await cosim(dut, rep, role)
+
 def stretch_rise(case: str):
     """a clocks an OD SCL on a stretch lane (I2C-like, isa §4.3): COND FALL, COND RISE, then in
     `stretch` b's 4-bit frame on x with CHK (0b1001: its first edge is bit 1's, on time), which a
@@ -497,17 +575,19 @@ async def test_clocked_follower_checks(dut, case):
     await cosim(dut, rep, Role.P1)
 
 
-def stretch_xfer(hi=INF, abort=False):
-    """a clocks 8 bits of ONES on an OD SCL with stretch (I2C-like: cpol 1, cpha 1), shared OD SDA,
-    into r4 (0x5A5A before), then a BR TO over LI r5 1 in a's block."""
+def stretch_xfer(hi=INF, abort=False, pp=False):
+    """a clocks 8 bits on an OD SCL with stretch (I2C-like: cpol 1, cpha 1): ONES on a shared OD
+    SDA, or with `pp` r0 = 0xA54B on a push-pull line of a's (which a doesn't sample); into r4
+    (0x5A5A before), then a BR TO over LI r5 1 in a's block."""
     d = Description("stx", parties=("a", "b"))
     scl = d.line("scl", "od", owner="a", idle=1)
-    sda = d.line("sda", "od", owner="shared", idle=1)
+    sda = d.line("sd", owner="a", idle=1) if pp else d.line("sda", "od", owner="shared", idle=1)
     lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1, stretch=True)
     prof = d.profile("H", nom=8, min=7, max=hi)
     d.abort_to("end")
+    d.li("r0", 0xA54B)
     d.li("r4", 0x5A5A)   # a timeout writes no dst
-    d.xfer(8, lane, owner="a", prof=prof, src="ones", dst="r4", abort=abort)
+    d.xfer(8, lane, owner="a", prof=prof, src="r0" if pp else "ones", dst="r4", abort=abort)
     with d.only("a"):    # `to`, the role's own (R2-branch): r5 := 1 unless it is set
         d.br("ok", cond="to")
         d.li("r5", 1)
@@ -519,23 +599,25 @@ def stretch_xfer(hi=INF, abort=False):
 
 
 @cocotb.test()
-@cocotb.parametrize(case=gl_one(["shift", "last", "timeout", "abort"]))
+@cocotb.parametrize(case=gl_one(["shift", "last", "last_pp", "timeout", "abort"]))
 async def test_xfer_stretch(dut, case):
     """isa §4.3, the RTL the clock owner of a stretch lane: a target holding SCL low after a release
     mid-byte (a glitch) shifts the rest of the step and its tb, and after the last release the step
-    ends at the real rise (`last`); held past max, counted from the previous edge, a TIMEOUT: no
-    dst and `to` set (with ABORT, abort_pc)."""
-    img = stretch_xfer(hi=12 if case in ("timeout", "abort") else INF, abort=case == "abort")
+    ends at the real rise (`last`; `last_pp` on a push-pull data line, where a samples nothing, so
+    only the wait holds it, and the value is r0's low 8 bits); held past max, counted from the
+    previous edge, a TIMEOUT: no dst and `to` set (with ABORT, abort_pc)."""
+    img = stretch_xfer(hi=12 if case in ("timeout", "abort") else INF, abort=case == "abort", pp=case == "last_pp")
     plain = model(img, Role.P0)
-    k = 15 if case == "last" else 5   # SCL's edges: the first fall, then rise, fall, ...: 15 the last release
+    k = 15 if case.startswith("last") else 5   # SCL's edges: the first fall, then rise, fall, ...: 15 the last release
     rel = plain.trace.wire_edges[0][k]
     rep = model(img, Role.P0, glitches=[Glitch(0, rel, 40 if case in ("timeout", "abort") else 10, 0)])
-    want = {"shift": set(), "last": set(), "timeout": {"TIMEOUT"}, "abort": {"TIMEOUT", "ABORT"}}
+    want = {"shift": set(), "last": set(), "last_pp": set(), "timeout": {"TIMEOUT"}, "abort": {"TIMEOUT", "ABORT"}}
     assert kinds(rep) == want[case], kinds(rep)
     et = rep.trace.engines[0]
     # the model first: the release and all after it 10 late; the step's tb the real last rise; no dst
-    if case in ("shift", "last"):
-        assert rep.trace.wire_edges[0][k] == rel + 10 and et.regs[4] == 0xFF and et.regs[5] == 1
+    if case in ("shift", "last", "last_pp"):
+        assert rep.trace.wire_edges[0][k] == rel + 10 and et.regs[4] == (0x4B if case == "last_pp" else 0xFF)
+        assert et.regs[5] == 1
         tbs = [next(r.tb for r in t.trace.engines[0].records if r.op == "XFER") for t in (plain, rep)]
         assert tbs[1] == tbs[0] + 10, tbs
     elif case == "timeout":
