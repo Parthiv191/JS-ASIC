@@ -17,6 +17,46 @@
  },
  {
   "file": "src/engine.v",
+  "line": 466,
+  "desc": "4'd0 -> 4'd15",
+  "code": "wire [3:0]  c_lcnt  = sel ? 4'd0 : s_lcnt;",
+  "nth": 0,
+  "why": "c_lcnt is read only under c_lp (line 844), which is 0 in the start cycle, and s_lp is set only together with a new count (line 851): s_lcnt's value while s_lp is 0 is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 584,
+  "desc": "< -> <=",
+  "code": "for (gi = 0; gi < 8; gi = gi + 1)",
+  "nth": 0,
+  "why": "the extra iteration reads line_cfg[71], past its 64 bits: X in Verilog, so its if is never taken. Synthesis agrees: a SAT miter of the two Yosys 0.71 netlists on their ports, X modelled, proves them equal, and the mutant's has no x constant (#143's review); a tool that resolved that X otherwise would differ only at gate level"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 638,
+  "desc": "4'd0 -> 4'd1",
+  "code": "lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0;",
+  "nth": 0,
+  "why": "lg_c0 reaches only lg_a3q, registered with lg_rq on the same edge and read only with it, and every path that leaves lg_reg set assigns lg_c0 (line 885)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 688,
+  "desc": "del: wt_nx = 1'b0;",
+  "code": "wt_nx = 1'b0; done = 1'b1;",
+  "nth": 2,
+  "why": "s_wt latches wt_nx & ~done, and this branch sets done = 1 with it: s_wt is 0 either way"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 885,
+  "desc": "3'd0 -> 3'd1",
+  "code": "lg_c0  = {3'd0, wt_end};      // the clock owner's last edge was a stretched release:",
+  "nth": 0,
+  "why": "only lg_c0[0] is read (lg_a3q, line 1322), and bit 0 is wt_end either way"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1132,
   "desc": "8'h00 -> 8'h1",
   "code": "sync_p   <= 8'h00;",
