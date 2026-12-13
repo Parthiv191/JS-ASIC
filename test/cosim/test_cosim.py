@@ -996,12 +996,14 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     only recipes with lead blocks, from seed 50000 + 1000 k (in the i2c family about one in forty
     compiles, so the first accepted recipe is almost never one; spi_lead has nothing else), and only
     runs where a bus exit to abort_pc is taken: by the RTL's role, or for P0 (SCL's or CS's owner,
-    which takes none) by a peer (i2c: about one in seven).
+    which takes none) by a peer (i2c: about one in seven); for spi_lead's P1 on even k, one where
+    the RTL leaves by its own block instead (it follows the STOP away: no bus exit).
     `role` overrides k mod 3. `start` = (regs, evt, kept): the RTL's engine starts with what an
     earlier run left, its TX FIFO holding `kept` before this run's words (4 in all)."""
-    from emu.gen.check import FAMILIES, compile_recipe
+    from emu.gen.check import FAMILIES, compile_recipe, ran_own_exit
     random_recipe = FAMILIES[family]
     role = role if role is not None else (Role.P0, Role.P1, Role.MON)[k % 3]
+    own = family == "spi_lead" and role == Role.P1 and k % 2 == 0
     regs, evt, kept = start or (None, 0, [])
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
 
@@ -1033,7 +1035,7 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
                 if role in words:
                     words[role] = list(kept) + words[role][:4 - len(kept)]
                 rep = model(img, role, peer, host=words, max_ticks=400_000, regs=regs, evt=evt)
-                if not lead or bus_exit(rep):
+                if not lead or (ran_own_exit(rep.image, rep.trace.engines[0]) if own else bus_exit(rep)):
                     return r, rep, role
         seed += 1
 
@@ -1206,18 +1208,22 @@ async def test_random_lead_program(dut, k):
     await cosim(dut, rep, role)
 
 
-RANDOM_SPI_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_SPI_LEAD", "1" if GATES else "6"))
+RANDOM_SPI_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_SPI_LEAD", "6"))
 
 
 @cocotb.test()
-@cocotb.parametrize(k=list(range(RANDOM_SPI_LEAD_RUNS)))
+@cocotb.parametrize(k=[1] if GATES else list(range(RANDOM_SPI_LEAD_RUNS)))   # at gate level P1, which exits
 async def test_random_spi_lead_program(dut, k):
     """A random SPI program with lead blocks (emu/gen's spi_lead family) in one role, where a bus
     exit is taken: the controller's block ends a transaction early with its STOP, and the others,
     in the XFER after the block, take it as a SELECT bus exit (MISO's gate shut) back to abort_pc,
-    the transaction's START again or the next one's. COSIM_RANDOM_SPI_LEAD sets the count."""
+    the transaction's START again or the next one's. On k = 4 the RTL, as P1, leaves by its own
+    block instead, following the STOP away while the controller finishes alone.
+    COSIM_RANDOM_SPI_LEAD sets the count (1 at gate level, k = 1)."""
+    from emu.gen.check import ran_own_exit
     r, rep, role = random_case(k, "spi_lead", lead=True)
-    assert r.abort is not None and any(ev.kind == "BUS" for et in rep.trace.engines for ev in et.events)
+    assert r.abort is not None and (any(ev.kind == "BUS" for et in rep.trace.engines for ev in et.events)
+                                    or ran_own_exit(rep.image, rep.trace.engines[0]))
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too

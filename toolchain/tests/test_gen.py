@@ -456,13 +456,14 @@ def test_spi_lead_programs_pass_the_oracles():
     assert {f.owner for f in leads} == {"a", "b"} and any(g.kind == "clocked" for f in leads for g in f.body)
     first = [min(k for k, f in enumerate(r.frames) if f.kind == "lead") for r in drawn]
     assert any(r.abort < k for r, k in zip(drawn, first)) and any(r.abort > k for r, k in zip(drawn, first))
-    regs = {p[1] for r in drawn for f in r.frames for p in f.prep + f.prep2 if p[0] in ("li", "pop")}
+    regs = {p[2] if p[0] == "alu" else p[1] for r in drawn for f in r.frames for p in f.prep + f.prep2
+            if p[0] in ("li", "pop", "alu")}
     assert all(r.loops == 1 for r in drawn) and "r7" not in regs | {f.src for r in drawn for f in r.frames}
 
 
 def spi_lead_runs(n: int):
-    """(recipe, trace) for the first `n` accepted spi_lead recipes from seed 0, each party with the
-    host's words."""
+    """(recipe, image, trace) for the first `n` accepted spi_lead recipes from seed 0, each party
+    with the host's words."""
     from emu.gen.check import ROLES, MAX_TICKS
     from emu.gen.randdesc import HOST_WORDS, random_spi_lead_recipe
     from emu.model.system import EngineSpec, System
@@ -475,20 +476,24 @@ def spi_lead_runs(n: int):
             s = System([EngineSpec(img, role) for role in ROLES])
             for i in (0, 1):
                 s.host_push(i, [(37 * k + i) & 0xFFFF for k in range(HOST_WORDS)])
-            out.append((r, s.run(MAX_TICKS)))
+            out.append((r, img, s.run(MAX_TICKS)))
     return out
 
 
 def test_a_controller_block_makes_b_and_mon_take_a_bus_exit():
     """Each run with a block of a's takes a bus exit in P1 and MON (from the XFER after the block,
     on a's STOP), some with MISO gated; P0, CS's owner, runs no detector and takes none; and b's
-    blocks alone take none (b follows the STOP itself)."""
+    blocks alone take none: b leaves by its own block, following the STOP itself (`ran_own_exit`,
+    which co-sim picks P1's runs by on even k)."""
+    from emu.gen.check import ran_own_exit
     exits = {}
-    for r, t in spi_lead_runs(40):
+    for r, img, t in spi_lead_runs(40):
         took = tuple(any(e.kind == "BUS" for e in et.events) for et in t.engines)
         led = {f.owner for f in r.frames if f.kind == "lead"}
         exits.setdefault((frozenset(led), r.lines[3].gated), set()).add(took)
         assert not took[0] and (took[2] if "a" in led else not any(took)), (r.seed, took)
+        if led in ({"a"}, {"b"}):
+            assert [ran_own_exit(img, et) for et in t.engines] == [led == {"a"}, led == {"b"}, False]
     assert (False, True, True) in exits.get((frozenset("a"), True), set())
 
 

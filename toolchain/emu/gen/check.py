@@ -206,6 +206,13 @@ def _lead_blocks(instrs) -> list[tuple[int, int, int]]:
     return out
 
 
+def ran_own_exit(img, et) -> bool:
+    """Whether engine trace `et` took a lead block's exit of its own: a timed step in a block its
+    role leads (a peripheral that follows the STOP away, which takes no bus exit)."""
+    mine = [(lo, hi) for lo, hi, mask in _lead_blocks(img.instrs()) if mask == 1 << int(et.role)]
+    return any(lo < r.pc < hi for r in et.records for lo, hi in mine)
+
+
 def _wire_bus_events(img, t) -> list[tuple[str, int]]:
     """The START/STOPs on the wire: on I2C, SDA edges with SCL high (the tick before and at it);
     on SELECT, every CS edge, a fall a START and a rise a STOP (isa §4.7)."""
@@ -268,7 +275,8 @@ def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
 
     def ends(et) -> list[float]:
         """Each start's last cycle: the cycle its record was made in (a timed step that completed),
-        else the next start's (a step cut by an exit, or one with no record)."""
+        else the next start's (one with no record; a step cut by an exit or an abort is taken as
+        running until abort_pc's first step starts, a few cycles more than it does)."""
         out, recs = [], iter(et.records)
         rec = next(recs, None)
         for k, (pc, s) in enumerate(et.starts):

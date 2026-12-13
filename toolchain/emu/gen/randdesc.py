@@ -352,9 +352,12 @@ def random_spi_lead_recipe(seed: int) -> Recipe:
 
     spots = [k for k, f in enumerate(fr) if f.kind == "clocked"]
     picks = sorted(rng.sample(spots, 2 if len(spots) > 1 and rng.random() < 0.2 else 1), reverse=True)
+    b_drawn = False   # one block of b's at most: abort_pc follows the STOP that ends its exit
     for k in picks:
         fr[k] = replace(fr[k], skip_on=None, prep=())
-        fr.insert(k, target_block() if rng.random() < 0.3 else controller_block(fr[k]))
+        b = not b_drawn and rng.random() < 0.3
+        b_drawn |= b
+        fr.insert(k, target_block() if b else controller_block(fr[k]))
     firsts = [k for k, f in enumerate(fr) if f.kind == "lead"]
     starts = [k for k, f in enumerate(fr) if f.kind == "start"]
     stops = [k for k, f in enumerate(fr) if f.kind == "stop"]
