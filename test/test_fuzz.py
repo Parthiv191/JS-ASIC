@@ -26,7 +26,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
 sys.path.insert(0, str(HERE / "cosim"))
 
-from chip import COL2, ENG0, E_ROLE, E_VIOL, IRQ, RUN, Host, eng_read, get_reg, reset, set_reg  # noqa: E402
+from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, IRQ, RUN, Host, eng_read, get_reg,  # noqa: E402
+                  reset, set_reg)
 
 GL = os.environ.get("GATES") == "yes"
 
@@ -50,7 +51,7 @@ if not GL:
     import emu.fuzz.unit  # noqa: E402
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
     emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
-    from emu.isa import INF, Role  # noqa: E402
+    from emu.isa import FZ_HANG_CYCLES, INF, Role  # noqa: E402
     from emu.model.system import EngineSpec, Glitch  # noqa: E402
     from emu.protocols import slack  # noqa: E402
 
@@ -511,6 +512,104 @@ async def test_fuzz_abort_while_disarmed(dut):
     await campaign(dut, cfg, seeds, 4, nbytes=3, check_every=1, stats=st, img=fz_abort_after_end(), between=viol)
     assert st["s"].hangs == 0 and aborts and all(aborts), (st["s"], aborts)
 
+
+
+def fz_arm():
+    """ctl: fz.next, then HALT without fz.end: the RUN ends with the unit armed."""
+    d = Description("fz_arm", parties=("ctl", "dev"))
+    d.line("tx", owner="ctl", idle=1)
+    with d.only("ctl"):
+        d.fz_next("r0")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+def fz_late_abort():
+    """No FZ op: ctl follows a COND that dev drives far too late, a fatal abort into a HALT. It is
+    a hang only if the unit is armed and on when the RUN starts."""
+    d = Description("fz_late_abort", parties=("ctl", "dev"))
+    rx = d.line("rx", owner="dev", idle=1)
+    lat = d.profile("LAT", nom=4, min=0, max=8)
+    d.abort_to("out")
+    with d.only("dev"):
+        d.raw_delay(80)
+    d.cond("fall", rx, owner="dev", prof=lat, abort=True)
+    d.halt()
+    d.label("out")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+async def rerun(dut, host, img, unit):
+    """One more co-simulated RUN of `img` on engine 0 with the model's `unit` (None: the unit is
+    off, so engine 0 runs as one without a unit). Checks the findings and FZ_STATUS.armed against
+    the model; returns VIOL's ABORT bit and NOW at the HALT."""
+    await host.write(RUN, [0])
+    await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
+    assert await run_iteration(dut, host, rep), "misaligned after the campaign"
+    assert await eng_read(host, E_STATUS) & E_HALTED, "engine 0 should have halted"
+    aborted = await eng_read(host, E_VIOL, 2) & 0x40 != 0
+    now = await eng_read(host, E_NOW, 3)
+    if unit is not None:
+        await wait_idle(host)
+        assert await rtl_findings(host) == model_findings(unit), (await rtl_findings(host), model_findings(unit))
+        st = (await fz_read(host, FZ_STATUS))[0]
+        assert bool(st & ST_ARMED) == unit.armed, f"FZ_STATUS {st:#x}, model armed {unit.armed}"
+    return aborted, now
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(off=["mem2", "clear"])
+async def test_fuzz_armed_only_while_on(dut, off):
+    """The unit is armed only while it is on (isa §4.6, decisions 12-11). A RUN ends armed (fz.next
+    with no fz.end), then the host turns the unit off:
+    - "mem2": MEM2_MODE 1. FZ_STATUS.armed reads 0, and a fatal abort costs no FZ_HANG_CYCLES, as
+      on engine 0 without a unit. MEM2_MODE 0 again doesn't re-arm the unit: the same abort is
+      still no hang.
+    - "clear": FZ_CTRL.clear (and the seeds again). FZ_STATUS reads ready only, and the next fatal
+      abort before an fz.next saves no pinned hang and costs no FZ_HANG_CYCLES.
+    Then fz.next re-arms it, and the same abort is a hang again: 12 cycles later at NOW, and a
+    pinned save. Found by the #133 review: `armed` outlived the unit."""
+    cfg = FuzzConfig(seed=0x5EED, length=3, bitmap_bits=BM_BITS)
+    seeds = {k: (bytes([k, 0x10 + k, 0x20 + k]), 1 + k % 15, False) for k in range(4)}
+    unit = await campaign(dut, cfg, seeds, 1, img=fz_arm())
+    assert unit.armed
+    host = Host(dut)
+    await host.write(RUN, [0])
+    late = fz_late_abort()
+    if off == "mem2":
+        await host.write(MEM2_MODE, [1])
+        unit.off()
+        st = (await fz_read(host, FZ_STATUS))[0]
+        assert not st & ST_ARMED, f"FZ_STATUS {st:#x} with MEM2_MODE 1"
+        aborted, now_off = await rerun(dut, host, late, None)
+        assert aborted
+        await host.write(RUN, [0])
+        await host.write(MEM2_MODE, [0])
+    else:
+        await fz_setup(host, cfg, seeds)
+        iters = unit.stats.iterations   # a clear keeps the iteration count; the LFSR seed is rewritten
+        unit = FuzzUnit(cfg)
+        for slot, (data, energy, pinned) in seeds.items():
+            unit.load(slot, bytes(data), energy, pinned)
+        unit.stats.iterations = iters
+    st = (await fz_read(host, FZ_STATUS))[0]
+    assert st == ST_READY, f"FZ_STATUS {st:#x}: on and disarmed"
+    aborted, now_on = await rerun(dut, host, late, unit)
+    assert aborted and unit.stats.hangs == 0
+    assert await rtl_corpus(host) == model_corpus(unit), "a fatal abort while disarmed saved a slot"
+    if off == "mem2":
+        assert now_on == now_off, (now_on, now_off)
+    await rerun(dut, host, fz_arm(), unit)
+    assert unit.armed
+    aborted, now_hang = await rerun(dut, host, late, unit)
+    assert aborted and unit.stats.hangs == 1 and not unit.armed
+    assert await rtl_corpus(host) == model_corpus(unit) and any(unit.pinned), "the hang's pinned save"
+    assert now_hang == now_on + FZ_HANG_CYCLES, (now_hang, now_on)
 
 def fz_wire():
     """Wire mode (bus-fuzzer §3.1): ctl's first src = FZ XFER sends the length, which dev takes
