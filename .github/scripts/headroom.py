@@ -4,7 +4,7 @@
 usage: headroom.py <run dir> [<markdown out>]   (run dir: runs/wokwi)
 Prints markdown and appends it to <markdown out>, then exits 1 if a gate fails or a gated metric is
 missing. The flow fails only at 0 slack. The gates keep part of the margin main has (run
-48702042590: fast hold +0.104 ns, slow setup +3.866 ns, 16 detailed-route iterations), so a margin
+48702042590: fast hold +0.104 ns, slow setup +3.866 ns), so a margin
 that thins goes red before it flips, as the hold and slew rows in .github/ci-failures.md did.
 """
 import glob
@@ -18,7 +18,9 @@ import sys
 # which already covers jitter), with margin for both
 HOLD_MIN = 0.02
 SETUP_MIN = 1.0  # ns, every corner
-DRT_ITERS_MAX = 40  # detailed-route iterations, of DRT_OPT_ITERS (64)
+# detailed-route iterations, of DRT_OPT_ITERS (64): reported, not gated. The count is not a property
+# of the design: one src/ took 13 locally and 53 on CI (#136, run 48831791290), from threaded routing
+DRT_ITERS_WARN = 40
 UTIL_WARN = 0.60  # architecture §9's target: reported, not gated
 WARN = 0.85  # of an SRAM pin's slew or cap limit: reported, not gated
 
@@ -93,8 +95,11 @@ def main():
         gate(f"setup, {c}", m.get(f"timing__setup__ws__corner:{c}"), lambda v: v >= SETUP_MIN,
              lambda v: f"{v:+.3f} ns", f">= {SETUP_MIN:+.2f} ns")
     iters = [int(k.split(":")[1]) for k in m if k.startswith("route__drc_errors__iter:")]
-    gate("detailed-route iterations", max(iters) if iters else None, lambda v: v <= DRT_ITERS_MAX,
-         lambda v: f"{v} of {resolved['DRT_OPT_ITERS']}", f"<= {DRT_ITERS_MAX}")
+    if iters:
+        row("detailed-route iterations", f"{max(iters)} of {resolved['DRT_OPT_ITERS']}", "",
+            "**thin**" if max(iters) > DRT_ITERS_WARN else "")
+    else:
+        row("detailed-route iterations", "not reported")
     m3 = metal3_usage(run)
     row("Metal3 global-route usage, highest", f"{m3[0]:.1f}% ({m3[1]})" if m3 else "not found in the step logs")
     for k, name in (("design__max_slew_violation__count", "slew violations"),
