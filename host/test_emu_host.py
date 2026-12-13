@@ -162,10 +162,32 @@ def test_uart_tx_layer_runs_engine_0_as_the_transmitter_and_streams_the_text():
 def test_i2c_read_layer_pushes_address_w_register_address_r_and_reads_the_bytes():
     import bringup
     port = FakeBridgePort()
-    port.rx = [0x12, 0x34]                          # what the device answers
+    port.rx = [0xCC, 0xD3]                          # the Arduino peer's EEPROM: C3 xor 0F, C3 xor 10
     bringup.layer_i2c_read(Chip(Bridge(port)), addr=0x50, reg=0x0F, n=2)
     assert port.tx == [0x50 << 1, 0x0F, 0x50 << 1 | 1]
     assert port.mem[ENG0] == 0 and port.mem[0x04] == 0b01   # P0, the controller; RUN engine 0
+
+
+def test_device_layers_check_the_peers_values_unless_any():
+    """A slipped bit on I2C or SPI logs nothing on the chip (its profiles are unbounded, with no
+    CHK), so the layers check the Arduino peer's values; expect=None (--any) takes a real device's."""
+    import bringup
+    port = FakeBridgePort()
+    port.rx = [0x12, 0x34]                          # not the peer's C3 C2
+    with pytest.raises(SystemExit):
+        bringup.layer_i2c_read(Chip(Bridge(port)), addr=0x50, reg=0x00, n=2)
+    port = FakeBridgePort()
+    port.rx = [0x12, 0x34]
+    assert bringup.layer_i2c_read(Chip(Bridge(port)), addr=0x50, reg=0x00, n=2, expect=None) == [0x12, 0x34]
+    for rx, expect in (([0xFF9F, 0xC200, 0x2000, 0x1700], bringup.PEER),   # a Macronix flash: not the peer's
+                       ([0xFF9F, 0x9F00, 0x0000, 0x0000], None)):          # the command echoed: never an ID
+        port = FakeBridgePort()
+        port.rx = rx
+        with pytest.raises(SystemExit):
+            bringup.layer_spi_jedec(Chip(Bridge(port)), expect=expect)
+    port = FakeBridgePort()
+    port.rx = [0xFF9F, 0xC200, 0x2000, 0x1700]
+    assert bringup.layer_spi_jedec(Chip(Bridge(port)), expect=None) == [0xC2, 0x20, 0x17]
 
 
 def test_i2c_read_layer_fails_on_a_nack():

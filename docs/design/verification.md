@@ -296,6 +296,7 @@ finding was reproduced on the model or in simulation unless marked.
 | v0 model and compiler (before PRs): a profile index 0 silently became IDLE, BR TO ran as BR NZ, an encode failure became a silent NOP; an OD owner stored what it sent, a timed-out follower logged OVERRUN forever, ABORT on an unclocked XFER did nothing | Two audits, 11-02 and 11-04 | commits [8456129](https://github.com/Parthiv191/JS-ASIC/commit/8456129), [06223f7](https://github.com/Parthiv191/JS-ASIC/commit/06223f7) |
 | CI: only the gds job had a timeout, and a queued `main` run could be replaced, against what `gds.yaml` claimed | devOps's pipeline review | [#82](https://github.com/Parthiv191/JS-ASIC/pull/82) |
 | The on-chip campaign's gate-level co-sim ran 24 iterations, too few for its own model preconditions (it would fail before reaching the netlist); the oracle accepted wire mode and other FZ_LENs it doesn't model; a docs table row lost a cell and a "cell for cell" claim held for the learning rows only | Review of the on-chip fuzz campaign (it also checked the oracle against the whole loop iteration by iteration, 76 hangs included) | [#121](https://github.com/Parthiv191/JS-ASIC/pull/121) |
+| `bringup.py`'s device layers (`i2c-read`, `spi-jedec`, `i2c-target`, `i2c-target-read`, `spi-target`, `monitor` on SPI and I2C) checked how many words came, not their values; `spi-jedec` passed an ID of 9F 00 00, the command echoed back. On SPI and I2C the chip's profiles are unbounded and carry no CHK, so a slipped bit logs nothing and "violations 0" said little. Each now checks the Arduino peer's values (`--any` for a real device) | The review of the peer's SPI and I2C modes before their first board run (12-13); not on the board yet | [#144](https://github.com/Parthiv191/JS-ASIC/pull/144) |
 
 ### 11. Held-out oracles (`tests/test_heldout.py`)
 
@@ -335,10 +336,10 @@ A row can hold several closely related holes (for example #78's ten), so these c
 | Gate level | 2 | 2 |
 | FPGA | 6 | 2 (the fuzz unit: one in the FPGA flow only) |
 | Mutation testing | 8 | 0 |
-| Fresh-context reviews | 37 | 2 (#83, #82) |
+| Fresh-context reviews | 38 | 2 (#83, #82) |
 | Held-out oracles | 5 | 0 |
 | Other checks | 8 | 5 |
-| **Total** | **93** | **15** |
+| **Total** | **94** | **15** |
 
 Most finds are compiler timing and level rules (programs the compiler accepted that hung or misread
 on the model), because the model and compiler were built and attacked first. The RTL bugs came from

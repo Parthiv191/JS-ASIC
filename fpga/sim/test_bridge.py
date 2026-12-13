@@ -285,8 +285,8 @@ async def test_loopback_layer_as_bringup_runs_it(dut):
     PIN_CTRL.loopback clear drives the pads, so the uio_oe check is one that can fail (on the
     Basys 3 the two engines would still meet through Pmod JB's pins)."""
     from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()   # first: it puts toolchain/ on the path for emu
     from emu.isa import Role
-    bringup, Bridge, Chip = host_modules()
     await start(dut)
     oe = []
 

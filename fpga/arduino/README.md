@@ -78,7 +78,9 @@ a wire (above).
 | `x` idle | — | — | every pin an input | — |
 
 Each monitor mode prints the line bringup.py should print, as `INFO bringup.py monitor should
-print: saw [...]`.
+print: saw [...]`. bringup.py checks the values in the last column itself, not only how many came
+(on SPI and I2C the chip's profiles are unbounded and carry no CHK, so a slipped bit shows only as
+a wrong value): with a real device instead of this sketch, pass `--any`.
 
 ## What one AVR can't do, and limits
 

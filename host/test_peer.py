@@ -180,3 +180,21 @@ def test_the_sketch_answers_the_jedec_id_fpga_sim_uses():
     reply, frame = byte_array("FLASH_REPLY"), byte_array("JEDEC_READ")
     assert reply[:4] == [0xFF, 0xEF, 0x40, 0x18] and frame == [0x9F, 0, 0, 0]
     assert [r << 8 | f for r, f in zip(reply, frame)] == [0xFF9F, 0xEF00, 0x4000, 0x1800]
+
+
+def test_the_device_layers_expect_what_the_sketch_sends():
+    """bringup.py's device layers check the peer's values by default (PEER), so each must be what
+    the sketch sends: a bit slipped on SPI or I2C shows only as a wrong value."""
+    import bringup
+    reply, frame = byte_array("FLASH_REPLY"), byte_array("JEDEC_READ")
+    assert tuple(reply[1:4]) == bringup.PEER_JEDEC
+    assert tuple(byte_array("WRITE_BYTES")) == bringup.PEER_WRITE
+    assert tuple(byte_array("SPI_FRAME")) == bringup.PEER_SPI_FRAME
+    assert tuple(byte_array("UART_BYTES")) == bringup.PEER_MONITOR["uart"] == tuple(bringup.UART_RX_BYTES)
+    assert tuple(r << 8 | f for r, f in zip(reply, frame)) == bringup.PEER_MONITOR["spi"]
+    consts = dict(re.findall(r"\b([A-Z_]+_(?:ADDR|REG)) = (0x[0-9A-F]+)", sketch()))
+    assert int(consts["TARGET_REG"], 16) == bringup.PEER_READ_REG
+    assert re.search(r"eeprom_byte\(uint8_t i\) \{ return 0xC3 \^ \(i & 63\); \}", sketch())
+    ee_reg = int(consts["EEPROM_REG"], 16)
+    assert bringup.PEER_MONITOR["i2c"] == (ee_reg, *bringup.peer_eeprom(ee_reg, 2))
+    assert bringup.peer_eeprom(0, 2) == [0xC3, 0xC2] and bringup.peer_eeprom(63, 2) == [0xC3 ^ 63, 0xC3]
