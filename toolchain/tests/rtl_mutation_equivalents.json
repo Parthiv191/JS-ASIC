@@ -190,5 +190,21 @@
   "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",
   "nth": 0,
   "why": "g_nofz's fz_cmd reaches nothing: engine 1's fuzz outputs are unconnected in project.v, and engine 0 builds g_nofz only with FUZZ = 0, where project.v has no fuzz unit to take it"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 0,
+  "why": "lg_v2 is the one OD lane's data2 (R1-od-lane), held by this engine. A new let-go that names data or data2 comes from a step on that lane in which this engine launched on data2 ((dv_nx || launch) with c_mine2), and that drive (lg_x2) cleared lg_v2 before the entry lands; one from another lane has lg_n1 = lg_n2 = 0 (its data lines are push-pull). So when lg_new comes with lg_v2 set, both terms of the AND are 1 either way (test_od_letgo's dx_to runs the closest case: a timeout with the old let-go still held)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 1,
+  "why": "lg_v2 is the one OD lane's data2 (R1-od-lane), held by this engine. A new let-go that names data or data2 comes from a step on that lane in which this engine launched on data2 ((dv_nx || launch) with c_mine2), and that drive (lg_x2) cleared lg_v2 before the entry lands; one from another lane has lg_n1 = lg_n2 = 0 (its data lines are push-pull). So when lg_new comes with lg_v2 set, both terms of the AND are 1 either way (test_od_letgo's dx_to runs the closest case: a timeout with the old let-go still held)"
  }
 ]
