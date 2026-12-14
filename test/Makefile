@@ -3,6 +3,7 @@
 
 # defaults
 SIM ?= icarus
+comma := ,
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
@@ -25,6 +26,17 @@ SIM_BUILD				= sim_build/rtl16
 VERILOG_SOURCES += $(PWD)/slots16.v
 COMPILE_ARGS    += -s slots16
 export FZ_SLOTS
+endif
+
+# CUT=fuzz, CUT=capture or CUT=fuzz,capture: a build without those units (project.v's CAPTURE and
+# FUZZ), running the suites that don't need them (test_engine1.py reads CUT too)
+ifneq ($(CUT),)
+SIM_BUILD				= sim_build/rtlcut-$(subst $(comma),-,$(CUT))
+VERILOG_SOURCES += $(PWD)/cut.v
+COMPILE_ARGS    += -s cut
+COMPILE_ARGS    += $(if $(findstring fuzz,$(CUT)),-DCUT_FUZZ)
+COMPILE_ARGS    += $(if $(findstring capture,$(CUT)),-DCUT_CAPTURE)
+export CUT
 endif
 
 else
@@ -52,7 +64,12 @@ VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
-COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_capture,test_fz,test_fuzz,test_fuzz_gl
+# (a cut build leaves out the suites of the units it cuts)
+COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl)
+# the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_chaos$(comma)test_inv
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

@@ -9,7 +9,7 @@ import pytest
 
 from emu.compiler import CompileError, compile_desc
 from emu.isa import PROG_DEPTH, Role
-from emu.model.system import Glitch
+from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import PROTOCOLS, get, run_roles
 
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
@@ -149,3 +149,33 @@ def test_description_size():
 def test_get_unknown_protocol_names_the_known_ones():
     with pytest.raises(KeyError, match="uart"):
         get("nope")
+
+
+DIRTY = {"ones": (0xFFFF,) * 8, "drawn": tuple(random.Random(133).randrange(1 << 16) for _ in range(8))}
+
+
+@pytest.mark.parametrize("regs", DIRTY, ids=str)
+@pytest.mark.parametrize("name", sorted(PROTOCOLS))
+def test_registers_an_earlier_run_left_change_nothing(name, regs):
+    """Registers keep their values across RUN (isa §1), and the board runs programs back to back,
+    so no protocol may count on a register being 0 at RUN: every role must see the same run with
+    r0-r7 left set by an earlier one as from reset. 1-Wire's device and monitor shifted the first
+    byte into whatever r0 held (0x33 arrived as 0xBB; review #133); on the board SOFT_RESET hid it."""
+    spec = PROTOCOLS[name]
+    desc = spec.build(**spec.defaults)
+    img = compile_desc(desc)
+    pay = spec.payload(random.Random(7), 2, **spec.defaults)
+    perm = (Role.P0, Role.P1, Role.MON)
+
+    def run(start):
+        s = System([EngineSpec(img, r, regs=start) for r in perm])
+        for i, r in enumerate(perm):
+            if r != Role.MON:
+                s.host_push(i, pay.get(desc.parties[int(r)], []))
+        return s.run(500_000)
+
+    clean, dirty = run(None), run(DIRTY[regs])
+    assert clean.quiescent and dirty.quiescent
+    for r, a, b in zip(perm, clean.engines, dirty.engines):
+        assert b.rx == a.rx, f"{r.name}: RX {b.rx} from a dirty start, {a.rx} from reset"
+        assert [(e.kind, e.pc) for e in b.events] == [(e.kind, e.pc) for e in a.events], r.name

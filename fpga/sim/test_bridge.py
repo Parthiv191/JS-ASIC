@@ -5,7 +5,7 @@ the PC's USB-UART does on the board. The frame format is uart_spi_bridge.v's: 0x
 length LSB first, then the SPI bytes; one byte comes back per byte sent."""
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 
 BIT = 40                     # clk per UART bit
 ID = 0x5E                    # architecture §4: global register 0x00
@@ -285,8 +285,8 @@ async def test_loopback_layer_as_bringup_runs_it(dut):
     PIN_CTRL.loopback clear drives the pads, so the uio_oe check is one that can fail (on the
     Basys 3 the two engines would still meet through Pmod JB's pins)."""
     from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()   # first: it puts toolchain/ on the path for emu
     from emu.isa import Role
-    bringup, Bridge, Chip = host_modules()
     await start(dut)
     oe = []
 
@@ -677,6 +677,43 @@ async def fuzz_target(dut, dev, log, latency=200, sck=0, mosi=1, miso=2, cs=3, r
         pull(dut, "fz", rdy, True)
         pull(dut, "fz", miso, False)
         log.append((bytes(got), hung))
+
+
+async def latency_device(dut, lats, ans=0, req=1):
+    """A device that answers each rise of the chip's request on JB pin `req` with a rise on JB pin
+    `ans`, `lats` clk later in turn, and lowers it when the request ends (the Arduino peer's
+    latency mode). The answer idles low. A request is a rise: before RUN the request pin reads 1
+    here (the pull-ups; on the board the divider holds it low), so first it waits for a 0."""
+    pull(dut, "latency", ans, True)
+    while int(dut.JB.value) >> req & 1:
+        await RisingEdge(dut.clk)
+    k = 0
+    while True:
+        while not int(dut.JB.value) >> req & 1:
+            await RisingEdge(dut.clk)
+        await ClockCycles(dut.clk, lats[k % len(lats)])
+        pull(dut, "latency", ans, False)
+        while int(dut.JB.value) >> req & 1:
+            await RisingEdge(dut.clk)
+        pull(dut, "latency", ans, True)
+        k += 1
+
+
+@cocotb.test()
+async def test_measure_latency_layer_times_a_devices_answers(dut):
+    """F9's response latency with host/bringup.py's own code (layer_measure_latency): a device
+    answers the chip's request on JB pin 2 with a rise on JB pin 1, 400, 2000 and 8000 clk later in
+    turn; the meter skips the first answer and times the next 3 with COND MEAS."""
+    from cocotb.task import bridge
+    bringup, Bridge, Chip = host_modules()
+    await start(dut)
+    chip = Chip(Bridge(SimPort(dut)))
+    lats = [400, 2000, 8000]
+    cocotb.start_soon(latency_device(dut, lats))
+    got = await bridge(bringup.layer_measure_latency)(chip, 3, [10, 50, 200], 600.0)
+    # the first answer (400) isn't timed; each later one is its latency and 1 clk, the device
+    # seeing the request a clk after the chip drives it
+    assert [g - x for g, x in zip(got, lats[1:] + lats[:1])] == [1, 1, 1], got
 
 @cocotb.test()
 async def test_uart_rx_layer_receives_a_devices_bytes(dut):

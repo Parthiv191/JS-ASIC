@@ -44,6 +44,7 @@
   #define PIN_CS SS                   // D10
   #define SS_PINREG PINB
   #define SS_BIT 2                    // SS is PB2
+  #define SCK_BIT 5                   // SCK (D13) is PB5
   #define QUIET_TIMER0 1
 #elif defined(__AVR_ATmega2560__)
   #define BOARD_NAME "mega"
@@ -53,6 +54,7 @@
   #define PIN_CS SS                   // D53
   #define SS_PINREG PINB
   #define SS_BIT 0                    // SS is PB0
+  #define SCK_BIT 1                   // SCK (D52) is PB1
   #define QUIET_TIMER0 1
 #elif defined(__AVR_ATmega32U4__)
   #define BOARD_NAME "leonardo"       // Leonardo, Micro
@@ -62,6 +64,7 @@
   #define PIN_CS 10                   // SS (PB0) drives the RX LED and is on no Leonardo header
   #define SS_PINREG PINB
   #define SS_BIT 0                    // SS is PB0
+  #define SCK_BIT 1                   // SCK (ICSP) is PB1
   #define QUIET_TIMER0 0
 #else
   #error "jsasic_peer is for the AVR Uno/Nano (ATmega328P), Mega 2560 and Leonardo/Micro (ATmega32U4): see README.md for other boards"
@@ -93,6 +96,7 @@ static const uint8_t I2C_HALF_US = 5;         // monitor-i2c's bit-banged SCL: a
 static const uint8_t SETTLE_MS = 20;          // idle levels on the wire before a first transaction
 static const uint16_t PULSE_US[4] = {1, 10, 100, 1000};
 static const uint16_t PULSE_PERIOD_US = 4000; // one high pulse per period, all widths in 16 ms
+static const uint16_t LATENCY_US[3] = {50, 200, 1000};  // latency's answers, in turn: bringup.py's LATENCY_US
 
 // The modes: key, id, name, one-shot, what. host/peer.py's MODES must match (test_peer.py checks).
 #define MODES(ROW) \
@@ -109,6 +113,7 @@ static const uint16_t PULSE_PERIOD_US = 4000; // one high pulse per period, all 
   ROW('M', MON_SPI_DEV,   "monitor-spi-dev", 1, "for monitor --link spi: read a real SPI flash's JEDEC ID") \
   ROW('I', MON_I2C_DEV,   "monitor-i2c-dev", 1, "for monitor --link i2c: read 2 bytes of register 10 of a real EEPROM at 0x50") \
   ROW('p', PULSE,         "pulse",           0, "for MEASURE (F9): high pulses of 1, 10, 100, 1000 us on TX, one per 4 ms") \
+  ROW('l', LATENCY,       "latency",         0, "for measure-latency (F9): answer each rise on SCK with CS high 50, 200, 1000 us later in turn") \
   ROW('x', IDLE,          "idle",            0, "release every pin")
 
 #define ROW_ENUM(key, id, name, once, what) M_##id,
@@ -308,22 +313,37 @@ static void release_all() {       // every peripheral off, every pin an input wi
 }
 
 // ------------------------------------------------------------------------------------ UART
-// This board's UART to the chip, bit-banged on PIN_TX with Timer1: 8N1, back to back, at
-// F_CPU / BIT_TICKS (115108 baud at 16 MHz, 0.14 % from the chip's 115274).
-static void uart_send(const uint8_t *p, uint8_t n) {
+// This board's UART to the chip on PIN_TX, made by Timer1's output compare (OC1A): the timer
+// sets or clears the pin itself when TCNT1 reaches each bit's edge, so every edge lands on its
+// tick, rising or falling, whatever the code did before it. The chip checks a frame's edges to
+// 2 % (CHK); the bit-banged loop this replaced wrote each bit after the work before it, which
+// ended every start bit 0.28 bit early, and a 0 three cycles after a 1 (12-13, on the board).
+// 8N1, back to back, at F_CPU / BIT_TICKS (115108 baud at 16 MHz, 0.14 % from the chip's 115274).
+static void uart_line_begin() {           // uart-rx's and monitor-uart's line: OC1A, idle high
   FastPin tx = fast_pin(PIN_TX);
+  *tx.out |= tx.mask;                     // the port's level too, high, for when OC1A lets go
+  TCCR1A = _BV(COM1A1) | _BV(COM1A0);     // set on a match...
+  TCCR1C = _BV(FOC1A);                    // ...forced now, while the pin is still an input
+  *tx.ddr |= tx.mask;                     // the pin follows OC1A: high
+}
+
+static void uart_send(const uint8_t *p, uint8_t n) {
   uint8_t sreg = SREG;
   cli();
-  uint16_t t = TCNT1;
+  uint16_t t = TCNT1 + BIT_TICKS;         // the start bit's edge, an idle bit from now
   for (uint8_t i = 0; i < n; i++) {
     uint16_t frame = (uint16_t)p[i] << 1 | 0x200;     // start 0, 8 data bits LSB first, stop 1
     for (uint8_t b = 0; b < 10; b++) {
-      fp_write(tx, frame & 1);
+      TCCR1A = (frame & 1) ? _BV(COM1A1) | _BV(COM1A0) : _BV(COM1A1);   // set or clear...
+      OCR1A = t;                                                       // ...at tick t
+      TIFR1 = _BV(OCF1A);
+      while (!(TIFR1 & _BV(OCF1A))) {}
       frame >>= 1;
       t += BIT_TICKS;
-      wait_until(t);
     }
   }
+  wait_until(t);                          // the last stop bit's whole length
+  TCCR1A = _BV(COM1A1) | _BV(COM1A0);     // idle: OC1A stays 1
   SREG = sreg;
 }
 
@@ -821,6 +841,55 @@ static void pulse_begin() {
   Serial.println(PIN_TX);
 }
 
+// latency: the chip raises a request on SCK; this board answers with CS high LATENCY_US[k] later,
+// k in turn, and lowers CS when the request ends. Interrupts stay off from the wait to the answer,
+// and the wait polls SCK every few cycles, so an answer is late by a few of this board's cycles at
+// most, under 1 % of 50 us. A wait gives up after about 8 ms and lets interrupts in, so keys
+// and this board's own lines (sent by interrupt) still get through between requests.
+static uint8_t latency_k;
+static const uint8_t LATENCY_FIX = 14;     // cycles: the poll's exit, the switch and the CS write
+
+static void latency_begin() {
+  pin_out(PIN_CS, LOW);                    // the answer: low until a request
+  pinMode(SCK, INPUT);                     // the request (the chip drives it through the divider)
+  latency_k = 0;
+  Serial.print(F("INFO answers a rise on pin "));
+  Serial.print(SCK);
+  Serial.print(F(" with pin "));
+  Serial.print(PIN_CS);
+  Serial.println(F(" high 50, 200, 1000 us later in turn"));
+}
+
+static bool latency_wait(bool high) {      // SCK at `high`; false after 2 Timer1 overflows
+  uint8_t n = 2;
+  TIFR1 = _BV(TOV1);
+  while (((PINB & _BV(SCK_BIT)) != 0) != high) {
+    if (TIFR1 & _BV(TOV1)) {
+      TIFR1 = _BV(TOV1);
+      if (--n == 0) return false;
+    }
+  }
+  return true;
+}
+
+static void poll_latency() {
+  FastPin cs = fast_pin(PIN_CS);
+  uint8_t sreg = SREG;
+  cli();
+  while (latency_wait(true)) {             // each request in a row, interrupts off throughout
+    switch (latency_k) {
+      case 0: __builtin_avr_delay_cycles(50UL * (F_CPU / 1000000UL) - LATENCY_FIX); break;
+      case 1: __builtin_avr_delay_cycles(200UL * (F_CPU / 1000000UL) - LATENCY_FIX); break;
+      default: __builtin_avr_delay_cycles(1000UL * (F_CPU / 1000000UL) - LATENCY_FIX); break;
+    }
+    *cs.out |= cs.mask;
+    latency_wait(false);
+    *cs.out &= ~cs.mask;
+    latency_k = latency_k == 2 ? 0 : latency_k + 1;
+  }
+  SREG = sreg;
+}
+
 static void poll_pulse() {
   if (TIFR1 & _BV(TOV1)) {                 // TOP: the width written now starts a period later
     TIFR1 = _BV(TOV1);
@@ -836,7 +905,7 @@ static void setup_mode(uint8_t m) {
   switch (m) {
     case M_UART_TX: uart_tx_begin(); break;
     case M_UART_RX:
-    case M_MON_UART: pin_out(PIN_TX, HIGH); break;     // UART idle
+    case M_MON_UART: uart_line_begin(); break;         // UART idle
     case M_I2C_EEPROM: i2c_eeprom_begin(); break;
     case M_SPI_FLASH: spi_flash_begin(); break;
     case M_I2C_CTL_WRITE:
@@ -847,6 +916,7 @@ static void setup_mode(uint8_t m) {
     case M_MON_SPI: mon_spi_begin(); break;
     case M_MON_I2C: mon_i2c_begin(); break;
     case M_PULSE: pulse_begin(); break;
+    case M_LATENCY: latency_begin(); break;
     default: break;
   }
 }
@@ -891,6 +961,7 @@ static void poll_mode() {
     case M_I2C_EEPROM: poll_i2c_eeprom(); break;
     case M_SPI_FLASH: poll_spi_flash(); break;
     case M_PULSE: poll_pulse(); break;
+    case M_LATENCY: poll_latency(); break;
     default: break;
   }
 }

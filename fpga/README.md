@@ -70,6 +70,7 @@ All switches down.
 | 7g Monitor (F8) | two other devices on a link, the chip on the same wires: UART on JB pin 1, SPI on pins 1-4 (as 7d), I2C on pins 1-2 (as 7c); `... monitor --link uart` (or `spi`, `i2c`; one transaction's words: 4, 4, 3) | the words the link carried (UART bytes; SPI (MISO << 8) \| MOSI; I2C the register number, then the bytes); the chip drives nothing |
 | 7h fuzz a microcontroller (demo step 13) | `fpga/arduino/fuzz_target` on an AVR Arduino, set to the device (`h` over its USB serial for hang; `u`, `l`, `m`): SCK on JB pin 1, MOSI pin 2, MISO pin 3 and RDY pin 7 (both through a divider from a 5 V board), CS pin 4, ground shared (the sketch's header has the pins); `... campaign-external --device hang --iters 30000` | the coverage curve and the corpus the chip built; for hang, a pinned slot holding `5A C3 ..`, and for unlock or leak a slot that unlocks the device. The sketch's `?` prints its frames, finds and hangs |
 | 7i MEASURE (F9, demo step 12) | a pulse source on JB pin 1 (a microcontroller's timer or PWM output, high pulses, idle low; through a divider from a 5 V board), ground shared; `... measure --n 6 --widths 10,100,1000` with the widths it makes | each high time in 25 ns cycles, within 2 % plus 2 cycles of one of the widths; no violations. The chip measures 2 cycles and up, and saturates at 0xFFFF (1.64 ms) |
+| 7j MEASURE, response latency (F9) | a device answering a request: the chip's request out on JB pin 2, the device's answer (a rise, idle low) in on JB pin 1, through dividers from a 5 V board; the Arduino peer's `latency` mode; `... measure-latency --n 8` | each latency from the chip's request to the answer in 25 ns cycles, within 2 % plus 2 cycles of 50, 200 or 1000 us (the peer's, in turn); the first request of each run isn't timed; no violations |
 
 Layers 1–7i also run, register sequence and all, in `fpga/sim` against the RTL, so a failure on
 the board points at the board, the pins or the build, not the sequence. Layer 6 runs there with
@@ -92,6 +93,8 @@ Layers 7b–7i run there with `bringup.py`'s own code against cocotb models of t
 - 7h: a model of `fpga/arduino/fuzz_target` (the hang device) on JB pins 1-4 and 7, fuzzed by engine 0
   alone: 3 iterations, the second a hang that times out at 1 ms and is saved pinned;
 - 7i: a pulse source making 1, 10 and 100 us pulses, measured to the cycle;
+- 7j: a device answering the chip's requests 400, 2000 and 8000 clk later, each timed to the clk (+1: the
+  device sees the request a clk after the chip drives it);
 - 7g: the chip listens while two models talk: the UART sender, the SPI controller with the flash,
   and the I2C controller with the EEPROM. A watcher checks that the chip never drives a pin.
 
