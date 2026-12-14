@@ -1865,8 +1865,8 @@ async def test_their_controllers_into_our_targets(dut, cr):
 
 
 # ---- the fuzz campaign as the chip runs it: no host in the loop (emu/fuzz/onchip.py) ----------
-# RTL: 120 iterations (5 new, 11 saves, 6 hangs). Gate level, ~10x slower: 16, with an LFSR seed
-# whose first 16 still have 3 new, 6 saves and 3 hangs.
+# RTL: 120 iterations (5 new, 9 saves, 4 hangs with ring4's pick). Gate level, ~10x slower: 16, with
+# an LFSR seed whose first 16 still have 4 new and 2 hangs.
 LOOP_ITERS, LOOP_SEED = (16, 2311) if GATES else (120, 0x1246)
 
 
