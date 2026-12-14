@@ -35,6 +35,7 @@ MODES = {
     "monitor-spi-dev": ("M", True),
     "monitor-i2c-dev": ("I", True),
     "pulse": ("p", False),
+    "latency": ("l", False),
     "idle": ("x", False),
 }
 KINDS = ("READY", "MODE", "SENT", "GOT", "OK", "ERR", "INFO", "DONE")

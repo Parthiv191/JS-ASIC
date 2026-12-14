@@ -33,27 +33,11 @@
  },
  {
   "file": "src/engine.v",
-  "line": 638,
-  "desc": "4'd0 -> 4'd1",
-  "code": "lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0;",
-  "nth": 0,
-  "why": "lg_c0 reaches only lg_a3q, registered with lg_rq on the same edge and read only with it, and every path that leaves lg_reg set assigns lg_c0 (line 885)"
- },
- {
-  "file": "src/engine.v",
-  "line": 688,
+  "line": 685,
   "desc": "del: wt_nx = 1'b0;",
-  "code": "wt_nx = 1'b0; done = 1'b1;",
-  "nth": 2,
-  "why": "s_wt latches wt_nx & ~done, and this branch sets done = 1 with it: s_wt is 0 either way"
- },
- {
-  "file": "src/engine.v",
-  "line": 885,
-  "desc": "3'd0 -> 3'd1",
-  "code": "lg_c0  = {3'd0, wt_end};      // the clock owner's last edge was a stretched release:",
+  "code": "if (cond_to) begin timeout(24'sd1, 1'b0); wt_nx = 1'b0; end   // already past the bound",
   "nth": 0,
-  "why": "only lg_c0[0] is read (lg_a3q, line 1322), and bit 0 is wt_end either way"
+  "why": "a COND RISE on a stretch clock that starts past its bound times out at once: timeout() sets done = 1, and wt_nx's only readers are s_wt <= wt_nx & ~done and the clocked edge check under !done, so the wt_nx = 1 set just before can't reach either (was `wt_nx = 1'b0; done = 1'b1;`, 3rd, before #138 folded the timeouts into a task)"
  },
  {
   "file": "src/engine.v",
