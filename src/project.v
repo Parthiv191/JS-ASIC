@@ -628,7 +628,7 @@ module tt_um_prot_emu_SAP (
             default: hrdata <= 8'h00;
           endcase
         else if (in_eng) hrdata <= e_val[7:0];
-        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : mem2_mode ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
+        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : (mem2_mode | col2_lost) ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
         else if (in_col1) hrdata <= col1_q[{lane, 3'b000} +: 8];
         else if (in_col2) hrdata <= (busy_f | col2_lost) ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
