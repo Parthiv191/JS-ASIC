@@ -567,6 +567,9 @@ module tt_um_prot_emu_SAP (
   // FINDING[0..1] (the fuzz unit's live registers; MASK is the host's and needs no snapshot)
   wire g_multi = in_glob & ((off == 8'h12) | (off == 8'h13) | (off == 8'h14) | (off == 8'h15));
   wire f_multi = in_fz & ((off[7:2] == 6'h01) | (off[7:2] == 6'h03) | (off[7:2] == 6'h04));   // 04-07, 0C-13
+  // FINDING[0..1] (0C-13): a low byte that lost column 2 reads 0 (rule 8); STAGE_DATA keeps
+  // the host path's previous word on a refusal (bus-fuzzer §7.2 #19)
+  wire f_find = in_fz & ((off[7:2] == 6'h03) | (off[7:2] == 6'h04));
   wire [1:0] m_byte = in_eng ? e_byte : (in_fz & (off[7:2] != 6'h01)) ? off[1:0] : {1'b0, off[0]};
   wire m_multi = (in_eng & e_multi) | g_multi | f_multi;
   wire m_lo = m_multi & (m_byte == 2'd0);
@@ -628,7 +631,7 @@ module tt_um_prot_emu_SAP (
             default: hrdata <= 8'h00;
           endcase
         else if (in_eng) hrdata <= e_val[7:0];
-        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : (mem2_mode | col2_lost) ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
+        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : (mem2_mode | (col2_lost & f_find)) ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
         else if (in_col1) hrdata <= col1_q[{lane, 3'b000} +: 8];
         else if (in_col2) hrdata <= (busy_f | col2_lost) ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
