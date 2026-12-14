@@ -21,7 +21,7 @@ from chip import (E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_IRQ_ID, E_NOW, E_P
                   E_TXDATA, E_VIOL, ENG0, IRQ, LOOPBACK, PIN_CTRL, RUN, Host, eng_read, get_reg, reset)
 from emu.cosim import (ACT_FROM, MASK24, Mismatch, PinMismatch, Replay, act, compare, compare_pins, cut,  # noqa: E402
                        expected, pins, status)
-from emu.isa import NUM_REGS, TIME_CLAMP, Role  # noqa: E402
+from emu.isa import FZ_END_CYCLES, FZ_NEXT_CYCLES, NUM_REGS, TIME_CLAMP, FzOp, Op, Role, decode  # noqa: E402
 
 from monitor import Monitor  # noqa: E402
 
@@ -99,10 +99,10 @@ def tb_seen(tb: int, now: int) -> int:
     return max(tb, now - TIME_CLAMP) & MASK24
 
 
-def _walk(want: list, got: list, upto: int, c: int):
-    """(tick, the model's value, the RTL's) at each tick where either log changes, from tick `c` up
-    to `upto`: each log holds a value from its tick on."""
-    ticks = sorted({t for t, _ in want} | {t for t, _ in got})
+def _walk(want: list, got: list, upto: int, c: int, also=()):
+    """(tick, the model's value, the RTL's) at each tick where either log changes, and at the ticks
+    `also`, from tick `c` up to `upto`: each log holds a value from its tick on."""
+    ticks = sorted({t for t, _ in want} | {t for t, _ in got} | set(also) | {c})   # c: engine 1's first
     wi = gi = 0
     for t in ticks:
         if t > upto:
@@ -135,9 +135,19 @@ def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
         w = tb_seen(w, now if h is None else min(now, h))
         if w != g:
             fail(f"TB {g:#x}, the model {w:#x},", t)
-    for t, w, g in _walk(et.reg_log, mon.regs if c == 0 else mon.regs1, upto, c):
-        if w != g:
-            i = next(i for i in range(len(w)) if w[i] != g[i])
+    # fz.next and fz.end write rd := 0 in their start cycle and the unit's result by their last
+    # (isa §4.6): in between rd reads 0 or the result, which the model writes at the start
+    fz = []
+    for pc, now in et.starts:
+        ins = decode(rep.image.words[pc])
+        if ins.op == Op.FZ and ins.sub in (FzOp.NEXT, FzOp.END):
+            cost = FZ_NEXT_CYCLES if ins.sub == FzOp.NEXT else FZ_END_CYCLES
+            fz.append((now + c + 1, now + c + cost, ins.rd))
+    for t, w, g in _walk(et.reg_log, mon.regs if c == 0 else mon.regs1, upto, c, [e for _, e, _ in fz]):
+        bad = [i for i in range(len(w)) if w[i] != g[i]
+               and not (g[i] == 0 and any(s <= t < e and rd == i for s, e, rd in fz))]
+        if bad:
+            i = bad[0]
             fail(f"r{i} {g[i]:#06x}, the model {w[i]:#06x},", t)
     for t, w, g in _walk(et.evt_log, mon.evts if c == 0 else mon.evts1, upto, c):
         if w != g:

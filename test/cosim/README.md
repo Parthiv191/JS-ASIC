@@ -115,9 +115,10 @@ decisions 12-14). r0-r7 include the write still in flight (`wq_*`) and EVT its l
 A RUN stop in any cycle must show the model's state (decisions 12-04), and these are values the
 trace port shows only at a step's end, or not at all (an untimed instruction's write), so this
 checks every cycle what `test_random_stop` checks at one. Engine 1 too, in two-engine runs (its
-NOW is the tick less 1, so from tick 1). Not covered: a stall (the harness writes every TX word
-before RUN); `test_engine_clocked.py`'s `test_clock_owner_tb_moves_at_completion` pins those on
-the model.
+NOW is the tick less 1, so from tick 1). During `fz.next` and `fz.end`, `rd` may read 0 or the
+result (isa §4.6), and is compared at the op's end. Not covered: a stall (the harness writes every
+TX word before RUN); `test_engine_clocked.py`'s `test_clock_owner_tb_moves_at_completion` pins TB
+through one on the model, and nothing pins a register write during one.
 
 **Status**, after the run, at gate level too: what the host reads, against `emu.cosim.status`
 (isa §7), with nothing cleared during the run.

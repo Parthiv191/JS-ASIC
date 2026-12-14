@@ -387,6 +387,10 @@ program sees.
 | `fz.end rd` | finish the fingerprint; `rd := 1` if it is new, else 0; disarm. While disarmed: `rd := 0` | 40 |
 
 - The cycles are fixed whatever the outcome, and the compiler counts them as untimed cycles (§6).
+- `fz.next` and `fz.end` write `rd := 0` in their start cycle, and the unit's result once it has
+  one, by the op's last cycle. A host read during the op, or a RUN stop in it, sees either: a
+  stop before the result lands leaves `rd` 0 (decisions 12-14). The next instruction always
+  reads the result.
 - `FZ` is legal only in a role block for one party, the same party everywhere (`R3-fz`). On
   engine 1 it is ILLEGAL. On engine 0 with the unit not enabled (`MEM2_MODE` ≠ 0, or
   `FZ_STATUS.ready` 0), each op takes its cycles and does nothing else, and `rd := 0`, so a

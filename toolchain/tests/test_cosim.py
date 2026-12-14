@@ -217,7 +217,9 @@ def test_the_per_tick_logs_are_what_a_stop_there_shows(family, seed, role):
     """EngineTrace's tbs, reg_log and evt_log hold, at every tick t, the tb, r0-r7 and event
     register of the run cut after t ticks: what co-sim compares the RTL with each cycle. Checked
     at each change and the ticks either side, on a random lines program that writes 13 register
-    values, and an I2C one whose monitor's bus detector sets event bits."""
+    values, and an I2C one whose monitor's bus detector sets event bits. This checks the logs
+    against cut(), engine 0's; whether cut() is what the RTL shows after a stop is
+    test_random_stop's (co-sim)."""
     from emu.gen.check import FAMILIES, compile_recipe
     img, rejected = compile_recipe(FAMILIES[family](seed))
     assert rejected is None
