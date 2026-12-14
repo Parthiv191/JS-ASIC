@@ -1,7 +1,8 @@
 name: nightly
 # What a push can't afford (verification's 12-13 asks, #133 items 3 and 5): the slow co-sim test
 # (isa §4.1's 2^22 clamp, COSIM_SLOW) and the random co-sim programs drawn from a new seed each
-# night, so they reach programs the per-push seeds (COSIM_SEED_BASE 0) never draw.
+# night, so they reach programs the per-push seeds (COSIM_SEED_BASE 0) never draw. A failing night
+# opens an issue: no required check sees a scheduled run.
 on:
   schedule:
     - cron: '17 7 * * *'
@@ -24,6 +25,9 @@ jobs:
 
       - uses: ./.github/actions/sim-setup
 
+      # cocotb 2 runs a filtered test even when it is marked skip; COSIM_SLOW keeps it running if
+      # that changes. A skipped or missing test_time_clamp fails the step: results.xml lists
+      # skipped and filtered-out tests by name too, so the check parses it
       - name: Co-sim, slow tests only
         env:
           COSIM_SLOW: '1'
@@ -32,8 +36,17 @@ jobs:
           cd test/cosim
           make
           python -m cocotb_tools.check_results results.xml
-          # a filter that matched nothing would pass with zero tests
-          grep -q 'name="test_time_clamp"' results.xml
+          python - <<'EOF'
+          import sys, xml.etree.ElementTree as E
+          t = [c for c in E.parse("results.xml").iter("testcase") if c.get("name") == "test_time_clamp"]
+          sys.exit(0 if t and t[0].find("skipped") is None else "test_time_clamp did not run")
+          EOF
+
+      - name: Test Summary
+        uses: test-summary/action@v2.4
+        with:
+          paths: test/cosim/results.xml
+        if: always()
 
       - name: upload test results
         if: success() || failure()
@@ -51,17 +64,25 @@ jobs:
 
       - uses: ./.github/actions/sim-setup
 
-      # one seed base per day, a multiple of 100000 so it never meets the per-push seeds
-      # (each family's offsets stay under 100000); rerun a failure with workflow_dispatch and it
+      # one seed base per day, a multiple of 100000, never 0, so each family's start seeds stay
+      # clear of the per-push ones (their start offsets are under 56000). To rerun a failure, run
+      # this workflow by hand with the base from the job summary
       - name: Co-sim, random programs from today's seed
         env:
           SEED_INPUT: ${{ inputs.seed_base }}
         run: |
           base=${SEED_INPUT:-$(( ($(date -u +%s) / 86400 % 20000 + 1) * 100000 ))}
+          [[ $base =~ ^[0-9]+$ ]] || { echo "::error::seed_base must be a number, not '$base'"; exit 1; }
           echo "COSIM_SEED_BASE=$base" | tee -a "$GITHUB_STEP_SUMMARY"
           cd test/cosim
           COSIM_SEED_BASE=$base make
           python -m cocotb_tools.check_results results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@v2.4
+        with:
+          paths: test/cosim/results.xml
+        if: always()
 
       - name: upload test results
         if: success() || failure()
@@ -69,3 +90,20 @@ jobs:
         with:
           name: cosim-seeded-results
           path: test/cosim/results.xml
+
+  # a red night is otherwise seen only by whoever last edited the cron
+  report:
+    needs: [cosim_slow, cosim_seeded]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create -R "$GITHUB_REPOSITORY" --title "nightly co-sim failed $(date -u +%F)" \
+            --body "Run: $RUN_URL. The seed base is in cosim_seeded's job summary; rerun it with workflow_dispatch. Owner: devOps."
