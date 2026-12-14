@@ -26,8 +26,9 @@ module tt_um_prot_emu_SAP (
   localparam [7:0] VERSION = 8'h01;
   // 1A sizes: program / 64, profiles, lanes, engines
   localparam [31:0] SIZES  = {8'd2, 8'd4, 8'd8, 8'd8};
-  localparam CAPTURE = 1;   // the capture writer (capture.v); 0 cuts it
-  localparam FUZZ = 1;      // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
+  // parameters, not localparams, so a cut build's test can override them (test/cut.v)
+  parameter CAPTURE = 1;    // the capture writer (capture.v); 0 cuts it
+  parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
   localparam SRAM_STORE = 1;  // 1: its staging and slot metadata live in column 2; 0: in flops
   localparam SLOTS = 32;    // corpus slots: 32 or 16
 
@@ -566,6 +567,9 @@ module tt_um_prot_emu_SAP (
   // FINDING[0..1] (the fuzz unit's live registers; MASK is the host's and needs no snapshot)
   wire g_multi = in_glob & ((off == 8'h12) | (off == 8'h13) | (off == 8'h14) | (off == 8'h15));
   wire f_multi = in_fz & ((off[7:2] == 6'h01) | (off[7:2] == 6'h03) | (off[7:2] == 6'h04));   // 04-07, 0C-13
+  // FINDING[0..1] (0C-13): a low byte that lost column 2 reads 0 (rule 8); STAGE_DATA keeps
+  // the host path's previous word on a refusal (bus-fuzzer §7.2 #19)
+  wire f_find = in_fz & ((off[7:2] == 6'h03) | (off[7:2] == 6'h04));
   wire [1:0] m_byte = in_eng ? e_byte : (in_fz & (off[7:2] != 6'h01)) ? off[1:0] : {1'b0, off[0]};
   wire m_multi = (in_eng & e_multi) | g_multi | f_multi;
   wire m_lo = m_multi & (m_byte == 2'd0);
@@ -627,7 +631,7 @@ module tt_um_prot_emu_SAP (
             default: hrdata <= 8'h00;
           endcase
         else if (in_eng) hrdata <= e_val[7:0];
-        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : mem2_mode ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
+        else if (in_fz) hrdata <= !fz_hc ? fz_hrd : (mem2_mode | (col2_lost & f_find)) ? 8'h00 : col2_q[{fz_lane, 3'b000} +: 8];
         else if (in_col1) hrdata <= col1_q[{lane, 3'b000} +: 8];
         else if (in_col2) hrdata <= (busy_f | col2_lost) ? 8'h00 : col2_q[{lane, 3'b000} +: 8];
         else hrdata <= 8'h00;
@@ -784,8 +788,17 @@ module col2_port (
   assign bm = {{8{u_be[3] | ~u_en}}, {8{u_be[2] | ~u_en}}, {8{u_be[1] | ~u_en}}, {8{u_be[0] | ~u_en}}};
 `endif
 
+  // A_WEN, for the same reason: synthesis gave it an o21ai_1, 0.619 ns at the slow corner against
+  // the pin's 0.595 (run 49168412967). A mux2_2 drives it in the hardened build.
+  wire we;
+`ifdef TECH_CELLS
+  sg13cmos5l_mux2_2 u_wen (.A0(we_q), .A1(u_we), .S(u_en), .X(we));
+`else
+  assign we = u_en ? u_we : we_q;
+`endif
+
   prog_mem #(.AW(9)) u_pm (
-      .clk(clk), .en(u_en | en_q), .we(u_en ? u_we : we_q), .addr(u_en ? u_addr : addr_q),
+      .clk(clk), .en(u_en | en_q), .we(we), .addr(u_en ? u_addr : addr_q),
       .wdata(u_en ? u_wdata : wdata_q), .bm(bm),
       .rdata(dout)
   );

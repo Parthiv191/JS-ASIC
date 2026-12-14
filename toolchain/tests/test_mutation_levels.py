@@ -278,15 +278,17 @@ def test_an_od_xfer_from_ones_leaves_its_line_released():
 
 
 def other_party_fall(then):
-    """cpol 1: after a's XFER from ZERO, b pulls the clock low (a's drive doesn't move, so a still
-    holds the let-go), then both RAW SET it low (a's drive moves: a takes the let-go, which
-    releases dl 2 later). The walk can't pin either down. Then a waits 40, `then`, and both
-    release c."""
+    """cpol 1: after a's XFER from ZERO, b pulls the clock low by RAW (a COND on c is a's, R1-owner;
+    a's drive doesn't move, so a still holds the let-go), then both RAW SET it low (a's drive
+    moves: a takes the let-go, which releases dl 2 later). The walk can't pin either down. Then a
+    waits 40, `then`, and both release c."""
     d = Description("op", parties=("a", "b"))
     dl, c, lane, half, w = od_lane(d, 1)
     x = d.line("x", owner="a", idle=1)
     d.xfer(1, lane, owner="a", prof=half, src="zero")
-    d.cond("fall", c, owner="b", prof=w)
+    with d.only("b"):
+        d.raw_delay(1)
+        d.raw_set(c, 0)
     with d.only("a", "b"):
         d.raw_set(c, 0)
     d.cond("fall", x, owner="a", prof=w)
@@ -327,8 +329,11 @@ def test_on_i2c_an_unpinned_scl_edge_with_a_let_go_on_another_lane_is_no_error()
     m = d.lane("M", z, clk=scl, cpol=1, cpha=1, ldelay=2)
     w = d.profile("W", nom=40, min=0, max=INF)
     d.xfer(1, m, owner="ctl", prof=d.profile("HALF", nom=20, min=0, max=INF), src="zero")
-    d.cond("fall", scl, owner="tgt", prof=w)
-    d.cond("rise", scl, owner="tgt", prof=w)
+    with d.only("tgt"):   # SCL moved by RAW: a COND on SCL is SCL's owner's (R1-owner)
+        d.raw_delay(1)
+        d.raw_set(scl, 0)
+        d.raw_delay(1)
+        d.raw_rel(scl)
     d.halt()
     runs_clean(d)
 

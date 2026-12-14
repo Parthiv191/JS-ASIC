@@ -51,6 +51,8 @@ def build(t0h: int = 12, t1h: int = 28, period: int = 50, leds: int = 1, reset: 
         # drift and a cycle of quantization: t0h 16, t1h 18 compiles and misreads at 2% (the review)
         raise ValueError("WS2812 needs even t0h >= 8 and t1h >= t0h + 4 (RAW DELAY counts in pairs of "
                          "cycles), and period >= t0h + t1h")
+    if not 1 <= 3 * leds <= 0xFFFF:
+        raise ValueError(f"leds {leds}: 1..21845 (the byte count, 3 per LED, is 16 bits; 0 would wrap)")
     d = Description("ws2812", parties=("ctl", "led"), tolerance_ppm=tolerance_ppm)
     din = d.line("din", owner="ctl", idle=0)
     # One XFER from the rise, sampled at its middle: the decision point, (t0h + t1h) / 2

@@ -2,6 +2,7 @@
 *_prove/
 *_reach_*/
 fuzz_budget/fuzz_budget_*/
+letgo_halt/letgo_halt_*/
 status.sqlite
 # each sby run's top-level log
 sby_all.log

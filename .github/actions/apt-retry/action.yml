@@ -1,0 +1,15 @@
+name: apt retries
+description: >-
+  apt mirrors have had DNS outages (.github/ci-failures.md, 11-11): retry fetches machine-wide,
+  then wait out a short outage before anything installs. The setting covers apt in later steps
+  and actions too. The runner image's Microsoft repository (Azure CLI, PowerShell) is dropped:
+  nothing here installs from it, and its 403 failed a later apt-get update (12-14).
+runs:
+  using: composite
+  steps:
+    - name: Make apt retry
+      shell: bash
+      run: |
+        echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+        for f in $(grep -rl packages.microsoft.com /etc/apt/sources.list.d || true); do sudo rm -fv "$f"; done
+        for i in 1 2 3 4 5 6; do sudo apt-get update && break; echo "apt-get update failed ($i), retrying"; sleep 30; done
