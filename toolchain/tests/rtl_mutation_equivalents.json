@@ -225,6 +225,14 @@
  },
  {
   "file": "src/engine.v",
+  "line": 1283,
+  "desc": "del: drv_high <= drv_high & ~lg_relp;",
+  "code": "drv_high <= drv_high & ~lg_relp;",
+  "nth": 0,
+  "why": "the let-go's release of the high drive: lg_relp holds only OD lines' pins (lg_p1/lg_p2 through lg_v1/lg_v2, s_pin/s_pin2 through lg_n1/lg_n2, each with its own line's OD bit), and drv_high is set only by a push-pull drive or init_high for push-pull lines, one line per pin (isa §2); a drive in the release cycle comes after this line and wins in both, and RUN 0, SOFT_RESET, s0, HALT and abort clear the let-go. It shows only if the host moves a push-pull clock line onto the let-go's pin under DBG_HALT, which architecture §5 makes unspecified (decisions 12-14; fresh-context review)"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1528,
   "desc": "1'b0 -> 1'b1",
   "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",

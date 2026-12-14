@@ -104,7 +104,7 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - Reading the low byte of a multi-byte register snapshots it.
 - An engine **runs** while its RUN bit is 1 and it isn't halted (HALT, ILLEGAL or DBG_HALT). So
   with no engine running the host may write the tables and column 1 even with a RUN bit still 1,
-  and a resume or a RUN 0 → 1 uses what it wrote.
+  and a resume or a RUN 0 → 1 uses what it wrote (the LINE table under DBG_HALT: §5).
 - Illegal accesses set the sticky `STATUS.host_err`:
   - writing the tables or column 1 while an engine runs, or reading column 1 then (the read
     returns unspecified data: the engines own the port);
@@ -167,10 +167,14 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
 ## 5. Debug and trace
 
 **Core:**
-- **DBG_HALT** stops an engine at an instruction boundary; resuming refetches the PC. While
-  halted its time freezes (NOW, `tb`), its drives stay as they were, a pending OD let-go included
-  (decisions 12-02, 12-10). The resume's refetch takes one fetch slot, so the engine runs on
-  exactly 2 cycles later than without the pause (NOW at a later HALT shows it).
+- **DBG_HALT** stops an engine at an instruction boundary; resuming refetches the PC. While halted
+  its time freezes (NOW, `tb`), its drives stay as they were, a pending OD let-go included
+  (decisions 12-02, 12-10). A halted engine may hold a let-go that no register shows: from a clocked
+  XFER on an OD lane until the let-go ends (`isa.md` §4.3). The host must not write the LINE table
+  then. If it does, the pins' drives, and what is read from them (PINS, PIN_OE, the engines' samples
+  and trace), are unspecified until each pin's next drive, a RUN stop or SOFT_RESET (decisions
+  12-14). The resume's refetch takes one fetch slot, so the engine runs on exactly 2 cycles later
+  than without the pause (NOW at a later HALT shows it).
 - Always readable: PC, VIOL, EVT, the first violation's PC and kind, registers (through the
   REG window), `tb`, `now`.
 - SCRATCH, TESTMODE, LOOPBACK, GPIO override.
