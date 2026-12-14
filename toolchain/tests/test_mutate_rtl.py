@@ -176,6 +176,55 @@ def test_the_tree_hash_covers_the_code_and_tests_and_not_build_output(tmp_path):
     assert mr.tree(tmp_path) != h
 
 
+def test_the_formal_stage_runs_the_proofs_that_read_the_target():
+    """Each FORMAL task is in its sby file's tasks and asserts (a proof or a bounded check, not a
+    reach or cover task); each file picks the folders whose sby reads it."""
+    import re
+    for folder, (sby, tasks) in mr.FORMAL.items():
+        text = (REPO / "formal" / folder / sby).read_text(encoding="utf-8")
+        listed = re.search(r"\[tasks\]\n(.*?)\n\[", text, re.S).group(1).split()
+        for task in tasks:
+            assert task in listed and "reach" not in task and "cover" not in task, (folder, task)
+    def picked(target):
+        return {f for f, _, _ in mr.formal_runs(REPO, target)}
+    assert picked("src/engine.v") == {"bus", "fetch", "letgo_halt"}
+    assert picked("src/host_spi.v") == {"fetch", "host_spi"}
+    assert picked("src/fuzz.v") == {"fetch", "fuzz_budget"}
+    assert picked("src/nothing.v") == set()
+    assert "formal" in mr.STAGES and "formal" in mr.PARTS
+
+
+def test_formal_status_reads_sbys_result():
+    assert mr.formal_status(0, "SBY [fetch_prove] DONE (PASS, rc=0)") == ("survived", "")
+    log = "SBY 1:00 [bus_prove] summary: ...\nSBY 1:00 [bus_prove] DONE (FAIL, rc=2)\nSBY 1:00 DONE (FAIL)"
+    assert mr.formal_status(2, log) == ("killed", "bus_prove")
+    assert mr.formal_status(1, "ERROR: Module `x' not found!\n")[0] == "error"
+    # an induction step that fails, then the engine dies (seen on Windows): still a kill
+    log = ("SBY 1:00 [bus_prove] engine_0.induction: ##   0:00:02  Temporal induction failed!\n"
+           "SBY 1:00 [bus_prove] engine_0.induction: BrokenPipeError: [Errno 32] Broken pipe\n"
+           "SBY 1:00 [bus_prove] ERROR: engine_0: Engine terminated without status.\n"
+           "SBY 1:00 [bus_prove] summary: engine_0 (smtbmc yices) returned pass for basecase\n"
+           "SBY 1:00 [bus_prove] summary:   failed assertion bus_formal._witness_.assert_1 at bus_formal.sv:122.7-122.33\n"
+           "SBY 1:00 [bus_prove] DONE (ERROR, rc=16)\n")
+    assert mr.formal_status(16, log) == ("killed", "bus_prove bus_formal.sv:122.7-122.33 (induction step)")
+
+
+def test_the_copy_leaves_out_sbys_work_folders(tmp_path):
+    """A proof's folder keeps its own files; sby's work folders in it (from a run in the repo) are
+    neither copied nor hashed."""
+    _tree(tmp_path)
+    (tmp_path / "formal" / "bus").mkdir()
+    (tmp_path / "formal" / "bus" / "bus.sby").write_text("[files]\n../../src/m.v\n", encoding="utf-8")
+    h = mr.tree(tmp_path)
+    work = tmp_path / "formal" / "bus" / "bus_prove" / "model"
+    work.mkdir(parents=True)
+    (work / "design.il").write_text("x", encoding="utf-8")
+    assert mr.tree(tmp_path) == h
+    mr._copy(tmp_path, tmp_path / "w")
+    assert (tmp_path / "w" / "formal" / "bus" / "bus.sby").exists()
+    assert not (tmp_path / "w" / "formal" / "bus" / "bus_prove").exists()
+
+
 def test_resume_needs_the_tree_the_run_ran_on(tmp_path):
     """Outcomes hold for the code and tests they ran on: a run that saved its tree resumes only on
     the same one, so it can't keep a survivor a newer test kills. A run saved before trees resumes."""
