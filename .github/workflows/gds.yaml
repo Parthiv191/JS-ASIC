@@ -143,10 +143,11 @@ jobs:
           paths: test/results.xml
 
   # the required check, one name over the shards. A job whose needs failed is skipped, and a skip
-  # counts as a pass, so this runs whenever gds passed and fails unless every shard passed
+  # counts as a pass, so this runs whenever gds passed and fails unless every shard passed. always(),
+  # not !cancelled(): a run cancelled after gds must fail here, not skip green
   gl_test:
     needs: [gds, gl_shard]
-    if: ${{ !cancelled() && needs.gds.result == 'success' }}
+    if: ${{ always() && needs.gds.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
