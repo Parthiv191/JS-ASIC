@@ -177,14 +177,20 @@ def test_the_tree_hash_covers_the_code_and_tests_and_not_build_output(tmp_path):
 
 
 def test_the_formal_stage_runs_the_proofs_that_read_the_target():
-    """Each FORMAL task is in its sby file's tasks and asserts (a proof or a bounded check, not a
-    reach or cover task); each file picks the folders whose sby reads it."""
+    """Every folder in formal/ is run or left out with a reason. A run folder's FORMAL tasks are the
+    ones that assert (a proof or a bounded check), all of them: the others only show a case is
+    reachable (expect fail, or cover). Each file picks the folders whose sby reads it."""
     import re
+    folders = {f.parent.name for f in (REPO / "formal").glob("*/*.sby")}
+    assert folders == set(mr.FORMAL) | set(mr.FORMAL_LEFT_OUT) and not set(mr.FORMAL) & set(mr.FORMAL_LEFT_OUT)
     for folder, (sby, tasks) in mr.FORMAL.items():
         text = (REPO / "formal" / folder / sby).read_text(encoding="utf-8")
         listed = re.search(r"\[tasks\]\n(.*?)\n\[", text, re.S).group(1).split()
-        for task in tasks:
-            assert task in listed and "reach" not in task and "cover" not in task, (folder, task)
+        opts = re.search(r"\[options\]\n(.*?)\n\[", text, re.S).group(1)
+        assert set(tasks) <= set(listed), (folder, tasks)
+        for task in listed:
+            shows = re.search(rf"^{task}:\s*(expect fail|mode cover)", opts, re.M) is not None
+            assert shows == (task not in tasks), (folder, task)
     def picked(target):
         return {f for f, _, _ in mr.formal_runs(REPO, target)}
     assert picked("src/engine.v") == {"bus", "fetch", "letgo_halt"}
@@ -194,19 +200,86 @@ def test_the_formal_stage_runs_the_proofs_that_read_the_target():
     assert "formal" in mr.STAGES and "formal" in mr.PARTS
 
 
+def test_the_formal_stage_needs_a_proof_that_reads_the_target(capsys):
+    """The target's spelling doesn't matter (./src/engine.v), and a formal stage that would run no
+    proof is refused rather than passing every mutant."""
+    assert mr.main(["./src/engine.v", "--stages", "formal", "--only", "1", "--list"]) == 0
+    assert "1 mutants" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        mr.main(["src/nothing.v", "--stages", "directed,formal"])
+
+
+# from real sby runs (SBY v0.70) of formal/bus on two mutants, cut down: one fails from reset
+# (its induction step too), one only in the induction step, whose engine then dies (Windows)
+SBY_BASE = """SBY 17:11:04 [bus_prove] engine_0.induction: ##   0:00:02  Temporal induction failed!
+SBY 17:11:04 [bus_prove] engine_0.induction: ##   0:00:02  Assert failed in bus_formal: bus_formal.sv:113.7-113.52 (_witness_.assert_3277)
+SBY 17:11:04 [bus_prove] engine_0.induction: BrokenPipeError: [Errno 32] Broken pipe
+SBY 17:11:05 [bus_prove] engine_0.basecase: ##   0:00:02  BMC failed!
+SBY 17:11:05 [bus_prove] engine_0.basecase: ##   0:00:02  Assert failed in bus_formal: bus_formal.sv:113.7-113.52 (_witness_.assert_3277)
+SBY 17:11:05 [bus_prove] engine_0.basecase: Status returned by engine for basecase: FAIL
+SBY 17:11:05 [bus_prove] summary: engine_0 (smtbmc yices) returned FAIL for basecase
+SBY 17:11:05 [bus_prove] summary:   failed assertion bus_formal._witness_.assert_3277 at bus_formal.sv:113.7-113.52 step 2
+SBY 17:11:05 [bus_prove] summary:   failed assertion bus_formal._witness_.assert_3277 at bus_formal.sv:113.7-113.52
+SBY 17:11:05 [bus_prove] DONE (FAIL, rc=2)
+"""
+SBY_IND = """SBY 17:11:13 [bus_prove] engine_0.induction: ##   0:00:02  Temporal induction failed!
+SBY 17:11:13 [bus_prove] engine_0.induction: ##   0:00:02  Assert failed in bus_formal: bus_formal.sv:122.7-122.33 (_witness_.assert_3284)
+SBY 17:11:14 [bus_prove] engine_0.induction: BrokenPipeError: [Errno 32] Broken pipe
+SBY 17:11:14 [bus_prove] ERROR: engine_0: Engine terminated without status.
+SBY 17:11:14 [bus_prove] summary: engine_0 (smtbmc yices) returned pass for basecase
+SBY 17:11:14 [bus_prove] summary:   failed assertion bus_formal._witness_.assert_3284 at bus_formal.sv:122.7-122.33
+SBY 17:11:14 [bus_prove] DONE (ERROR, rc=16)
+"""
+
+
 def test_formal_status_reads_sbys_result():
     assert mr.formal_status(0, "SBY [fetch_prove] DONE (PASS, rc=0)") == ("survived", "")
     log = "SBY 1:00 [bus_prove] summary: ...\nSBY 1:00 [bus_prove] DONE (FAIL, rc=2)\nSBY 1:00 DONE (FAIL)"
     assert mr.formal_status(2, log) == ("killed", "bus_prove")
     assert mr.formal_status(1, "ERROR: Module `x' not found!\n")[0] == "error"
-    # an induction step that fails, then the engine dies (seen on Windows): still a kill
-    log = ("SBY 1:00 [bus_prove] engine_0.induction: ##   0:00:02  Temporal induction failed!\n"
-           "SBY 1:00 [bus_prove] engine_0.induction: BrokenPipeError: [Errno 32] Broken pipe\n"
-           "SBY 1:00 [bus_prove] ERROR: engine_0: Engine terminated without status.\n"
-           "SBY 1:00 [bus_prove] summary: engine_0 (smtbmc yices) returned pass for basecase\n"
-           "SBY 1:00 [bus_prove] summary:   failed assertion bus_formal._witness_.assert_1 at bus_formal.sv:122.7-122.33\n"
-           "SBY 1:00 [bus_prove] DONE (ERROR, rc=16)\n")
-    assert mr.formal_status(16, log) == ("killed", "bus_prove bus_formal.sv:122.7-122.33 (induction step)")
+    # from reset: not marked, though its induction step's failure comes first in the log
+    assert mr.formal_status(2, SBY_BASE) == ("killed", "bus_prove bus_formal.sv:113.7-113.52")
+    # only the induction step, ended as ERROR: still a kill, marked
+    ind = ("killed", "bus_prove bus_formal.sv:122.7-122.33 (induction step)")
+    assert mr.formal_status(16, SBY_IND) == ind
+    # the same with no summary (the engine died before writing its trace), or ended UNKNOWN
+    bare = "".join(ln + "\n" for ln in SBY_IND.splitlines() if "summary" not in ln)
+    assert mr.formal_status(16, bare) == ind
+    assert mr.formal_status(4, SBY_IND.replace("DONE (ERROR, rc=16)", "DONE (UNKNOWN, rc=4)")) == ind
+    # two tasks: the one from reset is reported, wherever it is in the log
+    two = SBY_IND.replace("bus_prove", "lh_prove_e0") + SBY_BASE.replace("bus_prove", "lh_prove_e1")
+    assert mr.formal_status(2, two) == ("killed", "lh_prove_e1 bus_formal.sv:113.7-113.52")
+    # a bounded check's engine has no step in its name
+    bmc = ("SBY 1:00 [fb_next] engine_0: ##   0:00:01  BMC failed!\n"
+           "SBY 1:00 [fb_next] engine_0: ##   0:00:01  Assert failed in fb: fb.sv:10.1-10.9 (_witness_.a)\n")
+    assert mr.formal_status(2, bmc) == ("killed", "fb_next fb.sv:10.1-10.9")
+
+
+def test_the_formal_stage_gives_each_file_its_own_limit(tmp_path, monkeypatch):
+    """A file that runs out of time doesn't keep the next from running, and a task that failed
+    before the time ran out still kills."""
+    for folder in ("bus", "fetch"):
+        (tmp_path / "formal" / folder).mkdir(parents=True)
+        (tmp_path / "formal" / folder / f"{folder}.sby").write_text("[files]\n../../src/m.v\n", encoding="utf-8")
+    monkeypatch.setattr(mr.shutil, "which", lambda *a, **k: "sby")
+    calls: list[tuple[str, float]] = []
+
+    def run(results):
+        def fake(exe, sby, tasks, cwd, env, limit):
+            calls.append((sby, limit))
+            return results[sby]
+        monkeypatch.setattr(mr, "_sby", fake)
+        calls.clear()
+        return mr._formal(tmp_path, "src/m.v", 100.0)
+
+    status, _, first = run({"bus.sby": (None, "SBY [bus_prove] engine_0.basecase: still going\n"),
+                            "fetch.sby": (2, SBY_BASE.replace("bus_prove", "fetch_prove"))})
+    assert (status, first) == ("killed", "formal/fetch fetch_prove bus_formal.sv:113.7-113.52")
+    assert calls == [("bus.sby", 100.0), ("fetch.sby", 100.0)]
+    status, _, first = run({"bus.sby": (None, SBY_IND.split("SBY 17:11:14")[0]), "fetch.sby": (0, "")})
+    assert (status, first) == ("killed", "formal/bus bus_prove bus_formal.sv:122.7-122.33 (induction step)")
+    assert [c[0] for c in calls] == ["bus.sby"]
+    assert run({"bus.sby": (None, ""), "fetch.sby": (0, "")})[0] == "survived"
 
 
 def test_the_copy_leaves_out_sbys_work_folders(tmp_path):

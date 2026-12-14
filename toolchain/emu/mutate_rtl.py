@@ -399,8 +399,9 @@ STAGES = {  # name: (directory under the repo, filter); each runs if the stages 
     "formal": ("formal", ""),   # the proofs and bounded checks that read the target (FORMAL)
 }
 # formal/'s folders: (sby file, the tasks the formal stage runs). Each task asserts, as a proof or
-# a bounded check; the reach and cover tasks, which only show a case is reachable, are left out, and
-# so is host_fifo, whose proof doesn't converge (formal/README.md)
+# a bounded check; the reach and cover tasks, which only show a case is reachable, are left out.
+# FORMAL_LEFT_OUT: folders the stage doesn't run, and why (a test checks every folder is in one)
+FORMAL_LEFT_OUT = {"host_fifo": "its proof doesn't converge (formal/README.md)"}
 FORMAL = {
     "bus": ("bus.sby", ("prove",)),
     "fetch": ("fetch.sby", ("prove",)),
@@ -474,18 +475,38 @@ def formal_runs(root: Path, target: str) -> list[tuple[str, str, tuple[str, ...]
     return out
 
 
+# an engine's report of a failed check: `[task] engine_0.basecase: ... BMC failed!`, then
+# `Assert failed in <module>: <where> (...)`; a bounded task's engine has no step in its name
+_FAILED = re.compile(r"\[(\S+)\] engine_\d+(?:\.(basecase|induction))?: .*?"
+                     r"(?:BMC failed|Temporal induction failed|Assert failed in \S+ (\S+))")
+
+
 def formal_status(rc: int, log: str) -> tuple[str, str]:
-    """An sby run's (status, first failing task or error line): `killed` when a task's assertion
-    fails, `error` when it doesn't build or run, else `survived`. A failure only in a proof's
-    induction step counts (CI's formal job fails on it too) and is marked so: the mutant broke a
-    helper invariant, which may not be reachable from reset. sby can end such a run as ERROR, when
-    its induction engine dies after reporting the failure (a broken pipe, on Windows)."""
+    """An sby run's (status, first failing task and where): `killed` when an engine reports a failed
+    assertion, `error` when the run fails some other way (it doesn't build), else `survived`. A
+    failure only in a proof's induction step counts (CI's formal job fails on it too) and is marked
+    so: the mutant broke a helper invariant, which may not be reachable from reset. Each task is
+    judged by its own engine's lines, from reset first: a proof that fails from reset fails its
+    induction step too. sby can end an induction failure as ERROR (its engine dies after reporting
+    it: a broken pipe, on Windows), and a log cut short by a timeout still shows the tasks that
+    failed before it."""
     if rc == 0:
         return "survived", ""
-    m = re.search(r"\[(\S+)\] summary:\s+failed assertion \S+ at (\S+)", log)
-    if m:
-        step = " (induction step)" if "Temporal induction failed" in log else ""
-        return "killed", f"{m.group(1)} {m.group(2)}{step}"
+    fails: dict[str, dict[str, str]] = {}   # task -> step -> where, in the log's order
+    for m in _FAILED.finditer(log):
+        steps = fails.setdefault(m.group(1), {})
+        step = m.group(2) or "bmc"
+        if m.group(3) or step not in steps:
+            steps[step] = m.group(3) or steps.get(step, "")
+    for task, steps in sorted(fails.items(), key=lambda kv: kv[1].keys() == {"induction"}):  # from reset first
+        if steps.keys() == {"induction"}:
+            where, step = steps["induction"], " (induction step)"
+        else:
+            where, step = steps.get("basecase") or steps.get("bmc", ""), ""
+        if not where:   # the summary's first failed assertion: from reset's when there is one
+            m = re.search(rf"\[{re.escape(task)}\] summary:\s+failed assertion \S+ at (\S+)", log)
+            where = m.group(1) if m else ""
+        return "killed", " ".join(x for x in (task, where) if x) + step
     m = re.search(r"\[(\S+)\] DONE \(FAIL", log)
     if m:
         return "killed", m.group(1)
@@ -493,37 +514,46 @@ def formal_status(rc: int, log: str) -> tuple[str, str]:
     return "error", (errs[0] if errs else log.strip().splitlines()[-1] if log.strip() else f"sby exit {rc}")[:200]
 
 
+def _sby(exe: str, sby: str, tasks: tuple[str, ...], cwd: Path, env: dict, limit: float) -> tuple[int | None, str]:
+    """Runs sby's `tasks` of `sby` in `cwd`: (its exit code, or None when it ran out of time, and its
+    log, so far if so)."""
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    p = subprocess.Popen([exe, "-f", sby, *tasks], cwd=cwd, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
+    try:
+        log, _ = p.communicate(timeout=limit)
+        return p.returncode, log
+    except subprocess.TimeoutExpired:
+        _kill(p)
+        try:
+            log, _ = p.communicate(timeout=60)   # what it wrote before (communicate keeps it)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.stdout.close()
+            log = ""
+        return None, log or ""
+
+
 def _formal(work: Path, target: str, timeout: float) -> tuple[str, float, str]:
     """The formal stage: each FORMAL task that reads `target`, with sby (the OSS CAD Suite: its root
-    in MUTATE_RTL_FORMAL, else sby on PATH). A task that runs out of time counts as passed: a slow
-    solver shows no bug. No task reads the target: survived."""
+    in MUTATE_RTL_FORMAL, else sby on PATH). Each sby file gets `timeout` of its own, so a slow
+    proof can't keep the others from running. One that runs out of time counts as passed (a slow
+    solver shows no bug), unless a task of it had already failed. No task reads the target:
+    survived."""
     env = dict(os.environ)
     tools = env.get("MUTATE_RTL_FORMAL")
     if tools:
         env["PATH"] = os.pathsep.join([str(Path(tools) / "bin"), str(Path(tools) / "lib"), env.get("PATH", "")])
-    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     exe = shutil.which("sby", path=env.get("PATH"))   # Windows looks the program up on our PATH, not env's
     t0 = time.monotonic()
     runs = formal_runs(work, target)
     if runs and exe is None:
         return "error", 0.0, "no sby (give --formal-tools)"
     for folder, sby, tasks in runs:
-        left = timeout - (time.monotonic() - t0)
-        if left <= 0:
-            break
-        p = subprocess.Popen([exe, "-f", sby, *tasks], cwd=work / "formal" / folder, env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", **kw)
-        try:
-            log, _ = p.communicate(timeout=left)
-        except subprocess.TimeoutExpired:
-            _kill(p)
-            try:
-                p.communicate(timeout=60)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.stdout.close()
-            break
-        status, first = formal_status(p.returncode, log)
+        rc, log = _sby(exe, sby, tasks, work / "formal" / folder, env, timeout)
+        status, first = formal_status(1 if rc is None else rc, log)
+        if rc is None and status != "killed":
+            continue
         if status != "survived":
             return status, time.monotonic() - t0, (f"formal/{folder} {first}" if status == "killed" else first)
     return "survived", time.monotonic() - t0, ""
@@ -723,6 +753,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="keep the outcomes already in --json and run the rest, with its clean times")
     ap.add_argument("--report", type=Path, help="summarise outcomes written by --json, and stop")
     args = ap.parse_args(argv)
+    args.target = Path(args.target).as_posix()   # ./src/engine.v or src\engine.v: one spelling, for keys and formal/
+    if "formal" in args.stages.split(",") and not formal_runs(REPO, args.target):
+        ap.error(f"the formal stage: no proof in formal/ reads {args.target}")
     equivalents = load_equivalents()
 
     if args.report:
@@ -780,7 +813,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.survivors and args.with_equivalents:
         select["with_equivalents"] = True
     if args.formal_tools:
-        os.environ["MUTATE_RTL_FORMAL"] = str(args.formal_tools)
+        os.environ["MUTATE_RTL_FORMAL"] = str(args.formal_tools.resolve())   # sby runs from its work folder
     here = tree(REPO)
     if args.resume:
         if not (args.json and args.json.exists()):
