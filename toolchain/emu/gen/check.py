@@ -12,7 +12,7 @@ tolerance and no glitches, these must hold:
 | `completion` | an engine doesn't halt, or the run isn't quiescent, by the tick budget, or a party halts early where the recipe has it run to the end, or the reverse (`expected_halts`) |
 | `agreement` | the engines' timed steps (pc, op, XFER value), wire registers r1-r4 or RX words differ |
 | `value` | an XFER's value isn't what the recipe says (`expected_values`: src, host words, prep ops), so wrong semantics that every role shares fail too |
-| `bus` | on an I2C bus, an SDA edge with SCL high on the wire that no COND START/STOP made, or a follower's detector reporting a START or STOP that its COND START/STOP steps don't match (isa §4.7, §5 R1-bus) |
+| `bus` | on an I2C bus, an SDA edge with SCL high on the wire that no COND START/STOP made (on SELECT, any CS edge), or a follower's detector reporting a START or STOP that its COND START/STOP steps don't match (isa §4.7, §5 R1-bus) |
 
 A party that halts in its own block (the bus family) takes part in every step up to its HALT, so
 its steps are a prefix of MON's, which runs them all. With lead blocks (the bus family again), the
@@ -37,6 +37,7 @@ from ..isa import F_ABORT, BusKind, CondKind, Dst, Op, Role, unpack_cond, unpack
 from ..model.engine import VIOLATIONS
 from ..model.system import EngineSpec, System
 from .randdesc import (HOST_WORDS, PARTIES, Recipe, build, expected_halts, expected_values, random_bus_recipe,
+                       random_spi_lead_recipe, random_spi_recipe,
                        random_fz_recipe, random_recipe)
 
 ROLES = (Role.P0, Role.P1, Role.MON)
@@ -164,8 +165,10 @@ def run_case(case: Case) -> Result:
             if full[i] and not lead and et.regs[1:5] != t.engines[2].regs[1:5]:
                 fails.append(("agreement", f"{et.role.name} vs MON: r1-r4 {et.regs[1:5]} vs {t.engines[2].regs[1:5]}"))
                 break
-    for et in t.engines:  # dst = FIFO pushes what a follower received (isa §4.3); the owner pushes nothing
-        want = [r.value for r in et.records if r.op == "XFER" and r.mode == "follow"
+    duplex = {k for k, la in enumerate(img.lanes) if la.clk is not None and la.data2 is not None}
+    for et in t.engines:  # dst = FIFO pushes what a follower received (isa §4.3); the owner pushes
+        # nothing, but on a duplex lane every role receives a line, so everyone pushes
+        want = [r.value for r in et.records if r.op == "XFER" and (r.mode == "follow" or instrs[r.pc].line in duplex)
                 and unpack_xfer(instrs[r.pc].operand)[2] == Dst.FIFO]
         if et.rx != want:
             fails.append(("agreement", f"{et.role.name}: rx {et.rx}, but it followed {want} into the FIFO"))
@@ -180,7 +183,7 @@ def run_case(case: Case) -> Result:
         k = next((i for i, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
         fails.append(("value", f"XFER {k}: {got[k] if k < len(got) else 'none'}, the recipe says "
                                  f"{want[k] if k < len(want) else 'none'}"))
-    if img.bus.kind == BusKind.I2C:
+    if img.bus.kind in (BusKind.I2C, BusKind.SELECT):
         fails += [("bus", m) for m in bus_mismatches(img, t, ignores=lead)]
     if fails:
         return Result("fail", tuple(sorted({f[0] for f in fails})), "; ".join(f"{o}: {d}" for o, d in fails))
@@ -203,9 +206,20 @@ def _lead_blocks(instrs) -> list[tuple[int, int, int]]:
     return out
 
 
+def ran_own_exit(img, et) -> bool:
+    """Whether engine trace `et` took a lead block's exit of its own: a timed step in a block its
+    role leads (a peripheral that follows the STOP away, which takes no bus exit)."""
+    mine = [(lo, hi) for lo, hi, mask in _lead_blocks(img.instrs()) if mask == 1 << int(et.role)]
+    return any(lo < r.pc < hi for r in et.records for lo, hi in mine)
+
+
 def _wire_bus_events(img, t) -> list[tuple[str, int]]:
-    """The START/STOPs on an I2C wire: SDA edges with SCL high (the tick before and at it)."""
+    """The START/STOPs on the wire: on I2C, SDA edges with SCL high (the tick before and at it);
+    on SELECT, every CS edge, a fall a START and a rise a STOP (isa §4.7)."""
     sda, scl, edges = img.bus.a, img.bus.b, t.wire_edges
+    if img.bus.kind == BusKind.SELECT:
+        idle = img.lines[sda].idle
+        return [("START" if idle ^ ((k + 1) & 1) == 0 else "STOP", tk) for k, tk in enumerate(edges[sda])]
 
     def level(line: int, tick: int) -> int:  # OD lines, released at RUN: 1 until the first edge
         return 1 ^ (bisect_right(edges[line], tick) & 1)
@@ -243,9 +257,10 @@ def waits_for_master(img, t, et) -> bool:
     return not any(tk >= since and init ^ ((k + 1) & 1) == level for k, tk in enumerate(t.wire_edges[ins.line]))
 
 def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
-    """The `bus` oracle on an I2C bus. On the wire, an SDA edge while SCL is high (the tick before
-    and at it) is a START (SDA falls) or a STOP (rises) to every device on the bus, so each must be
-    one of the COND START/STOPs that SCL's owner made (isa §5 R1-bus): a stray one is a failure
+    """The `bus` oracle. On an I2C wire, an SDA edge while SCL is high (the tick before and at it)
+    is a START (SDA falls) or a STOP (rises) to every device on the bus, and on SELECT every CS
+    edge is, so each must be one of the COND START/STOPs that the master line's owner (SCL's, or
+    CS's) made (isa §5 R1-bus): a stray one is a failure
     even where the engines' detectors happen to miss it (SCL fell within their confirm window). And
     each follower's detector must report exactly the STARTs and STOPs its COND START/STOPs took,
     in order (a halted engine detects nothing more), but for one flag per bus exit, which takes a
@@ -255,14 +270,36 @@ def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
     has one). Kinds and order only: a run where a STOP goes missing and
     a stray one comes later matches (the followers then hang on the first, which `completion`
     sees)."""
-    instrs, scl = img.instrs(), img.bus.b
+    instrs = img.instrs()
+    scl = img.bus.b if img.bus.kind == BusKind.I2C else img.bus.a   # the master line
 
-    def ignored(et, cycle: int, kind: str) -> bool:
-        """The flags are sticky: the event is the first step's to read them that runs at or after
-        its confirm (a followed START/STOP, or a step with ABORT), and that step ignores it if it is
-        a followed START and the event a STOP, or a followed STOP without ABORT and it a START."""
+    def ends(et) -> list[float]:
+        """Each start's last cycle: the cycle its record was made in (a timed step that completed),
+        else the next start's (one with no record; a step cut by an exit or an abort is taken as
+        running until abort_pc's first step starts, a few cycles more than it does)."""
+        out, recs = [], iter(et.records)
+        rec = next(recs, None)
+        for k, (pc, s) in enumerate(et.starts):
+            nxt = et.starts[k + 1][1] if k + 1 < len(et.starts) else float("inf")
+            while rec is not None and rec.cycle < s:
+                rec = next(recs, None)
+            if rec is not None and rec.pc == pc and rec.cycle < nxt:
+                out.append(rec.cycle)
+                rec = next(recs, None)
+            else:
+                out.append(nxt)
+        return out
+
+    def ignored(et, cycle: int, kind: str, last: list[float]) -> bool:
+        """The flags are sticky: the event is the first step's to read them (a followed START/STOP,
+        or a step with ABORT) that still runs when it is visible, the cycle after its confirm (one
+        that completed by then, such as a followed STOP whose next START comes in the issue cycles
+        before the next step, never saw it); and that step ignores it if it is a followed START and
+        the event a STOP, or a followed STOP without ABORT and it a START."""
         k = max(bisect_right([c for _, c in et.starts], cycle) - 1, 0)
-        for pc, _ in et.starts[k:]:
+        for (pc, _), end in zip(et.starts[k:], last[k:]):
+            if end <= cycle:
+                continue
             ins = instrs[pc]
             bus_cond = ins.op == Op.COND and unpack_cond(ins.operand)[0] in (CondKind.START, CondKind.STOP)
             if bus_cond or ins.op in (Op.COND, Op.HOLD, Op.XFER) and ins.flags & F_ABORT:
@@ -289,7 +326,8 @@ def bus_mismatches(img, t, ignores: bool = False) -> list[str]:
             continue  # the master line's owner runs no detector (isa §4.7)
         # `ignores` (lead blocks): a detector event that came while the engine was in a followed
         # START, a STOP, or in a followed STOP without ABORT, a START, is that step's to ignore (§4.2)
-        seen = [k for c, k in et.bus_events if not (ignores and ignored(et, c, k))]
+        last = ends(et) if ignores else []
+        seen = [k for c, k in et.bus_events if not (ignores and ignored(et, c, k, last))]
         took = bus_conds(et)
         exits = sum(e.kind == "BUS" for e in et.events)
         rest = iter(seen)
@@ -357,11 +395,13 @@ class Report:
 def underrun_free(r: Recipe) -> bool:
     """No XFER that sends from the FIFO without owning the clock: with a late host such a step sends
     ONES and logs UNDERRUN, as specified (isa §4.3), which the value oracle can't predict."""
-    return not any(f.kind == "clocked" and f.src == "fifo" and r.lines[r.lane.clk].owner != f.owner
+    return not any(f.kind == "clocked" and f.src == "fifo" and (r.lines[r.lane.clk].owner != f.owner
+                                                                 or r.lane.data2 is not None)
                    for f in r.frames)
 
 
-FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe}
+FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe, "spi": random_spi_recipe,
+            "spi_lead": random_spi_lead_recipe}
 
 
 def campaign(seed: int, iters: int, envs: int = 2, family: str = "lines") -> Report:

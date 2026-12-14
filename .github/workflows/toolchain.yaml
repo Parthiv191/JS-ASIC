@@ -28,4 +28,39 @@ jobs:
       # is an error here, as set in toolchain/pyproject.toml.
       - name: Run pytest
         working-directory: toolchain
-        run: python -m pytest -p no:cacheprovider -rfE
+        run: python -m pytest -p no:cacheprovider -rfEs
+
+      # verification's host driver, bringup.py layers and Arduino peer (host/) against fake serial
+      # ports: no chip or board needed
+      - name: Host tests
+        working-directory: host
+        run: python -m pytest -p no:cacheprovider -rfEs
+
+  # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
+  # 4 devices) and bus-fuzzer.md 7.3's table on the chip's loop, half of the Dec 15 gate. 3 min in
+  # one process locally, so main and manual runs only
+  fuzz_long:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the toolchain
+        run: pip install -e "toolchain[dev]"
+
+      # pytest passes a skipped test: fail on one, so the experiments can't stop running unseen
+      - name: Fuzz experiments
+        working-directory: toolchain
+        shell: bash
+        env:
+          FUZZ_LONG: 1
+        run: |
+          python -m pytest -p no:cacheprovider -rfEs tests/test_fuzz_campaign.py tests/test_fuzz_onchip.py | tee pytest.log
+          if grep -q '^SKIPPED' pytest.log; then echo "::error::a fuzz experiment was skipped (above)"; exit 1; fi

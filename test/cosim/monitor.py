@@ -35,12 +35,17 @@ class Monitor:
         self.act = bytearray()                        # ACT per edge
         self.pulses: list[Pulse] = []
         self.run_edge: int | None = None
+        self.last_running: int | None = None          # the tick of the last cycle the engine ran
         self.bad_now: tuple[int, int] | None = None   # (tick, tr_now)
         self.halted = False
         self.pulses1: list[Pulse] = []                # engine 1's, with `both`
         self.run_edge1: int | None = None
         self.bad_now1: tuple[int, int] | None = None
         self.halted1 = False
+        # tr_halted as last sampled: HALT is its rise. A run without a reset starts with the last
+        # run's halt still showing (the engine's state stays readable when RUN falls, architecture
+        # §4) until RUN starts it again, and that is no halt of this run
+        self._was_halted = [int(e.tr_halted.value) for e in self.engs]
         self.stopped = False
         cocotb.start_soon(self._run())
 
@@ -93,6 +98,8 @@ class Monitor:
         tick = mine + self.index[k]
         add = (self.pulses if k == 0 else self.pulses1).append
         now, pc, halted = int(e.tr_now.value), int(e.tr_pc.value), int(e.tr_halted.value)
+        if int(e.running.value):
+            self.last_running = tick
         if int(e.run.value):
             if k == 0 and self.run_edge is None:
                 self.run_edge = self.clk
@@ -122,7 +129,8 @@ class Monitor:
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line.value)))
         if self.sample2 and int(e.tr_sample2.value):
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line2.value)))
-        if halted and not (self.halted if k == 0 else self.halted1):
+        was, self._was_halted[k] = self._was_halted[k], halted
+        if halted and not was and not (self.halted if k == 0 else self.halted1):
             if k == 0:
                 self.halted = True
             else:

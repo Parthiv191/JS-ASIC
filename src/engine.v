@@ -170,11 +170,10 @@ module engine #(
   reg         stalled;              // POP waited since the last timed step (the stall re-base)
 
   // The engine acts only while RUN is 1. Every effect comes from a start (running) or from the step
-  // block (c_on = st | busy & live): a step still busy when RUN falls stops there, and nothing it
+  // block (c_on = st | busy & run): a step still busy when RUN falls stops there, and nothing it
   // would do in the first stopped cycle happens (what the last running cycle did is in flops and
-  // still lands). busy implies started and not halted. live is RUN alone, a flop: SOFT_RESET is a
-  // host decode, too deep for the head of the step block, and its branch wins at every flop.
-  wire live  = run;
+  // still lands). busy implies started and not halted. c_on reads RUN alone, a flop: SOFT_RESET is
+  // a host decode, too deep for the head of the step block, and its branch wins at every flop.
   wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
   wire start = bound & ~dbg_halt;
   wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
@@ -386,7 +385,7 @@ module engine #(
   reg  [3:0]  s_k;                     // bits driven
   reg  [4:0]  s_j;                     // bits sampled (to n = 16 on a clocked lane)
   // clocked lane (isa §4.3): the clock line, its mode, the launch delay, and the step's state
-  reg         s_ck, s_own, s_cod, s_cpol, s_cpha, s_lp, s_nodst;
+  reg         s_ck, s_own, s_cod, s_cpol, s_cpha, s_lp;
   reg         s_dx, s_mine2, s_od2, s_str, s_strc, s_wt, s_dv;   // duplex; stretch; waiting; drove
   reg  [2:0]  s_pin2, s_line2;
   reg         s_bus;                   // COND START/STOP
@@ -436,7 +435,7 @@ module engine #(
   // In the start cycle the fields come from pf; after it, from the latched s_*. Selecting on
   // busy (a flop) instead of st keeps the instruction decode off every datapath.
   wire        sel     = ~busy;
-  wire        c_on    = st | (busy & live);
+  wire        c_on    = st | (busy & run);
   wire [1:0]  c_kind  = sel ? (op == OP_COND ? K_COND : op == OP_HOLD ? K_HOLD : K_XFER) : s_kind;
   wire        c_do    = sel ? t_does : s_do;
   wire [2:0]  c_line  = sel ? st_line : s_line;
@@ -506,7 +505,6 @@ module engine #(
   wire [15:0] c_rx    = sel ? 16'h0 : s_rx;
   wire [3:0]  c_k     = sel ? 4'd0 : s_k;
   wire [4:0]  c_j     = sel ? 5'd0 : s_j;
-  wire        c_first = sel;
 
   wire signed [23:0] nom   = u16(c_nom);
   wire signed [23:0] half  = u16({1'b0, c_nom[15:1]});
@@ -517,6 +515,8 @@ module engine #(
   // the age the step sees this cycle: re-based means tb := max(tb, now), i.e. age := min(age, 0)
   wire signed [23:0] tbx    = (rebase && tb_age > 24'sd0) ? 24'sd0 : tb_age;
   wire signed [23:0] tbx_p1 = tbx + 24'sd1;
+  // a COND's timeout (isa §4.2): now - EDGE_LAT - tb > max + QUANT, plus bus_confirm for START/STOP
+  wire               cond_to = bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0);
   wire               fresh  = sel | take_late;      // the owner's bit timers start from tb now
   wire signed [23:0] c_slot = fresh ? tbx : slot_age;
   wire signed [23:0] c_samp = fresh ? tbx - h3 : samp_age;
@@ -533,6 +533,7 @@ module engine #(
   // value bit positions: bit k of the wire carries value bit k (LSB first) or n-1-k (MSB)
   wire [3:0] pos_k = c_msb ? c_n1 - c_k : c_k;
   wire [3:0] pos_j = c_msb ? c_n1 - c_j[3:0] : c_j[3:0];
+  wire [5:0] e_last = {c_n1, 1'b1} + 6'd1;   // 2n: a clocked XFER's last edge
 
   // Start-cycle results that nothing reads before the next own cycle (>= start + 2) land one
   // cycle late, off the decode -> profile -> arithmetic path: the window add (acc_pend), the
@@ -544,7 +545,7 @@ module engine #(
   localparam [23:0]  THR_LO0 = EDGE_LAT - QUANT, THR_HI0 = EDGE_LAT + QUANT;  // the empty window
   wire [23:0]        thr_lo_e  = (acc_clrq ? THR_LO0 : thr_lo) + (acc_pend ? {8'h0, s_min} : 24'h0);
   wire [23:0]        thr_hi_e  = (acc_clrq ? THR_HI0 : thr_hi) + (acc_pend ? {8'h0, s_max} : 24'h0);
-  // The checks compare anc_age with thr_* as 24-bit signed values. The old form, m = anc_age - E
+  // The checks compare anc_age with thr_* as 24-bit signed values. isa §4.1's form, m = anc_age - E
   // against the 24-bit signed min - Q and max + Q, wraps at thr = 2^23 + 3, not 2^23: for
   // thr in [2^23, 2^23 + 2] the bound is above any age (<= 2^22), so lo fails and hi passes.
   wire               thr_lo_mid = thr_lo_e[23] & ~|thr_lo_e[22:2] & ~&thr_lo_e[1:0];
@@ -602,7 +603,6 @@ module engine #(
   reg                sample_tr2;    // duplex: a follower sample of data2 (trace)
   reg                wt_nx, wt_end, dv_nx;
   reg                lg_reg, lg_now; // register an OD let-go at completion; release it this cycle
-  reg  [3:0]         lg_c0;          // its countdown (cpha 0)
   reg  [3:0]         n4;             // n
   // the received word's two write ports: the data line's bit (wa) and data2's (wb), each from a
   // sample (s) or, for a PP line it drives in a duplex lane, a launch (l); data2's bits go at pos + n
@@ -622,6 +622,22 @@ module engine #(
   reg               in_win;
   reg [15:0]        rxs;           // the bits received so far, after this cycle (s_rx's next)
 
+  // TIMEOUT: with ABORT an abort; else to := 1, tb moves (tbn is its next age) and re-anchors.
+  // A COND's MEAS writes 0xFFFF; a clocked XFER writes no dst and registers its OD let-go.
+  task timeout;
+    input signed [23:0] tbn;
+    input               xfer;
+    begin
+      ev[TIMEOUT] = 1'b1; done = 1'b1;
+      if (c_abort) abort_now = 1'b1;
+      else begin
+        to_set = 1'b1; tb_upd = 1'b1; tb_nx = tbn; anc_upd = 1'b1; acc_clr = 1'b1;
+        if (xfer) begin nodst = 1'b1; lg_reg = 1'b1; end
+        else begin value = c_meas ? 16'hFFFF : 16'h0; if (c_meas) wr_en = 1'b1; end
+      end
+    end
+  endtask
+
   always @* begin
     done = 1'b0; abort_now = 1'b0; to_set = 1'b0; ev = 11'h0; fpush = 1'b0;
     drv_en = 1'b0; drv_v = 1'b0;
@@ -635,7 +651,7 @@ module engine #(
     ck_en = 1'b0; ck_v = 1'b0; nodst = 1'b0; ck_ev = 1'b0; lead = 1'b0; launch = 1'b0;
     lp_nx = c_lp; lcnt_nx = c_lcnt; e_nx = c_e; sr_nx = {c_sr[1:0], 1'b0}; ldly = 4'd0; et = 24'sd0;
     drv2_en = 1'b0; sample_tr2 = 1'b0; wt_nx = c_wt; wt_end = 1'b0; dv_nx = c_dv;
-    lg_reg = 1'b0; lg_now = 1'b0; lg_c0 = 4'd0; bus_clr = 1'b0;
+    lg_reg = 1'b0; lg_now = 1'b0; bus_clr = 1'b0;
     n4 = c_n1 + 4'd1;
     wa = 1'b0; wb = 1'b0; wa_s = 1'b0; wb_l = 1'b0; ia = pos_j; kb = pos_j; ba = inp; bb = inp2; val_rx = 1'b0;
 
@@ -660,33 +676,13 @@ module engine #(
                 tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                 acc_clr = 1'b1;
                 wt_nx = 1'b0; done = 1'b1;
-              end else if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin
-                ev[TIMEOUT] = 1'b1;
-                if (c_abort) abort_now = 1'b1;
-                else begin
-                  to_set = 1'b1;
-                  tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                  value = c_meas ? 16'hFFFF : 16'h0;
-                  if (c_meas) wr_en = 1'b1;
-                end
-                wt_nx = 1'b0; done = 1'b1;
-              end
+              end else if (cond_to) begin timeout(24'sd1, 1'b0); wt_nx = 1'b0; end
             end else if (tbx >= nom) begin   // at max(now, tb + nom)
               if (bounded && tbx - nom > ((c_nom == 16'h0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
               drv_en = 1'b1; drv_v = c_level;
               if (c_strc && c_level) begin   // released a stretch clock: wait until it reads 1
                 wt_nx = 1'b1; samp_nx = 24'sd1;
-                if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin   // already past the bound
-                  ev[TIMEOUT] = 1'b1;
-                  if (c_abort) abort_now = 1'b1;
-                  else begin
-                    to_set = 1'b1;
-                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                    value = c_meas ? 16'hFFFF : 16'h0;
-                    if (c_meas) wr_en = 1'b1;
-                  end
-                  wt_nx = 1'b0; done = 1'b1;
-                end
+                if (cond_to) begin timeout(24'sd1, 1'b0); wt_nx = 1'b0; end   // already past the bound
               end else begin
                 value  = c_meas ? clamp16(tbx) : 16'h0;
                 if (c_meas) wr_en = 1'b1;
@@ -708,18 +704,7 @@ module engine #(
               tb_upd = 1'b1; tb_nx = c_bus ? (c_level ? stop_p1 : start_p1) : EDGE_LAT + 24'sd1; anc_upd = 1'b1;   // et + 1
               acc_clr = 1'b1; bus_clr = c_bus;
               done = 1'b1;
-            end else if (bounded && tbx > u16(c_max) + (EDGE_LAT + QUANT) + (c_bus ? $signed({16'h0, bus_cf}) : 24'sd0)) begin
-              ev[TIMEOUT] = 1'b1;
-              if (c_abort) abort_now = 1'b1;
-              else begin
-                to_set = 1'b1;
-                tb_upd = 1'b1; tb_nx = tbx_p1 - nom; anc_upd = 1'b1;
-                acc_clr = 1'b1;
-                value  = c_meas ? 16'hFFFF : 16'h0;
-                if (c_meas) wr_en = 1'b1;
-              end
-              done = 1'b1;
-            end
+            end else if (cond_to) timeout(tbx_p1 - nom, 1'b0);
           end
 
         // HOLD (isa §4.2)
@@ -733,7 +718,7 @@ module engine #(
               done = 1'b1;
             end
           end else begin
-            if (c_first && tbx > half + EDGE_LAT) ev[OVERRUN] = 1'b1;
+            if (sel && tbx > half + EDGE_LAT) ev[OVERRUN] = 1'b1;
             if (tbx >= half + EDGE_LAT) begin  // the midpoint of the owner's slot
               sample_tr = 1'b1;
               value = {15'h0, inp};
@@ -779,22 +764,15 @@ module engine #(
                   if (samp_age >= EDGE_LAT && c_lvl) begin
                     wt_end = 1'b1; wt_nx = 1'b0;
                     slot_nx = (EDGE_LAT + 24'sd1) - nom;
-                    if (c_e == {c_n1, 1'b1} + 6'd1) begin   // after the last edge: tb := its real rise
+                    if (c_e == e_last) begin   // after the last edge: tb := its real rise
                       tb_upd = 1'b1; tb_nx = EDGE_LAT + 24'sd1; anc_upd = 1'b1;
                     end
                   end else if (bounded && samp_age + nom > u16(c_max) + (EDGE_LAT + QUANT)) begin
-                    ev[TIMEOUT] = 1'b1;
-                    if (c_abort) abort_now = 1'b1;
-                    else begin
-                      to_set = 1'b1; nodst = 1'b1;
-                      tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                      lg_reg = 1'b1;
-                    end
-                    wt_nx = 1'b0; done = 1'b1;
+                    timeout(24'sd1, 1'b1); wt_nx = 1'b0;
                   end
                 end else begin
                   slot_nx = slot_age + 24'sd1;
-                  if (c_e != {c_n1, 1'b1} + 6'd1 && slot_age >= 24'sd0) begin
+                  if (c_e != e_last && slot_age >= 24'sd0) begin
                     ck_ev = 1'b1;
                     slot_nx = slot_age + 24'sd1 - nom;
                   end
@@ -813,18 +791,9 @@ module engine #(
                     ev[CLK_PHASE] = 1'b1;
                     if (c_abort) abort_now = 1'b1;
                   end
-                end else if (busy && bounded && et > u16(c_max) + QUANT) begin   // an edge wins
-                  ev[TIMEOUT] = 1'b1;
-                  if (c_abort) abort_now = 1'b1;
-                  else begin
-                    to_set = 1'b1; nodst = 1'b1;
-                    tb_upd = 1'b1; tb_nx = 24'sd1; anc_upd = 1'b1; acc_clr = 1'b1;
-                    lg_reg = 1'b1;
-                  end
-                  done = 1'b1;
-                end
+                end else if (busy && bounded && et > u16(c_max) + QUANT) timeout(24'sd1, 1'b1);   // an edge wins
                 // a data owner without the clock: an empty src = FIFO sends ONES (isa §4.3)
-                if (c_first && c_drv && c_srcfifo && !tx_ne) ev[UNDERRUN] = 1'b1;
+                if (sel && c_drv && c_srcfifo && !tx_ne) ev[UNDERRUN] = 1'b1;
               end
               if (ck_ev) begin
                 e_nx = c_e + 6'd1;
@@ -832,7 +801,7 @@ module engine #(
                 ck_v = c_cpol ^ lead;
                 if (lead == !c_cpha && c_own) sr_nx[0] = 1'b1;
                 if (c_own && c_str && ck_v) begin wt_nx = 1'b1; samp_nx = 24'sd1; end   // a release
-                if (busy && e_nx == {c_n1, 1'b1} + 6'd1) begin   // the n-th trailing edge: tb, the anchor
+                if (busy && e_nx == e_last) begin   // the n-th trailing edge: tb, the anchor
                   tb_upd = 1'b1; tb_nx = c_own ? 24'sd1 : EDGE_LAT + 24'sd1;
                   anc_upd = 1'b1; acc_clr = 1'b1;
                 end
@@ -846,7 +815,7 @@ module engine #(
                   else lcnt_nx = c_lcnt - 4'd1;
                 end
                 // one launch pends at a time: T4's ldelay <= H - 5 puts it before the next edge
-                if (ck_ev && (c_cpha ? lead : (!lead && e_nx != {c_n1, 1'b1} + 6'd1))) begin
+                if (ck_ev && (c_cpha ? lead : (!lead && e_nx != e_last))) begin
                   if (ldly == 4'd0) launch = 1'b1;
                   else begin lp_nx = 1'b1; lcnt_nx = ldly - 4'd1; end
                 end
@@ -868,7 +837,7 @@ module engine #(
                 j_inc = 1'b1; sample_tr = !c_do | (c_dx & !c_mine2); sample_tr2 = c_dx & !c_mine2 & !c_do;
               end
               // completion needs 2n >= 2 edges, at most one a cycle: never in the start cycle
-              if (busy && !done && (e_nx == {c_n1, 1'b1} + 6'd1) && !(wt_nx && !wt_end) &&
+              if (busy && !done && (e_nx == e_last) && !(wt_nx && !wt_end) &&
                   (!((!c_do || c_od) || (c_dx && (!c_mine2 || c_od2))) ||
                    (c_j + {4'd0, j_inc} == {1'b0, c_n1} + 5'd1))) begin
                 if (!c_dx && c_do && !c_od) value = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
@@ -882,8 +851,6 @@ module engine #(
               // (registered the next cycle from the latched s_*; here only whether, and its mode)
               if (lg_reg && !abort_now && (dv_nx || launch) && ((c_do && c_od) || (c_dx && c_mine2 && c_od2))) begin
                 lg_now = !c_cpha && !nodst;   // count mode: ldelay after its last edge
-                lg_c0  = {3'd0, wt_end};      // the clock owner's last edge was a stretched release:
-                                              // tb is E before now (c >= t + E)
               end else lg_reg = 1'b0;
             end
           end else if (c_do) begin
@@ -942,8 +909,8 @@ module engine #(
           if (done && !abort_now && !nodst && c_dst[3]) begin
             wr_en = 1'b1;
           end
-          // dst = FIFO pushes in follow mode only (isa §4.3); a full RX FIFO drops it (§4.9)
           // dst = FIFO pushes in every engine that drives fewer than all of the step's data lines
+          // (isa §4.3); a full RX FIFO drops it (§4.9)
           if (done && !abort_now && !nodst && (!c_do || (c_ck && c_dx && !c_mine2)) && c_dst == DST_FIFO) begin
             fpush = 1'b1;
             if (rx_full) ev[OVERFLOW] = 1'b1;
@@ -992,9 +959,10 @@ module engine #(
                          busy && ev[TIMEOUT], conf & conf_stp, conf & ~conf_stp} | evt_late;
   wire        gate_cl  = abort_now | (start & stop_op) | sel_stop;   // abort_now includes a bus exit
   wire        gate_eff = (gate_on | st) & ~gate_cl;
-  wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;   // a shut this cycle releases after the drives
-  wire        gok_c2 = ~gated_pins[c_pin2] | gate_on | st;   // a shut this cycle releases after the drives
-  wire        gok_ck = ~gated_pins[c_cpin] | gate_on | st;   // a shut this cycle releases after the drives
+  // a shut this cycle releases after the drives
+  wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;
+  wire        gok_c2 = ~gated_pins[c_pin2] | gate_on | st;
+  wire        gok_ck = ~gated_pins[c_cpin] | gate_on | st;
   wire [5:0]  evt_clr = ((start && op == OP_RAW && sub == RAW_EVT) ? operand[5:0] : 6'h0) |
                         {4'h0, {2{c_on & bus_clr}}};
 
@@ -1287,9 +1255,6 @@ module engine #(
         // POP stall, the stall flag, and the waiting src = FIFO owner
         if (pop_st && !tx_ne) begin pop_wait <= 1'b1; pop_rd <= rd; stalled <= 1'b1; end
         if (pop_done) pop_wait <= 1'b0;
-        if (st) stalled <= 1'b0;
-        if (st) s_srcfifo <= (x_src == SRC_FIFO);
-        if (st) s_fwait <= fwait;
         if (take_late) begin s_fwait <= 1'b0; s_v <= tx_head; end
 
         // the step's own state
@@ -1302,7 +1267,7 @@ module engine #(
           s_cpha <= c_cpha; s_ld <= c_ld;
           s_dx <= c_dx; s_mine2 <= c_mine2; s_od2 <= c_od2; s_pin2 <= c_pin2; s_str <= c_str;
           s_strc <= c_strc; s_line2 <= c_line2; s_bus <= c_bus;
-          to_flag <= 1'b0;
+          s_srcfifo <= c_srcfifo; s_fwait <= fwait; stalled <= 1'b0; to_flag <= 1'b0;
         end
         if (c_on) begin
           s_k  <= c_k + {3'd0, k_inc};
@@ -1319,7 +1284,8 @@ module engine #(
         if (lg_rel || lg_x1) lg_v1 <= 1'b0;
         if (lg_rel || lg_x2) lg_v2 <= 1'b0;
         lg_wait <= lg_wait_n; lg_cnt <= lg_cnt_n;
-        lg_rq <= lg_reg & ~abort_now; lg_cmq <= lg_now; lg_a3q <= lg_c0[0];
+        // lg_a3q: the clock owner's last edge was a stretched release, so tb is E before now
+        lg_rq <= lg_reg & ~abort_now; lg_cmq <= lg_now; lg_a3q <= lg_reg & wt_end;
         if (lg_new) begin
           if (lg_rel) begin
             // released now (an edge this cycle with no delay, or cpha 0 past ldelay); a drive wins
@@ -1547,7 +1513,7 @@ module engine #(
   wire        tr_taken  = (op == OP_ROLE_IF) ? ~in_role : jpin ? (l_in == operand[11]) : taken;
   wire        tr_sample = c_on & sample_tr;
   wire [2:0]  tr_line   = (c_kind == K_XFER && c_ck && c_dx && c_do) ? c_line2 : c_line;
-  // duplex: a second sample in the same cycle, on data2 (proposed for architecture §5)
+  // duplex: a second sample in the same cycle, on data2
   wire        tr_sample2 = c_on & sample_tr2;
   wire [2:0]  tr_line2  = c_line2;
   wire        tr_halted = halted;

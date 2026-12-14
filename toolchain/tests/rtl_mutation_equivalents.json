@@ -1,0 +1,266 @@
+[
+ {
+  "file": "src/engine.v",
+  "line": 126,
+  "desc": "10 -> 11",
+  "code": "OVERFLOW = 7, UNDERRUN = 8, BUS = 9, ILLEGAL = 10;",
+  "nth": 0,
+  "why": "the ILLEGAL localparam has no use: the illegal event's bit 10 comes from {ill, 10'h0} (evs) and fv_any's ev_q[10], both literal"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 320,
+  "desc": "del: taken = 1'b0;",
+  "code": "default:   taken = 1'b0;",
+  "nth": 0,
+  "why": "without the default, taken keeps its last value only for BR sub-codes 5-15, which are ILLEGAL: they halt with no fetch (fetch needs ~stop_op), xpc takes fpc, and the trace's branch record needs ~illegal; every other read of taken is behind op == OP_BR with sub 0-4; the deletion leaves a latch, which Icarus and synthesis keep: the gds flow's Verilator lint (RUN_LINTER) may flag it, co-sim can't"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 466,
+  "desc": "4'd0 -> 4'd15",
+  "code": "wire [3:0]  c_lcnt  = sel ? 4'd0 : s_lcnt;",
+  "nth": 0,
+  "why": "c_lcnt is read only under c_lp (line 844), which is 0 in the start cycle, and s_lp is set only together with a new count (line 851): s_lcnt's value while s_lp is 0 is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 584,
+  "desc": "< -> <=",
+  "code": "for (gi = 0; gi < 8; gi = gi + 1)",
+  "nth": 0,
+  "why": "the extra iteration reads line_cfg[71], past its 64 bits: X in Verilog, so its if is never taken. Synthesis agrees: a SAT miter of the two Yosys 0.71 netlists on their ports, X modelled, proves them equal, and the mutant's has no x constant (#143's review); a tool that resolved that X otherwise would differ only at gate level"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 685,
+  "desc": "del: wt_nx = 1'b0;",
+  "code": "if (cond_to) begin timeout(24'sd1, 1'b0); wt_nx = 1'b0; end   // already past the bound",
+  "nth": 0,
+  "why": "a COND RISE on a stretch clock that starts past its bound times out at once: timeout() sets done = 1, and wt_nx's only readers are s_wt <= wt_nx & ~done and the clocked edge check under !done, so the wt_nx = 1 set just before can't reach either (was `wt_nx = 1'b0; done = 1'b1;`, 3rd, before #138 folded the timeouts into a task)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1132,
+  "desc": "8'h00 -> 8'h1",
+  "code": "sync_p   <= 8'h00;",
+  "nth": 0,
+  "why": "sync_p <= sync_s on every clock edge after reset, the first while RUN is still 0 (the host's RUN resets to 0 and takes an SPI frame to set); its readers (a step's edges, the bus detector behind detects = running & ..., the let-go tracker behind lg_rq or lg_wait) are all idle until then"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1145,
+  "desc": "1'b0 -> 1'b1",
+  "code": "pop_wait <= 1'b0; pop_rd <= 3'd0; stalled <= 1'b0; s_srcfifo <= 1'b0; s_fwait <= 1'b0;",
+  "nth": 1,
+  "why": "the !run branch clears stalled every stopped cycle, and RUN is 0 for many cycles after reset; its one reader, rebase, needs st"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1146,
+  "desc": "2'd0 -> 2'd3",
+  "code": "s_kind <= 2'd0; s_do <= 1'b0; s_od <= 1'b0; s_abort <= 1'b0; s_chk <= 1'b0;",
+  "nth": 0,
+  "why": "s_kind is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1147,
+  "desc": "3'd0 -> 3'd7",
+  "code": "s_resync <= 1'b0; s_msb <= 1'b0; s_level <= 1'b0; s_meas <= 1'b0; s_pi <= 3'd0;",
+  "nth": 0,
+  "why": "s_pi is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (pi = busy ? s_pi : pf_pi)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1148,
+  "desc": "4'd0 -> 4'd1",
+  "code": "s_pin <= 3'd0; s_rd <= 3'd0; s_line <= 3'd0; s_n1 <= 4'd0; s_dst <= 4'd0;",
+  "nth": 1,
+  "why": "s_dst is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (only through c_dst)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1149,
+  "desc": "16'h0 -> 16'h1",
+  "code": "s_min <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;",
+  "nth": 3,
+  "why": "s_rx is written with rxs at every c_on, the start cycle included (c_rx = 0 then); its other readers are the capture's DATA value (cq_data follows a step_end) and the FZ tokens (fz_tk_n is 0 unless tk_x or tk_c, which follow a step_end)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1149,
+  "desc": "16'h0 -> 16'hffff",
+  "code": "s_min <= 16'h0; s_max <= 16'h0; s_v <= 16'h0; s_rx <= 16'h0;",
+  "nth": 2,
+  "why": "s_v is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (c_v takes it only when not sel and not take; take_late loads it too)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1150,
+  "desc": "24'sd0 -> 24'sd16777215",
+  "code": "s_k <= 4'd0; s_j <= 5'd0; slot_age <= 24'sd0; samp_age <= 24'sd0;",
+  "nth": 1,
+  "why": "samp_age is rewritten every running cycle (sat(samp_nx)) and read only while busy (c_samp when not fresh, the stretch wait under s_wt), after a start cycle that wrote it; never while stopped"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1150,
+  "desc": "5'd0 -> 5'd31",
+  "code": "s_k <= 4'd0; s_j <= 5'd0; slot_age <= 24'sd0; samp_age <= 24'sd0;",
+  "nth": 0,
+  "why": "s_j is written at every c_on from c_j, which is 0 in the start cycle (sel); read only through c_j while busy"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1152,
+  "desc": "6'd0 -> 6'd1",
+  "code": "s_cpin <= 3'd0; s_sr <= 3'd0; s_ld <= 4'd0; s_lcnt <= 4'd0; s_e <= 6'd0;",
+  "nth": 0,
+  "why": "s_e is written at every c_on from c_e, which is 0 in the start cycle (sel); read only through c_e while busy"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1153,
+  "desc": "1'b0 -> 1'b1",
+  "code": "s_dx <= 1'b0; s_mine2 <= 1'b0; s_od2 <= 1'b0; s_str <= 1'b0; s_strc <= 1'b0; s_wt <= 1'b0;",
+  "nth": 0,
+  "why": "s_dx is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (c_dx, take_late, lg_n2 under lg_rq, the FZ tokens under tk_x)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1154,
+  "desc": "3'd0 -> 3'd1",
+  "code": "s_dv <= 1'b0; s_pin2 <= 3'd0; s_line2 <= 3'd0;",
+  "nth": 0,
+  "why": "s_pin2 is a step register: read only while busy (the c_* mux selects s_* when sel = ~busy; pi and take_late are gated by busy) or behind lg_rq or the FZ unit's tk_x, and each of those is set only by a step whose start cycle (st, c_on) loads it; all reset to 0, so the power-on value is never read (c_pin2 while busy; lg_xn2, lg_go1/2 and lg_relp use it only with lg_new = lg_rq)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1156,
+  "desc": "3'd0 -> 3'd1",
+  "code": "lg_p1 <= 3'd0; lg_p2 <= 3'd0; lg_cp <= 3'd0; lg_ld <= 4'd0; lg_cnt <= 4'd0;",
+  "nth": 2,
+  "why": "pins change only through lg_go1/lg_go2, which need lg_v1 or lg_v2, and those are set only at an lg_new that loads lg_cp on the same edge (all reset to 0). A first entry released at once (lg_rel at lg_new) skips the load and can leave lg_wait set with lg_cp at its reset value, but lg_v1 and lg_v2 are 0 then, and the next entry recomputes lg_rel, lg_wait and lg_cnt from s_* (t_cp = s_cpin while lg_rq)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1157,
+  "desc": "1'b0 -> 1'b1",
+  "code": "s_bus <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0; cand_stop <= 1'b0; cand_lvl <= 1'b0;",
+  "nth": 2,
+  "why": "the !run branch clears cand_v every stopped cycle, and RUN is 0 for many cycles after reset; its readers need detects (running)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1158,
+  "desc": "24'sd0 -> 24'sd16777215",
+  "code": "cand_n <= 8'd0; start_age <= 24'sd0; stop_age <= 24'sd0;",
+  "nth": 0,
+  "why": "the !run branch sets start_age to 1 every stopped cycle (s0 again), and RUN is 0 for many cycles after reset"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1174,
+  "desc": "1'b0 -> 1'b1",
+  "code": "to_flag  <= 1'b0;",
+  "nth": 1,
+  "why": "the cycle after SOFT_RESET is always stopped: project.v clears run_eff at the same edge, and run_eff rises only an edge after run is written (offset 0x04, which can't share a cycle with 0x05), so the !run branch clears to_flag first. In that cycle to_flag reaches only taken, next_pc and fetch_addr, and fetch is 0 (s0, start, abort_fetch and dbg_rs all need run)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1181,
+  "desc": "del: pop_wait <= 1'b0;",
+  "code": "pop_wait <= 1'b0;",
+  "nth": 0,
+  "why": "the stopped branch's clear: pop_wait's readers (bound, pop_done) need running, and no port shows it; s0 clears it again (line 1214) before the first running cycle, and in the cycle between RUN rising and engine 1's s0 nothing sets it (pop_st needs a start)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1186,
+  "desc": "del: cand_v <= 1'b0;",
+  "code": "cand_v   <= 1'b0;",
+  "nth": 0,
+  "why": "the stopped branch's clear: cand_v's readers are conf_old (needs detects, which needs running) and the candidate update at lines 1370-1373; in engine 1's cycle between RUN rising and s0, a stale cand_v only adds 1 to cand_n, which is read only under cand_v and set to 1 with it (line 1373); s0 clears cand_v (line 1210). formal/bus asserts cand_v each cycle, stopped ones included, and would flag it; no pin or register can"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1187,
+  "desc": "del: lg_v2 <= 1'b0;",
+  "code": "lg_v1 <= 1'b0; lg_v2 <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0;",
+  "nth": 0,
+  "why": "lg_v2 outlives the SOFT_RESET cycle by one cycle, which takes the !run branch (SOFT_RESET clears RUN) and clears it; a release then (lg_relp) reaches only drv_low and drv_high, which that branch clears too; its other reader is a formal cover"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1201,
+  "desc": "24'sd1 -> 24'sd2",
+  "code": "start_age <= 24'sd1;",
+  "nth": 0,
+  "why": "the stopped branch's value: start_age is read only under c_on (a followed COND START, lines 699 and 704) and by its own update; c_on is 0 while stopped and in engine 1's cycle before s0 (st needs running, busy is cleared), where tick and conf are 0 too, so it holds until s0 sets 1 (line 1211). formal/bus asserts the ages each cycle and would flag it; no pin or register can"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1202,
+  "desc": "24'sd1 -> 24'sd0",
+  "code": "stop_age  <= 24'sd1;",
+  "nth": 0,
+  "why": "as start_age's (line 1201): stop_age is read only under c_on (a followed COND STOP) and by its own update; s0 sets it to 1 (line 1212) before either can run. formal/bus would flag it; no pin or register can"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1214,
+  "desc": "del: pop_wait <= 1'b0;",
+  "code": "pop_wait <= 1'b0;",
+  "nth": 1,
+  "why": "started falls only through reset, SOFT_RESET or the stopped branch, and each clears pop_wait; only pop_st sets it, which needs a start, which needs started: so at s0 pop_wait is already 0"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1225,
+  "desc": "del: anc_age <= 24'sd1;",
+  "code": "anc_age  <= 24'sd1;     // anchor = 0",
+  "nth": 0,
+  "why": "s0's anchor repeats the stopped branch's (line 1195), and a stopped cycle always comes first: the cycle of the RUN write itself has run_eff 0 (RUN and SOFT_RESET are separate host bytes, 0x04 and 0x05), and reset's 0 or SOFT_RESET's untouched value is set to 1 there; engine 0's s0 is the first cycle with run_eff 1, and engine 1's one cycle before it has anc_upd 0 (needs c_on) and tick 0 (needs running)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1283,
+  "desc": "del: drv_high <= drv_high & ~lg_relp;",
+  "code": "drv_high <= drv_high & ~lg_relp;",
+  "nth": 0,
+  "why": "the let-go's release of the high drive: lg_relp holds only OD lines' pins (lg_p1/lg_p2 through lg_v1/lg_v2, s_pin/s_pin2 through lg_n1/lg_n2, each with its own line's OD bit), and drv_high is set only by a push-pull drive or init_high for push-pull lines, one line per pin (isa §2); a drive in the release cycle comes after this line and wins in both, and RUN 0, SOFT_RESET, s0, HALT and abort clear the let-go. It shows only if the host moves a push-pull clock line onto the let-go's pin under DBG_HALT, which architecture §5 makes unspecified (decisions 12-14; fresh-context review)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1528,
+  "desc": "1'b0 -> 1'b1",
+  "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",
+  "nth": 0,
+  "why": "g_nofz's fz_cmd_v reaches nothing: engine 1's fuzz outputs are unconnected in project.v, and engine 0 builds g_nofz only with FUZZ = 0, where project.v has no fuzz unit to take it"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1528,
+  "desc": "2'd0 -> 2'd3",
+  "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",
+  "nth": 0,
+  "why": "g_nofz's fz_cmd reaches nothing: engine 1's fuzz outputs are unconnected in project.v, and engine 0 builds g_nofz only with FUZZ = 0, where project.v has no fuzz unit to take it"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 0,
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n1 = 1, which can't be: lg_v2 means this engine owns data2 of the one OD lane (R1-od-lane), lg_n1 that it owns an XFER on an OD data line, so on that same lane, and R1-owner's duplex clause makes a duplex step's owner the party that doesn't own data2. Every other lane is push-pull, so lg_n1 = 0 there"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 1,
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n2 = 1, which can't be: lg_n2 needs this engine to have launched on data2 in the new step (engine.v's dv_nx || launch with c_mine2), and that drive (lg_x2, or lg_xn2 in the old entry's lg_rq cycle) clears lg_v2 before the entry lands; lg_p2 is the one OD lane's data2 pin (R1-od-lane), and nothing else sets lg_v2 in between. test_od_letgo's dx_to holds data2 through a timeout that launched nothing (no new entry)"
+ }
+]
