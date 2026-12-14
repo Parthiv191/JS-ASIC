@@ -78,27 +78,92 @@ jobs:
         with:
           tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077
 
-  gl_test:
+  # the TT gl_test action's steps (gl_test@df73a1e), in shards: the whole suite took 63 min on
+  # main (run 49086998084). test/shard.py takes every Nth test; N and k come from the matrix, so
+  # no slice is left out, and skipped tests still skip
+  gl_shard:
     needs: gds
     runs-on: ubuntu-24.04
-    # main's took 22 min; #100's gate-level fuzz tests took it to 26; #105's sweeps of host reads
-    # against the unit's column 2 accesses (140 offsets each) ran past 45
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
 
-      - uses: ./.github/actions/apt-retry
+      - name: Download the netlist
+        uses: actions/download-artifact@v7
+        with:
+          name: tt_submission
+
+      - name: PDK version
+        shell: bash
+        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> "$GITHUB_ENV"
+
+      - name: Install the PDK
+        uses: TinyTapeout/ciel-action@7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6  # v1
+        with:
+          pdk_name: ihp-sg13cmos5l
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: /home/runner/pdk
+
+      - uses: ./.github/actions/sim-setup
+        with:
+          iverilog: tt13
 
       - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+        shell: bash
+        env:
+          COCOTB_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          cp tt_submission/*.v test/gate_level_netlist.v
+          cd test
+          all=$(make -s --eval "modules: ; @echo \$(COCOTB_TEST_MODULES)" modules)
+          case "$all" in *,test_inv) ;; *) echo "::error::test_inv is not last in test/Makefile's list ($all)"; exit 1 ;; esac
+          make GATES=yes PDK_ROOT=/home/runner/pdk COCOTB_TEST_MODULES="${all%,test_inv},shard,test_inv"
+          python -m cocotb_tools.check_results results.xml
 
-  # co-sim on the gate-level netlist (test/cosim/README.md §5), set up as gl_test sets up its run
+      - name: Upload waveform and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gatelevel_test_results-${{ matrix.shard }}
+          path: |
+            test/tb.fst
+            test/results.xml
+            test/output/*
+
+      - name: Test Summary
+        if: always()
+        uses: test-summary/action@v2.4
+        with:
+          paths: test/results.xml
+
+  # the required check, one name over the shards. A job whose needs failed is skipped, and a skip
+  # counts as a pass, so this runs whenever gds passed and fails unless every shard passed. always(),
+  # not !cancelled(): a run cancelled after gds must fail here, not skip green
+  gl_test:
+    needs: [gds, gl_shard]
+    if: ${{ always() && needs.gds.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.gl_shard.result }}" = success
+
+  # co-sim on the gate-level netlist (test/cosim/README.md §5), set up as gl_shard sets up its run,
+  # in shards the same way: 62 min whole on main (run 49086998084)
   cosim_gl:
     needs: gds
     runs-on: ubuntu-24.04
-    # main's took 44-55 min by 12-03 (co-sim grew to 142 cases); the fuzz unit's netlist ran past 60
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -125,16 +190,21 @@ jobs:
 
       - name: Co-sim at gate level
         shell: bash
+        env:
+          COCOTB_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+          PYTHONPATH: ${{ github.workspace }}/test   # test/shard.py
         run: |
+          set -euo pipefail
           cd test/cosim
-          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST="$(ls "$GITHUB_WORKSPACE"/tt_submission/*.v)"
+          all=$(make -s --eval "modules: ; @echo \$(COCOTB_TEST_MODULES)" modules)
+          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST="$(ls "$GITHUB_WORKSPACE"/tt_submission/*.v)" COCOTB_TEST_MODULES="$all,shard"
           python -m cocotb_tools.check_results results.xml
 
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: cosim_gl_results
+          name: cosim_gl_results-${{ matrix.shard }}
           path: test/cosim/results.xml
 
   viewer:

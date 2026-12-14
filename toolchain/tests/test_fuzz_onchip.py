@@ -128,3 +128,60 @@ def test_a_campaign_in_chunks_is_the_campaign_whole():
     for n in (100, 100, 50):
         u = onchip.run(orc, n, cfg, seeds, unit=u, on_iter=lambda it, *_: its.append(it))
     assert unit_state(u) == unit_state(whole) and its == list(range(1, 251))
+
+
+@pytest.mark.parametrize("name", list(DEVICES))
+def test_the_external_image_compiles_with_every_rule_and_times_out_at_1_ms(name):
+    """campaign-external: engine 0 alone, the device outside the chip (fpga/arduino/fuzz_target):
+    SCK 1 MHz and a 1 ms RDY timeout, every T rule on (the dev party is a stub that replies 0)."""
+    img = onchip.compile_loop(DEVICES[name](), 10, external=True)
+    prof = {p.name: p for p in img.profiles}
+    assert prof["HALF"].nom == onchip.EXT_HALF == 20 and prof["RDY"].max == onchip.EXT_RDY_MAX == 40_000
+    assert [ln.name for ln in img.lines] == ["sck", "mosi", "miso", "cs", "rdy"]   # IO0-IO4: JB 1-4, 7
+
+
+def test_the_external_image_refuses_an_odd_length_device():
+    """An odd-length frame ends with RDY high, and ctrl's wait for its fall (after fz.end) has no
+    bound: a device outside the chip that never lowers RDY would stall the campaign."""
+    import dataclasses
+    with pytest.raises(ValueError, match="even"):
+        onchip.compile_loop(dataclasses.replace(DEVICES["unlock"](), length=3), 10, external=True)
+
+
+def test_the_external_image_fuzzes_a_device_that_answers_slower_than_the_chips():
+    """The external ctrl against the on-chip loop's device on engine 1 (another SCK, its own RDY
+    times) on the model: every iteration completes, nothing is logged on engine 0, and the unit
+    learns: new fingerprints are saved, among them a message two bytes into unlock's key."""
+    from emu.fuzz.unit import FuzzUnit
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    dev, n = DEVICES["unlock"](), 120
+    unit = onchip.load(FuzzUnit(onchip.config(dev, 0x1234)), near_seeds("unlock"))
+    s = System([EngineSpec(onchip.compile_loop(dev, n, external=True), Role.P0, fuzz=unit),
+                EngineSpec(onchip.compile_loop(dev, n), Role.P1, engine=1)])
+    tr = s.run(5_000 * n)
+    assert tr.quiescent and tr.engines[0].halted and unit.stats.iterations == n
+    assert not tr.engines[0].events and unit.stats.saves >= 3, (tr.engines[0].events, unit.stats)
+    assert any(2 in dev.path(m) for _, m, _, _ in unit.corpus())
+
+
+def test_the_external_image_with_no_device_times_out_each_iteration_at_1_ms_and_pins_it():
+    """campaign-external with nothing on the pins (engine 0 alone, RDY idle low): each iteration's
+    first RDY wait times out at EXT_RDY_MAX, a fatal abort while armed, so the unit saves it as a
+    hang pinned at energy 1; ctrl recovers (EXT_RECOVER, then CS high) and goes on, and halts after
+    the 5. The timeouts come one RDY bound, one recovery and one frame's start apart. Without the
+    bound, the image would stall on the board until the host gave up."""
+    from emu.fuzz.unit import FuzzUnit
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    dev, n = DEVICES["unlock"](), 5
+    unit = onchip.load(FuzzUnit(onchip.config(dev, 0x1234)), onchip.zero_seeds(dev))
+    tr = System([EngineSpec(onchip.compile_loop(dev, n, external=True), Role.P0, fuzz=unit)]).run(60_000 * n)
+    e0 = tr.engines[0]
+    assert e0.halted and unit.stats.iterations == n and unit.stats.hangs == n
+    assert [f.kind for f in unit.history] == ["hang"] * n
+    assert sorted(e for _, _, e, pinned in unit.corpus() if pinned) == [1] * n
+    tos = [e for e in e0.events if e.kind == "TIMEOUT"]
+    assert len(tos) == n and all(e.hi == onchip.EXT_RDY_MAX < e.measured for e in tos), tos
+    gaps = {b.cycle - a.cycle for a, b in zip(tos, tos[1:])}
+    assert len(gaps) == 1 and 0 < gaps.pop() - onchip.EXT_RDY_MAX - onchip.EXT_RECOVER < 1000, gaps
