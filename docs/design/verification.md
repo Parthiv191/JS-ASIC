@@ -115,8 +115,8 @@ ERR LED stays off, 100 times in a row. Devices are 3.3 V; I2C has 2.2–4.7 kΩ 
 For the writeup (§6). Compiled 12-03 from `docs/design/verification.md`, `decisions.md`, merged and open PR bodies and
 comments, `.github/ci-failures.md`, the git history and the Delta review-thread summaries. Only
 defects count (spec, model, compiler, RTL, flow, tests or the checks themselves), not features or
-gaps closed by new tests. Rows are most significant first. "(open PR)" means the PR is not merged
-yet. Where a doc names the layer that should have caught a bug, the row says so.
+gaps closed by new tests. Rows are most significant first. "(open PR)" marks a PR not merged
+yet (none on 12-14). Where a doc names the layer that should have caught a bug, the row says so.
 
 Shorthand: **OD** open-drain; **let-go** an engine holding an OD data line after a clocked transfer
 until the next clock edge; **COND / HOLD / XFER** the wait, hold and transfer steps; **S** a lead
@@ -129,7 +129,7 @@ every rule on.
 |---|---|---|
 | Compiler (T5-watch) rejected every I2C program whose target starts its followed START after the edge, though the sticky flag catches it | Building the library I2C in every role: nothing compiled | [#42](https://github.com/Parthiv191/JS-ASIC/pull/42) |
 | R2-edge's level walk knew a clocked OD byte's let-go only for a ZERO source, so it rejected a valid repeated START and final STOP | The new I2C register-read library failed to compile | [#73](https://github.com/Parthiv191/JS-ASIC/pull/73) |
-| Model: a clock follower waiting for its first edge (no max) wasn't idle, so runs never ended | New PS/2 model tests ran to the tick budget | [#103](https://github.com/Parthiv191/JS-ASIC/pull/103) (open PR) |
+| Model: a clock follower waiting for its first edge (no max) wasn't idle, so runs never ended | New PS/2 model tests ran to the tick budget | [#103](https://github.com/Parthiv191/JS-ASIC/pull/103) |
 
 ### 2. Rule coverage
 
@@ -195,7 +195,7 @@ timing-rule change since runs both sides of its boundary on the compiler and the
 
 | Bug | How it showed up | PR |
 |---|---|---|
-| RTL RXDATA race: a read starting at the high byte returned the head's high byte and popped the whole word; a push during a read of an empty RX gave the host 0x0000 and popped the word | `formal/host_fifo` (PDR) traces from reset on its first runs; found independently by devOps's 12-02 review | [#95](https://github.com/Parthiv191/JS-ASIC/pull/95) (open PR), [#94](https://github.com/Parthiv191/JS-ASIC/pull/94), [#83](https://github.com/Parthiv191/JS-ASIC/pull/83) |
+| RTL RXDATA race: a read starting at the high byte returned the head's high byte and popped the whole word; a push during a read of an empty RX gave the host 0x0000 and popped the word | `formal/host_fifo` (PDR) traces from reset on its first runs; found independently by devOps's 12-02 review | [#111](https://github.com/Parthiv191/JS-ASIC/pull/111) (the proof; [#95](https://github.com/Parthiv191/JS-ASIC/pull/95), its first PR, closed), [#94](https://github.com/Parthiv191/JS-ASIC/pull/94), [#83](https://github.com/Parthiv191/JS-ASIC/pull/83) |
 | RTL, after #83's fix: the RXDATA snapshot outlives its frame (a cut read or unsent read-ahead), so a later read at 0x2033 returns a stale byte and pops a word the host never sees. Fix suggested in #94; not on main as of 12-03 | `formal/host_fifo` on main, under 2 min | [#94](https://github.com/Parthiv191/JS-ASIC/pull/94), [#95](https://github.com/Parthiv191/JS-ASIC/pull/95) |
 | Verification's own first patch for the above left a stale "word taken" flag after a cut frame | `formal/host_fifo` | [#95](https://github.com/Parthiv191/JS-ASIC/pull/95) |
 | The check itself: the first fetch proof passed vacuously (an optimisation turned the held symbolic address into a free x) | A planted bug got through | [#96](https://github.com/Parthiv191/JS-ASIC/pull/96) |
@@ -215,7 +215,7 @@ The host SPI, fetch and bus-detector proofs found no RTL bug.
 | Bug | How it showed up | PR |
 |---|---|---|
 | The fuzz unit's save writes a slot's LP entry with a zero-width replication (`fuzz.v`, `{(6 - PB){1'b0}}` with PB = 6). Yosys and Icarus drop it; Vivado sizes it wrong, so on the FPGA every save into an odd slot wrote the entry 2 bits up (length 17 at buffer 32 read back as length 4 at buffer 0), and later picks from that slot sent the wrong seed | `bringup.py fuzz`: exactly the 46 of 100 programs that save into an odd slot; a 10-line Vivado test reproduces it; a scratch build with the line rewritten passes them all | devOps fixing, asked in [#108](https://github.com/Parthiv191/JS-ASIC/pull/108) (FPGA only: the chip's flow is Yosys) |
-| `src = FZ` before the first `fz.next` sent what the stream held: neither FZ_CTRL bit resets it, so after a clear the first byte is the last program's prefetched one and the rest come from staging's buffer (power-up garbage on silicon). The model, and now isa §4.6, read 0 | `bringup.py fuzz`: a program whose first frame sends `src = FZ` got a different byte each run, and zeroing staging's buffer from the host didn't change it | [#46](https://github.com/Parthiv191/JS-ASIC/pull/46) (the spec, isa §4.6), [#108](https://github.com/Parthiv191/JS-ASIC/pull/108) (the fix: passes on the board and in `fpga/sim`, open PR) |
+| `src = FZ` before the first `fz.next` sent what the stream held: neither FZ_CTRL bit resets it, so after a clear the first byte is the last program's prefetched one and the rest come from staging's buffer (power-up garbage on silicon). The model, and now isa §4.6, read 0 | `bringup.py fuzz`: a program whose first frame sends `src = FZ` got a different byte each run, and zeroing staging's buffer from the host didn't change it | [#46](https://github.com/Parthiv191/JS-ASIC/pull/46) (the spec, isa §4.6), [#108](https://github.com/Parthiv191/JS-ASIC/pull/108) (the fix: passes on the board and in `fpga/sim`) |
 | The board's random layer compared the chip with a model whose host read RX every tick; the board's host reads after the run, so a 9th word overflowed on the chip, as it should, but not in the model | Program 108 of the first 1,000-program board run (engine 1 RX 8 words and VIOL OVERFLOW, the model 9 and none) | [#46](https://github.com/Parthiv191/JS-ASIC/pull/46) |
 | The test harness's UART-to-SPI bridge dropped about one byte in 170 in long frames | First board session, on layer 4's 2048-byte SRAM frames | [#46](https://github.com/Parthiv191/JS-ASIC/pull/46) |
 | The Arduino peer's UART to the chip (`uart-rx`, `monitor-uart`) wrote each bit after the work before it, so every start bit ended 0.28 bit (97 clk) early, from loading the next byte, and a 0 went out three AVR cycles after a 1. Now Timer1's output compare makes each edge on its tick | `bringup.py uart-rx` got 4A 53 00 FF but logged EDGE (CHK out of its 2 % window). The chip itself then timed the frames' low stretches with COND MEAS: start bits of 250 clk against 347. With the fix every stretch is within 1 clk (12-13) | [#144](https://github.com/Parthiv191/JS-ASIC/pull/144) |
@@ -302,11 +302,11 @@ finding was reproduced on the model or in simulation unless marked.
 
 | Bug | How it showed up | PR |
 |---|---|---|
-| Library MDIO: the PHY's work between the STA's XFERs (its address check, the turnaround and data values, a monitor's header) outlasted a half period at a MAC's 2.5 MHz, so it answered a clock late and lost step for good. The compiler accepted it, as it checks a target only at the description's half period, 25 cycles by default (800 kHz) | Their STAs' drives into our PHY (12-05) | (this PR) |
+| Library MDIO: the PHY's work between the STA's XFERs (its address check, the turnaround and data values, a monitor's header) outlasted a half period at a MAC's 2.5 MHz, so it answered a clock late and lost step for good. The compiler accepted it, as it checks a target only at the description's half period, 25 cycles by default (800 kHz) | Their STAs' drives into our PHY (12-05) | [#112](https://github.com/Parthiv191/JS-ASIC/pull/112) |
 | Library UART: the second of two stop bits ran during the first, so frames came a bit early | Their receivers flagged the short stop (12-04) | [#109](https://github.com/Parthiv191/JS-ASIC/pull/109) |
 | Library PS/2: the device held DATA low for its start bit through the whole gap, and sent with CLK high for under 50 µs | Their host's decoder (12-04) | [#109](https://github.com/Parthiv191/JS-ASIC/pull/109) |
 | Library DMX512: packets came every 584 µs, under E1.11's 1204 µs from BREAK to BREAK | Their fixture's decoder (12-04) | [#109](https://github.com/Parthiv191/JS-ASIC/pull/109) |
-| Model: a run stopped as quiescent on the tick its last forced low ended, before the line came back, so a follower waiting for that rise never saw it. Mutation testing had made the fix as a mutant in [#62](https://github.com/Parthiv191/JS-ASIC/pull/62) and its review logged it as equivalent ("nothing changes but the tick count"): no test had a follower waiting on a forced low's end | Their I2C controller's STOP was missing from the decoded wire (12-05) | (this PR) |
+| Model: a run stopped as quiescent on the tick its last forced low ended, before the line came back, so a follower waiting for that rise never saw it. Mutation testing had made the fix as a mutant in [#62](https://github.com/Parthiv191/JS-ASIC/pull/62) and its review logged it as equivalent ("nothing changes but the tick count"): no test had a follower waiting on a forced low's end | Their I2C controller's STOP was missing from the decoded wire (12-05) | [#112](https://github.com/Parthiv191/JS-ASIC/pull/112) |
 
 ### Other checks (outside the layers above)
 
@@ -314,7 +314,7 @@ finding was reproduced on the model or in simulation unless marked.
 |---|---|---|
 | Fuzzer spec: a 16-bit LFSR with one step per draw gave correlated draws, and the unit replayed ~5,200 mutations forever | devOps's fuzzer-model campaigns (unlock in 1 of 5 seeds) | [#34](https://github.com/Parthiv191/JS-ASIC/pull/34) |
 | RTL: a waiting `src = FIFO` owner fell into the follower path | devOps's own RTL tests while building the FIFOs | [#38](https://github.com/Parthiv191/JS-ASIC/pull/38) |
-| Fuzz unit RTL: a SLOT_META write in capture mode rescanned stale SRAM and could evict a pinned hang; `fz.next` at `abort_pc` sent a stale length byte; reset kept old findings; a FINDING read could silently return a stale word | devOps's fuzz-unit tests | [#100](https://github.com/Parthiv191/JS-ASIC/pull/100) (open PR) |
+| Fuzz unit RTL: a SLOT_META write in capture mode rescanned stale SRAM and could evict a pinned hang; `fz.next` at `abort_pc` sent a stale length byte; reset kept old findings; a FINDING read could silently return a stale word | devOps's fuzz-unit tests | [#100](https://github.com/Parthiv191/JS-ASIC/pull/100) |
 | Model lacked the OD owner readback isa §6 requires | devOps's independent reading of isa while building the RTL | [#14](https://github.com/Parthiv191/JS-ASIC/pull/14), [#18](https://github.com/Parthiv191/JS-ASIC/pull/18) |
 | Flow: gds passed with 18 slew and 3 cap violations on the SRAM pins (checkers only warned); global-route overflow passed silently until made fatal, which then caught engine 0's congestion | Reading gds reports; the new overflow check | commit [8ae1587](https://github.com/Parthiv191/JS-ASIC/commit/8ae1587), [#10](https://github.com/Parthiv191/JS-ASIC/pull/10), [#13](https://github.com/Parthiv191/JS-ASIC/pull/13) |
 | RTL: an OD owner's 1-bit XFER that drives and reads back in its start cycle ended at the wrong `tb` (unconfirmed: found during devOps's timing rework; how isn't recorded) | New test `test_xfer_od_late_single_bit` | [#14](https://github.com/Parthiv191/JS-ASIC/pull/14) |

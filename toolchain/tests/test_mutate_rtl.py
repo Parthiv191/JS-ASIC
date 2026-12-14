@@ -152,6 +152,71 @@ def test_resume_runs_crashes_again_and_needs_the_same_selection(tmp_path):
     assert "1 crashed" in mr.summary(outs[:1] + outs[2:], "src/m.v")
 
 
+def _tree(root):
+    for part in mr.PARTS:
+        (root / part).mkdir(parents=True)
+    (root / "src" / "m.v").write_text("module m; endmodule\n", encoding="utf-8")
+    (root / "test" / "test_m.py").write_text("def test_m(): pass\n", encoding="utf-8")
+
+
+def test_the_tree_hash_covers_the_code_and_tests_and_not_build_output(tmp_path):
+    """tree() changes with any file a worker copies (src/, test/, the model) and with nothing it skips."""
+    _tree(tmp_path)
+    h = mr.tree(tmp_path)
+    for junk in ("test/sim_build/m/sim.vvp", "test/results.xml", "test/__pycache__/x.pyc", "test/run.log"):
+        (tmp_path / junk).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / junk).write_text("x", encoding="utf-8")
+    assert mr.tree(tmp_path) == h
+    for f in ("test/test_m.py", "src/m.v"):
+        before = (tmp_path / f).read_text(encoding="utf-8")
+        (tmp_path / f).write_text(before + "# changed\n", encoding="utf-8")
+        assert mr.tree(tmp_path) != h, f
+        (tmp_path / f).write_text(before, encoding="utf-8")
+    (tmp_path / "toolchain/emu/new.py").write_text("", encoding="utf-8")
+    assert mr.tree(tmp_path) != h
+
+
+def test_resume_needs_the_tree_the_run_ran_on(tmp_path):
+    """Outcomes hold for the code and tests they ran on: a run that saved its tree resumes only on
+    the same one, so it can't keep a survivor a newer test kills. A run saved before trees resumes."""
+    import json
+    from dataclasses import asdict
+    ms = mr.sites(SNIPPET)
+    outs = [mr.Outcome(ms[0], "survived", "directed", 10.0, "")]
+    f = tmp_path / "run.json"
+    f.write_text(json.dumps({"file": "src/m.v", "stages": ["directed"], "tree": "aaaa", "clean": {},
+                             "outcomes": [asdict(o) for o in outs]}), encoding="utf-8")
+    done, rest, _ = mr.resume(f, "src/m.v", ["directed"], ms, None, "aaaa")
+    assert [o.mutant.index for o in done] == [ms[0].index] and ms[0] not in rest
+    with pytest.raises(SystemExit, match="other code or tests"):
+        mr.resume(f, "src/m.v", ["directed"], ms, None, "bbbb")
+    f.write_text(json.dumps({"file": "src/m.v", "stages": ["directed"], "clean": {},
+                             "outcomes": [asdict(o) for o in outs]}), encoding="utf-8")
+    done, _, _ = mr.resume(f, "src/m.v", ["directed"], ms, None, "bbbb")
+    assert len(done) == 1
+
+
+def test_survivors_leave_out_the_reviewed_equivalents(tmp_path, capsys):
+    """--survivors reruns the open survivors only; --with-equivalents adds the reviewed ones."""
+    import json
+    from dataclasses import asdict
+    target = "src/engine.v"
+    eq = mr.load_equivalents()
+    ms = mr.sites((REPO / target).read_text(encoding="utf-8"))
+    equiv = next(m for m in ms if m.key(target) in eq)
+    open_ = next(m for m in ms if m.key(target) not in eq)
+    f = tmp_path / "run.json"
+    f.write_text(json.dumps({"file": target, "stages": ["directed"], "clean": {},
+                             "outcomes": [asdict(mr.Outcome(m, "survived", "directed", 1.0, ""))
+                                          for m in (equiv, open_)]}), encoding="utf-8")
+    assert mr.main([target, "--survivors", str(f), "--list"]) == 0
+    out = capsys.readouterr().out
+    assert f"#{open_.index} " in out and f"#{equiv.index} " not in out and "1 of them are reviewed" in out
+    assert mr.main([target, "--survivors", str(f), "--with-equivalents", "--list"]) == 0
+    out = capsys.readouterr().out
+    assert f"#{open_.index} " in out and f"#{equiv.index} " in out
+
+
 def test_the_reviewed_equivalents_are_still_in_the_code():
     """Each entry names a mutant the runner still makes, with its reason, so none goes stale."""
     eq = mr.load_equivalents()

@@ -32,7 +32,9 @@ only with COSIM_SLOW=1, then devOps's RTL tests). A stage whose simulator dies w
 crash, not a kill (most likely the machine, such as a worker out of memory), and `--resume` runs
 those again; cocotb's random seed is fixed (COCOTB_RANDOM_SEED, 1 unless set), so devOps's tests
 that draw from `random` draw the same in every run.
-`--survivors` reruns an earlier run's survivors, found again by their code, on later stages.
+`--survivors` reruns an earlier run's survivors, found again by their code, on later stages
+(less the reviewed equivalents, unless `--with-equivalents`). `--resume` continues a run only on
+the code and tests it ran on (`tree`, a hash of what the workers copy).
 Each worker has its own copy of src/, test/ and the model, so builds and the testbench's files
 never collide; at most 4 workers on a 16 GB machine (as for mutate.py). A stage's time limit is
 3 x its clean run under the same load, plus a minute for the build."""
@@ -40,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import queue
@@ -407,6 +410,20 @@ class Outcome:
     first_fail: str  # the first failing test, when killed
 
 
+def tree(repo: Path) -> str:
+    """A hash of what a worker copies (PARTS, less what _IGNORE skips): the code and tests a run's
+    outcomes hold for. --resume needs the same, so a run can't mix outcomes from two trees."""
+    h = hashlib.sha256()
+    for part in PARTS:
+        for root, dirs, files in os.walk(repo / part):
+            skip = _IGNORE(root, dirs + files)
+            dirs[:] = sorted(d for d in dirs if d not in skip)
+            for name in sorted(f for f in files if f not in skip):
+                f = Path(root) / name
+                h.update(f.relative_to(repo).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
+
+
 def _copy(repo: Path, dst: Path) -> None:
     for part in PARTS:
         src = repo / part
@@ -566,16 +583,22 @@ def crashed(o: Outcome) -> bool:
     return o.status == "crash" or o.first_fail == "the simulator stopped with no results"
 
 
-def resume(path: Path, target: str, stages: list[str], mutants: list[Mutant], select: dict | None = None
-           ) -> tuple[list[Outcome], list[Mutant], dict[str, float]]:
+def resume(path: Path, target: str, stages: list[str], mutants: list[Mutant], select: dict | None = None,
+           tree_now: str | None = None) -> tuple[list[Outcome], list[Mutant], dict[str, float]]:
     """An interrupted run's --json file: the outcomes it has (its crashes dropped, to run again), the
     mutants still to run, and its clean times (empty if it stopped before they were measured).
-    `select`: the options that chose the mutants, which must be the run's (if it saved them)."""
+    `select`: the options that chose the mutants, which must be the run's (if it saved them).
+    `tree_now`: tree() of the repo now, which must be the run's (if it saved one): outcomes from
+    other code or tests would hold for that code, not this (a resume in a newer worktree once kept
+    63 outcomes from before the directed tests that kill some of them)."""
     data, outs = _load(path)
     if data["file"] != target or data["stages"] != stages:
         raise SystemExit(f"{path} is a run of {data['file']} on {','.join(data['stages'])}")
     if select is not None and data.get("select", select) != select:
         raise SystemExit(f"{path} chose its mutants with {data['select']}, not {select}")
+    if tree_now is not None and data.get("tree", tree_now) != tree_now:
+        raise SystemExit(f"{path} ran on other code or tests (tree {data['tree']}, now {tree_now}): "
+                         f"start a new --json, with --survivors {path} to rerun its survivors")
     outs = [o for o in outs if not crashed(o)]
     have = {o.mutant.key(target) for o in outs}
     return outs, [m for m in mutants if m.key(target) not in have], data.get("clean") or {}
@@ -595,7 +618,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--op", help="only these operators (comma-separated)")
     ap.add_argument("--only", help="comma-separated mutant indices")
-    ap.add_argument("--survivors", type=Path, help="only the survivors in this --json file (found by their code)")
+    ap.add_argument("--survivors", type=Path, help="only the survivors in this --json file (found by their code), "
+                    "less the reviewed equivalents")
+    ap.add_argument("--with-equivalents", action="store_true",
+                    help="with --survivors, the reviewed equivalents too (each survives unless its review is wrong)")
     ap.add_argument("--list", action="store_true", help="list the mutants and stop")
     ap.add_argument("--show", action="store_true", help="print each mutant as a diff and stop")
     ap.add_argument("--stages", default="directed,protocols", help=f"comma-separated, from {', '.join(STAGES)}")
@@ -626,6 +652,11 @@ def main(argv: list[str] | None = None) -> int:
         ms = [m for m in ms if m.key(args.target) in want_keys]
         if len(ms) != len(want_keys):
             print(f"{len(want_keys) - len(ms)} of {len(want_keys)} survivors are no longer in {args.target}")
+        if not args.with_equivalents:
+            n = len(ms)
+            ms = [m for m in ms if m.key(args.target) not in equivalents]
+            if len(ms) != n:
+                print(f"{n - len(ms)} of them are reviewed equivalents, left out (--with-equivalents runs them)")
         if not ms:
             print(f"none to run: {args.survivors} is a run of {data['file']}")
             return 1
@@ -655,10 +686,13 @@ def main(argv: list[str] | None = None) -> int:
     total = len(ms)
     select = {"op": args.op, "only": args.only, "sample": args.sample, "seed": args.seed,
               "survivors": args.survivors and args.survivors.resolve().as_posix()}
+    if args.survivors and args.with_equivalents:
+        select["with_equivalents"] = True
+    here = tree(REPO)
     if args.resume:
         if not (args.json and args.json.exists()):
             ap.error("--resume needs the --json file of the run it resumes")
-        done, ms, kept = resume(args.json, args.target, stages, ms, select)
+        done, ms, kept = resume(args.json, args.target, stages, ms, select, here)
         if kept and limits is None:
             limits = {s: 3 * kept[s] + 60 for s in stages}
         print(f"resuming: {len(done)} done, {len(ms)} to run", flush=True)
@@ -667,7 +701,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def save():
         if args.json:
-            data = {"file": args.target, "stages": stages, "select": select, "clean": kept,
+            data = {"file": args.target, "stages": stages, "select": select, "tree": here, "clean": kept,
                     "outcomes": [{**asdict(o)} for o in sorted(done, key=lambda o: o.mutant.index)]}
             args.json.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
