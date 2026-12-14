@@ -33,7 +33,7 @@ module fuzz #(
     input  wire [7:0]  tk0,
     input  wire [7:0]  tk1,
     input  wire [10:0] ev,         // the event kinds engine 0 logged last cycle
-    output wire        armed_o,
+    output wire        armed_o,    // armed and on: a fatal abort is a hang (isa §4.6)
     output wire [7:0]  byte_o,     // the src = FZ byte; 0 while the unit is off
     output reg         res_v,      // write res to the FZ op's rd
     output reg  [5:0]  res,
@@ -175,7 +175,8 @@ module fuzz #(
   reg  [31:0] rdq;
 
   wire en_u = mode_ok & ready;
-  assign armed_o  = armed;
+  wire arm  = en_u & armed;   // armed only while on: MEM2_MODE 1 and FZ_CTRL.clear disarm (decisions 12-11)
+  assign armed_o  = arm;
   assign on       = en_u;
   assign byte_o   = en_u ? pf_f : 8'h00;
   assign clearing = (st == S_CLR) | clr_pend;
@@ -385,7 +386,7 @@ module fuzz #(
   wire nx_go    = cmd_pend | cmd_go;
   wire [1:0] nx_cmd = cmd_pend ? cmd_pq : cmd;
   wire nx_wait  = nx_go & (nx_cmd == C_NEXT) & ~grant;   // fz.next waits for the refill
-  wire hang     = en_u & armed & ev[ABORT];
+  wire hang     = arm & ev[ABORT];
 
   // ---- the sequencer's port request and next state (combinational) ----
   reg [4:0] st_n;
@@ -545,7 +546,7 @@ module fuzz #(
   // Pushes in program order: the step that completed last cycle, then an fz.tok that started then
   // (no program does both: the engine starts no instruction while a step runs)
   wire       tok_cmd = cmd_v & en_u & (cmd == C_TOK);
-  wire [2:0]  tpv    = armed ? {tok_cmd, tk_n == 2'd2, tk_n != 2'd0} : 3'b000;
+  wire [2:0]  tpv    = arm ? {tok_cmd, tk_n == 2'd2, tk_n != 2'd0} : 3'b000;
   wire [23:0] tpd    = {tok_b, tk1, tk0};
   wire       tpop    = (tqn != 3'd0) & (armed | (st == S_EDR));
   wire [7:0] crc_in  = (st == S_EF0) ? emask[7:0] : (st == S_EF1) ? {5'd0, emask[10:8]} : tq0;
@@ -637,7 +638,7 @@ module fuzz #(
       {tq3, tq2, tq1, tq0} <= tqa; tqn <= tqn_n;
       if (tlost) token_lost <= 1'b1;
       if (tpop || st == S_EF0 || st == S_EF1) fp <= crc8(fp, crc_in);
-      if (armed) emask <= emask | ev;
+      if (arm) emask <= emask | ev;
 
       // ---- commands ----
       if (cmd_go && cmd == C_NEXT) begin
@@ -803,13 +804,14 @@ module fuzz #(
       end
       if (h_clr) begin clr_pend <= 1'b1; ready <= 1'b0; end
       if (h_rst) rst_pend <= 1'b1;
+      if (!en_u) armed <= 1'b0;   // turning the unit back on doesn't re-arm it
     end
   end
 
   // ---- host reads ----
   always @* begin
     case (off)
-      8'h01: hrd_b = {4'h0, armed, token_lost, ready, busy};
+      8'h01: hrd_b = {4'h0, arm, token_lost, ready, busy};
       8'h02: hrd_b = {2'b00, fz_len};
       8'h03: hrd_b = {5'd0, bsz, wire_m};
       8'h04: hrd_b = lfsr[23:16];

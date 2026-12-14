@@ -149,7 +149,7 @@
   "desc": "1'b0 -> 1'b1",
   "code": "s_bus <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0; cand_stop <= 1'b0; cand_lvl <= 1'b0;",
   "nth": 2,
-  "why": "the !run branch clears cand_v every stopped cycle, and RUN is 0 for many cycles after reset; its readers need detects (running)"
+  "why": "the !run branch clears cand_v every stopped cycle, and RUN is 0 for many cycles after reset; its readers need detects (running). Formal/bus's proof fails on it from reset (the formal stage, 12-14)"
  },
  {
   "file": "src/engine.v",
@@ -157,7 +157,7 @@
   "desc": "24'sd0 -> 24'sd16777215",
   "code": "cand_n <= 8'd0; start_age <= 24'sd0; stop_age <= 24'sd0;",
   "nth": 0,
-  "why": "the !run branch sets start_age to 1 every stopped cycle (s0 again), and RUN is 0 for many cycles after reset"
+  "why": "the !run branch sets start_age to 1 every stopped cycle (s0 again), and RUN is 0 for many cycles after reset. Formal/bus's proof fails on it from reset (the formal stage, 12-14)"
  },
  {
   "file": "src/engine.v",
@@ -181,7 +181,7 @@
   "desc": "del: cand_v <= 1'b0;",
   "code": "cand_v   <= 1'b0;",
   "nth": 0,
-  "why": "the stopped branch's clear: cand_v's readers are conf_old (needs detects, which needs running) and the candidate update at lines 1370-1373; in engine 1's cycle between RUN rising and s0, a stale cand_v only adds 1 to cand_n, which is read only under cand_v and set to 1 with it (line 1373); s0 clears cand_v (line 1210). formal/bus asserts cand_v each cycle, stopped ones included, and would flag it; no pin or register can"
+  "why": "the stopped branch's clear: cand_v's readers are conf_old (needs detects, which needs running) and the candidate update at lines 1370-1373; in engine 1's cycle between RUN rising and s0, a stale cand_v only adds 1 to cand_n, which is read only under cand_v and set to 1 with it (line 1373); s0 clears cand_v (line 1210). formal/bus asserts cand_v each cycle, stopped ones included, and would flag it; no pin or register can. Formal/bus's proof fails on it in the induction step (a helper invariant; the formal stage, 12-14)"
  },
  {
   "file": "src/engine.v",
@@ -197,7 +197,7 @@
   "desc": "24'sd1 -> 24'sd2",
   "code": "start_age <= 24'sd1;",
   "nth": 0,
-  "why": "the stopped branch's value: start_age is read only under c_on (a followed COND START, lines 699 and 704) and by its own update; c_on is 0 while stopped and in engine 1's cycle before s0 (st needs running, busy is cleared), where tick and conf are 0 too, so it holds until s0 sets 1 (line 1211). formal/bus asserts the ages each cycle and would flag it; no pin or register can"
+  "why": "the stopped branch's value: start_age is read only under c_on (a followed COND START, lines 699 and 704) and by its own update; c_on is 0 while stopped and in engine 1's cycle before s0 (st needs running, busy is cleared), where tick and conf are 0 too, so it holds until s0 sets 1 (line 1211). formal/bus asserts the ages each cycle and would flag it; no pin or register can. Formal/bus's proof fails on it from reset (the formal stage, 12-14)"
  },
  {
   "file": "src/engine.v",
@@ -205,7 +205,7 @@
   "desc": "24'sd1 -> 24'sd0",
   "code": "stop_age  <= 24'sd1;",
   "nth": 0,
-  "why": "as start_age's (line 1201): stop_age is read only under c_on (a followed COND STOP) and by its own update; s0 sets it to 1 (line 1212) before either can run. formal/bus would flag it; no pin or register can"
+  "why": "as start_age's (line 1201): stop_age is read only under c_on (a followed COND STOP) and by its own update; s0 sets it to 1 (line 1212) before either can run. formal/bus would flag it; no pin or register can. Formal/bus's proof fails on it from reset (the formal stage, 12-14)"
  },
  {
   "file": "src/engine.v",
@@ -230,6 +230,22 @@
   "code": "drv_high <= drv_high & ~lg_relp;",
   "nth": 0,
   "why": "the let-go's release of the high drive: lg_relp holds only OD lines' pins (lg_p1/lg_p2 through lg_v1/lg_v2, s_pin/s_pin2 through lg_n1/lg_n2, each with its own line's OD bit), and drv_high is set only by a push-pull drive or init_high for push-pull lines, one line per pin (isa §2); a drive in the release cycle comes after this line and wins in both, and RUN 0, SOFT_RESET, s0, HALT and abort clear the let-go. It shows only if the host moves a push-pull clock line onto the let-go's pin under DBG_HALT, which architecture §5 makes unspecified (decisions 12-14; fresh-context review)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1336,
+  "desc": "1'b0 -> 1'b1",
+  "code": "pf_valid <= 1'b0;",
+  "nth": 3,
+  "why": "a start's clear of pf_valid shows only in the next cycle, never an own cycle (ph toggles every cycle), and pf_valid's one reader is bound, which needs own. By the next own cycle the word the start fetched has landed (fetch_d, 2 cycles after the fetch) and set pf_valid in both, or both are blocked or cleared: an abort in the start cycle drops that word (drop_d) and sets abort_pend, which keeps bound low until abort_fetch's word lands and sets pf_valid; an abort in the next cycle clears it; a HALT or ILLEGAL start fetches nothing and sets halt_r, and s0, SOFT_RESET and dbg_rs (which needs ~halt_r) each clear pf_valid before the next start. Not equivalent for formal/fetch's helper invariants (pf_valid -> !fetch_d, halt_r -> !pf_valid, abort_pend -> !pf_valid), which read internal state (fresh-context review). Formal/fetch's proof fails on it in the induction step (the formal stage, 12-14)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1473,
+  "desc": "> -> >=",
+  "code": "if (m1 >> bi != 17'd0) bkt = (bi > 15) ? 4'd15 : bi[3:0];",
+  "nth": 0,
+  "why": "the two differ only at bi = 15, where both arms give 15 (4'd15, and bi[3:0]) (fresh-context review)"
  },
  {
   "file": "src/engine.v",
