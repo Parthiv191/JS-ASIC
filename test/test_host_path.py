@@ -156,11 +156,15 @@ async def fz_start(dut, img=None, words=None, force_count=None, seeds=SEED0):
     return host
 
 
-async def fz_probe(dut, x, off, n, force_count=None, sample=None):
+async def fz_probe(dut, x, off, n, force_count=None, sample=None, prime=False):
     """fz_start with FZ_PROG; RUN and read n bytes at FZ + off in a frame started x cycles after
-    ACT first reads 1. `sample()`, if given, runs every cycle until the halt. Returns the bytes,
-    host_err after the frame (the unit idle again), and the host."""
+    ACT first reads 1. `sample()`, if given, runs every cycle until the halt. `prime` first reads
+    SENTINEL raw from column 2, so the host path's last column 2 word is SENTINEL. Returns the
+    bytes, host_err after the frame (the unit idle again), and the host."""
     host = await fz_start(dut, words=FZ_PROG, force_count=force_count)
+    if prime:
+        await host.write_words(COL2 + 4 * PRIME, [SENTINEL, SENTINEL])   # the read-ahead's word too
+        assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL]
     done = [False]
 
     async def sampler():
@@ -227,6 +231,23 @@ async def test_fz_finding_torn(dut):
     torn = [s for s in seen if not s[2] and int(s[1], 16) not in (0, after)]
     dut._log.info(f"FINDING[0] reads (start, value, host_err), entry after {after:#x}: {seen}")
     assert not torn, f"FINDING[0] torn with no host_err (start, value, host_err): {torn}"
+
+
+@cocotb.test(skip=GL)
+async def test_fz_finding_lost_reads_0(dut):
+    """Rule 8 (architecture §4): a FINDING read that loses column 2 to the fuzz unit returns 0 and
+    sets host_err, never the host path's previous column 2 word. The port is primed with SENTINEL,
+    then FINDING[0] is read across fz.end, swept over the start cycles where it loses the port."""
+    seen = []
+    for x in range(236, 254, 2):
+        got, err, _ = await fz_probe(dut, x, FINDING, 4, prime=True)
+        seen.append((x, bytes(got).hex(), err))
+    dut._log.info(f"FINDING[0] reads (start, bytes, host_err): {seen}")
+    stale = [s for s in seen if "ee" in (s[1][i:i + 2] for i in range(0, 8, 2))]
+    nonzero = [s for s in seen if s[2] and s[1] != "00000000"]
+    assert any(s[2] for s in seen), f"no read lost the port: the sweep misses the window {seen}"
+    assert not stale, f"a FINDING read returned SENTINEL's stale byte (start, bytes, host_err): {stale}"
+    assert not nonzero, f"a lost FINDING read must return 0 (start, bytes, host_err): {nonzero}"
 
 
 # ---------------------------------------------------------------- an RTL instrument: (f)'s window
