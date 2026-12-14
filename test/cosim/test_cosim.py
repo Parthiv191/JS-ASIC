@@ -333,11 +333,19 @@ async def test_cond_do_slack(dut, nom):
 def reanchor_img(case: str):
     """Bits accumulated since the anchor (a followed HOLD), a COND that times out, then a 4-bit
     frame with CHK on x, its edges from a glitch. `follow`: a bounded COND FALL that nobody makes,
-    followed. `late_rise`: SCL held low, then a COND RISE on the stretch clock that starts past its
-    bound (after a RAW DELAY), done."""
+    followed. `abort`: the same COND with ABORT, and the frame at abort_pc. `late_rise`: SCL held
+    low, then a COND RISE on the stretch clock that starts past its bound (after a RAW DELAY), done."""
     d = Description("reanchor", parties=("a", "b"))
     bit = d.profile("BIT", nom=12, min=11, max=13)
-    if case == "follow":
+    if case == "abort":
+        x = d.line("x", owner="a", idle=1)
+        d.abort_to("frame")
+        d.hold(x, 1, owner="a", prof=bit)
+        d.cond("fall", x, owner="a", prof=d.profile("W", nom=10, min=0, max=14), abort=True)
+        d.halt()
+        d.label("frame")
+        d.xfer(4, x, owner="a", prof=bit, src="zero", dst="r3", check=True)
+    elif case == "follow":
         x = d.line("x", owner="a", idle=1)
         d.hold(x, 1, owner="a", prof=bit)
         d.cond("fall", x, owner="a", prof=d.profile("W", nom=10, min=0, max=14))
@@ -357,19 +365,26 @@ def reanchor_img(case: str):
 
 
 @cocotb.test()
-@cocotb.parametrize(case=gl_one(["follow", "late_rise"]))
+@cocotb.parametrize(case=gl_one(["follow", "abort", "late_rise"]))
 async def test_cond_timeout_reanchors(dut, case):
     """isa §4.1-4.3: a COND that times out without ABORT re-anchors at its new tb (tb + nom when
     followed, now for a stretch wait) and drops the bits accumulated since the last anchor, so the
-    next frame's CHK windows count from there. The frame's edges come on time (a glitch, bits 1 and
-    2 low): no EDGE. A timeout that kept those bits, or the old anchor, logs EDGE twice (planted in
-    the model) and survived RTL mutation testing. The RTL: P1 following, P0 the clock owner."""
+    next frame's CHK windows count from there; with ABORT, the abort re-anchors at now, and the
+    frame at abort_pc counts from there. The frame's edges come on time (a glitch, bits 1 and 2
+    low): no EDGE. A timeout that kept those bits, or the old anchor, logs EDGE twice (planted in
+    the model) and survived RTL mutation testing. `abort` is a frame no compiled program has:
+    T5-abort puts a re-anchoring COND first at abort_pc. The RTL: P1 following, P0 the clock owner."""
     img = reanchor_img(case)
-    role, x = (Role.P1, 0) if case == "follow" else (Role.P0, 2)
-    tb = next(r.tb for r in model(img, role, peers=False).trace.engines[0].records if r.op == "COND")
+    role, x = (Role.P0, 2) if case == "late_rise" else (Role.P1, 0)
+    first = model(img, role, peers=False).trace.engines[0]
+    if case == "abort":   # the frame's base is the abort's cycle
+        tb = next(ev.cycle for ev in first.events if ev.kind == "ABORT")
+    else:
+        tb = next(r.tb for r in first.records if r.op == "COND")
     rep = model(img, role, peers=False, glitches=[Glitch(x, tb + 12, 24, 0)])
-    # the model first: the frame read as sent; the OVERRUN is its late start, after the timeout
-    assert kinds(rep) == {"TIMEOUT", "OVERRUN"} and rep.trace.engines[0].regs[3] == 0b1001, kinds(rep)
+    # the model first: the frame read as sent (`follow`, `late_rise`: the OVERRUN is its late start)
+    want = {"TIMEOUT", "ABORT"} if case == "abort" else {"TIMEOUT", "OVERRUN"}
+    assert kinds(rep) == want and rep.trace.engines[0].regs[3] == 0b1001, kinds(rep)
     await cosim(dut, rep, role)
 
 @cocotb.test()
@@ -456,7 +471,7 @@ async def test_shared_step(dut, role):
     assert not kinds(rep) and [r.mode for r in rep.trace.engines[0].records] == ["follow" if role == Role.MON else "do"] * 2
     await cosim(dut, rep, role)
 
-def stretch_rise(case: str):
+def stretched(case: str):
     """a clocks an OD SCL on a stretch lane (I2C-like, isa §4.3): COND FALL, COND RISE, then in
     `stretch` b's 4-bit frame on x with CHK (0b1001: its first edge is bit 1's, on time), which a
     follows on windows anchored at the RISE's real rise; else a BR TO in a's block (r5 := 1 if not
@@ -507,7 +522,7 @@ async def test_cond_rise_stretch(dut, case):
     ABORT a jump to abort_pc. A RISE that starts past its bound times out at once. The RTL is the
     clock owner, the only role that waits. No co-sim test stretched a clock: RTL mutation testing
     left this path's mutants alive."""
-    img = stretch_rise(case)
+    img = stretched(case)
     plain = model(img, Role.P0)
     rise = plain.trace.wire_edges[0][1]
     late = case.startswith("late")
