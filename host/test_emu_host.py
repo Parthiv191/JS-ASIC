@@ -497,6 +497,7 @@ class CampaignChip:
 
     def __init__(self):
         self.ops = []
+        self.images = []
 
     def write(self, addr, data, pair=False):
         self.ops.append((addr, list(data)))
@@ -507,6 +508,7 @@ class CampaignChip:
 
     def load(self, img):
         self.ops.append("load")
+        self.images.append(img)
 
     def set_role(self, e, r):
         self.ops.append(("role", e, int(r)))
@@ -576,7 +578,32 @@ def test_campaign_external_runs_engine_0_alone_on_the_pins_and_reads_what_it_fou
     i = chip.ops.index("load")
     assert chip.ops[i + 1:i + 4] == [("role", 0, 0), (bringup.PIN_CTRL, [0b00]), ("run", 0b01)]
     assert not any(op == ("run", 0b11) or op == (bringup.PIN_CTRL, [0b10]) for op in chip.ops)
+    # each chunk's image is the external one: the board's SCK and RDY bound, not the on-chip loop's
+    from emu.fuzz import onchip
+    assert len(chip.images) == 3
+    for img in chip.images:
+        prof = {p.name: p for p in img.profiles}
+        assert prof["HALF"].nom == onchip.EXT_HALF and prof["RDY"].max == onchip.EXT_RDY_MAX
 
+
+
+def test_campaign_external_layer_fails_when_every_iteration_is_a_hang(monkeypatch, capsys):
+    """No device on the pins (or a dead one): every iteration's RDY wait times out, one hang
+    finding each, which fills the corpus with pinned hangs. The layer fails rather than print the
+    corpus as found. A baseline's pins are its seeds, not hangs."""
+    import bringup
+    def result(nf, baseline=False):
+        return {"device": "unlock", "seed": 1, "baseline": baseline, "iters": 5, "secs": 0.1, "halted": True,
+                "curve": [(5, 3, 2, nf)], "corpus": {0: bytes(4), 1: b"\xa5\x3c\x00\x00"},
+                "pinned": {0, 1} if baseline else {1}, "planted": {}}
+    monkeypatch.setattr(bringup, "campaign_external", lambda chip, d, n, s, b, e: result(5, b))
+    with pytest.raises(SystemExit):
+        bringup.layer_campaign_external(None, iters=5)
+    monkeypatch.setattr(bringup, "campaign_external", lambda chip, d, n, s, b, e: result(1, b))
+    bringup.layer_campaign_external(None, iters=5)
+    assert "slot  1: a5 3c 00 00   <- pinned: a hang" in capsys.readouterr().out
+    bringup.layer_campaign_external(None, iters=5, baseline=True)
+    assert "pinned" not in capsys.readouterr().out.split("iteration")[-1]
 
 def test_monitor_layer_checks_a_uart_links_bytes(monkeypatch):
     """F8 on UART: the bytes the device sent (UART_RX_BYTES), not only that 4 came."""

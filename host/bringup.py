@@ -772,8 +772,14 @@ def layer_campaign_external(chip: Chip, device: str = "unlock", iters: int = 30_
     for it, cov, slots, nf in r["curve"]:
         print(f"     {it:9}  {cov:8}  {slots:6}  {nf:8}")
     check("engine 0 finished every iteration", r["halted"], True)
+    # with no device (or a dead one) every iteration is one finding, its RDY timeout's hang; a
+    # hang aborts before fz.end, so a live device's iterations can't all be findings
+    nf = r["curve"][-1][3] if r["curve"] else 0
+    check("the device answered: not every iteration a hang", r["iters"] > 0 and nf == r["iters"] & 0xFFFF, False)
     for k, m in sorted(r["corpus"].items()):
-        tags = [t for t, on in (("pinned: a hang", k in r["pinned"]), ("reaches the planted state", k in r["planted"])) if on]
+        # the baseline pins every seed slot and never saves, so its pins aren't hangs
+        hang = k in r["pinned"] and not baseline
+        tags = [t for t, on in (("pinned: a hang", hang), ("reaches the planted state", k in r["planted"])) if on]
         print(f"     slot {k:2}: {m.hex(' ')}" + (f"   <- {', '.join(tags)}" if tags else ""))
     print(("ok   the chip found it: " if r["planted"] else "     not found: ")
           + f"{len(r['planted'])} corpus slot(s) reach {device}'s planted behaviour")

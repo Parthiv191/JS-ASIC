@@ -20,6 +20,10 @@ for `src = FZ`. Here the same devices run as the chip runs them:
 replaced by a probe that stages the given message and records what reaches the unit), and
 `run` drives the model's `FuzzUnit` from it: the whole campaign at stage 1's speed. A test
 checks it against the looping image run whole on the model, with the real unit attached.
+
+`build(external=True)` is campaign-external's image: the device is a microcontroller outside the
+chip (fpga/arduino/fuzz_target, the same state machines), so only engine 0 runs it, as ctrl, on
+Pmod JB. Its SCK and RDY bound suit the microcontroller (`EXT_*`), and its dev party is a stub.
 """
 from __future__ import annotations
 
@@ -51,11 +55,14 @@ class Timing:
     rdy_max: int        # ctrl's RDY timeout (the profile's max)
     hang: int           # the stalled device's delay before RDY
     recover: int        # ctrl's wait at abort_pc before it raises CS
+    half: int = H       # SCK's half period
 
 
 def timing(dev: TableDevice, external: bool = False) -> Timing:
     if external:
-        return Timing(EXT_HALF, EXT_RDY_MAX, 0, EXT_RECOVER)
+        # RDY's nominal is a half period, as for the on-chip devices that answer at once; only
+        # its bound matters to ctrl. No stall: a hang is the real device's, in the sketch.
+        return Timing(EXT_HALF, EXT_RDY_MAX, 0, EXT_RECOVER, half=EXT_HALF)
     if dev.delay:
         nom, mx = H, LEAK_RDY_MAX
     else:
@@ -72,8 +79,11 @@ def build(dev: TableDevice, iters: int, ppm: int = 20000, external: bool = False
     replies 0 (the real device's behaviour is the sketch's, the same state machines)."""
     if not 1 <= iters < 0xFFFF:
         raise ValueError("iters must be 1..65534 (r6 counts them)")
+    if external and dev.length % 2:
+        # the frame would end with RDY high, and ctrl's wait for its fall has no bound
+        raise ValueError("an external device's length must be even")
     t = timing(dev, external)
-    h = EXT_HALF if external else H
+    h = t.half
     d = Description(f"{dev.name}_loop", parties=("ctrl", "dev"), tolerance_ppm=ppm)
     sck = d.line("sck", owner="ctrl", idle=0)
     mosi = d.line("mosi", owner="ctrl", idle=0)
