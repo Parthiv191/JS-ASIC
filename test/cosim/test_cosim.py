@@ -1237,8 +1237,8 @@ def letgo_img(case: str):
     ldelay 6, b's 4 zeros, then a's COND FALL on x that b waits for. `to_hi`: cpol 1, cpha 0, a starts
     100 late, so b's XFER times out holding its bit 0. `dx1`: a duplex lane, both lines OD (a's d1,
     b's d2), cpha 1, two XFERs where b's last bit and next first bit are both 0. `dx_to`: as dx1,
-    but a starts the second XFER 100 late, so b's times out with no edge, its first let-go still
-    held. `dxnow`: duplex, cpha 0, ldelay 0, then b's HOLD of its own line y."""
+    but a starts the second XFER 100 late, so b's times out before launching a bit (which takes no
+    new let-go), its first one still held. `dxnow`: duplex, cpha 0, ldelay 0, then b's HOLD of its own line y."""
     d = Description("lg", parties=("a", "b"))
     h = d.profile("H", nom=12, min=0, max=INF)
     wait = d.profile("P", nom=60, min=0, max=INF)
@@ -1248,6 +1248,7 @@ def letgo_img(case: str):
         x = d.line("x", owner="a", idle=1)
         if case == "ld6":
             lane = d.lane("L", dat, clk=sck, cpol=0, cpha=0, ldelay=6)
+            d.nop()               # T5-startup: instruction 0 doesn't watch sck, an idle-0 line
             d.xfer(4, lane, owner="b", prof=h, src="zero")
         else:
             lane = d.lane("L", dat, clk=sck, cpol=1, cpha=0)
@@ -1273,6 +1274,7 @@ def letgo_img(case: str):
         else:
             y = d.line("y", owner="b", idle=1)
             lane = d.lane("L", d1, clk=sck, cpol=0, cpha=0, data2=d2, ldelay=0)
+            d.nop()               # T5-startup, as ld6
             d.xfer(4, lane, owner="a", prof=h, src="zero", dst="r1")
             d.hold(y, 0, owner="b", prof=d.profile("Y", nom=0))
     d.cond("fall", x, owner="a", prof=wait)
@@ -1300,11 +1302,11 @@ async def test_od_letgo(dut, case):
     ldelay after its last edge (cpha 0: max(now, e + ldelay)). `ld6`: ldelay 6, past EDGE_LAT, so the
     release counts ldelay - 3 from completion. `to_hi`: a timeout with the clock idle at its launch
     level (cpol 1, cpha 0), held until a real rise, not released at once. `dx1`: a duplex lane, both
-    lines OD, its second line held from one XFER into the next; `dx_to`: still held when the next
-    XFER times out with no edge, so the tracker's second slot is taken by a new let-go of the same
-    line, which keeps it. `dxnow`: a let-go released at completion (ldelay 0) in the cycle b drives
+    lines OD, its second line held from one XFER into the next; `dx_to`: held through the next
+    XFER's timeout, which launched nothing and so takes no let-go, until a clocks. `dxnow`: a let-go released at completion (ldelay 0) in the cycle b drives
     another line. No co-sim test had an OD let-go on a cpha 0 lane, ldelay over 3, a follower's
-    timeout or a duplex OD lane: RTL mutation testing left five of the tracker's mutants alive."""
+    timeout or a duplex OD lane: RTL mutation testing left six of the tracker's mutants alive; this
+    kills four, and the other two are equivalent (rtl_mutation_equivalents.json)."""
     img = letgo_img(case)
     rep = model(img, Role.P1)
     et = rep.trace.engines[0]
@@ -1312,12 +1314,14 @@ async def test_od_letgo(dut, case):
     assert kinds(rep) == want.get(case, set()), kinds(rep)
     tbs = [r.tb for r in et.records if r.op == "XFER"]
     # the model first: the let-go each case is about holds the line, and ends where it should
-    if case == "ld6":
+    done = [r.cycle for r in et.records if r.op == "XFER"]
+    if case == "ld6":   # released ldelay - EDGE_LAT after completion, + 1 (the let-go's cycle)
         (s, e), = low_runs(et.drives, 1)
-        assert s < tbs[0] < e and e - tbs[0] > 3, (tbs, s, e)     # held past completion, then released
-    elif case == "to_hi":
+        assert s < done[0] < e and e == done[0] + 6 - EDGE_LAT + 1, (done, s, e)
+    elif case == "to_hi":   # held from the timeout past a's first fall, until its first rise
         (s, e), = low_runs(et.drives, 1)
-        assert tbs[0] < 40 and e > 100, (tbs, e)   # held from the timeout until a clocks, 100 later
+        fall, rise = [c for c in rep.trace.wire_edges[0] if c > 100][:2]
+        assert done[0] < 40 and fall < rise < e, (done, fall, rise, e)
     elif case == "dx1":
         assert any(s < tbs[0] < e and e > tbs[0] + 24 for s, e in low_runs(et.drives, 2)), low_runs(et.drives, 2)
     elif case == "dx_to":   # d2 held from the first XFER, through the second's timeout, until a clocks

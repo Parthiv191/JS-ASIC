@@ -197,7 +197,7 @@
   "desc": "== -> !=",
   "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
   "nth": 0,
-  "why": "lg_v2 is the one OD lane's data2 (R1-od-lane), held by this engine. A new let-go that names data or data2 comes from a step on that lane in which this engine launched on data2 ((dv_nx || launch) with c_mine2), and that drive (lg_x2) cleared lg_v2 before the entry lands; one from another lane has lg_n1 = lg_n2 = 0 (its data lines are push-pull). So when lg_new comes with lg_v2 set, both terms of the AND are 1 either way (test_od_letgo's dx_to runs the closest case: a timeout with the old let-go still held)"
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n1 = 1, which can't be: lg_v2 means this engine owns data2 of the one OD lane (R1-od-lane), lg_n1 that it owns an XFER on an OD data line, so on that same lane, and R1-owner's duplex clause makes a duplex step's owner the party that doesn't own data2. Every other lane is push-pull, so lg_n1 = 0 there"
  },
  {
   "file": "src/engine.v",
@@ -205,6 +205,6 @@
   "desc": "== -> !=",
   "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
   "nth": 1,
-  "why": "lg_v2 is the one OD lane's data2 (R1-od-lane), held by this engine. A new let-go that names data or data2 comes from a step on that lane in which this engine launched on data2 ((dv_nx || launch) with c_mine2), and that drive (lg_x2) cleared lg_v2 before the entry lands; one from another lane has lg_n1 = lg_n2 = 0 (its data lines are push-pull). So when lg_new comes with lg_v2 set, both terms of the AND are 1 either way (test_od_letgo's dx_to runs the closest case: a timeout with the old let-go still held)"
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n2 = 1, which can't be: lg_n2 needs this engine to have launched on data2 in the new step (engine.v's dv_nx || launch with c_mine2), and that drive (lg_x2, or lg_xn2 in the old entry's lg_rq cycle) clears lg_v2 before the entry lands; lg_p2 is the one OD lane's data2 pin (R1-od-lane), and nothing else sets lg_v2 in between. test_od_letgo's dx_to holds data2 through a timeout that launched nothing (no new entry)"
  }
 ]
