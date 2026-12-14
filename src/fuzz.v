@@ -543,7 +543,7 @@ module fuzz #(
   // Pushes in program order: the step that completed last cycle, then an fz.tok that started then
   // (no program does both: the engine starts no instruction while a step runs)
   wire       tok_cmd = cmd_v & en_u & (cmd == C_TOK);
-  wire [2:0]  tpv    = armed ? {tok_cmd, tk_n == 2'd2, tk_n != 2'd0} : 3'b000;
+  wire [2:0]  tpv    = arm ? {tok_cmd, tk_n == 2'd2, tk_n != 2'd0} : 3'b000;
   wire [23:0] tpd    = {tok_b, tk1, tk0};
   wire       tpop    = (tqn != 3'd0) & (armed | (st == S_EDR));
   wire [7:0] crc_in  = (st == S_EF0) ? emask[7:0] : (st == S_EF1) ? {5'd0, emask[10:8]} : tq0;
@@ -633,7 +633,7 @@ module fuzz #(
       {tq3, tq2, tq1, tq0} <= tqa; tqn <= tqn_n;
       if (tlost) token_lost <= 1'b1;
       if (tpop || st == S_EF0 || st == S_EF1) fp <= crc8(fp, crc_in);
-      if (armed) emask <= emask | ev;
+      if (arm) emask <= emask | ev;
 
       // ---- commands ----
       if (cmd_go && cmd == C_NEXT) begin
