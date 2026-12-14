@@ -1581,8 +1581,9 @@ def random_stop_case(k: int):
     On odd k it is aimed at a cycle that changes what the host reads (a register write, a push, a
     pop, an event): on k mod 4 = 1 the last running cycle is one, where a write still in flight
     would be lost; on k mod 4 = 3 the first stopped cycle is, where a stopped engine that still
-    acts would show. Returns the tick the stop must land at for aimed cases, or else None."""
-    rng = random.Random(9000 + k)
+    acts would show. Returns the tick the stop must land at for aimed cases, or else None. The
+    tick's draws move with COSIM_SEED_BASE as the programs do (the same as before at base 0)."""
+    rng = random.Random(SEED_BASE + 9000 + k)
     j = k
     while True:
         family = ("lines", "i2c")[k // 4 % 2]
