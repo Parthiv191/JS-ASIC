@@ -152,6 +152,7 @@ DBG_HALT):
 | FIRST_VIOL_PC/KIND | re-arm when the host clears VIOL to 0 |
 | engine STATUS | bit 0 running, 1 halted, 2 TX full, 3 TX empty, 4 RX full, 5 RX empty |
 | PC, NOW (stopped) | after a RUN stop, PC is the last instruction that started, and NOW the tick after the last running cycle (the count of cycles from `s0`) |
+| TB | NOW less `tb`'s age, which saturates at 2^22: with `tb` clamped (`isa.md` §4.1) it shows the clamp as of NOW, so after a RUN stop one tick past the last running cycle's (decisions 12-14) |
 | FIFO counts | TX count in [2:0] (0–4), RX count in [7:4] (0–8); bit 3 reads 0 |
 | RXDATA | A word is its low byte, then its high byte, in one frame. The low byte's fetch (a byte ahead) takes the head word, or the next one in a pair-mode stream whose previous word is about to pop. The high byte reads that same word, which pops once the high byte's last bit has shifted out. If RX had no word for it, both bytes read 0 and nothing pops, even if the engine pushes during the read. A high byte with no low byte just before it reads 0 and pops nothing. |
 | REG_DATA | a write commits on the high byte |

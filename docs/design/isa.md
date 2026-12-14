@@ -182,16 +182,20 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - Any other late action logs `OVERRUN(now − planned)` and happens as soon as it can (an XFER's
     bits and samples still one per cycle, §4.3).
   - `IDLE` steps never overrun.
-  - A clock owner's clocked XFER never overruns. Instead it sets `tb := max(tb, start − H)` for
-    `cpha = 1`, and `tb := max(tb, start)` for `cpha = 0` (bit 0 at `max(start, tb)`, a full `H`
-    before the first edge).
+  - A clock owner's clocked XFER never overruns. Instead it times its edges from
+    `max(tb, start − H)` for `cpha = 1`, and from `max(tb, start)` for `cpha = 0` (bit 0 at
+    `max(start, tb)`, a full `H` before the first edge): its `base`, with `tb` as it was before
+    its start cycle's stall re-base. `tb` itself moves when the step completes (§4.3), and before
+    that only by a stall re-base (below), which is what a RUN stop in the step reads.
   - **Stall re-base.** If an owned step starts late because its owner stalled (`POP`, or a
     `src = FIFO` wait), it sets `tb := max(tb, start)` and logs nothing. `T5-stall` (§6) keeps
-    the followers safe. A clock owner's clocked XFER re-bases by its own rule (above) instead,
-    whoever owns the data.
+    the followers safe. A clock owner's clocked XFER times its edges by its own rule (above)
+    instead, whoever owns the data, but its `tb` still re-bases: in the step's first cycle after
+    a POP stall if it owns the step (the data line), and when it takes a `src = FIFO` word.
     - A POP stall lasts until the next timed step: an owned one re-bases to its start; a followed
       one takes its timing from the other party, and the stall re-bases nothing later.
-    - A `src = FIFO` step's start is the cycle it takes the word.
+    - A `src = FIFO` step's start is the cycle it takes the word. After a POP stall its first
+      cycle re-bases too, before the wait, which re-bases again at the take (TB shows both).
 - **Window accumulation.** Each follower keeps an anchor and the accumulated `(min, nom, max)`
   of the HOLD/XFER bits since it. These are 24-bit, and `max` carries an INF flag.
   - An edge check compares `e − anchor` against `[min − QUANT, max + QUANT]`.
@@ -292,16 +296,16 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
     and with ABORT a fatal abort.
   - RESYNC: an in-window edge re-anchors `(a, ak) := (e, k)`.
   - Then `tb := a + (n − ak)·P`. RTL note: compute every `k·P` incrementally; no multiplier.
-- **Clocked lane** (`H = nom`): bit `k`'s leading edge (clock → `1−cpol`) is at `tb + (2k+1)H`,
-  its trailing edge (→ `cpol`) at `tb + (2k+2)H`.
+- **Clocked lane** (`H = nom`): bit `k`'s leading edge (clock → `1−cpol`) is at `base + (2k+1)H`,
+  its trailing edge (→ `cpol`) at `base + (2k+2)H`, where `base` is the clock owner's (§4.1).
   - `cpha = 0`: capture on the leading edge, launch on the trailing (bit 0 at step start).
     `cpha = 1`: launch on the leading edge, capture on the trailing. Bit 0 with `cpha = 0` goes
     out at `max(start, tb)` with no `ldelay`; `ldelay` applies only to launches triggered by an
     edge.
-  - The clock owner (not MON) makes the edges, then `tb := tb + 2nH`. Every other engine tells
-    the edges apart by level: a leading edge is the clock going to `1−cpol` (`S-lane` makes the
-    clock idle at `cpol`). A clock follower counts from its first leading edge: an edge to `cpol`
-    before it is the clock settling to its idle level (an idle-0 clock's start-up drive, §2)
+  - The clock owner (not MON) makes the edges, then `tb := base + 2nH` at completion. Every other
+    engine tells the edges apart by level: a leading edge is the clock going to `1−cpol` (`S-lane`
+    makes the clock idle at `cpol`). A clock follower counts from its first leading edge: an edge to
+    `cpol` before it is the clock settling to its idle level (an idle-0 clock's start-up drive, §2)
     and is ignored.
   - **Launch:** a data owner that owns the clock launches at the edge time + `ldelay`. Any other
     data owner launches at `max(detect, e + ldelay)`, where `e = detect − EDGE_LAT`. It never

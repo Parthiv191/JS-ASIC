@@ -2,7 +2,7 @@
 
 Status: built (2026-11-10), owner: verification role. One image runs on the Python model
 (`toolchain/emu`) and on the chip. On RTL, every trace-port pulse (architecture §5) is compared,
-with its `(pc, now)` and fields, then the pins every cycle, then r0–r7. The gate-level netlist has
+with its `(pc, now)` and fields, then the pins and TB every cycle, then r0–r7. The gate-level netlist has
 no trace port, so there the pins, ACT and r0–r7 are compared. Layer 3 of `docs/design/verification.md`.
 
 ## 1. How it works
@@ -105,6 +105,16 @@ caught.
 - ACT (`uo_out[7]`) every cycle: 1 from `now = 2` through the model HALT's start cycle + 1
   (architecture §8). At gate level it is the only view of when the engine halts, so a follower
   test that drives no pin and writes no register still checks something there.
+
+**TB** every cycle, on RTL: each engine's TB as the host reads it (NOW less `tb_age_o`, architecture
+§4) against the model's `tb` after that many ticks (`EngineTrace.tbs`), with the 2^22 clamp as of
+NOW (`tb_seen`, decisions 12-14), from RUN's first cycle (tick 0). A RUN stop in any cycle
+must show the model's state (decisions 12-04), and TB is the one value the trace port shows only at
+a step's end, so this checks every cycle what `test_random_stop` checks at one.
+Engine 1 too, in two-engine runs (its NOW is the tick less 1, so from tick 1). Not covered: a stall (the harness
+writes every TX word before RUN); `test_engine_clocked.py`'s `test_clock_owner_tb_moves_at_completion`
+pins those on the model.
+
 **Status**, after the run, at gate level too: what the host reads, against `emu.cosim.status`
 (isa §7), with nothing cleared during the run.
 - **VIOL** has a bit per kind the model logged, except BUS.

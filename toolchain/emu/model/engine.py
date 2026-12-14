@@ -875,9 +875,10 @@ class Engine:
         """Clocked XFER (isa §4.1, §4.3), with H = nom, on one data line or two (duplex).
 
         The clock owner (the clk line's party, never MON) drives leading edge k (the clock goes to
-        1 - cpol) at tb + (2k+1)H and trailing edge k (to cpol) at tb + (2k+2)H, then
-        tb := tb + 2nH. Data is captured on the leading edges with cpha 0 and on the trailing ones
-        with cpha 1, and launched on the others; with cpha 0, bit 0 goes out at the step start.
+        1 - cpol) at base + (2k+1)H and trailing edge k (to cpol) at base + (2k+2)H, and at
+        completion tb := base + 2nH (the base: isa §4.1). Data is captured on the leading edges
+        with cpha 0 and on the trailing ones with cpha 1, and launched on the others; with cpha 0,
+        bit 0 goes out at the step start.
         Every other engine follows the clock, telling the edges apart by level. Each data line
         has its own owner: an engine drives the lines it owns with its `src` and samples the
         others, and dst := (v2 << n) | v1."""
@@ -892,7 +893,14 @@ class Engine:
         # an OD line it drives it reads back where a follower samples (no tr_sample, isa §4.3)
         readback = [i for i, m in enumerate(mine) if m and self.lines[dl[i]].kind == "od"]
         reads = follows + readback
+        pop = self._stalled and do       # a POP stall: the clock owner's re-base is below
         self._step_start(ins, rebase=not own_clk)
+        # the clock owner's re-bases move tb as they happen (what a RUN stop reads); its edges are
+        # timed from tb as it was before its start cycle's (isa §4.1), as the RTL reads tb's age
+        ref = self.tb
+        if own_clk and pop:
+            self.tb = max(self.tb, self.now)   # in the step's first cycle
+        waited = False
 
         def pos(k: int) -> int:  # value bit carried by bit slot k
             return n - 1 - k if msb else k
@@ -902,8 +910,11 @@ class Engine:
             if src == Src.FIFO:
                 if own_clk:
                     while not self.tx:  # checked every cycle; the step starts when it takes the word
+                        waited = True
                         self.idle = True
                         yield
+                    if waited:   # the take is the start cycle, after the first cycle's re-base
+                        ref = self.tb
                     v = self.tx.popleft()
                 elif self.tx:
                     v = self.tx.popleft()
@@ -935,9 +946,11 @@ class Engine:
                 vals[i] |= self.inp[dl[i]] << pos(k)
 
         if own_clk:
-            # never overruns (isa §4.1): bit 0 (cpha 0) or the first edge (cpha 1) is never late
-            self.tb = max(self.tb, start) if cpha == 0 else max(self.tb, start - H)
-            base = self.tb
+            # never overruns (isa §4.1): bit 0 (cpha 0) or the first edge (cpha 1) is never late.
+            # tb itself moves at completion (decisions 12-14), earlier only by a stall re-base
+            base = max(ref, start) if cpha == 0 else max(ref, start - H)
+            if waited:
+                self.tb = max(self.tb, start)
             edges = [(base + j * H, cpol ^ (j & 1)) for j in range(1, 2 * n + 1)]
             # bit k's launching edge (an index into edges): cpha 0, the trailing edge of bit k-1
             # (bit 0 goes out at base); cpha 1, the leading edge of bit k. A launch is at that

@@ -21,7 +21,7 @@ from chip import (E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_IRQ_ID, E_NOW, E_P
                   E_TXDATA, E_VIOL, ENG0, IRQ, LOOPBACK, PIN_CTRL, RUN, Host, eng_read, get_reg, reset)
 from emu.cosim import (ACT_FROM, MASK24, Mismatch, PinMismatch, Replay, act, compare, compare_pins, cut,  # noqa: E402
                        expected, pins, status)
-from emu.isa import NUM_REGS, Role  # noqa: E402
+from emu.isa import NUM_REGS, TIME_CLAMP, Role  # noqa: E402
 
 from monitor import Monitor  # noqa: E402
 
@@ -89,6 +89,43 @@ def _check_alignment(mon: Monitor) -> None:
         errs.append(f"ACT first read 1 at edge {first or None}, not {k} (now = {ACT_FROM})")
     if errs:
         raise CosimMismatch("co-sim alignment (README §1):\n  " + "\n  ".join(errs))
+
+
+def tb_seen(tb: int, now: int) -> int:
+    """TB as the host reads it: NOW less `tb`'s age, which saturates at 2^22, so it shows isa §4.1's
+    clamp as of NOW, the cycle being read (after a RUN stop the first stopped cycle, as NOW reads,
+    decisions 12-11; frozen at a HALT), where the model's `tb` after `now` ticks has it as of the
+    last cycle run (decisions 12-14)."""
+    return max(tb, now - TIME_CLAMP) & MASK24
+
+
+def _check_tb(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
+    """Engine `c`'s TB at every tick up to `upto`, as the host would read it (architecture §4),
+    against the model's `tb` after that many ticks (`tb_seen`): what a RUN stop there would show
+    (decisions 12-04), checked at every tick of every run, not only where a stop lands. The two logs
+    hold each value from its tick on, from RUN's first cycle (tick 0; engine 1's NOW is the tick
+    less 1, isa §4.0, so tick 1 for it)."""
+    et = rep.trace.engines[rep.engine if c == 0 else rep.engine1]
+    h = et.halt_cycle
+    want = et.tbs
+    got = mon.tbs if c == 0 else mon.tbs1
+    ticks = sorted({t for t, _ in want} | {t for t, _ in got})
+    wi = gi = 0
+    for t in ticks:
+        if t > upto:
+            break
+        while wi + 1 < len(want) and want[wi + 1][0] <= t:
+            wi += 1
+        while gi + 1 < len(got) and got[gi + 1][0] <= t:
+            gi += 1
+        if t < c or not got or got[gi][0] > t:
+            continue
+        now = t - c
+        w = tb_seen(want[wi][1], now if h is None else min(now, h))
+        if w != got[gi][1]:
+            pc = next((p for p, n in reversed(et.starts) if n <= now - 1), 0)   # set in its last cycle
+            raise CosimMismatch(f"{'engine 1: ' if c else ''}TB at tick {t}: {got[gi][1]:#x}, the model {w:#x} (a RUN stop there "
+                                f"would show it), in the instruction that started last:\n" + "\n".join(_source(rep, {pc})))
 
 
 def _check_build(dut) -> None:
@@ -187,6 +224,7 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
                          f"(HALT {et_full.halt_cycle}, {rep.trace.ticks} ticks)")
     c = cut(rep, end)
     if not GATES:
+        _check_tb(mon, rep, end)
         m = compare(expected(c.trace, rep.engine), mon.pulses)
         if m is not None:
             raise CosimMismatch(f"after a RUN stop at tick {end}:\n" + report(m, rep), m)
@@ -220,7 +258,7 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
             errs.append(f"RX {[hex(w) for w in words]}, the model {[hex(w) for w in et.rx]}")
     # PC: the last instruction that started; NOW: the tick after the last running cycle (architecture §4)
     pc = et.starts[-1][0] if et.starts else 0
-    for name, off, want_v in (("PC", E_PC, pc), ("NOW", E_NOW, end & MASK24), ("TB", E_TB, c.tb & MASK24)):
+    for name, off, want_v in (("PC", E_PC, pc), ("NOW", E_NOW, end & MASK24), ("TB", E_TB, tb_seen(c.tb, end))):
         got_v = await eng_read(host, off, 2 if off == E_PC else 3)
         if got_v != want_v:
             errs.append(f"{name} {got_v:#x}, the model {want_v:#x}")
@@ -312,6 +350,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     mon.stop()
     _check_alignment(mon)
     if not GATES:
+        for c in range(len(ets)):
+            _check_tb(mon, rep, rep.trace.ticks, c)
         for c, exp in enumerate((rep.expected, rep.expected1)[:len(ets)]):
             m = compare(exp, mon.pulses_of[c])
             if m is not None:
