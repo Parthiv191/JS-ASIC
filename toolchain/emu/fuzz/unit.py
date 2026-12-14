@@ -349,6 +349,11 @@ class FuzzUnit:
         kind = "hang" if slot is not None or not self.cfg.feedback else "hang not saved"
         self._finding(Finding(kind, slot, self.stats.iterations, self.staged()))
 
+    def off(self) -> None:
+        """MEM2_MODE 1 or FZ_CTRL.clear: the unit is armed only while it is on, and turning it
+        back on doesn't re-arm it (isa §4.6). While off, engine 0 runs without the unit."""
+        self.armed = False
+
 
 __all__ = ["FuzzConfig", "FuzzUnit", "Finding", "Stats", "lfsr_step", "lfsr_draw", "lfsr_seed", "crc16_byte", "bucket",
            "bitmap_max",
