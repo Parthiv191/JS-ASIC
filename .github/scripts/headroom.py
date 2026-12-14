@@ -6,6 +6,10 @@ Prints markdown and appends it to <markdown out>, then exits 1 if a gate fails o
 missing. The flow fails only at 0 slack. The gates keep part of the margin main has (run
 48702042590: fast hold +0.104 ns, slow setup +3.866 ns), so a margin
 that thins goes red before it flips, as the hold and slew rows in .github/ci-failures.md did.
+
+It also lists nets whose final route runs over DETOUR µm beyond their pins' half-perimeter, without
+failing the job: LibreLane's last global route runs after its last slew and cap repair, so a detour
+there reaches sign-off unrepaired (the 12-14 #148 gds row in .github/ci-failures.md).
 """
 import glob
 import json
@@ -23,6 +27,7 @@ SETUP_MIN = 1.0  # ns, every corner
 DRT_ITERS_WARN = 40
 UTIL_WARN = 0.60  # architecture §9's target: reported, not gated
 WARN = 0.85  # of an SRAM pin's slew or cap limit: reported, not gated
+DETOUR = 500  # µm of routed wire beyond a net's pin half-perimeter: reported, not gated
 
 
 def sram_nets(run, resolved):
@@ -55,6 +60,75 @@ def sram_nets(run, resolved):
     return sorted(best.values(), reverse=True)
 
 
+def lef_pins(paths):
+    """{cell: (width, height, {pin: (direction, x, y)})}, the pin at the centre of its shapes' box."""
+    cells = {}
+    for path in paths:
+        for m in re.finditer(r"^\s*MACRO (\S+)\n(.*?)^\s*END \1$", open(path).read(), re.S | re.M):
+            size = re.search(r"SIZE ([\d.]+) BY ([\d.]+)", m.group(2))
+            pins = {}
+            for p in re.finditer(r"^\s*PIN (\S+)\n(.*?)^\s*END \1$", m.group(2), re.S | re.M):
+                d = re.search(r"DIRECTION (\w+)", p.group(2))
+                r = [list(map(float, b)) for b in re.findall(r"RECT ([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)", p.group(2))]
+                if r:
+                    pins[p.group(1)] = (d.group(1) if d else "", (min(b[0] for b in r) + max(b[2] for b in r)) / 2,
+                                        (min(b[1] for b in r) + max(b[3] for b in r)) / 2)
+            cells[m.group(1)] = (float(size.group(1)), float(size.group(2)), pins)
+    return cells
+
+
+def detours(run, resolved, pdk_from):
+    """Signal and clock nets whose routed wire in the final DEF runs over DETOUR µm beyond their pins'
+    half-perimeter (HPWL), longest excess first: (excess, net, driver cell, routed, hpwl, clock)."""
+    cells = lef_pins(p.replace(pdk_from, resolved["PDK_ROOT"]) for p in resolved["CELL_LEFS"] +
+                     [f for mac in (resolved["MACROS"] or {}).values() for f in mac["lef"]])
+    text = open(glob.glob(f"{run}/final/def/*.def")[0]).read()
+    dbu = int(re.search(r"UNITS DISTANCE MICRONS (\d+)", text).group(1))
+    section = lambda name: text[text.index(f"\n{name} "):text.index(f"\nEND {name}")]
+    flip = {"N": lambda w, h, x, y: (x, y), "S": lambda w, h, x, y: (w - x, h - y),
+            "FN": lambda w, h, x, y: (w - x, y), "FS": lambda w, h, x, y: (x, h - y)}
+    comps = {m.group(1): (m.group(2), int(m.group(3)) / dbu, int(m.group(4)) / dbu, m.group(5))
+             for m in re.finditer(r"^ +- (\S+) (\S+) [^;]*?(?:PLACED|FIXED) \( (-?\d+) (-?\d+) \) (\w+)",
+                                  section("COMPONENTS"), re.M)}
+    ports = {m.group(1): (int(m.group(3)) / dbu, int(m.group(4)) / dbu, m.group(2))
+             for m in re.finditer(r"^ +- (\S+) \+ NET \S+.*?DIRECTION (\w+).*?(?:PLACED|FIXED) \( (-?\d+) (-?\d+) \)",
+                                  section("PINS"), re.S | re.M)}
+
+    def pin(inst, name):
+        """(x, y, driver cell or None); a cell missing from the LEFs counts at its origin."""
+        if inst == "PIN":
+            x, y, d = ports[name]
+            return x, y, f"PIN {name}" if d == "INPUT" else None
+        cell, x, y, orient = comps[inst]
+        w, h, pins = cells.get(cell, (0, 0, {}))
+        d, px, py = pins.get(name, ("", 0, 0))
+        px, py = flip.get(orient, flip["N"])(w, h, px, py)
+        return x + px, y + py, cell if d == "OUTPUT" else None
+
+    rows = []
+    for block in (section("NETS") + "\n").split(";\n")[:-1]:
+        head, _, wires = block.partition("+ ROUTED")
+        conns = re.findall(r"\( (\S+) (\S+) \)", head.split("+", 1)[0])
+        if len(conns) < 2 or not wires:
+            continue
+        routed = 0
+        for seg in re.split(r"\bNEW\b", wires):
+            x = y = None
+            for a, b in re.findall(r"\( (\*|-?\d+) (\*|-?\d+)(?: -?\d+)? \)", seg):
+                nx, ny = (x if a == "*" else int(a)), (y if b == "*" else int(b))
+                if x is not None:
+                    routed += abs(nx - x) + abs(ny - y)
+                x, y = nx, ny
+        routed /= dbu
+        at = [pin(*c) for c in conns]
+        hpwl = max(p[0] for p in at) - min(p[0] for p in at) + max(p[1] for p in at) - min(p[1] for p in at)
+        if routed - hpwl > DETOUR:
+            drivers = [p[2] for p in at if p[2]]
+            rows.append((routed - hpwl, head.split()[1], drivers[0] if drivers else "?", routed, hpwl,
+                         "+ USE CLOCK" in head))
+    return sorted(rows, reverse=True)
+
+
 def metal3_usage(run):
     """The highest Metal3 usage in any global-route congestion report of the run, and its step.
     Metal3 is the only horizontal routing layer, where every GRT-0116 overflow in ci-failures.md was."""
@@ -71,7 +145,8 @@ def metal3_usage(run):
 def main():
     run = sys.argv[1]
     resolved = json.load(open(f"{run}/resolved.json"))
-    resolved["PDK_ROOT"] = os.environ.get("HEADROOM_PDK_ROOT", resolved["PDK_ROOT"])  # a local run
+    pdk_from = resolved["PDK_ROOT"]
+    resolved["PDK_ROOT"] = os.environ.get("HEADROOM_PDK_ROOT", pdk_from)  # a local run
     m = json.load(open(f"{run}/final/metrics.json"))
     md = ["## Sign-off headroom", "", "| Check | Value | Gate | Note |", "|---|---|---|---|"]
     failed = []
@@ -119,6 +194,18 @@ def main():
         why = ((e.stderr or "").strip().splitlines() or [f"exit {e.returncode}"])[-1]
         md.append(f"| n/a | | could not run the timing query: {why} | | | |")
         print(f"::warning title=Sign-off headroom::SRAM-pin timing query failed: {why}")
+
+    md += ["", f"### Nets routed over {DETOUR} µm beyond their pins' half-perimeter (final DEF)", "",
+           "| Excess | Net | Driver | Routed | HPWL | Clock |", "|---|---|---|---|---|---|"]
+    try:
+        for excess, net, driver, routed, hpwl, clock in detours(run, resolved, pdk_from):
+            md.append(f"| {excess:.0f} µm | `{net}` | `{driver}` | {routed:.0f} µm | {hpwl:.0f} µm |"
+                      f" {'yes' if clock else ''} |")
+        if md[-1].startswith("|---"):
+            md.append("| none | | | | | |")
+    except Exception as e:  # a report only: the table says why it is empty
+        md.append(f"| n/a | could not read the routes: {e!r} | | | | |")
+        print(f"::warning title=Sign-off headroom::detour census failed: {e!r}")
     text = "\n".join(md) + "\n"
     print(text)
     if len(sys.argv) > 2:
