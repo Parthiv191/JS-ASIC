@@ -5,9 +5,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # superseded branch runs are cancelled; a running main run finishes, but a queued one is replaced
-  # by the next push (re-dispatch gds on a commit before tagging it)
+  # a branch's superseded run is cancelled. Each main commit gets a group of its own, so its run is
+  # never replaced by the next push, as 14dc993's was (run 48729258938): every main commit is
+  # hardened, at a full gds chain (~3.5 h of runners) per merge, and two main runs can finish out
+  # of order, so the viewer page can end on the older commit
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -33,7 +35,7 @@ jobs:
           base=$(git merge-base origin/main HEAD)
           files=$(git diff --name-only "$base" HEAD)
           echo "$files"
-          if echo "$files" | grep -qE '^(src/|flow/|test/|info\.yaml$|\.github/workflows/gds\.yaml$)'; then
+          if echo "$files" | grep -qE '^(src/|flow/|test/|info\.yaml$|\.github/workflows/gds\.yaml$|\.github/(actions|scripts)/)'; then
             echo "hw=true" >> "$GITHUB_OUTPUT"
           else
             echo "hw=false" >> "$GITHUB_OUTPUT"
@@ -49,8 +51,8 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
+
+      - uses: ./.github/actions/apt-retry
 
       - name: Build GDS
         uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
@@ -58,15 +60,17 @@ jobs:
           pdk: ihp-sg13cmos5l
           tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077  # tt-support-tools main, 12-01
 
-      # how close each sign-off check is to its limit; the flow's reports list violators only
+      # how close each sign-off check is to its limit (the flow's reports list violators only), and
+      # gates on hold, setup and routing iterations that main passes with margin (headroom.py). A
+      # failed gate or a crash fails gds, so precheck, gl_test and cosim_gl skip on that run
       - name: Sign-off headroom
         if: success() || failure()
-        run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY" || true
+        run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
 
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
-    # takes ~1h45m (run 44918951478)
+    # 7-8 min on main (runs 48631959850, 48702042590); one early run took ~1h45m (44918951478)
     timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
@@ -83,8 +87,8 @@ jobs:
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
-        with:
-          submodules: recursive
+
+      - uses: ./.github/actions/apt-retry
 
       - name: GL test
         uses: TinyTapeout/tt-gds-action/gl_test@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
@@ -106,7 +110,7 @@ jobs:
 
       - name: PDK version
         shell: bash
-        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> $GITHUB_ENV
+        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> "$GITHUB_ENV"
 
       - name: Install the PDK
         uses: TinyTapeout/ciel-action@7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6  # v1
@@ -115,27 +119,15 @@ jobs:
           pdk_version: ${{ env.PDK_VERSION }}
           pdk_root: /home/runner/pdk
 
-      - name: Setup python
-        uses: actions/setup-python@v6
+      - uses: ./.github/actions/sim-setup
         with:
-          python-version: '3.11'
-
-      - name: Install Python packages
-        run: pip install -r test/requirements.txt
-
-      # Icarus 12 leaves every IHP flop at X (test/cosim/README.md): TT's Icarus 13, as gl_test
-      - name: Install iverilog
-        shell: bash
-        run: |
-          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
-          sudo apt-get update -y
-          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+          iverilog: tt13
 
       - name: Co-sim at gate level
         shell: bash
         run: |
           cd test/cosim
-          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST=$(ls $GITHUB_WORKSPACE/tt_submission/*.v)
+          make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST="$(ls "$GITHUB_WORKSPACE"/tt_submission/*.v)"
           python -m cocotb_tools.check_results results.xml
 
       - name: Upload results
