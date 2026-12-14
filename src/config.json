@@ -68,6 +68,12 @@
   "//": "region below; the Tiny Tapeout pins (top edge, x < 192 um) stay clear.",
   "//": "y = 483.84 leaves ~22 um above each macro after the 10 um row-cut halo: the VDDARRAY!",
   "//": "bridges need cell rows above the macro to connect to (run 41975804926 failed at 502.74).",
+  "//": "PL_SOFT_OBSTRUCTIONS keeps logic out of the strip above the two SRAM macros: macro top (483.84 + 191.34) to the",
+  "//": "die top, column 1's left halo to column 2's right halo. Move it with MACROS. Nothing routes over a macro, so cells",
+  "//": "there reach the chip only through the strip's ends; it congested, and the flow's last from-scratch global route",
+  "//": "(after the last repair) sent a strip net 187 -> 1811 um around a macro (#148: 4.02 ns slew, run 49231875566).",
+  "//": "Soft, so the rows stay for the VDDARRAY! bridges: FP_OBSTRUCTIONS removes them (PSM-0069).",
+  "PL_SOFT_OBSTRUCTIONS": [[800.56, 675.18, 1686.8, 710.64]],
   "MACROS": {
     "RM_IHPSG13_1P_512x32_c2_bm_bist": {
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_512x32_c2_bm_bist.gds"],
