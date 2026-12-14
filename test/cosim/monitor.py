@@ -53,6 +53,10 @@ class Monitor:
         self.run_edge1: int | None = None
         self.bad_now1: tuple[int, int] | None = None
         self.halted1 = False
+        # engine 0's tx_push (RTL): the ticks of the cycles the host's TXDATA writes push a word in
+        self.tx_pushes: list[int] = []
+        # tick -> what to start at the edge that ends that tick's cycle (the harness's late host writes)
+        self.hooks: dict[int, list] = {}
         # tr_halted as last sampled: HALT is its rise. A run without a reset starts with the last
         # run's halt still showing (the engine's state stays readable when RUN falls, architecture
         # §4) until RUN starts it again, and that is no halt of this run
@@ -90,6 +94,8 @@ class Monitor:
                 return
             self.clk += 1
             tick = self.tick
+            for f in self.hooks.pop(tick, ()):
+                f()
             oe, out = int(d.uio_oe.value), int(d.uio_out.value)
             self.pins.append(seen.setdefault((oe, out), (oe, out)))
             self.act.append(int(d.uo_out.value) & ACT and 1)
@@ -108,6 +114,8 @@ class Monitor:
         which of the watched engines it is."""
         tick = mine + self.index[k]
         add = (self.pulses if k == 0 else self.pulses1).append
+        if k == 0 and int(e.tx_push.value):
+            self.tx_pushes.append(tick)
         if tick >= 0:
             log = self.tbs if k == 0 else self.tbs1
             tb = (int(e.now_o.value) - int(e.tb_age_o.value)) & MASK24

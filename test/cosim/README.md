@@ -68,6 +68,13 @@ devOps's SPI host (`test/chip.py`) without editing it.
 - **Host words:** the model pushes each engine's host words at tick 0. For the RTL's engine the
   harness writes them to TXDATA before RUN (RUN keeps the TX FIFO), so at most 4, the TX depth.
   After the run it compares the TX and RX counts at 0x03 and reads RX out over RXDATA.
+- **Late host words** (`Replay.late`, the RTL's engine 0 alone, no polling or stop): more words
+  the host writes during the run, each with the tick it enters the TX FIFO, where a POP or a
+  src = FIFO step in that tick takes it (the model's `tx_in`). The harness starts each TXDATA
+  write `TX_PUSH_LAT` (324) clk before, so the engine's `tx_push` is in the cycle before that
+  tick, and RTL runs check the push cycles. A write takes `TX_WRITE_CLK` (334) clk, so the words
+  are at least that far apart, and the first comes after the RUN write. Each must find room in
+  the FIFO (`replay` checks): a host polling the counts would wait otherwise.
 
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
 ROLE at `0x2000`, the RTL engine's host words to TXDATA, RUN = 1. With both engines, engine 1's ROLE
@@ -116,9 +123,8 @@ A RUN stop in any cycle must show the model's state (decisions 12-04), and these
 trace port shows only at a step's end, or not at all (an untimed instruction's write), so this
 checks every cycle what `test_random_stop` checks at one. Engine 1 too, in two-engine runs (its
 NOW is the tick less 1, so from tick 1). During `fz.next` and `fz.end`, `rd` may read 0 or the
-result (isa §4.6), and is compared at the op's end. Not covered: a stall (the harness writes every
-TX word before RUN); `test_engine_clocked.py`'s `test_clock_owner_tb_moves_at_completion` pins TB
-through one on the model, and nothing pins a register write during one.
+result (isa §4.6), and is compared at the op's end. With late host words (§1) this covers stalls
+too: a POP or a src = FIFO step waiting for the host, the take and the re-base after it.
 
 **Status**, after the run, at gate level too: what the host reads, against `emu.cosim.status`
 (isa §7), with nothing cleared during the run.
@@ -199,6 +205,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | bus cond bound | P1 | a bounded followed COND START with SELECT confirm 8: TIMEOUT at max + QUANT + confirm + E + 1, and a START confirmed in that last cycle completes |
 | select stop mid xfer | P1 | a SELECT STOP mid-XFER, no ABORT: the gated MISO (and SCK, when gated) released and not driven again in the step; an ungated SCK keeps clocking |
 | to cleared by next step | P1 | `to` set by a TIMEOUT is cleared when the next timed step starts |
+| fifo src late | P0, P1 | the host writes TXDATA during the run: an unclocked XFER's owner, and a clocked one's that owns the clock too, waits for each of two words, checked every cycle, and runs the same way after each, one landing in each cycle parity; a clocked data owner without the clock underruns at its start, and a word that lands during that XFER is kept for the next. An RTL whose wait takes the word on own cycles only, or whose underrunning XFER takes a word that lands mid-transfer, fails it and passes `fifo src empty` |
 | master runs no detector | P1 | b owns CS and makes a START and a STOP: P0 and MON detect them, the master (the RTL) logs neither in EVT (isa §4.7) |
 | cond timeout reanchors | P1, P0 | a COND that times out re-anchors and drops the bits accumulated since the last anchor: a followed COND FALL nobody makes, and a stretch clock's COND RISE that starts past its bound; the next frame's CHK windows count from there, its edges (a glitch) on time |
 | uart frame | tx, rx, mon | a UART frame with register src/dst, peers up to 2% slow and out of phase (model clocks only run slower) |
@@ -214,6 +221,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | mark irq | P0 | two MARKs with IRQ, then one without: IRQ_ID is the second's id and the IRQ pin is up (raw words: a description can't ask for IRQ yet) |
 | role branches | P0 | `tr_br` pulses for ROLE_IF and RAW JPIN (both gaps in #13 were fixed in #14) |
 | uart protocol | tx, rx, mon | the library UART (`emu/protocols/uart.py`) from the FIFOs: tx POPs its host's 4 words (the RTL's from TXDATA), rx and mon push them into RX (the RTL's read over RXDATA); peers up to 2% slow |
+| uart late host | tx | the library UART's tx with one word before RUN and three written during the run, each after the last frame ends, in both cycle parities: the POP stalls for each and takes it on the next own cycle. An RTL whose stalled POP completes on any cycle fails it (TB differs at the take) and passes `uart protocol` in every role |
 | spi protocol | ctl, per, mon | the library SPI (`emu/protocols/spi.py`), a 2-byte frame in all four modes against peers 2% slow: the SELECT bus, the gated MISO, duplex XFERs from TXDATA to RXDATA; MON's MISO samples on `tr_sample2` (`sample2=True`) |
 | i2c protocol | ctl, tgt, mon | the library I2C write (`emu/protocols/i2c.py`) with two data bytes, against peers up to 2% slow: COND START and STOP, the OD lane and its lets-go, the lead blocks. ack: the target and MON push the bytes. nack: the controller pushes 1, and MON's speculative data byte ends in a bus exit |
 | i2c short ldelay | ctl, tgt | `ldelay` 1 and 4: the let-go counts down from the owner's edge, or `ldelay` − 3 from a detected one, down to 0 |
@@ -227,6 +235,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | random stop | P0, P1 or MON | `COSIM_RANDOM_STOP` (16; 2 at gate level) random programs from `emu/gen` (the lines family, then the I2C family), each stopped by the host mid-run with RUN 0 (architecture §4's RUN row). The harness compares the RTL with the model run cut after the last cycle the engine ran (`emu.cosim.cut`): the pulses, pins and ACT up to there, every line released after, and r0–r7, the FIFOs, VIOL, FIRST_VIOL, IRQ_ID, EVT, PC, NOW and TB. The stop lands RUN_S0 or RUN_S0 + 1 ticks after the write starts, on a ph = 0 cycle. Half the stops are drawn from the run, so most land inside a timed step; the other half are aimed so that the last running cycle, or the first stopped one, changes what the host reads. On `main` before #108 an aimed stop finds a register write lost; on #108's first version a step still completed in the first stopped cycle (2 of 32). Both are fixed: on `main` (12-11) 16 of 16 pass |
 | random spi | P0, P1 or MON | `COSIM_RANDOM_SPI` (12; 1 at gate level) random programs from `emu/gen`'s spi family: a SELECT bus on CS, a duplex lane (MOSI or MISO as its data line), MISO gated or not, every clock mode; MON's data2 samples are compared too (`sample2`) |
 | random spi lead | P0, P1 or MON | `COSIM_RANDOM_SPI_LEAD` (6; at gate level k = 1, P1) programs from `emu/gen`'s spi_lead family, each the first accepted recipe from seed 50000 + 1000 k whose run takes a bus exit (the RTL's role does; for P0, CS's owner, which takes none, a peer): the controller's lead block ends a transaction with its STOP, and P1 and MON exit from the XFER after the block, MISO's gate shut, to `abort_pc` (the transaction's START again, or the next one's). On k = 4 the RTL, as P1, leaves by its own block instead, following the STOP away |
+| random late host | P0 or P1 (k mod 2) | `COSIM_RANDOM_LATE` (8; 1 at gate level) random programs from `emu/gen`'s lines family, each the first accepted recipe from seed 9000 + 100 k where a POP or src = FIFO step of the RTL's waits for the host: k mod 3 words before RUN, the rest (up to 8) during the run, 334 to 533 clk apart, against peers at a tolerance corner. Its first run found a model bug: a run ended a tick early when the last word landed in a cycle a waiting POP doesn't retry in, so the RTL issued past the model's end (`test_system.py` now pins it) |
 | capture on | MON or P1 | `COSIM_CAPTURE` (12; 1 at gate level) random programs, lines and I2C in turn, with the capture writer on engine 0 (MEM2_MODE 1, a Δt shift of k mod 3): column 2's records and CAP_LOST must be `emu/capture.py`'s for the model run. The first record's Δt counts from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it. A capture prescaler that starts one count off (planted) fails 4 of 12 |
 | back to back | P1 for I2C, else P0 and P1 in turn | `COSIM_B2B` (4) triples of random programs, lines and I2C in turn, with no reset between: the model starts each run from the r0–r7, `evt`, TX words and IRQ_ID the last left, and the host clears VIOL and IRQ between runs (`cosim(fresh=False)`). `test_back_to_back_flags`: a timed-out COND and a CS glitch no step follows leave TIMEOUT, START and STOP in `evt`; the next run reads them and its followed START completes at once on the kept flag; `evt` cleared while stopped (planted) fails it |
 | soft reset | P1 | SOFT_RESET after a run that leaves r0–r7, `evt`, IRQ_ID and the IRQ, VIOL and FIRST_VIOL, 2 TX words and a driven pin, then mid-run at 4 alignments with RX full: from the write on, no pin is driven beyond what was, then all are released; the page reads as after a chip reset; r0–r7, RUN, IRQ and the ERR and IRQ pins read 0; the next run matches the model from a fresh engine |
@@ -239,8 +248,8 @@ only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 **Later**, each its own PR:
 1. Random programs with aborts other than bus exits, duplex and more host words than TX holds (emu/gen's next slice).
 2. When ERR and IRQ rise, cycle by cycle (only their state after the run is compared).
-3. Host words during the run (more than 4 for the RTL's engine), timed as the model pushes them.
-4. Engine 1 alone (RUN = 2), so ACT's rise comes from engine 1: at gate level the only view of when engine 1 starts.
+3. Engine 1 alone (RUN = 2), so ACT's rise comes from engine 1: at gate level the only view of when engine 1 starts.
+4. Late host words with a RUN stop, with polling, and for engine 1.
 
 ## 5. Running
 

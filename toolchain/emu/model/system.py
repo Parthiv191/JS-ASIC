@@ -68,6 +68,10 @@ class EngineTrace:
     #     change: the tb a host reading TB sees once that many ticks have run (a RUN stop shows it)
     reg_log: list[tuple[int, tuple[int, ...]]] = field(default_factory=list)  # (ticks run, r0-r7), as tbs
     evt_log: list[tuple[int, int]] = field(default_factory=list)  # (ticks run, the event register), as tbs
+    tx_in: list[int] = field(default_factory=list)  # the tick each host word entered the TX FIFO, in
+    #     order: a POP or a FIFO-sourced step in that tick takes it
+    host_waits: list[int] = field(default_factory=list)  # now, each time a POP or src = FIFO step
+    #     that waited for a host word takes it (Engine.host_waits)
 
     @property
     def violations(self) -> list[Event]:
@@ -119,6 +123,7 @@ class System:
         self._got: list[list[int]] = [[] for _ in engines]            # RX words the host read
         self.host_reads_rx = host_reads_rx
         self._cycle_tick: list[list[int]] = [[] for _ in engines]
+        self._tx_in: list[list[int]] = [[] for _ in engines]
 
     def host_push(self, idx: int, words: list[int], at_tick: int = 0) -> None:
         self._pushes.append((at_tick, idx, list(words)))
@@ -148,9 +153,10 @@ class System:
                     self._backlog[p[1]].extend(p[2])
                     self._pushes.remove(p)
             # the host writes TX only while there is room (it polls the FIFO counts)
-            for e, b in zip(self.engines, self._backlog):
+            for e, b, tin in zip(self.engines, self._backlog, self._tx_in):
                 while b and len(e.tx) < TX_DEPTH:
                     e.tx.append(b.popleft())
+                    tin.append(tick)
             if self.host_reads_rx:
                 for e, got in zip(self.engines, self._got):
                     got.extend(e.rx)
@@ -199,7 +205,8 @@ class System:
                             len(e.tx) + len(self._backlog[i]) + sum(len(p[2]) for p in self._pushes if p[1] == i),
                             self._cycle_tick[i], e.starts, bus_events=e.bus_events, evt=e.evt,
                             halt_cycle=e.halt_cycle, drives=drives[i], regs=list(e.regs), tbs=tbs[i],
-                            reg_log=reg_log[i], evt_log=evt_log[i])
+                            reg_log=reg_log[i], evt_log=evt_log[i], tx_in=self._tx_in[i],
+                            host_waits=list(e.host_waits))
                 for i, e in enumerate(self.engines)
             ],
             wire_edges=edges,

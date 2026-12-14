@@ -12,7 +12,7 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from harness import GATES, RUN_S0, CosimMismatch, cosim
+from harness import GATES, RUN_S0, TX_WRITE_CLK, CosimMismatch, cosim
 
 import fz   # after harness, which puts test/ (chip.py) on the path
 
@@ -42,16 +42,19 @@ def gl_one(roles):
 
 
 def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
-          fuzz=None, regs=None, evt=0):
+          fuzz=None, regs=None, evt=0, late=None):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
-    `host` maps a party role to its host's TX words (the RTL's are written before RUN). `fuzz`:
-    the RTL's engine's fuzz unit, set up (a `FuzzUnit`), as the RTL's will be before RUN. `regs`
-    and `evt`: what an earlier run left in the RTL's engine (isa §1, §4.1); the peers start clean."""
+    `host` maps a party role to its host's TX words (the RTL's are written before RUN). `late`
+    maps a party role to more, written during the run: (tick, word) each, the tick it enters the
+    TX FIFO (the harness writes the RTL's then). `fuzz`: the RTL's engine's fuzz unit, set up (a
+    `FuzzUnit`), as the RTL's will be before RUN. `regs` and `evt`: what an earlier run left in the
+    RTL's engine (isa §1, §4.1); the peers start clean."""
     specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
-    return replay(specs, 0, glitches=glitches, tx=tx, max_ticks=max_ticks)
+    late = {i: (late or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
+    return replay(specs, 0, glitches=glitches, tx=tx, max_ticks=max_ticks, late=late)
 
 
 def kinds(rep):
@@ -470,6 +473,48 @@ async def test_fifo_src_empty(dut, case):
 
 
 @cocotb.test()
+@cocotb.parametrize(case=gl_one(["unclocked", "clocked", "underrun"]))
+async def test_fifo_src_late(dut, case):
+    """isa §4.3 with the host writing TXDATA during the run. An XFER owner whose src = FIFO (the RTL
+    as P0) waits for its word, checked every cycle, not only on own cycles. Each of two words
+    lands at a tick of either parity, and each XFER then runs the same way after its word
+    (`unclocked`; `clocked`, where P0 owns the clock too). A clocked data owner without the clock
+    (P1) can't wait (`underrun`): its XFER starts on an empty FIFO and sends ONES. The word that
+    lands during it is kept for the next XFER, which sends it. The compiler rejects such waits
+    (T5-stall, T5-startup), so the timing checks are off."""
+    d = Description("fl", parties=("a", "b"))
+    if case == "unclocked":
+        x = d.line("x", owner="a", idle=1)
+        prof = d.profile("BIT", nom=12, min=11, max=13)
+    else:
+        sck = d.line("sck", owner="a", idle=0)
+        dat = d.line("d", owner="b" if case == "underrun" else "a", idle=1)
+        x = d.lane("L", dat, clk=sck, cpol=0, cpha=0)
+        prof = d.profile("H", nom=4, min=3, max=INF)
+    if case == "underrun":
+        d.raw_delay(400)
+        d.xfer(8, x, owner="b", prof=prof, src="fifo", dst="r1")
+        d.raw_delay(200)
+        d.xfer(8, x, owner="b", prof=prof, src="fifo", dst="r2")
+        role, late = Role.P1, [(430, 0xA5)]
+    else:
+        for _ in range(2):
+            d.xfer(8, x, owner="a", prof=prof, src="fifo", dst="r1")
+        role, late = Role.P0, [(400, 0xA5), (801, 0x3C)]
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), role, late={role: late}, max_ticks=3000)
+    ets = rep.trace.engines
+    # the model first
+    assert ets[0].halted and ets[0].tx_in == [t for t, _ in late]
+    if case == "underrun":
+        assert [e.kind for e in ets[0].events] == ["UNDERRUN"] and ets[1].regs[1:3] == [0xFF, 0xA5]
+    else:
+        ends = [r.cycle for r in ets[0].records]
+        assert not ets[0].events and len(ends) == 2 and ends[0] - late[0][0] == ends[1] - late[1][0] > 0
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
 async def test_master_runs_no_detector(dut):
     """isa §4.7: the bus's master line's owner runs no detector. b owns CS (SELECT) and makes a
     START and a STOP: P0 and MON detect both, and the RTL as P1 logs neither in EVT. Every other
@@ -821,6 +866,31 @@ async def test_uart_protocol(dut, role, peer_clock):
     assert et.rx == ([] if role == Role.P0 else UART_WORDS) and et.tx_left == 0 and not et.events
     assert rep.tx == (UART_WORDS if role == Role.P0 else [])
     await cosim(dut, rep, role)
+
+
+# The host's words written during the run: the first before RUN, then one at a time, each after
+# the last frame has ended (a frame is 10 P = 200 cycles), in ticks of both parities
+UART_LATE = [(400, 0x3C), (801, 0x00), (1202, 0xFF)]
+
+
+@cocotb.test()
+async def test_uart_late_host(dut):
+    """The library UART's tx (P0) with its host writing TXDATA during the run (isa §4.4 POP, T5-stall):
+    the first word before RUN, the others one at a time, each after the last frame has ended. The
+    POP stalls for each, then takes it in the tick it lands, on an own cycle or the next one. Every
+    other co-sim test writes its host words before RUN, so only a program's last POP stalls, and it
+    never ends."""
+    rep = model(compile_desc(get("uart").build(bit_cycles=P)), Role.P0, (49, 50),
+                host={Role.P0: UART_WORDS[:1]}, late={Role.P0: UART_LATE})
+    ets = rep.trace.engines
+    edges = rep.trace.wire_edges[0]
+    # the model first: every word sent and received, each frame's start bit a few cycles after its
+    # word lands (the POP waited for it), none before
+    assert ets[1].rx == UART_WORDS and ets[0].tx_left == 0 and not ets[0].events
+    assert ets[0].tx_in == [0] + [t for t, _ in UART_LATE]
+    for t, _ in UART_LATE:
+        assert not [e for e in edges if t - 120 < e < t] and 0 < next(e for e in edges if e >= t) - t <= 8
+    await cosim(dut, rep, Role.P0)
 
 
 POLL_PUSHES = [0x1111 * (i + 1) for i in range(8)]  # 8: the RX FIFO's depth, so none overflows
@@ -1599,7 +1669,8 @@ RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12
 SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
 
 
-def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | None = None, start=None):
+def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | None = None, start=None,
+                late: bool = False):
     """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
     before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
@@ -1611,10 +1682,13 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     which takes none) by a peer (i2c: about one in seven); for spi_lead's P1 on even k, one where
     the RTL leaves by its own block instead (it follows the STOP away: no bus exit).
     `role` overrides k mod 3. `start` = (regs, evt, kept): the RTL's engine starts with what an
-    earlier run left, its TX FIFO holding `kept` before this run's words (4 in all)."""
+    earlier run left, its TX FIFO holding `kept` before this run's words (4 in all).
+    `late`: from seed 9000 + 100 k, the RTL as P0 or P1 (k mod 2), its host writing k mod 3 words
+    before RUN and the rest (up to 8 in all) during the run, one at a time, a write's length or
+    up to 200 cycles more apart; only runs where a POP or a src = FIFO step waits for one."""
     from emu.gen.check import FAMILIES, compile_recipe, ran_own_exit
     random_recipe = FAMILIES[family]
-    role = role if role is not None else (Role.P0, Role.P1, Role.MON)[k % 3]
+    role = role if role is not None else (Role.P0, Role.P1)[k % 2] if late else (Role.P0, Role.P1, Role.MON)[k % 3]
     own = family == "spi_lead" and role == Role.P1 and k % 2 == 0
     regs, evt, kept = start or (None, 0, [])
     party = {Role.P0: "a", Role.P1: "b"}.get(role)
@@ -1628,12 +1702,12 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
-    seed = SEED_BASE + (50000 + 1000 * k if lead else 1000 + 100 * k)
+    seed = SEED_BASE + (50000 + 1000 * k if lead else 9000 + 100 * k if late else 1000 + 100 * k)
     while True:
         r = random_recipe(seed)
         if not lead or r.abort is not None:
             img, rejected = compile_recipe(r)
-            if rejected is None and words_needed(r) <= 4:
+            if rejected is None and (k % 3 < words_needed(r) if late else words_needed(r) <= 4):
                 rng = random.Random(seed)
                 r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
                 img, rejected = compile_recipe(r)
@@ -1646,8 +1720,24 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
                          for p in (Role.P0, Role.P1)}
                 if role in words:
                     words[role] = list(kept) + words[role][:4 - len(kept)]
-                rep = model(img, role, peer, host=words, max_ticks=400_000, regs=regs, evt=evt)
-                if not lead or (ran_own_exit(rep.image, rep.trace.engines[0]) if own else bus_exit(rep)):
+                when = []
+                if late:
+                    n = min(words_needed(r), 8)
+                    t = 340 + rng.randrange(64)   # the host's first write starts after its RUN write
+                    for _ in range(k % 3, n):
+                        when.append(t)
+                        t += TX_WRITE_CLK + rng.randrange(200)
+                    ws = [(seed * 7919 + 31 * i) & 0xFFFF for i in range(n)]
+                    words[role], when = ws[:k % 3], list(zip(when, ws[k % 3:]))
+                try:
+                    rep = model(img, role, peer, host=words, max_ticks=400_000, regs=regs, evt=evt,
+                                late={role: when})
+                except ValueError as e:
+                    if not late or "entered its TX FIFO" not in str(e):
+                        raise
+                    rep = None   # its FIFO was full when a word came: a polling host would wait
+                if rep is not None and (rep.trace.engines[0].host_waits if late else not lead or (
+                        ran_own_exit(rep.image, rep.trace.engines[0]) if own else bus_exit(rep))):
                     return r, rep, role
         seed += 1
 
@@ -1840,6 +1930,23 @@ async def test_random_bus_program(dut, k):
     COSIM_RANDOM_BUS sets the count."""
     r, rep, role = random_case(k, "i2c")
     assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role)
+
+
+RANDOM_LATE_RUNS = int(os.environ.get("COSIM_RANDOM_LATE", "1" if GATES else "8"))
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_LATE_RUNS)))
+async def test_random_late_host(dut, k):
+    """A random program (emu/gen's lines family) whose RTL party's host writes its words during
+    the run, one at a time, after 0 to 2 before RUN (`random_case`'s `late`): a POP or a src = FIFO
+    step waits for one (T5-stall keeps the peers' timeline), and the wait, the take and the run after
+    it are compared every cycle, TB, r0-r7 and EVT too. COSIM_RANDOM_LATE sets the count."""
+    r, rep, role = random_case(k, late=True)
+    et = rep.trace.engines[0]
+    assert et.host_waits and rep.late, f"recipe {r.seed}: no wait for the host"
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     await cosim(dut, rep, role)
 
