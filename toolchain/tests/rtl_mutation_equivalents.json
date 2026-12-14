@@ -233,6 +233,22 @@
  },
  {
   "file": "src/engine.v",
+  "line": 1336,
+  "desc": "1'b0 -> 1'b1",
+  "code": "pf_valid <= 1'b0;",
+  "nth": 3,
+  "why": "a start's clear of pf_valid shows only in the next cycle, never an own cycle (ph toggles every cycle), and pf_valid's one reader is bound, which needs own. By the next own cycle the word the start fetched has landed (fetch_d, 2 cycles after the fetch) and set pf_valid in both, or both are blocked or cleared: an abort in the start cycle drops that word (drop_d) and sets abort_pend, which keeps bound low until abort_fetch's word lands and sets pf_valid; an abort in the next cycle clears it; a HALT or ILLEGAL start fetches nothing and sets halt_r, and s0, SOFT_RESET and dbg_rs (which needs ~halt_r) each clear pf_valid before the next start. Not equivalent for formal/fetch's helper invariants (pf_valid -> !fetch_d, halt_r -> !pf_valid, abort_pend -> !pf_valid), which read internal state: a formal stage in the runner would kill it (fresh-context review)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1473,
+  "desc": "> -> >=",
+  "code": "if (m1 >> bi != 17'd0) bkt = (bi > 15) ? 4'd15 : bi[3:0];",
+  "nth": 0,
+  "why": "the two differ only at bi = 15, where both arms give 15 (4'd15, and bi[3:0]) (fresh-context review)"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1528,
   "desc": "1'b0 -> 1'b1",
   "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",

@@ -385,7 +385,7 @@ _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|random_pr
 _LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"
             r"uart_protocol|uart_parity_protocol|lin_protocol|dmx512_\w+|onewire_\w+|mdio_\w+|jtag_\w+|"
             r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|no_invariant_fired)\b")
-_FZ = r"test_cosim\.test_(random_fz_program|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
+_FZ = r"test_cosim\.test_(random_fz_program|fz_auto_tokens|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
 _BOTH = r"test_cosim\.test_(both_engines|random_program_both_engines|no_invariant_fired)\b"
 STAGES = {  # name: (directory under the repo, filter); each runs if the stages before it passed
     "directed": ("test/cosim", _DIRECTED),
