@@ -1,0 +1,71 @@
+name: nightly
+# What a push can't afford (verification's 12-13 asks, #133 items 3 and 5): the slow co-sim test
+# (isa §4.1's 2^22 clamp, COSIM_SLOW) and the random co-sim programs drawn from a new seed each
+# night, so they reach programs the per-push seeds (COSIM_SEED_BASE 0) never draw.
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      seed_base:
+        description: COSIM_SEED_BASE to rerun (blank draws today's)
+        default: ''
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cosim_slow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - uses: ./.github/actions/sim-setup
+
+      - name: Co-sim, slow tests only
+        env:
+          COSIM_SLOW: '1'
+          COCOTB_TEST_FILTER: test_time_clamp
+        run: |
+          cd test/cosim
+          make
+          python -m cocotb_tools.check_results results.xml
+          # a filter that matched nothing would pass with zero tests
+          grep -q 'name="test_time_clamp"' results.xml
+
+      - name: upload test results
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosim-slow-results
+          path: test/cosim/results.xml
+
+  cosim_seeded:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - uses: ./.github/actions/sim-setup
+
+      # one seed base per day, a multiple of 100000 so it never meets the per-push seeds
+      # (each family's offsets stay under 100000); rerun a failure with workflow_dispatch and it
+      - name: Co-sim, random programs from today's seed
+        env:
+          SEED_INPUT: ${{ inputs.seed_base }}
+        run: |
+          base=${SEED_INPUT:-$(( ($(date -u +%s) / 86400 % 20000 + 1) * 100000 ))}
+          echo "COSIM_SEED_BASE=$base" | tee -a "$GITHUB_STEP_SUMMARY"
+          cd test/cosim
+          COSIM_SEED_BASE=$base make
+          python -m cocotb_tools.check_results results.xml
+
+      - name: upload test results
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosim-seeded-results
+          path: test/cosim/results.xml
