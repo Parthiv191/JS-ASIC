@@ -5,8 +5,10 @@ the device at the other end of Pmod JB for `host/bringup.py`'s layer-7 checks
 (`fpga/README.md` 7a–7g; `docs/design/verification.md` §4, F3–F9). It mirrors the device models in
 `fpga/sim/test_bridge.py`. `host/peer.py` drives it from the PC.
 
-Status (12-10): not yet compiled for an AVR or run on a board. The C++ type-checks against stub
-headers for all three chips.
+Status (12-14): compiles for the Uno, the Mega 2560 and the Leonardo (`arduino-cli`, `arduino:avr`).
+On the board with a Mega 2560 (12-12, 12-13): `t` (20 runs in a row), `r`, `u` and `p` (100 in a
+row each) pass their rows (`docs/design/verification.md` §4: F3, F8's UART, F9's pulses). The
+other modes haven't run on a board yet.
 
 The second sketch, `fuzz_target/fuzz_target.ino`, is a device for the chip's fuzz unit to find a
 planted bug in (demo step 13 against real firmware, `fpga/README.md` 7h). It runs the four state
@@ -15,8 +17,9 @@ a ready line, so the chip's corpus can be checked against the model's. Its heade
 SCK, MOSI, MISO and CS on JB pins 1–4 and RDY on JB pin 7, with MISO and RDY (the sketch's
 outputs) through dividers as below. Upload it, pick the
 device over USB serial at 115200 (`u`, `l`, `h`, `m`; `?` prints its frames, finds and hangs),
-then run `python host/bringup.py --port COM5 campaign-external --device hang`. Status (12-11): not
-yet compiled; `fpga/sim` runs the layer against a model of it.
+then run `python host/bringup.py --port COM5 campaign-external --device hang`. Status (12-14): compiles
+for the Uno, the Mega 2560 and the Leonardo; not yet run on a board. `fpga/sim` runs the layer
+against a model of it.
 
 ## Use
 

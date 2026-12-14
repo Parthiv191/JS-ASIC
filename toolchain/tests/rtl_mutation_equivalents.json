@@ -169,11 +169,67 @@
  },
  {
   "file": "src/engine.v",
+  "line": 1181,
+  "desc": "del: pop_wait <= 1'b0;",
+  "code": "pop_wait <= 1'b0;",
+  "nth": 0,
+  "why": "the stopped branch's clear: pop_wait's readers (bound, pop_done) need running, and no port shows it; s0 clears it again (line 1214) before the first running cycle, and in the cycle between RUN rising and engine 1's s0 nothing sets it (pop_st needs a start)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1186,
+  "desc": "del: cand_v <= 1'b0;",
+  "code": "cand_v   <= 1'b0;",
+  "nth": 0,
+  "why": "the stopped branch's clear: cand_v's readers are conf_old (needs detects, which needs running) and the candidate update at lines 1370-1373; in engine 1's cycle between RUN rising and s0, a stale cand_v only adds 1 to cand_n, which is read only under cand_v and set to 1 with it (line 1373); s0 clears cand_v (line 1210). formal/bus asserts cand_v each cycle, stopped ones included, and would flag it; no pin or register can"
+ },
+ {
+  "file": "src/engine.v",
   "line": 1187,
   "desc": "del: lg_v2 <= 1'b0;",
   "code": "lg_v1 <= 1'b0; lg_v2 <= 1'b0; gate_on <= 1'b0; cand_v <= 1'b0;",
   "nth": 0,
   "why": "lg_v2 outlives the SOFT_RESET cycle by one cycle, which takes the !run branch (SOFT_RESET clears RUN) and clears it; a release then (lg_relp) reaches only drv_low and drv_high, which that branch clears too; its other reader is a formal cover"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1201,
+  "desc": "24'sd1 -> 24'sd2",
+  "code": "start_age <= 24'sd1;",
+  "nth": 0,
+  "why": "the stopped branch's value: start_age is read only under c_on (a followed COND START, lines 699 and 704) and by its own update; c_on is 0 while stopped and in engine 1's cycle before s0 (st needs running, busy is cleared), where tick and conf are 0 too, so it holds until s0 sets 1 (line 1211). formal/bus asserts the ages each cycle and would flag it; no pin or register can"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1202,
+  "desc": "24'sd1 -> 24'sd0",
+  "code": "stop_age  <= 24'sd1;",
+  "nth": 0,
+  "why": "as start_age's (line 1201): stop_age is read only under c_on (a followed COND STOP) and by its own update; s0 sets it to 1 (line 1212) before either can run. formal/bus would flag it; no pin or register can"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1214,
+  "desc": "del: pop_wait <= 1'b0;",
+  "code": "pop_wait <= 1'b0;",
+  "nth": 1,
+  "why": "started falls only through reset, SOFT_RESET or the stopped branch, and each clears pop_wait; only pop_st sets it, which needs a start, which needs started: so at s0 pop_wait is already 0"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1225,
+  "desc": "del: anc_age <= 24'sd1;",
+  "code": "anc_age  <= 24'sd1;     // anchor = 0",
+  "nth": 0,
+  "why": "s0's anchor repeats the stopped branch's (line 1195), and a stopped cycle always comes first: the cycle of the RUN write itself has run_eff 0 (RUN and SOFT_RESET are separate host bytes, 0x04 and 0x05), and reset's 0 or SOFT_RESET's untouched value is set to 1 there; engine 0's s0 is the first cycle with run_eff 1, and engine 1's one cycle before it has anc_upd 0 (needs c_on) and tick 0 (needs running)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1283,
+  "desc": "del: drv_high <= drv_high & ~lg_relp;",
+  "code": "drv_high <= drv_high & ~lg_relp;",
+  "nth": 0,
+  "why": "the let-go's release of the high drive: lg_relp holds only OD lines' pins (lg_p1/lg_p2 through lg_v1/lg_v2, s_pin/s_pin2 through lg_n1/lg_n2, each with its own line's OD bit), and drv_high is set only by a push-pull drive or init_high for push-pull lines, one line per pin (isa §2); a drive in the release cycle comes after this line and wins in both, and RUN 0, SOFT_RESET, s0, HALT and abort clear the let-go. It shows only if the host moves a push-pull clock line onto the let-go's pin under DBG_HALT, which architecture §5 makes unspecified (decisions 12-14; fresh-context review)"
  },
  {
   "file": "src/engine.v",
@@ -190,5 +246,21 @@
   "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",
   "nth": 0,
   "why": "g_nofz's fz_cmd reaches nothing: engine 1's fuzz outputs are unconnected in project.v, and engine 0 builds g_nofz only with FUZZ = 0, where project.v has no fuzz unit to take it"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 0,
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n1 = 1, which can't be: lg_v2 means this engine owns data2 of the one OD lane (R1-od-lane), lg_n1 that it owns an XFER on an OD data line, so on that same lane, and R1-owner's duplex clause makes a duplex step's owner the party that doesn't own data2. Every other lane is push-pull, so lg_n1 = 0 there"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 1,
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n2 = 1, which can't be: lg_n2 needs this engine to have launched on data2 in the new step (engine.v's dv_nx || launch with c_mine2), and that drive (lg_x2, or lg_xn2 in the old entry's lg_rq cycle) clears lg_v2 before the entry lands; lg_p2 is the one OD lane's data2 pin (R1-od-lane), and nothing else sets lg_v2 in between. test_od_letgo's dx_to holds data2 through a timeout that launched nothing (no new entry)"
  }
 ]
