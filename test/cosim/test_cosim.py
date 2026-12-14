@@ -732,8 +732,11 @@ SPI_PER = [0x5A, 0xC3]
 async def test_spi_protocol(dut, role, mode):
     """The library SPI (emu/protocols/spi.py), one 2-byte frame in each mode, as ctl, per and mon
     against peers 2% slow: the SELECT bus, the gated MISO and duplex XFERs from and to the FIFOs.
-    Every role pushes (MISO << 8) | MOSI. MON samples both data lines, the second on tr_sample2."""
+    Every role pushes (MISO << 8) | MOSI. MON samples both data lines, the second on tr_sample2.
+    MISO is on pin 7, the last pin a deselect's gate must release."""
     img = compile_desc(get("spi").build(cpol=mode[0], cpha=mode[1], words=2))
+    assert len(img.lines) < 8 and all(ln.pin is None for ln in img.lines)   # line i on pin i
+    img = replace(img, lines=[replace(ln, pin=7) if ln.name == "miso" else ln for ln in img.lines])
     rep = model(img, role, (49, 50), host={Role.P0: SPI_CTL, Role.P1: SPI_PER})
     et = rep.trace.engines[0]
     assert et.rx == [0x5AA4, 0xC33C] and et.tx_left == 0 and not et.events
@@ -1294,7 +1297,12 @@ def letgo_img(case: str):
             d.hold(y, 0, owner="b", prof=d.profile("Y", nom=0))
     d.cond("fall", x, owner="a", prof=wait)
     d.halt()
-    return compile_desc(d, check_timing=False)
+    img = compile_desc(d, check_timing=False)
+    if case == "dxnow":   # y on pin 0, where a let-go released at once must leave nothing pending
+        pins = {ln.name: i if ln.pin is None else ln.pin for i, ln in enumerate(img.lines)}
+        pins["y"], pins["sck"] = pins["sck"], pins["y"]
+        img = replace(img, lines=[replace(ln, pin=pins[ln.name]) for ln in img.lines])
+    return img
 
 
 def low_runs(drives, line: int) -> list[tuple[int, int]]:
@@ -1318,10 +1326,13 @@ async def test_od_letgo(dut, case):
     release counts ldelay - 3 from completion. `to_hi`: a timeout with the clock idle at its launch
     level (cpol 1, cpha 0), held until a real rise, not released at once. `dx1`: a duplex lane, both
     lines OD, its second line held from one XFER into the next; `dx_to`: held through the next
-    XFER's timeout, which launched nothing and so takes no let-go, until a clocks. `dxnow`: a let-go released at completion (ldelay 0) in the cycle b drives
-    another line. No co-sim test had an OD let-go on a cpha 0 lane, ldelay over 3, a follower's
-    timeout or a duplex OD lane: RTL mutation testing left six of the tracker's mutants alive; this
-    kills four, and the other two are equivalent (rtl_mutation_equivalents.json)."""
+    XFER's timeout, which launched nothing and so takes no let-go, until a clocks. `dxnow`: a let-go
+    released at completion (ldelay 0) in the cycle b drives another line, y, which it then holds low
+    on pin 0: a let-go released at once leaves nothing pending, so no later release reaches pin 0
+    (the reset value of the tracker's second pin). No co-sim test had an OD let-go on a cpha 0 lane,
+    ldelay over 3, a follower's timeout or a duplex OD lane: RTL mutation testing left six of the
+    tracker's mutants alive; this kills four, and the other two are equivalent
+    (rtl_mutation_equivalents.json). Round 5 (12-14) moved y to pin 0 for a seventh."""
     img = letgo_img(case)
     rep = model(img, Role.P1)
     et = rep.trace.engines[0]
@@ -1587,6 +1598,59 @@ async def test_random_fz_program(dut, k):
     st = unit.stats
     dut._log.info(f"recipe {r.seed} ({role.name} fuzzes): {st.iterations} fz.next, {unit.findings_count} findings, "
                   f"{st.evictions} evictions, events {unit.events:#x}, {len(unit.tokens)} tokens last")
+
+
+def fz_tokens_img():
+    """b fuzzes: fz.next, then a's 9-bit UART frame (value 0x1A5) and a duplex XFER (a the clock
+    and data owner, sending 0xC3; b data2's, sending 0x5A), and HALT with the unit still armed."""
+    d = Description("tk", parties=("a", "b"))
+    tx = d.line("tx", owner="a", idle=1)
+    sck = d.line("sck", owner="a", idle=0)
+    mosi = d.line("mosi", owner="a", idle=1)
+    miso = d.line("miso", owner="b", idle=1)
+    lane = d.lane("L", mosi, clk=sck, cpol=0, cpha=1, data2=miso)
+    s = slack(P, 20000)
+    bit = d.profile("BIT", nom=P, min=P - s, max=P + s)
+    with d.only("a"):
+        d.li("r1", 0x1A5)
+        d.li("r2", 0xC3)
+    with d.only("b"):
+        d.li("r2", 0x5A)
+        d.fz_next("r3")
+    with d.only("a"):
+        d.raw_delay(120)
+    d.cond("fall", tx, owner="a", prof=d.profile("W", nom=10, min=0, max=INF))
+    d.hold(tx, 0, owner="a", prof=bit)
+    d.xfer(9, tx, owner="a", prof=bit, src="r1", dst="r4")
+    d.hold(tx, 1, owner="a", prof=bit)
+    d.xfer(8, lane, owner="a", prof=d.profile("HALF", nom=10, min=0, max=40), src="r2", dst="r5")
+    d.halt()
+    return compile_desc(d)
+
+
+@cocotb.test(skip=GATES)
+async def test_fz_auto_tokens(dut):
+    """isa §4.6's auto-tokens where the random FZ programs don't go: a followed XFER of 9 bits (two
+    tokens; the 12 random FZ cases' 9-bit frames are all the fuzzing party's own, which give none,
+    and 10 bits would not tell a cut at 9 from one at 10) and a duplex lane. Run A,
+    the RTL as b: fz.next, a's 9-bit frame, then the duplex XFER, where b follows the data line only;
+    it halts armed. Run B, no reset, the same image with the RTL as MON: the unit is still armed, so
+    MON's steps give tokens too, and on the duplex lane it follows both lines (two tokens, the only
+    case where a duplex step gives two: a party follows one line, as R1-owner gives data2 to the
+    other party). Then the unit against the model's, the fingerprint included. RTL mutation testing
+    left both counts unchecked (a 9-bit XFER's second token, a duplex MON's two)."""
+    from emu.fuzz.unit import FuzzConfig
+    img = fz_tokens_img()
+    cfg, seeds = FuzzConfig(seed=0xACE1, length=1), {0: (bytes([0xA4]), 15, False)}
+    unit = fz.model_unit(cfg, seeds)
+    rep_a = model(img, Role.P1, fuzz=unit)
+    ea, n = rep_a.trace.engines[0], len(unit.tokens)
+    assert unit.armed and unit.tokens[1:] == [0xA5, 0x01, 0xC3], unit.tokens   # the COND's latency first
+    rep_b = model(img, Role.MON, fuzz=unit, regs=tuple(ea.regs), evt=ea.evt)
+    assert unit.armed and unit.tokens[n + 1:] == [0xA5, 0x01, 0xC3, 0x5A], unit.tokens[n:]
+    await cosim(dut, rep_a, Role.P1, before_run=lambda host: fz.setup(host, cfg, seeds))
+    await cosim(dut, rep_b, Role.MON, fresh=False, sample2=True,
+                after_run=lambda host: fz.compare(dut, host, unit, GATES))
 
 
 @cocotb.test()
