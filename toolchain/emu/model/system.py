@@ -66,6 +66,8 @@ class EngineTrace:
     regs: list[int] = field(default_factory=list)  # r0-r7 at the end of the run
     tbs: list[tuple[int, int]] = field(default_factory=list)  # (ticks run, tb) from 0 and at each
     #     change: the tb a host reading TB sees once that many ticks have run (a RUN stop shows it)
+    reg_log: list[tuple[int, tuple[int, ...]]] = field(default_factory=list)  # (ticks run, r0-r7), as tbs
+    evt_log: list[tuple[int, int]] = field(default_factory=list)  # (ticks run, the event register), as tbs
 
     @property
     def violations(self) -> list[Event]:
@@ -137,6 +139,8 @@ class System:
         drives: list[list[tuple[int | None, ...]]] = [[] for _ in self.engines]
         tick = 0
         tbs = [[(0, e.tb)] for e in self.engines]
+        reg_log = [[(0, tuple(e.regs))] for e in self.engines]
+        evt_log = [[(0, e.evt)] for e in self.engines]
         while tick < max_ticks:
             if self._pushes:
                 due = [p for p in self._pushes if p[0] <= tick]
@@ -171,9 +175,13 @@ class System:
                     self._cycle_tick[i].append(tick)
                     started[i] = True
             tick += 1
-            for log, e in zip(tbs, self.engines):
-                if e.tb != log[-1][1]:
-                    log.append((tick, e.tb))
+            for i, e in enumerate(self.engines):
+                if e.tb != tbs[i][-1][1]:
+                    tbs[i].append((tick, e.tb))
+                if tuple(e.regs) != reg_log[i][-1][1]:
+                    reg_log[i].append((tick, tuple(e.regs)))
+                if e.evt != evt_log[i][-1][1]:
+                    evt_log[i].append((tick, e.evt))
             # `>`: the tick a glitch ends puts the line back, and the engines must see it
             if (stop_when_quiescent and all(started) and not self._pushes and tick > last_glitch
                     and tick - last_edge > settle and all(e.idle for e in self.engines)):
@@ -190,7 +198,8 @@ class System:
                             e.halted, e.idle,
                             len(e.tx) + len(self._backlog[i]) + sum(len(p[2]) for p in self._pushes if p[1] == i),
                             self._cycle_tick[i], e.starts, bus_events=e.bus_events, evt=e.evt,
-                            halt_cycle=e.halt_cycle, drives=drives[i], regs=list(e.regs), tbs=tbs[i])
+                            halt_cycle=e.halt_cycle, drives=drives[i], regs=list(e.regs), tbs=tbs[i],
+                            reg_log=reg_log[i], evt_log=evt_log[i])
                 for i, e in enumerate(self.engines)
             ],
             wire_edges=edges,

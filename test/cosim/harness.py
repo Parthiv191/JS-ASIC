@@ -99,16 +99,9 @@ def tb_seen(tb: int, now: int) -> int:
     return max(tb, now - TIME_CLAMP) & MASK24
 
 
-def _check_tb(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
-    """Engine `c`'s TB at every tick up to `upto`, as the host would read it (architecture §4),
-    against the model's `tb` after that many ticks (`tb_seen`): what a RUN stop there would show
-    (decisions 12-04), checked at every tick of every run, not only where a stop lands. The two logs
-    hold each value from its tick on, from RUN's first cycle (tick 0; engine 1's NOW is the tick
-    less 1, isa §4.0, so tick 1 for it)."""
-    et = rep.trace.engines[rep.engine if c == 0 else rep.engine1]
-    h = et.halt_cycle
-    want = et.tbs
-    got = mon.tbs if c == 0 else mon.tbs1
+def _walk(want: list, got: list, upto: int, c: int):
+    """(tick, the model's value, the RTL's) at each tick where either log changes, from tick `c` up
+    to `upto`: each log holds a value from its tick on."""
     ticks = sorted({t for t, _ in want} | {t for t, _ in got})
     wi = gi = 0
     for t in ticks:
@@ -120,12 +113,35 @@ def _check_tb(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
             gi += 1
         if t < c or not got or got[gi][0] > t:
             continue
+        yield t, want[wi][1], got[gi][1]
+
+
+def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
+    """Engine `c`'s TB, r0-r7 and EVT at every tick up to `upto`, as the host would read them
+    (architecture §4), against the model's after that many ticks: what a RUN stop there would show
+    (decisions 12-04), checked at every tick of every run, not only where a stop lands. TB through
+    `tb_seen`; r0-r7 with the write in flight and EVT with its late bits, both of which land at the
+    end of the cycle (a stop lands them in its first stopped cycle). From RUN's first cycle (tick 0;
+    engine 1's NOW is the tick less 1, isa §4.0, so tick 1 for it)."""
+    et = rep.trace.engines[rep.engine if c == 0 else rep.engine1]
+    h = et.halt_cycle
+
+    def fail(what: str, t: int) -> None:
+        pc = next((p for p, n in reversed(et.starts) if n <= t - c - 1), 0)   # set in its last cycle
+        raise CosimMismatch(f"{'engine 1: ' if c else ''}{what} at tick {t} (a RUN stop there would show "
+                            f"it), in the instruction that started last:\n" + "\n".join(_source(rep, {pc})))
+    for t, w, g in _walk(et.tbs, mon.tbs if c == 0 else mon.tbs1, upto, c):
         now = t - c
-        w = tb_seen(want[wi][1], now if h is None else min(now, h))
-        if w != got[gi][1]:
-            pc = next((p for p, n in reversed(et.starts) if n <= now - 1), 0)   # set in its last cycle
-            raise CosimMismatch(f"{'engine 1: ' if c else ''}TB at tick {t}: {got[gi][1]:#x}, the model {w:#x} (a RUN stop there "
-                                f"would show it), in the instruction that started last:\n" + "\n".join(_source(rep, {pc})))
+        w = tb_seen(w, now if h is None else min(now, h))
+        if w != g:
+            fail(f"TB {g:#x}, the model {w:#x},", t)
+    for t, w, g in _walk(et.reg_log, mon.regs if c == 0 else mon.regs1, upto, c):
+        if w != g:
+            i = next(i for i in range(len(w)) if w[i] != g[i])
+            fail(f"r{i} {g[i]:#06x}, the model {w[i]:#06x},", t)
+    for t, w, g in _walk(et.evt_log, mon.evts if c == 0 else mon.evts1, upto, c):
+        if w != g:
+            fail(f"EVT {g:#04x}, the model {w:#04x},", t)
 
 
 def _check_build(dut) -> None:
@@ -224,7 +240,7 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
                          f"(HALT {et_full.halt_cycle}, {rep.trace.ticks} ticks)")
     c = cut(rep, end)
     if not GATES:
-        _check_tb(mon, rep, end)
+        _check_state(mon, rep, end)
         m = compare(expected(c.trace, rep.engine), mon.pulses)
         if m is not None:
             raise CosimMismatch(f"after a RUN stop at tick {end}:\n" + report(m, rep), m)
@@ -351,7 +367,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     _check_alignment(mon)
     if not GATES:
         for c in range(len(ets)):
-            _check_tb(mon, rep, rep.trace.ticks, c)
+            _check_state(mon, rep, rep.trace.ticks, c)
         for c, exp in enumerate((rep.expected, rep.expected1)[:len(ets)]):
             m = compare(exp, mon.pulses_of[c])
             if m is not None:

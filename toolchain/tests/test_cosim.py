@@ -212,6 +212,31 @@ def test_cut_is_the_run_up_to_a_tick():
     assert pushes == 2
 
 
+@pytest.mark.parametrize("family, seed, role", [("lines", 1001, Role.P0), ("i2c", 2009, Role.MON)])
+def test_the_per_tick_logs_are_what_a_stop_there_shows(family, seed, role):
+    """EngineTrace's tbs, reg_log and evt_log hold, at every tick t, the tb, r0-r7 and event
+    register of the run cut after t ticks: what co-sim compares the RTL with each cycle. Checked
+    at each change and the ticks either side, on a random lines program that writes 13 register
+    values, and an I2C one whose monitor's bus detector sets event bits."""
+    from emu.gen.check import FAMILIES, compile_recipe
+    img, rejected = compile_recipe(FAMILIES[family](seed))
+    assert rejected is None
+    words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)] for p in (Role.P0, Role.P1)}
+    specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
+    rep = replay(specs, 0, tx={i: words[s.role] for i, s in enumerate(specs) if s.role != Role.MON})
+    full = rep.trace.engines[0]
+
+    def held(log, t):
+        return [v for k, v in log if k <= t][-1]
+    assert len(full.reg_log) > 2 and len(full.tbs) > 2 and (len(full.evt_log) > 2 or family == "lines")
+    changes = {k for log in (full.reg_log, full.evt_log, full.tbs) for k, _ in log}
+    for t in sorted({t + d for t in changes for d in (-1, 0, 1)} & set(range(1, rep.trace.ticks + 1))):
+        c = cut(rep, t)
+        et = c.trace.engines[0]
+        assert (held(full.reg_log, t), held(full.evt_log, t), held(full.tbs, t)) == (tuple(et.regs), et.evt, c.tb), t
+    assert full.reg_log[-1][1] == tuple(full.regs) and full.evt_log[-1][1] == full.evt
+
+
 def test_cut_rejects_a_fuzz_unit_and_a_tick_past_the_run():
     from emu.fuzz.unit import FuzzUnit
     rep = _uart_replay()
