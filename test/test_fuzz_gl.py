@@ -498,8 +498,8 @@ async def test_fuzz_gl_read_busy(dut, reg):
     """STAGE_DATA (byte x % 8) or FINDING[0] (byte x % 4) read while the unit runs an fz.next and an
     fz.end, the read's start swept over 140 cycles across both ops. A read that collides with the
     unit's own column 2 access is refused (§7.2 #19, decided by verification on #100): it sets
-    host_err and returns the host path's last column 2 word (SENTINEL, read just before each
-    probe). Every other read sets no host_err (a read-ahead that collides doesn't either, as the
+    host_err and returns 0 for FINDING (architecture §4 rule 8) or, for STAGE_DATA, the host path's
+    last column 2 word (SENTINEL, read just before each probe). Every other read sets no host_err (a read-ahead that collides doesn't either, as the
     host never gets that byte) and returns what the register held before the probe or after it;
     a STAGE_DATA read in fz.next may also return a byte of the message mid-mutation (when the
     last fz.end saved nothing, fz.next rewrites staging's buffer in place), but never SENTINEL's.
@@ -545,9 +545,10 @@ async def test_fuzz_gl_read_busy(dut, reg):
         after = await read(x)   # with the unit idle: the retry, after a refusal
         assert not await host_err(), f"offset {x}: a read with the unit idle set host_err"
         changed += before != after
-        if err:
-            assert got == SENTINEL & 0xFF, \
-                f"offset {x}: host_err, but the read returned {got:#04x}, not the last column 2 word: a read-ahead set it"
+        if err:   # a refused FINDING reads 0 (architecture §4 rule 8), STAGE_DATA the last column 2 word
+            want = SENTINEL & 0xFF if reg == "stage" else 0
+            assert got == want, \
+                f"offset {x}: host_err, but the read returned {got:#04x}, not {want:#04x}: a read-ahead set it"
         elif got not in (before, after):
             assert reg == "stage" and got != SENTINEL & 0xFF, \
                 f"offset {x}: read {got:#04x} with no host_err (before {before:#04x}, after {after:#04x})"

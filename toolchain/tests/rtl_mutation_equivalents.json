@@ -190,5 +190,21 @@
   "code": "assign fz_cmd_v = 1'b0; assign fz_cmd = 2'd0; assign fz_tok = 8'h0; assign fz_pop = 1'b0;",
   "nth": 0,
   "why": "g_nofz's fz_cmd reaches nothing: engine 1's fuzz outputs are unconnected in project.v, and engine 0 builds g_nofz only with FUZZ = 0, where project.v has no fuzz unit to take it"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 0,
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n1 = 1, which can't be: lg_v2 means this engine owns data2 of the one OD lane (R1-od-lane), lg_n1 that it owns an XFER on an OD data line, so on that same lane, and R1-owner's duplex clause makes a duplex step's owner the party that doesn't own data2. Every other lane is push-pull, so lg_n1 = 0 there"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1039,
+  "desc": "== -> !=",
+  "code": "wire lg_go2 = lg_v2 & ~lg_x2 & (lg_rel | (lg_new & ~(lg_n1 && s_pin == lg_p2) & ~(lg_n2 && s_pin2 == lg_p2)));",
+  "nth": 1,
+  "why": "only matters at lg_new with lg_v2 = 1 and lg_n2 = 1, which can't be: lg_n2 needs this engine to have launched on data2 in the new step (engine.v's dv_nx || launch with c_mine2), and that drive (lg_x2, or lg_xn2 in the old entry's lg_rq cycle) clears lg_v2 before the entry lands; lg_p2 is the one OD lane's data2 pin (R1-od-lane), and nothing else sets lg_v2 in between. test_od_letgo's dx_to holds data2 through a timeout that launched nothing (no new entry)"
  }
 ]

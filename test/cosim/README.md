@@ -187,6 +187,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | raw evt | rx | TIMEOUT and LEVEL set their `evt` bits; RAW EVT reads `evt`, then clears the masked bits |
 | od readback | tx, rx | on an OD line a glitch over a released 1 reaches `dst` in every role; the owner completes on its last readback |
 | od release | rx | HALT and an abort release the OD lines and keep the PP drives, with the lines on pins 5, 2 and 6. It found the unused-slot collision that #24 fixes. |
+| od letgo | rx | isa §4.3's OD let-go, the RTL driving OD data on the other party's clock: released ldelay after its last edge on a cpha 0 lane (ldelay 6, past EDGE_LAT); after a timeout with the clock idle at its launch level, held until a real launching edge; a duplex lane with both lines OD, its second line held from one XFER into the next and through a timeout; a release at completion (ldelay 0) in the cycle the RTL drives another line |
 | time clamp | tx | after a gap of about 4.2 M cycles, `tb` trails `now` by 2^22 (slow: `COSIM_SLOW=1`) |
 | illegal | P0 | a reserved code halts as ILLEGAL |
 | raw delay 0 | P0 | RAW DELAY 0 takes `U`, as RAW DELAY 1 does (isa §4.1; raw words: the compiler doesn't emit 0), seen in when ACT falls |
