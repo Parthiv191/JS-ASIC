@@ -165,7 +165,7 @@ DBG_HALT):
 | FZ_MODE | bit 0 wire mode; bits [2:1] the bitmap size, 1K << size. Size 3 (8K) acts as 4K, since column 2 holds 4K bits with 32 slots |
 | LFSR_SEED | a byte write loads its half of `{seed, ~seed}` straight into the LFSR; a read returns the LFSR's top half, so it shows the live state |
 | FINDING[k] | finding n (from 0) is FINDING[n & 1]; the newest is FINDING[(FINDINGS_COUNT − 1) & 1]. Bytes 0–1 the iteration, byte 2 the slot (0x3F: none), byte 3 [1:0] the kind (1 new, 2 hang, 3 hang not saved) |
-| FINDING, STAGE_DATA reads | served from column 2. A read that collides with the unit's own access while engine 0 runs is refused: it sets `host_err`, and the host retries. A FINDING whose low byte's read lost the port reads 0 (its higher bytes too, by the snapshot rule). With `MEM2_MODE` = 1 both read 0 and set nothing: column 2 holds capture records then |
+| FINDING, STAGE_DATA reads | served from column 2. A read that collides with the unit's own access while engine 0 runs is refused: it sets `host_err`, and the host retries. A FINDING whose low byte's read lost the port reads 0 (its higher bytes too, by the snapshot rule). A refused STAGE_DATA read returns the host path's previous column 2 word (`bus-fuzzer.md` §7.2 #19); its `host_err` marks it. With `MEM2_MODE` = 1 both read 0 and set nothing: column 2 holds capture records then |
 | SLOT_META | write-only, at SLOT_SEL: 0x18 the length [5:0], then 0x19 the key (bit 4 pinned, [3:0] energy), which makes the unit rescan for the slot to evict. Dropped while the unit is busy or `MEM2_MODE` = 1. Read the metadata from column 2 (§3) |
 
 An image's table and program bytes come from the toolchain: `Image.host_writes()` in
