@@ -20,6 +20,10 @@ for `src = FZ`. Here the same devices run as the chip runs them:
 replaced by a probe that stages the given message and records what reaches the unit), and
 `run` drives the model's `FuzzUnit` from it: the whole campaign at stage 1's speed. A test
 checks it against the looping image run whole on the model, with the real unit attached.
+
+`build(external=True)` is campaign-external's image: the device is a microcontroller outside the
+chip (fpga/arduino/fuzz_target, the same state machines), so only engine 0 runs it, as ctrl, on
+Pmod JB. Its SCK and RDY bound suit the microcontroller (`EXT_*`), and its dev party is a stub.
 """
 from __future__ import annotations
 
@@ -37,6 +41,12 @@ from .unit import ENERGY_MAX, SLOTS, FuzzConfig, FuzzUnit
 
 ITER_REG = "r6"
 HANG_MARGIN = 64        # the stall past ctrl's RDY timeout, and ctrl's wait past the stall
+# A device outside the chip (fpga/arduino/fuzz_target): SCK 1 MHz, which an AVR in SPI peripheral
+# mode takes with room (fosc/4 at most); a hang is no RDY within 1 ms; after one, ctrl raises CS
+# 10 us on, which resets the device.
+EXT_HALF = 20
+EXT_RDY_MAX = 40_000
+EXT_RECOVER = 400
 
 
 @dataclass(frozen=True)
@@ -45,9 +55,14 @@ class Timing:
     rdy_max: int        # ctrl's RDY timeout (the profile's max)
     hang: int           # the stalled device's delay before RDY
     recover: int        # ctrl's wait at abort_pc before it raises CS
+    half: int = H       # SCK's half period
 
 
-def timing(dev: TableDevice) -> Timing:
+def timing(dev: TableDevice, external: bool = False) -> Timing:
+    if external:
+        # RDY's nominal is a half period, as for the on-chip devices that answer at once; only
+        # its bound matters to ctrl. No stall: a hang is the real device's, in the sketch.
+        return Timing(EXT_HALF, EXT_RDY_MAX, 0, EXT_RECOVER, half=EXT_HALF)
     if dev.delay:
         nom, mx = H, LEAK_RDY_MAX
     else:
@@ -57,11 +72,18 @@ def timing(dev: TableDevice) -> Timing:
     return Timing(nom, mx, hang, hang + HANG_MARGIN)
 
 
-def build(dev: TableDevice, iters: int, ppm: int = 20000) -> Description:
-    """The looping campaign image for `dev`: `iters` iterations, then ctrl halts."""
+def build(dev: TableDevice, iters: int, ppm: int = 20000, external: bool = False) -> Description:
+    """The looping campaign image for `dev`: `iters` iterations, then ctrl halts. `external`: the
+    device is outside the chip (fpga/arduino/fuzz_target, on JB pins 1-4 and 7 as IO0-IO4), so
+    only engine 0 runs the image: SCK 1 MHz, a 1 ms RDY timeout, and the dev party a stub that
+    replies 0 (the real device's behaviour is the sketch's, the same state machines)."""
     if not 1 <= iters < 0xFFFF:
         raise ValueError("iters must be 1..65534 (r6 counts them)")
-    t = timing(dev)
+    if external and dev.length % 2:
+        # the frame would end with RDY high, and ctrl's wait for its fall has no bound
+        raise ValueError("an external device's length must be even")
+    t = timing(dev, external)
+    h = t.half
     d = Description(f"{dev.name}_loop", parties=("ctrl", "dev"), tolerance_ppm=ppm)
     sck = d.line("sck", owner="ctrl", idle=0)
     mosi = d.line("mosi", owner="ctrl", idle=0)
@@ -69,9 +91,9 @@ def build(dev: TableDevice, iters: int, ppm: int = 20000) -> Description:
     cs = d.line("cs", owner="ctrl", idle=1)
     rdy = d.line("rdy", owner="dev", idle=0)
     d.bus("select", cs)
-    half = d.profile("HALF", nom=H, min=max(1, H - slack(H, ppm)), max=INF)
-    su = d.profile("CS_SU", nom=2 * H)
-    wait = d.profile("WAIT", nom=H, min=0, max=INF)
+    half = d.profile("HALF", nom=h, min=max(1, h - slack(h, ppm)), max=INF)
+    su = d.profile("CS_SU", nom=2 * h)
+    wait = d.profile("WAIT", nom=h, min=0, max=INF)
     rp = d.profile("RDY", nom=t.rdy_nom, min=1, max=t.rdy_max)
     out_l = d.lane("out", data=mosi, clk=sck)
     in_l = d.lane("in", data=miso, clk=sck)
@@ -100,7 +122,10 @@ def build(dev: TableDevice, iters: int, ppm: int = 20000) -> Description:
     for i in range(dev.length):
         d.xfer(8, out_l, owner="ctrl", prof=half, src="fz", dst="r1", msb_first=True, abort=True)
         with d.only("dev"):
-            dev._logic(d, i, stall=t.hang)
+            if external:
+                d.li("r4", 0)
+            else:
+                dev._logic(d, i, stall=t.hang)
         d.cond("rise" if i % 2 == 0 else "fall", rdy, owner="dev", prof=rp, abort=True)
         d.xfer(8, in_l, owner="dev", prof=half, src="r4", dst="r5", msb_first=True, abort=True)
     d.cond("stop", owner="ctrl", prof=wait)
@@ -112,12 +137,13 @@ def build(dev: TableDevice, iters: int, ppm: int = 20000) -> Description:
     return d
 
 
-def compile_loop(dev: TableDevice, iters: int, ppm: int = 20000) -> Image:
+def compile_loop(dev: TableDevice, iters: int, ppm: int = 20000, external: bool = False) -> Image:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         # a device that is late by design (delays, stalls) is compiled without the T rules, as
-        # in stage 1: they would rightly flag its OVERRUN
-        return compile_desc(build(dev, iters, ppm), check_timing=not (dev.delay or dev.halt))
+        # in stage 1: they would rightly flag its OVERRUN. An external one is a stub here.
+        return compile_desc(build(dev, iters, ppm, external),
+                            check_timing=external or not (dev.delay or dev.halt))
 
 
 # ---- the model: the whole loop, and the oracle ------------------------------------------
