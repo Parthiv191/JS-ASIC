@@ -100,9 +100,11 @@ def detours(run, resolved, pdk_from):
             x, y, d = ports[name]
             return x, y, f"PIN {name}" if d == "INPUT" else None
         cell, x, y, orient = comps[inst]
+        if orient not in flip:
+            raise ValueError(f"{inst} is placed {orient}: only N, S, FN and FS are read")
         w, h, pins = cells.get(cell, (0, 0, {}))
         d, px, py = pins.get(name, ("", 0, 0))
-        px, py = flip.get(orient, flip["N"])(w, h, px, py)
+        px, py = flip[orient](w, h, px, py)
         return x + px, y + py, cell if d == "OUTPUT" else None
 
     rows = []
@@ -120,7 +122,10 @@ def detours(run, resolved, pdk_from):
                     routed += abs(nx - x) + abs(ny - y)
                 x, y = nx, ny
         routed /= dbu
-        at = [pin(*c) for c in conns]
+        try:
+            at = [pin(*c) for c in conns]
+        except KeyError:  # a connection to an unplaced component: skip the net, not the table
+            continue
         hpwl = max(p[0] for p in at) - min(p[0] for p in at) + max(p[1] for p in at) - min(p[1] for p in at)
         if routed - hpwl > DETOUR:
             drivers = [p[2] for p in at if p[2]]
@@ -204,8 +209,9 @@ def main():
         if md[-1].startswith("|---"):
             md.append("| none | | | | | |")
     except Exception as e:  # a report only: the table says why it is empty
-        md.append(f"| n/a | could not read the routes: {e!r} | | | | |")
-        print(f"::warning title=Sign-off headroom::detour census failed: {e!r}")
+        why = f"{type(e).__name__}: {e}"  # an OSError's str keeps the file name
+        md.append(f"| n/a | could not read the routes: {why} | | | | |")
+        print(f"::warning title=Sign-off headroom::detour census failed: {why}")
     text = "\n".join(md) + "\n"
     print(text)
     if len(sys.argv) > 2:
