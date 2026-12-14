@@ -20,8 +20,10 @@
     python bringup.py --port COM5 monitor --link uart   # F8: follow a link (uart, spi, i2c)
     python bringup.py --port COM5 debug    # F10: the capture log, DBG_HALT and readback (LOOPBACK)
     python bringup.py --port COM5 measure --n 6 --widths 10,100,1000   # F9: pulse widths on JB pin 1
+    python bringup.py --port COM5 measure-latency --n 6   # F9: a device's answers to JB pin 2, on JB pin 1
 
-Layer 1 (TESTMODE) needs no PC: see README.md. Each check prints what it saw and exits 1 on the
+Layer 1 (TESTMODE) needs no PC: see README.md. The device layers check the values the Arduino peer
+(fpga/arduino/jsasic_peer) sends; `--any` takes any, for a real device. Each check prints what it saw and exits 1 on the
 first mismatch. `--repeat N` runs the layers N times (verification.md §4 asks 100 in a row),
 printing only the first run's checks and any failure. `all` runs layers 2-6 (`random` and `fuzz` aside),
 which need nothing on Pmod JB.
@@ -129,9 +131,13 @@ def layer_uart_tx(chip: Chip, text: bytes = b"Hello from the JS-ASIC engine\r\n"
     print("     the microcontroller should have printed the text above")
 
 
-def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> list[int]:
+UART_RX_BYTES = [0x4A, 0x53, 0x00, 0xFF]   # what fpga/arduino/jsasic_peer and fpga/sim's sender send
+
+
+def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0, expect="peer") -> list[int]:
     """The library UART (115200 baud at 40 MHz) as rx on engine 0: line 0 is JB pin 0 (IO0).
-    Have the microcontroller send `n` bytes to IO0 (3.3 V, 8N1); they arrive in RX. Returns them."""
+    Have the microcontroller send `n` bytes to IO0 (3.3 V, 8N1); they arrive in RX, and the
+    first `n` must be UART_RX_BYTES (the Arduino peer's), or `expect`'s; None: any. Returns them."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -149,6 +155,8 @@ def layer_uart_rx(chip: Chip, n: int = 4, wait: float = 5.0) -> list[int]:
     st = chip.status(0)
     check("violations", st["viol"], 0)
     check("bytes received", len(words) >= n, True)
+    if expect is not None:
+        check("the bytes sent", words[:n], list(UART_RX_BYTES if expect == "peer" else expect)[:n])
     return words
 
 
@@ -722,7 +730,32 @@ def layer_campaign_table(chip: Chip, iters: int = 30_000, devices=None, seeds=CA
     return rows
 
 
-def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wait: float = 2.0) -> list[int]:
+# The device layers check the values that fpga/arduino/jsasic_peer sends (fpga/sim's device models
+# send the same; host/test_peer.py checks them against the sketch), not only how many came: on SPI
+# and I2C the chip's profiles are unbounded and carry no CHK, so a slipped bit shows only as a wrong
+# value. `expect=PEER` is that; None skips it, for a real device (`--any`).
+PEER = "peer"
+PEER_JEDEC = (0xEF, 0x40, 0x18)              # spi-flash: a W25Q128's ID
+PEER_WRITE = (0x12, 0x34)                    # i2c-ctl-write's bytes to 0x5A
+PEER_READ_REG = 0x0F                         # i2c-ctl-read's register
+PEER_SPI_FRAME = (0x9F, 0x01, 0x80, 0x7E)    # spi-ctl's MOSI
+PEER_MONITOR = {"uart": (0x4A, 0x53, 0x00, 0xFF),            # monitor-uart: what uart-rx gets
+                "spi": (0xFF9F, 0xEF00, 0x4000, 0x1800),     # monitor-spi: a JEDEC ID read, (MISO << 8) | MOSI
+                "i2c": (0x10, 0xD3, 0xD2)}                   # monitor-i2c: register 10 of the EEPROM at 0x50
+
+
+def peer_eeprom(reg: int, n: int) -> list[int]:
+    """The peer's I2C EEPROM at 0x50 (i2c-eeprom), as fpga/sim's: byte i is C3 xor i, 64 bytes."""
+    return [0xC3 ^ ((reg + k) & 63) for k in range(n)]
+
+
+def check_values(what: str, got, expect) -> None:
+    if expect is not None:
+        check(what, list(got), list(expect))
+
+
+def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wait: float = 2.0,
+                   expect=PEER) -> list[int]:
     """The library I2C register read (100 kHz at 40 MHz) as the controller on engine 0: SDA is IO0
     (JB pin 1) and SCL is IO1 (JB pin 2), open drain, with 2.2-4.7 kOhm pull-ups to 3.3 V (most
     sensor breakouts have them; the FPGA's own are too weak). Reads `n` (1-4) bytes from register
@@ -742,10 +775,11 @@ def layer_i2c_read(chip: Chip, addr: int = 0x50, reg: int = 0x00, n: int = 1, wa
     check("violations", chip.status(0)["viol"], 0)
     check("the device ACKed", NACK not in words, True)
     check("bytes read", len(words), n)
+    check_values("the bytes read", words[:n], peer_eeprom(reg, n) if expect == PEER else expect)
     return words
 
 
-def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> list[int]:
+def layer_spi_jedec(chip: Chip, wait: float = 2.0, expect=PEER) -> list[int]:
     """The library SPI (mode 0, 1 MHz at 40 MHz) as the controller on engine 0: CS is IO0 (JB pin 1),
     SCK IO1 (pin 2), MOSI IO2 (pin 3), MISO IO3 (pin 4). Sends an SPI flash's JEDEC ID command
     (0x9F) and reads three bytes: manufacturer, memory type, capacity (demo step 10). Each RX
@@ -762,14 +796,16 @@ def layer_spi_jedec(chip: Chip, wait: float = 2.0) -> list[int]:
     print(f"     JEDEC ID: {' '.join(f'{b:02X}' for b in ident)} (manufacturer, type, capacity)")
     check("violations", chip.status(0)["viol"], 0)
     check("bytes read", len(words), 4)
-    check("a manufacturer answered (not 00 or FF)", ident[0] not in (0x00, 0xFF), True)
+    # not 00 or FF (nothing answered), nor 9F (the command echoed back: a reply written too late)
+    check("a manufacturer answered (not 00, FF or 9F)", ident[0] not in (0x00, 0xFF, 0x9F), True)
+    check_values("the ID", ident, PEER_JEDEC if expect == PEER else expect)
     return ident
 
 
 I2C_TARGET_VALUES = (0x68, 0xA5)           # what i2c-target-read serves (0x68: a common WHO_AM_I)
 
 
-def layer_i2c_target(chip: Chip, addr: int = 0x5A, n: int = 2, wait: float = 10.0) -> list[int]:
+def layer_i2c_target(chip: Chip, addr: int = 0x5A, n: int = 2, wait: float = 10.0, expect=PEER) -> list[int]:
     """F5, the chip as an I2C target: the library I2C write's target (100 kHz at 40 MHz) on engine 0
     at 7-bit address `addr`, SDA IO0 (JB pin 1) and SCL IO1 (pin 2), open drain, with 2.2-4.7 kOhm
     pull-ups to 3.3 V. Have the microcontroller write `n` (1-4) bytes to `addr`: the chip ACKs, and
@@ -786,10 +822,11 @@ def layer_i2c_target(chip: Chip, addr: int = 0x5A, n: int = 2, wait: float = 10.
     print(f"     received {[hex(w) for w in words]}")
     check("violations", chip.status(0)["viol"], 0)
     check("bytes received", len(words), n)
+    check_values("the bytes written", words[:n], PEER_WRITE[:n] if expect == PEER else expect)
     return words
 
 
-def layer_i2c_target_read(chip: Chip, addr: int = 0x5A, wait: float = 10.0) -> int:
+def layer_i2c_target_read(chip: Chip, addr: int = 0x5A, wait: float = 10.0, expect=PEER) -> int:
     """F5, the chip as an I2C target that serves a register read: the library I2C register read's
     target (100 kHz at 40 MHz) on engine 0 at `addr`, pins as `i2c-target`. Have the
     microcontroller read 2 bytes from any register of `addr` with a repeated START: it should get
@@ -809,13 +846,14 @@ def layer_i2c_target_read(chip: Chip, addr: int = 0x5A, wait: float = 10.0) -> i
     print(f"     register {[hex(w) for w in words]}")
     check("violations", chip.status(0)["viol"], 0)
     check("a register number arrived", len(words), 1)
+    check_values("the register", words[:1], [PEER_READ_REG] if expect == PEER else expect)
     return words[0]
 
 
 SPI_TARGET_REPLY = (0x5E, 0xA5, 0x3C, 0x81)   # what spi-target answers on MISO
 
 
-def layer_spi_target(chip: Chip, wait: float = 10.0) -> list[int]:
+def layer_spi_target(chip: Chip, wait: float = 10.0, expect=PEER) -> list[int]:
     """F7, the chip as an SPI peripheral: the library SPI (mode 0) on engine 0, CS IO0 (JB pin 1),
     SCK IO1 (pin 2), MOSI IO2 (pin 3), MISO IO3 (pin 4), MISO driven only while CS is low. Have the
     microcontroller, as the controller at 1 MHz or slower, send one 4-byte frame: the chip answers
@@ -837,6 +875,7 @@ def layer_spi_target(chip: Chip, wait: float = 10.0) -> list[int]:
     # the RX word's MISO is the chip's own readback, its TX word whatever the wire did (isa §4.3):
     # the microcontroller's printout is what checks the wire
     check("MISO words the chip sent", [w >> 8 for w in words], list(SPI_TARGET_REPLY))
+    check_values("the MOSI bytes", [w & 0xFF for w in words], PEER_SPI_FRAME if expect == PEER else expect)
     return [w & 0xFF for w in words]
 
 
@@ -850,11 +889,13 @@ MONITOR_LINKS = {
 }
 
 
-def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: float = 10.0) -> list[int]:
+def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: float = 10.0,
+                  expect=PEER) -> list[int]:
     """F8, the chip as a monitor (MON) on engine 0: it follows a link between two other devices
     (MONITOR_LINKS) without driving it, and pushes what it sees into RX: UART bytes; SPI
-    (MISO << 8) | MOSI per byte; I2C the register number, then the bytes read. Returns the first
-    `n` words (default one transaction's: 4, 4, 3)."""
+    (MISO << 8) | MOSI per byte; I2C the register number, then the bytes read. The first `n`
+    words (default one transaction's: 4, 4, 3) must be the Arduino peer's (PEER_MONITOR), or
+    `expect`'s; None skips that, for a link between real devices. Returns them."""
     from emu.compiler import compile_desc
     from emu.isa import Role
     from emu.protocols import get
@@ -869,6 +910,8 @@ def layer_monitor(chip: Chip, link: str = "uart", n: int | None = None, wait: fl
     print(f"     saw {[hex(w) for w in words]}")
     check("violations", chip.status(0)["viol"], 0)
     check("words seen", len(words), n)
+    want = PEER_MONITOR[link] if expect == PEER else expect
+    check_values("the words sent", words[:n], None if want is None else list(want)[:n])
     return words
 
 
@@ -975,45 +1018,126 @@ MEASURE_TOL_PPM = 20_000   # the description's tolerance: 2 %, plus MEASURE_SLAC
 MEASURE_SLACK = 2
 
 
-def measure_image():
+RX_DEPTH = 8   # RX FIFO words per engine (architecture §1)
+
+
+def measure_image(batch: int = RX_DEPTH):
     """F9's program: engine 0 (the meter) follows a pulse source on IO0 (JB pin 1, idle low):
-    each rise, then the fall with COND MEAS (isa §4.2), m = the high time in clk, pushed to RX.
-    The model measures 2 clk and up exactly; MEAS saturates at 0xFFFF (1.64 ms at 40 MHz)."""
+    each rise, then the fall with COND MEAS (isa §4.2), m = the high time in clk, pushed to RX;
+    `batch` pulses, then HALT. Never more than RX holds, so RX can't overflow however slowly the
+    host pops: on the board a host read takes up to 16 ms (the USB serial chip's latency timer),
+    and a meter that ran on overflowed RX on pulses 4 ms apart (12-13). The model measures 2 clk
+    and up exactly; MEAS saturates at 0xFFFF (1.64 ms at 40 MHz)."""
     from emu.compiler import compile_desc
     from emu.desc import Description
     from emu.isa import INF
+    assert 1 <= batch <= RX_DEPTH
     d = Description("measure", parties=("meter", "src"), tolerance_ppm=MEASURE_TOL_PPM)
     p = d.line("p", owner="src", idle=0)
     w = d.profile("WIDTH", nom=40, min=0, max=INF)
-    d.nop()                       # T5-startup: not watching an idle-0 line at instruction 0
+    d.li("r2", batch)             # also T5-startup: not watching an idle-0 line at instruction 0
     d.label("loop")
     d.cond("rise", p, owner="src", prof=w)
     d.cond("fall", p, owner="src", prof=w, meas="r1")
     with d.only("meter"):
         d.push("r1")
-    d.br("loop")
+    d.alu("sub", "r2", "r2", 1)
+    d.br("loop", cond="nz", reg="r2")
+    d.halt()
     return compile_desc(d)
+
+
+def run_meter(chip: Chip, image, n: int, batch: int, wait: float) -> list[int]:
+    """F9's meters: `image` on engine 0 as P0 measures `batch` and halts; the host pops them and
+    runs it again (RUN 0 -> 1, also after a HALT: architecture §4) until it has `n` words, or
+    `wait` seconds pass. Returns the first `n`."""
+    from emu.isa import Role
+    load_fresh(chip, image)
+    chip.set_role(0, Role.P0)
+    words: list[int] = []
+    t0 = time.time()
+    while len(words) < n and time.time() - t0 < wait:
+        chip.run(0b00)
+        chip.run(0b01)
+        words += wait_rx(chip, batch, wait - (time.time() - t0))
+    words = words[:n]
+    settle(chip)
+    return words
+
+
+def check_measured(chip: Chip, words: list[int], n: int, want_us, what: str) -> None:
+    """No violations, `n` words, and each within 2 % plus MEASURE_SLACK clk of one of `want_us`
+    (any order, repeating; None: any)."""
+    check("violations", chip.status(0)["viol"], 0)
+    check(f"{what} measured", len(words), n)
+    if want_us:
+        want = [round(40 * u) for u in want_us]
+        off = [w for w in words if not any(abs(w - x) <= x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK
+                                           for x in want)]
+        check(f"{what} within 2 % + {MEASURE_SLACK} clk of {list(want_us)} us", off, [])
 
 
 def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
     """F9 (MEASURE L1, demo step 12): the high time of `n` pulses on JB pin 1, measured by the
     chip in 25 ns cycles (COND MEAS). `widths_us`: the widths the source makes, in any order and
-    repeating; each measurement must match one within 2 % plus 2 cycles. Returns the cycles."""
-    from emu.isa import Role
-    load_fresh(chip, measure_image())
-    chip.set_role(0, Role.P0)
-    chip.run(0b01)
-    print(f"     measuring {n} pulses on JB pin 1: waiting {wait:.0f} s...")
-    words = wait_rx(chip, n, wait)
-    settle(chip)
+    repeating; each measurement must match one within 2 % plus 2 cycles. The meter measures up
+    to RX_DEPTH pulses a run and halts (run_meter). Returns the cycles."""
+    batch = min(n, RX_DEPTH)
+    print(f"     measuring {n} pulses on JB pin 1, {batch} a run: waiting {wait:.0f} s...")
+    words = run_meter(chip, measure_image(batch), n, batch, wait)
     print("     high times: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
-    check("violations", chip.status(0)["viol"], 0)
-    check("pulses measured", len(words), n)
-    if widths_us:
-        want = [round(40 * u) for u in widths_us]
-        off = [w for w in words if not any(abs(w - x) <= x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK
-                                           for x in want)]
-        check(f"widths within 2 % + {MEASURE_SLACK} clk of {list(widths_us)} us", off, [])
+    check_measured(chip, words, n, widths_us, "pulses")
+    return words
+
+
+LATENCY_US = (50, 200, 1000)   # the Arduino peer's latency mode answers after these, in turn
+LATENCY_GAP = 4000             # clk from an answer's fall to the next request: the device's time to wait again
+
+
+def latency_image(batch: int = RX_DEPTH):
+    """F9's response latency: engine 0 (the meter) raises a request on IO1 (JB pin 2) and a
+    device answers with a rise on IO0 (JB pin 1); the follow COND RISE's MEAS (isa §4.2) is the
+    latency from the request in clk, pushed to RX. Then the meter lowers its request and waits for
+    the answer to fall. A first request isn't timed, since the device may not be waiting for it
+    yet; then `batch` are, then HALT, as measure_image."""
+    from emu.compiler import compile_desc
+    from emu.desc import Description
+    from emu.isa import INF
+    assert 1 <= batch <= RX_DEPTH
+    d = Description("latency", parties=("meter", "dev"), tolerance_ppm=MEASURE_TOL_PPM)
+    ans = d.line("ans", owner="dev", idle=0)
+    req = d.line("req", owner="meter", idle=0)
+    gap = d.profile("GAP", nom=LATENCY_GAP, min=0, max=INF)
+    lat = d.profile("LAT", nom=40, min=0, max=INF)
+    d.li("r2", batch)             # also T5-startup: not watching an idle-0 line at instruction 0
+
+    def request(meas):
+        d.cond("rise", req, owner="meter", prof=gap)
+        d.cond("rise", ans, owner="dev", prof=lat, **({"meas": "r1"} if meas else {}))
+        if meas:
+            with d.only("meter"):
+                d.push("r1")
+        d.cond("fall", req, owner="meter", prof=gap)
+        d.cond("fall", ans, owner="dev", prof=gap)
+    request(False)
+    d.label("loop")
+    request(True)
+    d.alu("sub", "r2", "r2", 1)
+    d.br("loop", cond="nz", reg="r2")
+    d.halt()
+    return compile_desc(d)
+
+
+def layer_measure_latency(chip: Chip, n: int = 3, lats_us=LATENCY_US, wait: float = 10.0) -> list[int]:
+    """F9 (MEASURE L1, demo step 12), response latency: engine 0 requests on JB pin 2 and times
+    a device's answer on JB pin 1 (the Arduino peer's `latency` mode), `n` times. Each must match
+    one of `lats_us` within 2 % plus 2 cycles: the device's own reaction, a few of its cycles, is
+    inside that. Returns the cycles."""
+    batch = min(n, RX_DEPTH)
+    print(f"     timing {n} answers on JB pin 1 to requests on JB pin 2, {batch} a run: waiting {wait:.0f} s...")
+    words = run_meter(chip, latency_image(batch), n, batch, wait)
+    print("     latencies: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
+    check_measured(chip, words, n, lats_us, "latencies")
     return words
 
 MEASURE_LOOP_CLK = (3, 40, 400, 4000)   # the pulses' high times: 75 ns (the shortest T5-watch allows) to 100 us
@@ -1076,7 +1200,8 @@ LAYERS = {"id": layer_id, "gpio": layer_gpio, "sram": layer_sram, "engine": laye
           "loopback": layer_loopback, "uart-tx": layer_uart_tx, "uart-rx": layer_uart_rx, "i2c-read": layer_i2c_read,
           "spi-jedec": layer_spi_jedec, "i2c-target": layer_i2c_target,
           "i2c-target-read": layer_i2c_target_read, "spi-target": layer_spi_target, "monitor": layer_monitor,
-          "measure": layer_measure, "measure-loop": layer_measure_loop, "debug": layer_debug,
+          "measure": layer_measure, "measure-latency": layer_measure_latency,
+          "measure-loop": layer_measure_loop, "debug": layer_debug,
           "library": layer_library, "random": layer_random,
           "fuzz": layer_fuzz, "campaign": layer_campaign, "campaign-table": layer_campaign_table}
 
@@ -1093,8 +1218,13 @@ def main() -> None:
                     help="i2c-read: bytes to read (1-4, 1); i2c-target: bytes written (1-4, 2); monitor: words "
                          "(1-4, one transaction's); measure: pulses (3)")
     ap.add_argument("--link", choices=list(MONITOR_LINKS), default="uart", help="monitor: the link")
-    ap.add_argument("--widths", default=None, help="measure: the source's pulse widths in us, e.g. 10,100,1000")
+    ap.add_argument("--widths", default=None,
+                    help="measure: the source's pulse widths in us, e.g. 10,100,1000; "
+                         "measure-latency: the device's latencies (50,200,1000)")
     ap.add_argument("--repeat", type=int, default=1, help="run the layers this many times in a row")
+    ap.add_argument("--any", action="store_true",
+                    help="uart-rx, i2c-read, spi-jedec, i2c-target, i2c-target-read, spi-target, monitor: a real "
+                         "device, so any values (by default each must be what fpga/arduino/jsasic_peer sends)")
     ap.add_argument("--programs", type=int, default=100, help="random: how many random programs")
     ap.add_argument("--seed", type=num, default=None,
                     help="random, fuzz: the first recipe seed; campaign: the LFSR seed (0xACE1)")
@@ -1105,8 +1235,8 @@ def main() -> None:
     ap.add_argument("--every", type=int, default=None,
                     help="campaign: run in chunks this long, checking the unit and printing coverage after each")
     args = ap.parse_args()
-    if args.n is not None and not (1 <= args.n <= (64 if args.layer == "measure" else 4)):
-        ap.error("--n: 1-4 (measure: 1-64)")
+    if args.n is not None and not (1 <= args.n <= (64 if args.layer.startswith("measure") else 4)):
+        ap.error("--n: 1-4 (measure, measure-latency: 1-64)")
     chip = Chip.open(args.port)
     global QUIET
     for run in range(args.repeat):
@@ -1116,17 +1246,23 @@ def main() -> None:
         for name in (["id", "gpio", "sram", "engine", "loopback", "library"] if args.layer == "all" else [args.layer]):
             if not QUIET:
                 print(f"--- {name}")
+            want = None if args.any else PEER   # the device layers: the Arduino peer's values, or any
             if name == "i2c-read":
-                LAYERS[name](chip, 0x50 if args.addr is None else args.addr, args.reg, args.n or 1)
+                LAYERS[name](chip, 0x50 if args.addr is None else args.addr, args.reg, args.n or 1, expect=want)
             elif name == "i2c-target":
-                LAYERS[name](chip, 0x5A if args.addr is None else args.addr, args.n or 2)
+                LAYERS[name](chip, 0x5A if args.addr is None else args.addr, args.n or 2, expect=want)
             elif name == "i2c-target-read":
-                LAYERS[name](chip, 0x5A if args.addr is None else args.addr)
+                LAYERS[name](chip, 0x5A if args.addr is None else args.addr, expect=want)
             elif name == "monitor":
-                LAYERS[name](chip, args.link, args.n)
+                LAYERS[name](chip, args.link, args.n, expect=want)
+            elif name in ("uart-rx", "spi-jedec", "spi-target"):
+                LAYERS[name](chip, expect=want)
             elif name == "measure":
                 LAYERS[name](chip, args.n or 3,
                              [float(x) for x in args.widths.split(",")] if args.widths else None)
+            elif name == "measure-latency":
+                LAYERS[name](chip, args.n or 3,
+                             [float(x) for x in args.widths.split(",")] if args.widths else LATENCY_US)
             elif name == "random":
                 LAYERS[name](chip, args.programs, RANDOM_SEED if args.seed is None else args.seed)
             elif name == "fuzz":
