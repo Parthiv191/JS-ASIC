@@ -162,10 +162,32 @@ def test_uart_tx_layer_runs_engine_0_as_the_transmitter_and_streams_the_text():
 def test_i2c_read_layer_pushes_address_w_register_address_r_and_reads_the_bytes():
     import bringup
     port = FakeBridgePort()
-    port.rx = [0x12, 0x34]                          # what the device answers
+    port.rx = [0xCC, 0xD3]                          # the Arduino peer's EEPROM: C3 xor 0F, C3 xor 10
     bringup.layer_i2c_read(Chip(Bridge(port)), addr=0x50, reg=0x0F, n=2)
     assert port.tx == [0x50 << 1, 0x0F, 0x50 << 1 | 1]
     assert port.mem[ENG0] == 0 and port.mem[0x04] == 0b01   # P0, the controller; RUN engine 0
+
+
+def test_device_layers_check_the_peers_values_unless_any():
+    """A slipped bit on I2C or SPI logs nothing on the chip (its profiles are unbounded, with no
+    CHK), so the layers check the Arduino peer's values; expect=None (--any) takes a real device's."""
+    import bringup
+    port = FakeBridgePort()
+    port.rx = [0x12, 0x34]                          # not the peer's C3 C2
+    with pytest.raises(SystemExit):
+        bringup.layer_i2c_read(Chip(Bridge(port)), addr=0x50, reg=0x00, n=2)
+    port = FakeBridgePort()
+    port.rx = [0x12, 0x34]
+    assert bringup.layer_i2c_read(Chip(Bridge(port)), addr=0x50, reg=0x00, n=2, expect=None) == [0x12, 0x34]
+    for rx, expect in (([0xFF9F, 0xC200, 0x2000, 0x1700], bringup.PEER),   # a Macronix flash: not the peer's
+                       ([0xFF9F, 0x9F00, 0x0000, 0x0000], None)):          # the command echoed: never an ID
+        port = FakeBridgePort()
+        port.rx = rx
+        with pytest.raises(SystemExit):
+            bringup.layer_spi_jedec(Chip(Bridge(port)), expect=expect)
+    port = FakeBridgePort()
+    port.rx = [0xFF9F, 0xC200, 0x2000, 0x1700]
+    assert bringup.layer_spi_jedec(Chip(Bridge(port)), expect=None) == [0xC2, 0x20, 0x17]
 
 
 def test_i2c_read_layer_fails_on_a_nack():
@@ -426,7 +448,48 @@ def test_measure_layer_checks_each_width_against_the_sources_within_2_percent(mo
     monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [4100, 40, 400][:n])
     with pytest.raises(SystemExit):
         bringup.layer_measure(Meter(), 3, [1, 10, 100])
-    assert bringup.measure_image().instrs()[0].op.name == "NOP"
+    ops = [i.op.name for i in bringup.measure_image().instrs()]
+    assert ops[0] == "LI" and ops[-1] == "HALT"   # untimed at instruction 0 (T5-startup); a batch ends
+
+
+def test_measure_layer_runs_the_meter_again_until_it_has_n(monkeypatch):
+    """F9 on the board (12-13): a host read takes up to 16 ms there, and a meter that ran on
+    overflowed RX on pulses 4 ms apart. The meter halts after RX_DEPTH pulses; the layer pops
+    them and runs it again (RUN 0 -> 1) until it has n."""
+    import bringup
+    runs = []
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): runs.append(m)
+        def status(self, e): return {"running": 0, "halted": 1, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [40] * n)
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_measure(Meter(), 20, [1]) == [40] * 20
+    assert runs == [0, 1] * 3                       # 8 + 8 + 8 pulses, the last 4 dropped
+    runs.clear()
+    assert bringup.layer_measure(Meter(), 3, [1]) == [40] * 3 and runs == [0, 1]
+    with pytest.raises(AssertionError):
+        bringup.measure_image(bringup.RX_DEPTH + 1)
+
+
+def test_uart_rx_layer_checks_the_bytes_not_only_their_count(monkeypatch):
+    """F3: the bytes the device sent (the Arduino peer's and fpga/sim's 4A 53 00 FF), not
+    only that 4 arrived."""
+    import bringup
+    class Rx:
+        def __init__(self, words): self.words = words
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def fifo_counts(self, e): return (0, len(self.words))
+        def rx_pop(self, e, n): return self.words[:n]
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    assert bringup.layer_uart_rx(Rx([0x4A, 0x53, 0x00, 0xFF])) == [0x4A, 0x53, 0x00, 0xFF]
+    with pytest.raises(SystemExit):
+        bringup.layer_uart_rx(Rx([0x4A, 0x53, 0x01, 0xFF]))
 
 
 class CampaignChip:
@@ -501,3 +564,47 @@ def test_campaign_in_chunks_reruns_the_image_and_compares_the_unit_after_each(mo
     assert units == [2, 4, 5] and [c[0] for c in r["curve"]] == [2, 4, 5]
     assert r["clk"] == 3 * 1500   # NOW at each chunk's HALT, summed
     assert chip.ops.count("load") == 3 and chip.ops.count((bringup.FZ + bringup.FZ_CTRL, [0b11])) == 1
+
+
+def test_monitor_layer_checks_a_uart_links_bytes(monkeypatch):
+    """F8 on UART: the bytes the device sent (UART_RX_BYTES), not only that 4 came."""
+    import bringup
+    class Mon:
+        def __init__(self, words): self.words = words
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def fifo_counts(self, e): return (0, len(self.words))
+        def rx_pop(self, e, n): w, self.words = self.words[:n], self.words[n:]; return w
+        def status(self, e): return {"running": 1, "halted": 0, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    assert bringup.layer_monitor(Mon([0x4A, 0x53, 0x00, 0xFF]), "uart") == [0x4A, 0x53, 0x00, 0xFF]
+    with pytest.raises(SystemExit):
+        bringup.layer_monitor(Mon([0x4A, 0x53, 0x00, 0xFE]), "uart")
+
+
+def test_latency_image_times_each_answer_but_the_first_on_the_model():
+    """F9's response latency: on the model, a device (the image's other party) answers each request
+    LAT's nom (40) clk after it; the meter skips the first, pushes the next `batch` and halts."""
+    import bringup
+    from emu.isa import Role
+    t = bringup.two_engine_case(bringup.latency_image(3), (Role.P0, Role.P1), [[], []])[3]
+    assert list(t.engines[0].rx) == [40, 40, 40] and not t.engines[1].rx
+
+
+def test_measure_latency_layer_checks_each_answer_within_2_percent(monkeypatch):
+    """F9: each latency must be one of the device's (LATENCY_US) within 2 % plus 2 clk."""
+    import bringup
+    class Meter:
+        def write(self, *a, **k): pass
+        def load(self, img): pass
+        def set_role(self, e, r): pass
+        def run(self, m): pass
+        def status(self, e): return {"running": 0, "halted": 1, "pc": 0, "viol": 0}
+    monkeypatch.setattr(bringup, "settle", lambda chip: None)
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2010, 8030, 40100][:n])
+    assert bringup.layer_measure_latency(Meter(), 3) == [2010, 8030, 40100]
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2050, 8030, 40100][:n])
+    with pytest.raises(SystemExit):
+        bringup.layer_measure_latency(Meter(), 3)
