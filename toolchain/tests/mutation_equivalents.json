@@ -216,5 +216,7 @@
  {"file": "emu/analysis.py", "func": "check_levels", "desc": "< -> <=", "code": "own_exit = {sp.end: sp for sp in low.spans if sp.lead and apc is not None and sp.end < len(instrs)", "nth": 0,
   "why": "a block ending at the last word has no successor S, so no pc the walk reaches is that end"},
  {"file": "emu/analysis.py", "func": "check_levels", "desc": "1 -> 2", "code": "leaders_first = sorted(_PARTIES, key=lambda q: 0 if any(q in sp.roles for sp in own_exit.values()) else 1)", "nth": 0,
-  "why": "the sort only has to put the leaders' walks first: any key above theirs (0) does"}
+  "why": "the sort only has to put the leaders' walks first: any key above theirs (0) does"},
+ {"file": "emu/analysis.py", "func": "_lead_clock", "desc": "< -> <=", "code": "if sp.lead and sp.start <= s.pc < sp.end and s.clk_owner not in sp.roles:", "nth": 0,
+  "why": "it differs only for s.pc == sp.end: blocks don't nest and a body starts after its ROLE_IF, so that s is in no body and the original returns (None, None); the mutant's (sp, S) sets clk only if sp.end, s's own pc, is in per_role[s.clk_owner], which puts the clock owner in st, and check_timing calls _lead_clock only when it isn't"}
 ]
