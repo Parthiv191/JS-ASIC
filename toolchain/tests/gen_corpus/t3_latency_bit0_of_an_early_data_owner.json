@@ -1,0 +1,167 @@
+{
+ "recipe": {
+  "seed": 953876394,
+  "lines": [
+   {
+    "name": "d0",
+    "kind": "pp",
+    "owner": "a",
+    "idle": 1,
+    "gated": false
+   },
+   {
+    "name": "d1",
+    "kind": "pp",
+    "owner": "b",
+    "idle": 0,
+    "gated": false
+   },
+   {
+    "name": "clk",
+    "kind": "pp",
+    "owner": "a",
+    "idle": 1,
+    "gated": false
+   }
+  ],
+  "frames": [
+   {
+    "kind": "uart",
+    "owner": "b",
+    "line": 1,
+    "n": 8,
+    "src": "zero",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": null,
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   },
+   {
+    "kind": "clocked",
+    "owner": "b",
+    "line": 1,
+    "n": 1,
+    "src": "ones",
+    "dst": "discard",
+    "msb": false,
+    "prep": [],
+    "skip_on": null,
+    "wait": null,
+    "edge": null,
+    "level": null,
+    "imm": 0,
+    "abort": false,
+    "on": null,
+    "body": [],
+    "fzprep": [],
+    "check": false,
+    "resync": false,
+    "prep2": []
+   }
+  ],
+  "P": 36,
+  "H": 6,
+  "lane": {
+   "data": 1,
+   "clk": 2,
+   "cpol": 1,
+   "cpha": 0,
+   "ldelay": 0,
+   "data2": null
+  },
+  "ppm": 20000,
+  "loops": 1,
+  "bus": null,
+  "abort": null,
+  "order": null,
+  "fz": null,
+  "win": null
+ },
+ "env": {
+  "clocks": [
+   [
+    1,
+    1
+   ],
+   [
+    980,
+    1000
+   ],
+   [
+    1,
+    1
+   ]
+  ],
+  "phases": [
+   0,
+   0,
+   0
+  ],
+  "words": [
+   [
+    50494,
+    55125,
+    5306,
+    33936,
+    63691,
+    53075,
+    39755,
+    62468,
+    46930,
+    28631,
+    18254,
+    36941,
+    18316,
+    12429,
+    32834,
+    19262,
+    40651,
+    12945,
+    9665,
+    43279,
+    61884,
+    13199,
+    46372,
+    56907
+   ],
+   [
+    41444,
+    26801,
+    62522,
+    58024,
+    34143,
+    8163,
+    1840,
+    12225,
+    52274,
+    149,
+    64694,
+    43664,
+    31969,
+    42625,
+    8255,
+    25043,
+    29059,
+    31275,
+    18677,
+    58716,
+    11955,
+    10544,
+    41950,
+    64131
+   ]
+  ],
+  "late": null
+ }
+}

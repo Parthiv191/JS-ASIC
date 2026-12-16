@@ -1521,9 +1521,11 @@ def _pair_checks(s: _Step, st: dict[Role, tuple[int, int]], amax: int, ppm: int,
                 diags.add("T5-watch", pc, f"{r.name} starts at {st[r][1]}, after the first clock edge "
                                           f"is visible at {first_obs}")
         for d in sorted(s.data_owners - {s.clk_owner}):
-            # with cpha 0 bit 0 is launched when the data owner starts the step
-            if s.cpha == 0 and d in st and p.nom < st[d][1] + 1 + drift(ppm, amax + p.nom):
-                diags.add("T3-latency", pc, f"data owner {d.name} starts at {st[d][1]}; bit 0 is not valid "
+            # with cpha 0 bit 0 is launched at max(start, tb) (isa §4.1, §4.3): a data owner that starts
+            # early (it finished a step it owns, such as a HOLD, without waiting) still launches at the step start
+            if s.cpha == 0 and d in st and p.nom < max(0, st[d][1]) + 1 + drift(ppm, amax + p.nom):
+                diags.add("T3-latency", pc, f"data owner {d.name} launches bit 0 at {max(0, st[d][1])} "
+                                            f"(it starts at {st[d][1]}); it is not valid "
                                             f"before the first capture edge at {p.nom}")
         if p.max != INF:
             # A bounded clock follower counts its timeout from its own start, then from each edge
