@@ -373,6 +373,9 @@ static void report_uart_text(uint8_t n, uint8_t bad_stop) {
 #ifdef CHIP_SERIAL
 static void uart_tx_begin() {
   CHIP_SERIAL.begin(CHIP_BAUD);   // 117647 baud at 16 MHz: 2.1 % fast, inside the AVR's margin
+  pin_out(PIN_TX, HIGH);          // JB1 idles high through its divider while the chip has released
+                                  // it (bringup.py reloads it between runs); its 2 kOhm leg would
+                                  // pull it low, which RX1 reads as a 0x00 byte
   chip_serial_on = true;
   while (CHIP_SERIAL.available()) CHIP_SERIAL.read();
   rx_n = 0;
@@ -449,6 +452,7 @@ static int16_t uart_capture(uint8_t *buf, uint8_t cap, uint8_t *bad_stop) {
 }
 
 static void uart_tx_begin() {
+  pin_out(PIN_TX, HIGH);          // JB1 idles high through its divider (above)
   Serial.print(F("INFO listening on pin "));
   Serial.print(PIN_RX);
   Serial.println(F(" for the chip's text, 115200 8N1, polled: any key stops it"));

@@ -633,7 +633,8 @@ def test_latency_image_times_each_answer_but_the_first_on_the_model():
 
 
 def test_measure_latency_layer_checks_each_answer_within_2_percent(monkeypatch):
-    """F9: each latency must be one of the device's (LATENCY_US) within 2 % plus 2 clk."""
+    """F9: each latency must be one of the device's (LATENCY_US) within 2 % plus 2 clk, or up to
+    PEER_LAG_CLK later (the Arduino peer's own lag): never earlier."""
     import bringup
     class Meter:
         def write(self, *a, **k): pass
@@ -644,6 +645,9 @@ def test_measure_latency_layer_checks_each_answer_within_2_percent(monkeypatch):
     monkeypatch.setattr(bringup, "settle", lambda chip: None)
     monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2010, 8030, 40100][:n])
     assert bringup.layer_measure_latency(Meter(), 3) == [2010, 8030, 40100]
-    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2050, 8030, 40100][:n])
-    with pytest.raises(SystemExit):
-        bringup.layer_measure_latency(Meter(), 3)
+    monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait: [2051, 8063, 40040][:n])   # the board's, 12-15
+    assert bringup.layer_measure_latency(Meter(), 3) == [2051, 8063, 40040]
+    for bad in (2000 + 42 + bringup.PEER_LAG_CLK + 1, 2000 - 43):   # too late, or early
+        monkeypatch.setattr(bringup, "wait_rx", lambda chip, n, wait, bad=bad: [bad, 8030, 40100][:n])
+        with pytest.raises(SystemExit):
+            bringup.layer_measure_latency(Meter(), 3)

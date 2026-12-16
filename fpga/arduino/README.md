@@ -6,9 +6,9 @@ the device at the other end of Pmod JB for `host/bringup.py`'s layer-7 checks
 `fpga/sim/test_bridge.py`. `host/peer.py` drives it from the PC.
 
 Status (12-14): compiles for the Uno, the Mega 2560 and the Leonardo (`arduino-cli`, `arduino:avr`).
-On the board with a Mega 2560 (12-12, 12-13): `t` (20 runs in a row), `r`, `u` and `p` (100 in a
-row each) pass their rows (`docs/design/verification.md` §4: F3, F8's UART, F9's pulses). The
-other modes haven't run on a board yet.
+On the board with a Mega 2560 (12-12 to 12-15): `t`, `r`, `u`, `p`, `s`, `m` and `f` pass their rows
+100 in a row each (`docs/design/verification.md` §4: F3, F6, F7, F8's UART and SPI, F9's pulses);
+`l` passes single runs, with rare outliers (F9). The I2C modes haven't run on a board yet.
 
 The second sketch, `fuzz_target/fuzz_target.ino`, is a device for the chip's fuzz unit to find a
 planted bug in (demo step 13 against real firmware, `fpga/README.md` 7h). It runs the four state

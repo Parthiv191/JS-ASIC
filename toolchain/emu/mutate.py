@@ -281,11 +281,16 @@ class Outcome:
     first_fail: str  # the first failing test, when killed
 
 
+RUNNER_TESTS = ("test_mutate.py", "test_mutate_rtl.py")
+
+
 def order_tests(root: Path, target: str, tests_dir: str = "tests") -> list[str]:
-    """Test files that import the target's package first (smallest first), then the rest."""
+    """Test files that import the target's package first (smallest first), then the rest. Not the
+    mutation runners' own tests: test_mutate_rtl.py reads src/, test/ and formal/, which the
+    copies leave out, so it failed every run with no mutant."""
     mod = target[:-3].replace("/", ".").replace("\\", ".")
     pkg = mod.rsplit(".", 1)[0]
-    files = sorted((p for p in (root / tests_dir).glob("test_*.py") if p.name != "test_mutate.py"),
+    files = sorted((p for p in (root / tests_dir).glob("test_*.py") if p.name not in RUNNER_TESTS),
                    key=lambda p: p.stat().st_size)
 
     def rank(p: Path) -> int:
