@@ -718,3 +718,151 @@ def test_a_cond_on_a_stretch_clock_completes_where_the_model_does(stretch):
     for i, r in enumerate((Role.P0, Role.P1, Role.MON)):
         recs = [rec for rec in t.engines[i].records if rec.op == "COND"]
         assert [rec.cycle - rec.tb for rec in recs] == [completion(steps[pc], r)[0] for pc in conds], r
+
+
+# ---------------------------------------------------------------- lead blocks (isa §5 R3-lead, §6 T3)
+def i2c_lead_successor(n: int):
+    """The controller reads the target's ACK in a lead block: on a NACK its exit path takes SCL low,
+    HOLDs SDA low, takes SCL high and STOPs; on an ACK it falls through to S, the target's n-bit
+    byte, which the controller clocks. So the block is paced (the target waits in S for the
+    controller's edges) and the NACK path's HOLD 0 on SDA doesn't count at S."""
+    d = Description("lx", parties=("ctl", "tgt"))
+    sda = d.line("sda", "od", owner="shared", idle=1)
+    scl = d.line("scl", "od", owner="ctl", idle=1)
+    d.bus("i2c", sda, scl)
+    lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1, ldelay=2)
+    half = d.profile("HALF", nom=20, min=0, max=INF)
+    w = d.profile("W", nom=40, min=0, max=INF)
+    d.abort_to("frame")
+    d.label("frame")
+    d.cond("start", owner="ctl", prof=w)
+    d.xfer(8, lane, owner="ctl", prof=half, src="zero", abort=True)
+    d.xfer(1, lane, owner="tgt", prof=half, src="zero", dst="r4", abort=True)
+    with d.lead("ctl"):
+        d.br("nack", cond="nz", reg="r4")
+        d.br("ok")
+        d.label("nack")
+        d.cond("fall", scl, owner="ctl", prof=w)
+        d.hold(sda, 0, owner="ctl", prof=d.profile("H0", nom=20))
+        d.cond("rise", scl, owner="ctl", prof=w)
+        d.cond("stop", owner="ctl", prof=w)
+        d.br("frame")
+    d.label("ok")
+    d.xfer(n, lane, owner="tgt", prof=half, src="ones", abort=True)
+    d.xfer(1, lane, owner="ctl", prof=half, src="zero", abort=True)
+    d.cond("stop", owner="ctl", prof=w)
+    d.halt()
+    return d
+
+
+@pytest.mark.parametrize("n", [3, 7, 8])
+def test_a_paced_lead_blocks_successor_of_any_width_ignores_the_exit_paths_drives(n):
+    """Only a COND START successor is left unpaced. An XFER S of 3 or 7 bits has operand bits [1:0]
+    = 2, a COND's START code, so the check must test the opcode, not just the operand (mutation
+    #371). The target's ONES read all 1s on the model."""
+    from emu.isa import Role
+    from emu.model.system import EngineSpec, System
+    from test_edge_rule import runs_clean
+    d = i2c_lead_successor(n)
+    try:
+        compile_desc(d)
+    except CompileError as e:
+        pytest.fail(str([(x.rule, x.msg) for x in e.diags]))
+    runs_clean(d)
+    img = compile_desc(d, check_levels=False, check_timing=False)
+    t = System([EngineSpec(img, r) for r in (Role.P0, Role.P1, Role.MON)]).run(100_000)
+    assert [r.value for r in t.engines[2].records if r.op == "XFER"][2] == (1 << n) - 1
+
+
+def spi_first_lead(k: int = 0):
+    """b leads a block before any timed step: its bounded 8-bit XFER on a's clock (max 20), then
+    the exit, a's START, to abort_pc. a skips the block (after k NOPs of its own) and clocks S, b's
+    unbounded XFER on the same clock, so b's XFER gets S's edges, timed from reset."""
+    d = Description("s", parties=("a", "b"), tolerance_ppm=0)
+    cs = d.line("cs", owner="a", idle=1)
+    clk = d.line("clk", owner="a", idle=0)
+    miso = d.line("miso", owner="b", idle=0)
+    d.bus("select", cs)
+    lane = d.lane("L", miso, clk=clk)
+    w = d.profile("W", nom=20, min=0, max=INF)
+    d.abort_to("abt")
+    with d.only("b"):
+        d.li("r2", 1)
+    if k:
+        with d.only("a"):
+            for _ in range(k):
+                d.nop()
+    with d.lead("b"):
+        d.br("go", cond="z", reg="r2")
+        d.xfer(8, lane, owner="b", prof=d.profile("Bb", nom=20, min=0, max=20), src="ones")
+        d.cond("start", owner="a", prof=w)
+        d.br("abt")
+    d.label("go")
+    d.xfer(8, lane, owner="b", prof=d.profile("B", nom=20, min=0, max=INF), src="zero", abort=True)
+    d.cond("start", owner="a", prof=w)
+    d.label("abt")
+    d.cond("stop", owner="a", prof=w)
+    d.halt()
+    return d
+
+
+@pytest.mark.parametrize("k,bad", [(0, False), (10, True)])
+def test_a_first_step_on_the_other_partys_clock_in_a_lead_block_is_timed_from_reset(k, bad):
+    """isa §6 T3: b's first timed step is in the lead block, so its predecessor is reset, and a's
+    start of S counts from reset too (mutation #1830 read the predecessor's pc there). With a's 10
+    NOPs b times out, on the model too."""
+    from emu.isa import Role
+    from simutil import run_sys
+    want = ["pc 15: P1 may start at 12 and time out: the first clock edge may be visible only at 51 "
+            "(drift 0), past max 20 + QUANT after it"]
+    assert msgs(spi_first_lead(k), "T3-latency") == (want if bad else [])
+    t = run_sys(compile_desc(spi_first_lead(k), check_timing=False), roles=(Role.P0, Role.P1), max_ticks=3000)
+    assert [e.kind for e in t.engines[1].events] == (["TIMEOUT"] if bad else [])
+
+
+def spi_loop_lead(k: int = 0):
+    """a STARTs, then a loop: b's lead block (its bounded XFER on a's clock, max 20), S (b's
+    unbounded XFER on a's clock), then back to the block, after k NOPs of a's. b takes S the first
+    time (r2 = 0) and the block's XFER the second, right after S: a skips the block and clocks S
+    again, so that XFER's predecessor is S itself, the block's successor."""
+    d = Description("s", parties=("a", "b"), tolerance_ppm=0)
+    cs = d.line("cs", owner="a", idle=1)
+    clk = d.line("clk", owner="a", idle=0)
+    miso = d.line("miso", owner="b", idle=0)
+    d.bus("select", cs)
+    lane = d.lane("L", miso, clk=clk)
+    w = d.profile("W", nom=20, min=0, max=INF)
+    d.abort_to("top")
+    d.label("top")
+    d.cond("start", owner="a", prof=w)
+    d.label("loop")
+    with d.lead("b"):
+        d.br("go", cond="z", reg="r2")
+        d.xfer(8, lane, owner="b", prof=d.profile("Bb", nom=20, min=0, max=20), src="ones")
+        d.cond("stop", owner="a", prof=w)
+        d.br("top")
+    d.label("go")
+    d.xfer(8, lane, owner="b", prof=d.profile("B", nom=20, min=0, max=INF), src="zero", abort=True)
+    d.li("r2", 1)
+    if k:
+        with d.only("a"):
+            for _ in range(k):
+                d.nop()
+    d.br("loop")
+    return d
+
+
+@pytest.mark.parametrize("k,bad", [(0, False), (10, True)])
+def test_a_lead_block_step_right_after_its_own_successor_is_timed_from_the_successor(k, bad):
+    """isa §6 T3: the predecessor S is outside the block (at its end), so a's next start of S
+    times b's XFER (mutation #1832 took S as inside the block and gave up). With a's 10 NOPs b
+    times out, on the model too; without, b's XFER gets a's edges and reads its ONES."""
+    from emu.isa import Role
+    from simutil import run_sys
+    want = ["pc 3: P1 may start at 14 and time out: the first clock edge may be visible only at 53 "
+            "(drift 0), past max 20 + QUANT after it"]
+    assert msgs(spi_loop_lead(k), "T3-latency") == (want if bad else [])
+    t = run_sys(compile_desc(spi_loop_lead(k), check_timing=False), roles=(Role.P0, Role.P1), max_ticks=3000)
+    assert [e.kind for e in t.engines[1].events] == (["TIMEOUT"] if bad else [])
+    if not bad:
+        assert [(r.pc, r.value) for r in t.engines[1].records if r.op == "XFER"][:2] == [(6, 0), (3, 0xFF)]
