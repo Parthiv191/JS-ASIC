@@ -49,7 +49,7 @@ jobs:
     # two engines take ~95 min of flow steps locally (detailed routing 72 min), so ~2.2 h here
     timeout-minutes: 240
     env:
-      PDK_HASH: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008  # the ihp-sg13 version the flow resolves (see 'Fetch the PDK')
+      PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0rc1 resolves (see 'Fetch the PDK')
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -58,8 +58,8 @@ jobs:
 
       # LibreLane downloads the PDK itself, once, and a stalled download fails the whole flow
       # (httpx ReadTimeout, main 12-16). Fetch it first, with retries, into the root LibreLane reads
-      # (~/.ciel); it then finds the version installed. The hash is the ihp-sg13 version LibreLane
-      # 3.1.0.dev4 asks for (resolved.json's PDK_ROOT). If it drifts, LibreLane fetches its own
+      # (~/.ciel); it then finds the version installed. PDK_HASH is the ihp-sg13 version the action's
+      # LibreLane asks for (resolved.json's PDK_ROOT). If it drifts, LibreLane fetches its own
       # and this only costs a minute; if every try fails, the flow still tries once itself
       - name: Fetch the PDK
         run: |
@@ -71,7 +71,7 @@ jobs:
           echo "::warning::PDK prefetch failed 5 times; LibreLane will try itself"
 
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+        uses: TinyTapeout/tt-gds-action@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
         with:
           pdk: ihp-sg13cmos5l
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd  # tt-support-tools main, 12-10: the shuttle repo's tt submodule, whose precheck judges the submission
@@ -98,7 +98,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+        uses: TinyTapeout/tt-gds-action/precheck@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
@@ -241,4 +241,4 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+      - uses: TinyTapeout/tt-gds-action/viewer@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
