@@ -266,3 +266,15 @@ def test_a_run_starts_with_the_registers_and_evt_an_earlier_run_left():
     assert t.engines[0].regs == [0b100101, 42, 0, 0, 0, 0, 0, 7] and t.engines[0].evt == 0b100101
     t = System([EngineSpec(img, Role.P0)]).run(100)
     assert t.engines[0].regs[:2] == [0, 1] and t.engines[0].evt == 0
+
+
+@pytest.mark.parametrize("clock", [(1, 2), (49, 50)])
+def test_not_quiescent_while_a_slow_engine_has_a_word_to_take(clock):
+    """A word that lands in a tick a slow engine skips: the engine's idle flag is from its last
+    cycle, so the run must not stop until it has taken the word (review of the late host)."""
+    image = raw_image(lambda d, ln: (d.pop("r0"), d.halt()))
+    for at in range(20, 160):
+        sys_ = System([EngineSpec(image, Role.P1, clock=clock)])
+        sys_.host_push(0, [7], at_tick=at)
+        et = sys_.run(10_000).engines[0]
+        assert et.halted and et.regs[0] == 7 and et.tx_left == 0, at

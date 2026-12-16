@@ -70,6 +70,8 @@ class EngineTrace:
     evt_log: list[tuple[int, int]] = field(default_factory=list)  # (ticks run, the event register), as tbs
     tx_in: list[int] = field(default_factory=list)  # the tick each host word entered the TX FIFO, in
     #     order: a POP or a FIFO-sourced step in that tick takes it
+    tx_in_level: list[int] = field(default_factory=list)  # per tx_in word, the TX FIFO's count in the tick
+    #     before it entered, before that tick's pops: what the RTL's push, a cycle earlier, finds (full: dropped)
     host_waits: list[int] = field(default_factory=list)  # now, each time a POP or src = FIFO step
     #     that waited for a host word takes it (Engine.host_waits)
 
@@ -124,6 +126,7 @@ class System:
         self.host_reads_rx = host_reads_rx
         self._cycle_tick: list[list[int]] = [[] for _ in engines]
         self._tx_in: list[list[int]] = [[] for _ in engines]
+        self._tx_in_level: list[list[int]] = [[] for _ in engines]
 
     def host_push(self, idx: int, words: list[int], at_tick: int = 0) -> None:
         self._pushes.append((at_tick, idx, list(words)))
@@ -146,6 +149,7 @@ class System:
         tbs = [[(0, e.tb)] for e in self.engines]
         reg_log = [[(0, tuple(e.regs))] for e in self.engines]
         evt_log = [[(0, e.evt)] for e in self.engines]
+        level = [0] * len(self.engines)   # each TX FIFO's count after the host's writes, last tick
         while tick < max_ticks:
             if self._pushes:
                 due = [p for p in self._pushes if p[0] <= tick]
@@ -153,10 +157,12 @@ class System:
                     self._backlog[p[1]].extend(p[2])
                     self._pushes.remove(p)
             # the host writes TX only while there is room (it polls the FIFO counts)
-            for e, b, tin in zip(self.engines, self._backlog, self._tx_in):
+            for i, (e, b, tin) in enumerate(zip(self.engines, self._backlog, self._tx_in)):
                 while b and len(e.tx) < TX_DEPTH:
                     e.tx.append(b.popleft())
                     tin.append(tick)
+                    self._tx_in_level[i].append(level[i] if tick else 0)
+                level[i] = len(e.tx)
             if self.host_reads_rx:
                 for e, got in zip(self.engines, self._got):
                     got.extend(e.rx)
@@ -190,7 +196,8 @@ class System:
                     evt_log[i].append((tick, e.evt))
             # `>`: the tick a glitch ends puts the line back, and the engines must see it
             if (stop_when_quiescent and all(started) and not self._pushes and tick > last_glitch
-                    and tick - last_edge > settle and all(e.idle for e in self.engines)):
+                    and tick - last_edge > settle
+                    and all(e.idle and not (e.host_wait and e.tx) for e in self.engines)):
                 quiescent = True
                 break
         for log, e in zip(drives, self.engines):
@@ -205,7 +212,7 @@ class System:
                             len(e.tx) + len(self._backlog[i]) + sum(len(p[2]) for p in self._pushes if p[1] == i),
                             self._cycle_tick[i], e.starts, bus_events=e.bus_events, evt=e.evt,
                             halt_cycle=e.halt_cycle, drives=drives[i], regs=list(e.regs), tbs=tbs[i],
-                            reg_log=reg_log[i], evt_log=evt_log[i], tx_in=self._tx_in[i],
+                            reg_log=reg_log[i], evt_log=evt_log[i], tx_in=self._tx_in[i], tx_in_level=self._tx_in_level[i],
                             host_waits=list(e.host_waits))
                 for i, e in enumerate(self.engines)
             ],

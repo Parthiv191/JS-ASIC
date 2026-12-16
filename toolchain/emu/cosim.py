@@ -325,6 +325,10 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
         if got != want:
             raise ValueError(f"the RTL engine's late host words entered its TX FIFO at ticks {got}, not {want}: "
                              f"it was full, and a host polling the counts would have waited")
+        full = [t for t, n in zip(want, trace.engines[engine].tx_in_level[len(mine[engine]):]) if n >= TX_DEPTH]
+        if full:
+            raise ValueError(f"the RTL engine's late host words at ticks {full} entered its TX FIFO as a word left it: "
+                             f"the RTL's push, a cycle earlier, finds it full and drops the word")
     if not trace.quiescent:
         raise ValueError(f"the model run didn't settle within {max_ticks} ticks")
     if trace.contention:
