@@ -150,7 +150,7 @@ def metal3_usage(run):
 def main():
     run = sys.argv[1]
     if not os.path.exists(f"{run}/resolved.json"):  # the flow stopped before its first step
-        open(sys.argv[2], "a").write("## Sign-off headroom\n\nn/a: the flow wrote no run, see Build GDS\n")
+        open(sys.argv[2], "a").write("## Sign-off headroom\n\nn/a: the flow wrote no run; see the steps above\n")
         sys.exit(f"{run}/resolved.json is missing: the flow failed before it started")
     resolved = json.load(open(f"{run}/resolved.json"))
     pdk_from = resolved["PDK_ROOT"]
