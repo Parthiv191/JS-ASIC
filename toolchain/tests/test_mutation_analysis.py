@@ -279,6 +279,31 @@ def test_t3_a_clock_follower_needs_h_minus_drift_at_least_2(H, bad):
     assert ("T3-latency" in rules(clocked(H))) == bad
 
 
+def early_data_owner(H: int) -> Description:
+    """a clocks a cpha 0 lane whose data b owns. Before the XFER, b HOLDs the data line for 300,
+    which it owns, so b finishes it early and starts the XFER at about -296."""
+    d = Description("e", parties=("a", "b"), tolerance_ppm=20000)
+    clk = d.line("clk", owner="a", idle=0)
+    dat = d.line("dat", owner="b", idle=1)
+    cs = d.line("cs", owner="a", idle=1)
+    lane = d.lane("L", data=dat, clk=clk)
+    d.li("r0", 0x5A)
+    d.cond("fall", cs, owner="a", prof=d.profile("SU", nom=40, min=0, max=INF))
+    d.hold(dat, 0, owner="b", prof=d.profile("P", nom=300, min=298, max=302))
+    d.xfer(8, lane, owner="b", prof=d.profile("HALF", nom=H, min=0, max=INF), src="r0", dst="r1")
+    d.halt()
+    return d
+
+
+@pytest.mark.parametrize("H,bad", [(7, True), (8, False)])
+def test_t3_an_early_data_owner_launches_bit_0_at_the_step_start(H, bad):
+    """isa §6 T3: with cpha 0 bit 0 goes out at max(start, tb) (§4.1), so a data owner that starts
+    early is bounded from 0: H ≥ 0 + 1 + ceil(0.02·(A + H)), 7 failing and 8 passing at this anchor
+    distance. Bounding it from 1 (or any later launch) also rejects 8."""
+    got = [m for m in msgs(early_data_owner(H), "T3-latency") if "launches bit 0 at 0" in m]
+    assert bool(got) == bad, msgs(early_data_owner(H), "T3-latency")
+
+
 # ---------------------------------------------------------------- T5-timeout
 def bounded_cond_then(next_step) -> Description:
     d, ln = two_party()
