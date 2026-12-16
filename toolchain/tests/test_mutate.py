@@ -144,6 +144,8 @@ def test_the_runner_tells_killed_survived_and_timeout(tmp_path):
     (tmp_path / "pkg" / "m.py").write_text(PKG)
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_m.py").write_text(TEST)
+    for runner in ("test_mutate.py", "test_mutate_rtl.py"):   # they read files the copies leave out
+        (tmp_path / "tests" / runner).write_text("import pkg.m\n")
     assert order_tests(tmp_path, "pkg/m.py") == ["tests/test_m.py"]
     ms = sites(PKG)
     pick = {("double", "+ -> -"), ("untested", "- -> +"), ("spin", "+= -> -=")}
