@@ -19,6 +19,7 @@ jobs:
       - uses: ./.github/actions/apt-retry
 
       - name: Build docs
-        uses: TinyTapeout/tt-gds-action/docs@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+        uses: TinyTapeout/tt-gds-action/docs@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
         with:
-          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077
+          tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
+          pdk: ihp-sg13cmos5l  # the action defaults to sky130A, so info.yaml was checked against sky130's tile list
