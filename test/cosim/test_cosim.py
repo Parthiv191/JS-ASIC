@@ -19,7 +19,7 @@ import fz   # after harness, which puts test/ (chip.py) on the path
 from emu.compiler import compile_desc
 from emu.cosim import Kind, cut, pulse, replay, status
 from emu.desc import Description
-from emu.isa import EDGE_LAT, F_ABORT, F_IRQ, INF, U, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
+from emu.isa import EDGE_LAT, F_ABORT, F_IRQ, INF, QUANT, U, FzOp, Instr, Op, RawOp, Role, decode, encode, role_if_operand
 from emu.model.system import EngineSpec, Glitch
 from emu.protocols import get, slack
 from emu.protocols.hd44780 import NIBBLE as HD_NIBBLE, RS as HD_RS
@@ -215,6 +215,31 @@ async def test_hold_cond(dut, role):
 
 
 @cocotb.test()
+async def test_hold_follower_at_sample(dut):
+    """isa §4.2: a followed HOLD that starts exactly at its sample point, tb + nom/2 + E, is on
+    time; one cycle later is OVERRUN. b's RAW DELAY makes the second HOLD start at 32 with tb 10,
+    and nom 38 puts the point at 32. No co-sim test started a follower there: RTL mutation round 6
+    (#1194, OVERRUN from the point itself) survived."""
+    def img(nom):
+        d = Description("hfs", parties=("a", "b"))
+        ln = d.line("l", owner="a", idle=1)
+        d.hold(ln, 0, owner="a", prof=d.profile("A", nom=10))
+        with d.only("b"):
+            d.raw_delay(20)
+        d.hold(ln, 0, owner="a", prof=d.profile("B", nom=nom))
+        d.hold(ln, 1, owner="a", prof=d.profile("C", nom=10))
+        d.halt()
+        return compile_desc(d, check_timing=False)
+    rep = model(img(38), Role.P1)
+    et = rep.trace.engines[0]
+    start = [now for pc, now in et.starts if pc == et.records[1].pc][0]
+    # the model first: the start is the point (tb 10 + 19 + E); with nom 36 it is one past: OVERRUN
+    assert not kinds(rep) and start == et.records[0].tb + 38 // 2 + EDGE_LAT, (start, et.records)
+    assert kinds(model(img(36), Role.P1)) == {"OVERRUN"}
+    await cosim(dut, rep, Role.P1)
+
+
+@cocotb.test()
 async def test_cond_timeout_aborts(dut):
     """No owner: a stuck-low line gives the fall, then the windowed rise never comes, so the
     COND times out and aborts into abort_pc (isa §4.1)."""
@@ -387,6 +412,35 @@ async def test_cond_timeout_reanchors(dut, case):
     assert kinds(rep) == want and rep.trace.engines[0].regs[3] == 0b1001, kinds(rep)
     await cosim(dut, rep, role)
 
+
+@cocotb.test()
+async def test_to_cleared_by_next_step(dut):
+    """isa §4.1: `to` holds from a timeout until the next timed step starts. b follows a bounded
+    FALL on u, which nobody drives: TIMEOUT, and BR TO is taken (r5 stays 0). b's own HOLD of v
+    then starts, which clears it: the BR TO after it falls through (r6 := 1). Every co-sim test
+    branched on `to` right after the step that set it: a `to` never cleared survived RTL mutation
+    round 6 (#2838). The HOLD starts late after the branch (OVERRUN)."""
+    d = Description("toc", parties=("a", "b"))
+    u = d.line("u", owner="a", idle=1)
+    v = d.line("v", owner="b", idle=1)
+    d.cond("fall", u, owner="a", prof=d.profile("T", nom=10, min=0, max=30))
+    with d.only("b"):
+        d.br("t1", cond="to")
+        d.li("r5", 1)
+        d.label("t1")
+        d.nop()
+    d.hold(v, 0, owner="b", prof=d.profile("H", nom=10))
+    with d.only("b"):
+        d.br("t2", cond="to")
+        d.li("r6", 1)
+        d.label("t2")
+        d.nop()
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P1, peers=False)
+    regs = rep.trace.engines[0].regs   # the model first
+    assert kinds(rep) == {"TIMEOUT", "OVERRUN"} and regs[5] == 0 and regs[6] == 1, (kinds(rep), regs)
+    await cosim(dut, rep, Role.P1)
+
 @cocotb.test()
 @cocotb.parametrize(case=gl_one(["unclocked", "clocked"]))
 async def test_fifo_src_empty(dut, case):
@@ -429,6 +483,68 @@ async def test_master_runs_no_detector(dut):
     rep = model(compile_desc(d, check_timing=False), Role.P1)
     ets = rep.trace.engines   # the model first: P1 detects nothing, the others both
     assert ets[0].bus_events == [] and all([k for _, k in et.bus_events] == ["START", "STOP"] for et in ets[1:])
+    await cosim(dut, rep, Role.P1)
+
+
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["to", "edge"]))
+async def test_bus_cond_bound(dut, case):
+    """isa §4.2: a followed COND START times out when now - E - tb > max + QUANT + bus_confirm.
+    SELECT with confirm 8, max 30, tb 0. `to`: CS never falls, so TIMEOUT at 43 (MEAS 0xFFFF).
+    `edge`: CS falls at 32, confirmed at 43, the last cycle inside the bound: it completes (MEAS
+    31). No co-sim test had a bounded START or STOP: every mutant of the confirm term (dropped,
+    subtracted, or 2^16 or -256 added) survived RTL mutation round 6 (#758, #760-#762)."""
+    d = Description("bcb", parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=8)
+    d.cond("start", owner="a", prof=d.profile("W", nom=20, min=0, max=30), meas="r1")
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P1, peers=False,
+                glitches=[Glitch(0, 32, 100, 0)] if case == "edge" else [])
+    et = rep.trace.engines[0]
+    (rec,) = et.records   # the model first
+    assert rec.cycle == 30 + QUANT + 8 + EDGE_LAT + 1
+    if case == "to":
+        assert kinds(rep) == {"TIMEOUT"} and et.regs[1] == 0xFFFF
+    else:
+        assert not kinds(rep) and et.regs[1] == 31
+    await cosim(dut, rep, Role.P1)
+
+
+@cocotb.test()
+@cocotb.parametrize(case=gl_one(["gated", "open"]))
+async def test_select_stop_mid_xfer(dut, case):
+    """isa §2, §4.7: a SELECT STOP shuts the gate, and drives to gated lines do nothing until the next
+    timed step starts. The RTL is b, which clocks SCK and drives MISO (data2, gated) in a's duplex
+    XFER; a owns CS. A glitch raises CS mid-XFER with no ABORT: b's detector confirms STOP and the
+    step runs on. MISO is released and stays so; SCK, gated in `gated`, is released too, while in
+    `open` b keeps clocking it. No co-sim test shut the gate mid-step or gated a clock: the gate
+    checks on data2 and the clock pin (#1944, #1947-#1949) survived RTL mutation round 6."""
+    d = Description("gstop", parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    sck = d.line("sck", owner="b", idle=1, gated=case == "gated")
+    mosi = d.line("mosi", owner="a", idle=1)
+    miso = d.line("miso", owner="b", idle=1, gated=True)
+    d.bus("select", cs, confirm=2)
+    lane = d.lane("L", mosi, clk=sck, cpol=1, cpha=1, data2=miso)
+    wait = d.profile("W", nom=20, min=0, max=INF)
+    with d.only("b"):
+        d.li("r0", 0x55)
+    d.cond("start", owner="a", prof=wait)
+    d.xfer(8, lane, owner="a", prof=d.profile("H", nom=10, min=0, max=INF), src="r0", dst="r1")
+    d.cond("stop", owner="a", prof=wait)
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    rep = model(img, Role.P1, glitches=[Glitch(0, 80, 400, 1)])
+    et = rep.trace.engines[0]
+    xfer = next(r for r in et.records if r.op == "XFER")
+    shut = next(t for t in range(80, xfer.cycle) if et.drives[t][3] is None)
+    # the model first: b drove MISO and SCK until the STOP, then MISO never again; SCK only if open
+    assert not kinds(rep) and xfer.cycle > shut + 40, (kinds(rep), xfer, shut)
+    assert all(et.drives[t][3] is None for t in range(shut, xfer.cycle))
+    assert any(et.drives[t][1] == 0 for t in range(50, shut))
+    after = {et.drives[t][1] for t in range(shut, xfer.cycle)}
+    assert after == ({None} if case == "gated" else {0, 1}), after
     await cosim(dut, rep, Role.P1)
 
 @cocotb.test()
@@ -478,7 +594,7 @@ def stretched(case: str):
     taken) and a COND FALL. `stretch`: MEAS r4, max INF; `timeout` and `abort`: MEAS r4, max H + 4,
     and `abort` sets ABORT in the RISE's word (S-flags allows an unclocked ABORT only on a bus);
     `late`: no MEAS, max H + 4, a RAW DELAY before the RISE, which then starts past its bound
-    (`late_abrt`: with ABORT)."""
+    (`late_abrt`: with ABORT; `late_meas`: with MEAS r4)."""
     d = Description("strise", parties=("a", "b"))
     scl = d.line("scl", "od", owner="a", idle=1)
     sda = d.line("sda", "od", owner="shared", idle=1)
@@ -492,7 +608,7 @@ def stretched(case: str):
     late = case.startswith("late")
     if late:
         d.raw_delay(40)
-    d.cond("rise", scl, owner="a", prof=prof, **({} if late else {"meas": "r4"}))
+    d.cond("rise", scl, owner="a", prof=prof, **({} if case in ("late", "late_abrt") else {"meas": "r4"}))
     if case == "stretch":
         d.xfer(4, x, owner="b", prof=d.profile("BIT", nom=12, min=11, max=13), src="r6", dst="r3", check=True)
     else:
@@ -514,14 +630,15 @@ def stretched(case: str):
 
 
 @cocotb.test()
-@cocotb.parametrize(case=gl_one(["stretch", "timeout", "abort", "late", "late_abrt"]))
+@cocotb.parametrize(case=gl_one(["stretch", "timeout", "abort", "late", "late_abrt", "late_meas"]))
 async def test_cond_rise_stretch(dut, case):
     """isa §4.3: a COND RISE done on a stretch lane's clock waits until it reads the clock 1 (a
     target holding SCL low: a glitch here); its tb, MEAS and window anchor are the real rise, so a
     frame that follows it is read on time. Held past max: TIMEOUT, 0xFFFF and `to` set, or with
-    ABORT a jump to abort_pc. A RISE that starts past its bound times out at once. The RTL is the
-    clock owner, the only role that waits. No co-sim test stretched a clock: RTL mutation testing
-    left this path's mutants alive."""
+    ABORT a jump to abort_pc. A RISE that starts past its bound times out at once, with MEAS
+    0xFFFF (`late_meas`, for round 6's #1089, which took that timeout for a clocked XFER's). The RTL
+    is the clock owner, the only role that waits. No co-sim test stretched a clock: RTL mutation
+    testing left this path's mutants alive."""
     img = stretched(case)
     plain = model(img, Role.P0)
     rise = plain.trace.wire_edges[0][1]
@@ -529,7 +646,7 @@ async def test_cond_rise_stretch(dut, case):
     rep = model(img, Role.P0, glitches=[] if late else [Glitch(0, rise, 9 if case == "stretch" else 60, 0)])
     et = rep.trace.engines[0]
     want = {"stretch": set(), "timeout": {"TIMEOUT"}, "abort": {"TIMEOUT", "ABORT"}, "late": {"OVERRUN", "TIMEOUT"},
-            "late_abrt": {"OVERRUN", "TIMEOUT", "ABORT"}}
+            "late_abrt": {"OVERRUN", "TIMEOUT", "ABORT"}, "late_meas": {"OVERRUN", "TIMEOUT"}}
     assert kinds(rep) == want[case], kinds(rep)
     # the model first: the rise 9 late, its tb 9 later than unstretched, MEAS counted to it (isa
     # §4.3: e - tb), the frame read; or `to` set (BR TO taken)
@@ -537,8 +654,9 @@ async def test_cond_rise_stretch(dut, case):
         assert rep.trace.wire_edges[0][1] == rise + 9 and et.records[1].tb == plain.trace.engines[0].records[1].tb + 9
         assert et.regs[4] == et.records[1].tb - et.records[0].tb > 8
         assert et.regs[3] == 0b1001
-    elif case in ("timeout", "late"):
-        assert et.regs[5] == 0 and et.records[1].value == (0xFFFF if case == "timeout" else None)
+    elif case in ("timeout", "late", "late_meas"):
+        assert et.regs[5] == 0 and et.records[1].value == (None if case == "late" else 0xFFFF)
+        assert case == "late" or et.regs[4] == 0xFFFF
     await cosim(dut, rep, Role.P0)
 
 
@@ -599,7 +717,7 @@ async def test_clocked_follower_checks(dut, case):
     await cosim(dut, rep, Role.P1)
 
 
-def stretch_xfer(hi=INF, abort=False, pp=False):
+def stretch_xfer(hi=INF, abort=False, pp=False, nom=8):
     """a clocks 8 bits on an OD SCL with stretch (I2C-like: cpol 1, cpha 1): ONES on a shared OD
     SDA, or with `pp` r0 = 0xA54B on a push-pull line of a's (which a doesn't sample); into r4
     (0x5A5A before), then a BR TO over LI r5 1 in a's block."""
@@ -607,7 +725,7 @@ def stretch_xfer(hi=INF, abort=False, pp=False):
     scl = d.line("scl", "od", owner="a", idle=1)
     sda = d.line("sd", owner="a", idle=1) if pp else d.line("sda", "od", owner="shared", idle=1)
     lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1, stretch=True)
-    prof = d.profile("H", nom=8, min=7, max=hi)
+    prof = d.profile("H", nom=nom, min=nom - 1, max=hi)
     d.abort_to("end")
     d.li("r0", 0xA54B)
     d.li("r4", 0x5A5A)   # a timeout writes no dst
@@ -623,7 +741,7 @@ def stretch_xfer(hi=INF, abort=False, pp=False):
 
 
 @cocotb.test()
-@cocotb.parametrize(case=gl_one(["shift", "shift_pp", "sample", "last", "last_pp", "timeout", "abort"]))
+@cocotb.parametrize(case=gl_one(["shift", "shift_pp", "sample", "last", "last_pp", "timeout", "abort", "stop"]))
 async def test_xfer_stretch(dut, case):
     """isa §4.3, the RTL the clock owner of a stretch lane: a target holding SCL low after a release
     mid-byte (a glitch) shifts the rest of the step and its tb, and after the last release the step
@@ -633,9 +751,12 @@ async def test_xfer_stretch(dut, case):
     after the stretch moves with its edge (on the wire). `sample`: the target pulls SDA low before
     the release and lets it go while it holds SCL, as an I2C target does, and the owner samples
     that bit when it sees the real rise, so it reads 1: a mutant that sampled at the planned time
-    survived every other co-sim test (found by #143's review)."""
+    survived every other co-sim test (found by #143's review). `stop`: `shift` at H = 60 with a RUN
+    stop mid-step, after the stretched release: TB still reads the step's base, as tb moves only at
+    the last edge (round 6's #1279 moved it at every release)."""
     pp = case in ("shift_pp", "last_pp")
-    img = stretch_xfer(hi=12 if case in ("timeout", "abort") else INF, abort=case == "abort", pp=pp)
+    img = stretch_xfer(hi=12 if case in ("timeout", "abort") else INF, abort=case == "abort", pp=pp,
+                       nom=60 if case == "stop" else 8)
     plain = model(img, Role.P0)
     k = 15 if case.startswith("last") else 5   # SCL's edges: the first fall, then rise, fall, ...: 15 the last release
     rel = plain.trace.wire_edges[0][k]
@@ -649,7 +770,7 @@ async def test_xfer_stretch(dut, case):
         assert rep.trace.wire_edges[0][k] == rel + 10 and et.regs[4] == (0x4B if pp else 0xFF)
         assert et.regs[5] == 1
         tbs = [next(r.tb for r in t.trace.engines[0].records if r.op == "XFER") for t in (plain, rep)]
-        assert tbs[1] == tbs[0] + 10, tbs
+        assert tbs[1] == tbs[0] + 10 and (case != "stop" or tbs[1] > rel + 400), tbs
     if case == "shift_pp":   # a's launches on its own line: those after the release 10 later, the rest not
         sd0, sd1 = plain.trace.wire_edges[1], rep.trace.wire_edges[1]
         assert len(sd0) == len(sd1) and any(e > rel for e in sd0)
@@ -658,6 +779,11 @@ async def test_xfer_stretch(dut, case):
         assert model(img, Role.P0, glitches=sda_dip).trace.engines[0].regs[4] == 0xFB
     elif case == "timeout":
         assert et.regs[4] == 0x5A5A and et.regs[5] == 0
+    if case == "stop":   # the stop lands about RUN_S0 after stop_at
+        end = await cosim(dut, rep, Role.P0, stop_at=rel + 100 - RUN_S0)
+        c = cut(rep, end)   # mid-step, after the release: tb is still the step's start, 0
+        assert end > rel + 20 and c.pc == 2 and c.tb == 0, (end, rel, c.pc, c.tb)
+        return
     await cosim(dut, rep, Role.P0)
 
 @cocotb.test()
@@ -1355,6 +1481,34 @@ async def test_od_letgo(dut, case):
     else:
         assert low_runs(et.drives, 4)[0][0] == low_runs(et.drives, 2)[-1][1]   # y's drive, d2's release
     await cosim(dut, rep, Role.P1)
+
+
+@cocotb.test(skip=GATES)
+async def test_od_letgo_stretched(dut):
+    """isa §4.3: the clock owner's OD let-go on a cpha 0 lane releases at tb + ldelay, where tb is
+    the last edge's real rise. a (the RTL, P0) clocks a stretch lane (cpol 1, so the last edge is a
+    release) and drives OD SDA, last bit 0, ldelay 6; a glitch holds SCL low 10 cycles at the last
+    release. Completion comes E after the real rise, so the release is ldelay - E after it. No
+    co-sim test had a let-go after a stretched edge: counting ldelay from completion survived
+    RTL mutation round 6 (#2887)."""
+    d = Description("lgs", parties=("a", "b"))
+    scl = d.line("scl", "od", owner="a", idle=1)
+    sda = d.line("sda", "od", owner="a", idle=1)
+    x = d.line("x", owner="b", idle=1)
+    lane = d.lane("L", sda, clk=scl, cpol=1, cpha=0, stretch=True, ldelay=6)
+    d.li("r0", 0x01)
+    d.xfer(4, lane, owner="a", prof=d.profile("H", nom=12, min=0, max=INF), src="r0", dst="r1")
+    d.cond("fall", x, owner="b", prof=d.profile("P", nom=60, min=0, max=INF))
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    last = model(img, Role.P0).trace.wire_edges[0][-1]
+    rep = model(img, Role.P0, glitches=[Glitch(0, last, 10, 0)])
+    et = rep.trace.engines[0]
+    (xf,) = [r for r in et.records if r.op == "XFER"]
+    (s, e), = low_runs(et.drives, 1)
+    # the model first: the step ends E after the real rise (its tb), SDA goes at tb + 6 (+1: the wire)
+    assert not kinds(rep) and xf.tb == last - 1 + 10 and xf.cycle == xf.tb + EDGE_LAT and e == xf.tb + 6 + 1, (xf, s, e)
+    await cosim(dut, rep, Role.P0)
 
 CLAMP = 1 << 22
 

@@ -1094,6 +1094,10 @@ def layer_debug(chip: Chip, iters: int = 2000) -> None:
 
 MEASURE_TOL_PPM = 20_000   # the description's tolerance: 2 %, plus MEASURE_SLACK cycles
 MEASURE_SLACK = 2
+PEER_LAG_CLK = 80   # 2 us: how late the Arduino peer's latency answers may be, past 2 % + MEASURE_SLACK.
+#     On the board (12-15) it answered 0.9-1.6 us late (its poll's exit and CS write, past LATENCY_FIX), and its
+#     poll of SCK, about 6 of its cycles a pass, adds up to 0.4 us more: 2049-2051 clk for 50 us, 3 of 300 runs
+#     over 2 % + 2 clk. The chip's MEAS is exact in co-sim and in `measure-loop`; this is the peer's error
 
 
 RX_DEPTH = 8   # RX FIFO words per engine (architecture §1)
@@ -1143,16 +1147,17 @@ def run_meter(chip: Chip, image, n: int, batch: int, wait: float) -> list[int]:
     return words
 
 
-def check_measured(chip: Chip, words: list[int], n: int, want_us, what: str) -> None:
+def check_measured(chip: Chip, words: list[int], n: int, want_us, what: str, late: int = 0) -> None:
     """No violations, `n` words, and each within 2 % plus MEASURE_SLACK clk of one of `want_us`
-    (any order, repeating; None: any)."""
+    (any order, repeating; None: any), or up to `late` clk more above it."""
     check("violations", chip.status(0)["viol"], 0)
     check(f"{what} measured", len(words), n)
     if want_us:
         want = [round(40 * u) for u in want_us]
-        off = [w for w in words if not any(abs(w - x) <= x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK
-                                           for x in want)]
-        check(f"{what} within 2 % + {MEASURE_SLACK} clk of {list(want_us)} us", off, [])
+        tol = [x * MEASURE_TOL_PPM // 1_000_000 + MEASURE_SLACK for x in want]
+        off = [w for w in words if not any(-t <= w - x <= t + late for x, t in zip(want, tol))]
+        more = f" (+{late} clk late)" if late else ""
+        check(f"{what} within 2 % + {MEASURE_SLACK} clk{more} of {list(want_us)} us", off, [])
 
 
 def layer_measure(chip: Chip, n: int = 3, widths_us=None, wait: float = 10.0) -> list[int]:
@@ -1209,13 +1214,13 @@ def latency_image(batch: int = RX_DEPTH):
 def layer_measure_latency(chip: Chip, n: int = 3, lats_us=LATENCY_US, wait: float = 10.0) -> list[int]:
     """F9 (MEASURE L1, demo step 12), response latency: engine 0 requests on JB pin 2 and times
     a device's answer on JB pin 1 (the Arduino peer's `latency` mode), `n` times. Each must match
-    one of `lats_us` within 2 % plus 2 cycles: the device's own reaction, a few of its cycles, is
-    inside that. Returns the cycles."""
+    one of `lats_us` within 2 % plus 2 cycles, or up to PEER_LAG_CLK later: the Arduino peer's own
+    reaction and poll. Returns the cycles."""
     batch = min(n, RX_DEPTH)
     print(f"     timing {n} answers on JB pin 1 to requests on JB pin 2, {batch} a run: waiting {wait:.0f} s...")
     words = run_meter(chip, latency_image(batch), n, batch, wait)
     print("     latencies: " + ", ".join(f"{w} clk = {w / 40:.3f} us" for w in words))
-    check_measured(chip, words, n, lats_us, "latencies")
+    check_measured(chip, words, n, lats_us, "latencies", late=PEER_LAG_CLK)
     return words
 
 MEASURE_LOOP_CLK = (3, 40, 400, 4000)   # the pulses' high times: 75 ns (the shortest T5-watch allows) to 100 us
