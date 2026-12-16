@@ -8,7 +8,8 @@ test_timed's docstring). For the clocked lane, with H = nom:
 - a launch goes out at its launching edge + ldelay (the clock owner) or at
   max(detect, e + ldelay) (anyone else); with cpha 0 bit 0 goes out at max(start, tb);
 - the clock owner samples at capture + EDGE_LAT, anyone else when it detects the capture edge;
-- tb := base + 2nH (the clock owner) or detect(last trailing edge) - EDGE_LAT (others)."""
+- tb := base + 2nH (the clock owner, when it completes) or detect(last trailing edge) - EDGE_LAT
+  (others)."""
 
 import os
 import random
@@ -270,7 +271,7 @@ async def test_underrun(dut):
 # those), so it is RTL only.
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
-    from harness import cosim
+    from harness import RUN_S0, cosim
     from emu.compiler import compile_desc
     from emu.cosim import replay
     from emu.desc import Description
@@ -375,14 +376,14 @@ async def test_cosim_duplex(dut, case, role):
     await cosim(dut, rep, r, sample2=True)
 
 
-def i2c(ld=3, H=12):
+def i2c(ld=3, H=12, stretch=True):
     """An I2C-like exchange: OD scl (a) and a SHARED OD sda, cpol 1 cpha 1, stretch, ldelay. a
     sends a byte, b ACKs (one bit), a sends another: each data owner lets sda go at the next
     falling scl + ldelay (isa §4.3)."""
     d = Description("i2c", parties=("a", "b"))
     scl = d.line("scl", kind="od", owner="a", idle=1)
     sda = d.line("sda", kind="od", owner="shared", idle=1)
-    lane = d.lane("ln", sda, clk=scl, cpol=1, cpha=1, ldelay=ld, stretch=True)
+    lane = d.lane("ln", sda, clk=scl, cpol=1, cpha=1, ldelay=ld, stretch=stretch)
     bit = d.profile("H", nom=H, min=H, max=0xFFFF)
     d.li("r0", 0x24)
     d.xfer(8, lane, owner="a", prof=bit, src="r0", dst="r1")
@@ -403,6 +404,42 @@ async def test_cosim_i2c_stretch(dut, role, stretch):
     if stretch:
         assert rep.trace.ticks > model(i2c(), r).trace.ticks, "the glitch stretches nothing"
     await cosim(dut, rep, r)
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(case=["plain", "stretched"])
+async def test_clock_owner_tb_at_stop(dut, case):
+    """The clock owner's XFER completes at the later of its last trailing edge and its last sample,
+    and its tb moves then (isa §4.3); a host RUN stop shows the model's state at the last cycle that
+    ran (decisions 12-04). i2c() with H = 24, so the stops come after the RUN write, the RTL as a:
+    XFER 1 is a's on OD sda (done at its last readback sample, E after the last edge), XFER 2 is
+    b's one bit (done at a's sample, E after the last edge). Around each, stops at even ticks
+    (isa §4.0) before the last edge, in (last edge, done] and after; the harness compares PC, NOW,
+    TB and the rest with the model cut there. "plain": no stretch on the lane, so nothing waits
+    between the last edge and the last sample. "stretched": scl held low over XFER 1's last release
+    (base + 2nH = 384), so it is done when a reads scl 1, and XFER 2's edges land on odd ticks."""
+    r, H, n = Role.P0, 24, 8
+    if case == "plain":
+        rep = model(i2c(H=H, stretch=False), r)
+    else:
+        rep = model(i2c(H=H), r, glitches=[Glitch(0, 382, 24, 0)])
+    recs = {rec.pc: rec for rec in rep.trace.engines[0].records}
+    windows = [(2 * n * H, recs[1].cycle), (recs[2].tb, recs[2].cycle)]   # (last edge, done)
+    assert all(done > edge for edge, done in windows), f"nothing between the last edge and done: {windows}"
+    if case == "stretched":
+        assert recs[1].tb > 2 * n * H, "the glitch stretches nothing"
+    stops = set()
+    for edge, done in windows:
+        stops |= {edge - edge % 2, edge + 2 - edge % 2, (edge + done) // 2 & ~1, done - done % 2, done + 2 - done % 2}
+    failed = []
+    for end in sorted(stops):
+        inside = any(edge < end <= done for edge, done in windows)
+        try:
+            got = await cosim(dut, rep, r, stop_at=end - RUN_S0)
+            assert got == end, f"the stop landed at tick {got}"
+        except AssertionError as e:
+            failed.append(f"stop at {end} ({'in' if inside else 'outside'} a window): {e}")
+    assert not failed, f"windows (last edge, done) {windows}:\n" + "\n".join(failed)
 
 
 @cocotb.test()
