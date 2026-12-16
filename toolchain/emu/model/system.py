@@ -132,7 +132,6 @@ class System:
         gap = max(-(-s.clock[1] // s.clock[0]) for s in self.specs)
         settle = (SYNC_LAT + 1) * gap
         last_edge = -settle - 1
-        last_push = -1   # the last tick a host write landed after tick 0
         drives: list[list[tuple[int | None, ...]]] = [[] for _ in self.engines]
         tick = 0
         while tick < max_ticks:
@@ -141,8 +140,6 @@ class System:
                 for p in due:
                     self._backlog[p[1]].extend(p[2])
                     self._pushes.remove(p)
-                    if tick > 0:
-                        last_push = tick
             # the host writes TX only while there is room (it polls the FIFO counts)
             for e, b in zip(self.engines, self._backlog):
                 while b and len(e.tx) < TX_DEPTH:
@@ -172,9 +169,7 @@ class System:
                     started[i] = True
             tick += 1
             # `>`: the tick a glitch ends puts the line back, and the engines must see it
-            # a stalled POP is idle, and takes a word that just landed at its next own cycle
             if (stop_when_quiescent and all(started) and not self._pushes and tick > last_glitch
-                    and (last_push < 0 or tick > last_push + 2 * gap)
                     and tick - last_edge > settle and all(e.idle for e in self.engines)):
                 quiescent = True
                 break

@@ -66,8 +66,6 @@ devOps's SPI host (`test/chip.py`) without editing it.
 - No PP contention in the model run.
 - **Host words:** the model pushes each engine's host words at tick 0. For the RTL's engine the
   harness writes them to TXDATA before RUN (RUN keeps the TX FIFO), so at most 4, the TX depth.
-  A replay's `late_tx` = (t, words) has the host write into an empty TX FIFO mid-run instead: the
-  harness starts the write `HOST_TX_LAT` (325) ticks early and checks the word lands in tick t.
   After the run it compares the TX and RX counts at 0x03 and reads RX out over RXDATA.
 
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
@@ -186,7 +184,6 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | bus cond bound | P1 | a bounded followed COND START with SELECT confirm 8: TIMEOUT at max + QUANT + confirm + E + 1, and a START confirmed in that last cycle completes |
 | select stop mid xfer | P1 | a SELECT STOP mid-XFER, no ABORT: the gated MISO (and SCK, when gated) released and not driven again in the step; an ungated SCK keeps clocking |
 | to cleared by next step | P1 | `to` set by a TIMEOUT is cleared when the next timed step starts |
-| pop stall rebases once | P0 | a POP stalled until a host write mid-run (`late_tx`): the next owned step re-bases, a later late one doesn't (OVERRUN) |
 | master runs no detector | P1 | b owns CS and makes a START and a STOP: P0 and MON detect them, the master (the RTL) logs neither in EVT (isa §4.7) |
 | cond timeout reanchors | P1, P0 | a COND that times out re-anchors and drops the bits accumulated since the last anchor: a followed COND FALL nobody makes, and a stretch clock's COND RISE that starts past its bound; the next frame's CHK windows count from there, its edges (a glitch) on time |
 | uart frame | tx, rx, mon | a UART frame with register src/dst, peers up to 2% slow and out of phase (model clocks only run slower) |

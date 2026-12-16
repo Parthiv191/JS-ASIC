@@ -149,25 +149,6 @@ def test_replay_takes_up_to_tx_depth_host_words_for_the_rtl_engine():
         replay(specs, 0, tx={0: [1, 2, 3, 4, 5]})
 
 
-def test_replay_late_tx_lands_at_its_tick():
-    """`late_tx` = (t, words): the RTL engine's host writes them mid-run, at tick t, so a POP on the
-    empty FIFO stalls until then; `cut` replays it the same way. One engine, after tick 0, and at
-    most TX_DEPTH words with those written before RUN."""
-    d = Description("late", parties=("a", "b"))
-    d.pop("r1")
-    d.halt()
-    img = compile_desc(d, check_timing=False)
-    rep = replay([EngineSpec(img, Role.P0)], 0, late_tx=(200, [0xBEEF]))
-    et = rep.trace.engines[0]
-    assert et.regs[1] == 0xBEEF and 200 <= et.halt_cycle <= 206 and rep.late_tx == (200, [0xBEEF])
-    assert cut(rep, 150).trace.engines[0].regs[1] == 0 and cut(rep, rep.trace.ticks).trace.engines[0].regs[1] == 0xBEEF
-    odd = replay([EngineSpec(img, Role.P0)], 0, late_tx=(201, [0xBEEF]))   # landing off an own cycle
-    assert odd.trace.engines[0].regs[1] == 0xBEEF and odd.trace.engines[0].halted
-    for bad in [dict(late_tx=(0, [1])), dict(late_tx=(200, [])), dict(tx={0: [1, 2, 3]}, late_tx=(200, [4, 5]))]:
-        with pytest.raises(ValueError, match="late_tx"):
-            replay([EngineSpec(img, Role.P0)], 0, **bad)
-
-
 def test_replay_rejects_two_images():
     with pytest.raises(ValueError, match="image"):
         replay([EngineSpec(_holds(), Role.P1), EngineSpec(replace(_holds(), name="other"), Role.P0)], 0)

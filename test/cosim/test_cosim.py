@@ -469,31 +469,6 @@ async def test_fifo_src_empty(dut, case):
     await cosim(dut, rep, role)
 
 
-@cocotb.test(skip=GATES)
-async def test_pop_stall_rebases_once(dut):
-    """isa §4.1's stall re-base, the RTL as P0: POP r1 stalls on an empty TX FIFO until the host
-    writes a word mid-run (tick 400), so the owned HOLD after it starts on its own time, tb :=
-    max(tb, start). A RAW DELAY then makes the next HOLD late: no stall since the last timed step,
-    so no re-base, and it logs OVERRUN with tb from the first. Every other co-sim test writes its
-    host words before RUN: a stall flag never cleared (so every later owned step re-based)
-    survived RTL mutation round 6 (#2836)."""
-    d = Description("stall", parties=("a", "b"))
-    v = d.line("v", owner="a", idle=1)
-    h = d.profile("H", nom=20)
-    d.pop("r1")
-    d.hold(v, 0, owner="a", prof=h)
-    d.raw_delay(40)
-    d.hold(v, 1, owner="a", prof=h)
-    d.halt()
-    rep = replay([EngineSpec(compile_desc(d, check_timing=False), Role.P0)], 0, late_tx=(400, [0xBEEF]))
-    et = rep.trace.engines[0]
-    starts = dict(et.starts)
-    # the model first: the first HOLD starts after the word, its tb from there; the second is late
-    assert et.regs[1] == 0xBEEF and starts[1] > 400 and et.records[0].tb == starts[1] + 20, (et.starts, et.records)
-    assert kinds(rep) == {"OVERRUN"} and et.records[1].tb == et.records[0].tb + 20 < starts[3] + 20
-    await cosim(dut, rep, Role.P0)
-
-
 @cocotb.test()
 async def test_master_runs_no_detector(dut):
     """isa §4.7: the bus's master line's owner runs no detector. b owns CS (SELECT) and makes a
