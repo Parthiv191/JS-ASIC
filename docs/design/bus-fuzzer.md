@@ -7,6 +7,8 @@ program-visible, so changes to them need the verification role's OK.
 - 2026-11-11: the stage 1 model exists (`toolchain/emu/fuzz/`, §6). Its `FuzzUnit` is the golden
   model for the RTL. The model changed the LFSR to 32 bits, with 16 steps per draw (§3.2), and
   fixed the readings in §3.2.
+- 2026-12-11: round 4 of the seed pick keeps one of the last 4 new saves (the ring, §3.2), not its
+  drawn slot: about 2× faster to every planted finding (§7.3).
 
 ## 1. Idea
 
@@ -34,7 +36,7 @@ Requirements: `MEM2_MODE = 0` (column 2 belongs to the fuzz unit), and a complet
 | Block | Size | Behaviour |
 |---|---|---|
 | Corpus | 32 slots × 32 B in SRAM, plus per-slot metadata in flops (6-bit length, 4-bit energy, pinned bit) | the saved interesting messages. A pinned slot (a hang input) is never evicted. |
-| Seed picker | – | Energy-weighted rejection sampling: draw a slot, keep it with probability `energy/16`, at most 4 rounds (the 4th round's slot is kept). Bounded cost. |
+| Seed picker | – | Energy-weighted rejection sampling: draw a slot, keep it with probability `energy/16`, at most 4 rounds. The 4th round keeps one of the last 4 new saves (the ring, §3.2), or its drawn slot if that ring entry is empty. Bounded cost. |
 | LFSR | 32-bit Galois, poly `0x80200003`, 16 steps per draw | the only randomness, seeded by the host (16-bit LFSR_SEED, loaded as `{seed, ~seed}`), so a run is reproducible |
 | Mutator | – | Applied while the seed is copied into staging: at most one structural op (DELETE, DUP, or SPLICE = a tail from another slot), then 1–4 point ops (FLIP one bit, INTERESTING 0x00 0x01 0x7F 0x80 0xFF, ADD ±1..4, random byte). Positions only where the host's per-byte mask (32 bits) allows. |
 | Staging | 32 B, flops | an exact copy of what was sent; `XFER src=FZ` reads it byte by byte |
@@ -56,8 +58,9 @@ Why 32 slots: the metadata and the lowest-energy comparator tree are flops and g
 slot count. 32 matches the model, where the learning experiments run.
 
 Flops outside the macro: staging 256, metadata 352, mask 32, findings 64, the token queue 32,
-the event mask 11, plus the LFSR, fingerprint and pointers. That is **≈ 800 flops**, ~95K µm²
-with logic (architecture §9).
+the event mask 11, the ring 24 (§3.2), plus the LFSR, fingerprint and pointers. That is
+**≈ 825 flops**, ~95K µm² with logic (architecture §9). The RTL keeps staging and the metadata in
+column 2 instead (§7.2 #2, #3; its area is in §7.1).
 
 **Setup by the host or the boot image:**
 - FZ_CTRL.clear wipes the bitmap. It takes 256 cycles and is required after power-up, since
@@ -136,7 +139,7 @@ message length.
 
 | Step | Draws |
 |---|---|
-| 1. Seed pick, up to 4 rounds | draw → `slot = d & 31`; draw → keep if `(d & 15) < energy[slot]` (an empty slot has energy 0). Round 4 takes only its slot draw (no keep draw) and keeps that slot; an empty slot gives an all-zero message of FZ_LEN. |
+| 1. Seed pick, up to 4 rounds | draw → `slot = d & 31`; draw → keep if `(d & 15) < energy[slot]` (an empty slot has energy 0). Round 4 takes only its slot draw (no keep draw) and keeps ring entry `(d >> 5) & 3` (0 is the newest save) if it holds a slot, else `slot`. An empty slot gives an all-zero message of FZ_LEN. |
 | 2. Structural op | draw → `d & 3`: 0 none, 1 DELETE, 2 DUP, 3 SPLICE. DELETE/DUP: draw → `pos(d)`. SPLICE: draw → donor `slot = d & 31`, draw → cut `pos(d)` |
 | 3. Point-op count | draw → `(d & 3) + 1` |
 | 4. Each point op | draw → type `d & 3` (0 FLIP, 1 INTERESTING, 2 ADD, 3 random byte); draw → `pos(d)`; draw → operand (FLIP: bit `d & 7`; INTERESTING: `{00,01,7F,80,FF,00,FF,01}[d & 7]`; ADD: `±((d & 3) + 1)`, minus if bit 2; random: `d & 0xFF`). A masked position makes the op a no-op, with its draws still consumed. |
@@ -157,6 +160,20 @@ message length.
 | New, but every slot pinned | The finding is logged as new with no slot. |
 | Findings log | It keeps the 2 newest entries; FINDINGS_COUNT counts every finding. |
 | Token queue | The stage 1 model feeds tokens in order and doesn't model the queue, so it never sets `token_lost`. That needs the FZ ops in the engine. |
+
+**The ring (2026-12-11).** Once energies reach their floor of 1, which takes about 1K iterations,
+round 4 decides most picks, and a drawn slot is often empty or stale. Round 4 keeps a recent new
+save instead. The ring holds the slots of the last 4 new saves, newest first, each entry a slot or
+empty. Its invariant: an entry names a slot whose content `fz.end` saved as new.
+
+| Event | The ring |
+|---|---|
+| `fz.end`, new, saved into slot `s` | `s` becomes entry 0; the others move down one and entry 3 drops out. An entry that already names `s` stays, so `s` can appear twice: it still holds a new save |
+| A hang saved into slot `s` | every entry naming `s` empties: a hang input is pinned at energy 1 and never in the ring |
+| FZ_CTRL.clear, or a SLOT_META key write that takes effect | every entry empties: the ring holds only saves the unit made since the host last set the corpus |
+| Anything else | no change: FZ_CTRL bit 1, energy decay, a new finding or hang with no slot, a SLOT_META write that is dropped (busy, MEM2_MODE 1), raw column 2 writes (§7.2 #14) |
+
+The model keeps the ring as a list and the RTL as a 4-entry shift register (24 flops at 32 slots).
 
 ## 4. Iteration
 
@@ -188,6 +205,8 @@ loop:  reset prefix                      ; device to a known state (steps, or RA
 3. **RTL:** the fuzz unit in Verilog, diffed draw-for-draw against the model.
 
 ### 6.1 Stage 1 results (2026-11-11)
+
+These ran the pick of the time, whose round 4 kept its drawn slot; §7.3 has the current one.
 
 **Setup** (`toolchain/emu/fuzz/`):
 - **Devices** (`devices.py`): each is one description, run on the engine model. Engine 0 is the
@@ -248,10 +267,10 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 |---|---|
 | gds, full chip with the unit (two engines, capture) | passes: slow corner +2.75 ns, fast hold +0.082 ns, 60.2% utilisation, 0 DRC/LVS (GitHub run 47084970940) |
 | What made room | the engines slimmed by 22.1K µm² with no observable change (8 steps proven equivalent); the unit shrunk by ~2K; `take_late` taken from the latched step fields (a false path off the start cycle) |
-| Unit area | ~49K µm² at synthesis (386 flops); storage in flops instead (`SRAM_STORE = 0`) is ~110K |
-| Against the model | `test_fuzz.py`: draw for draw against `emu/fuzz/unit.py` (campaign with every mutation op and hangs, pinned, burst, wire, send; duplex tokens both ways and bus exits; a forced `token_lost`; fz.next right after a hang, on the tightest legal path and two illegal ones; FZ_CTRL bit 1's cycles); `make FZ_SLOTS=16` runs it at 16 slots |
+| Unit area | ~53K µm² at synthesis (406 flops), of which the ring (§3.2) is ~2.7K and 24 flops; storage in flops instead (`SRAM_STORE = 0`) is ~112K (Yosys, 12-11) |
+| Against the model | `test_fuzz.py`: draw for draw against `emu/fuzz/unit.py` (campaign with every mutation op and hangs, pinned, burst, wire, send; duplex tokens both ways and bus exits; a forced `token_lost`; fz.next right after a hang, on the tightest legal path and two illegal ones; FZ_CTRL bit 1's cycles; the ring's rules, each shown on the model to change the run if broken); `make FZ_SLOTS=16` runs it at 16 slots |
 | Gate level | `test_fuzz_gl.py`: clear, status and a 16-iteration campaign, FZ_CTRL bit 1 and the findings it clears, SLOT_META in MEM2_MODE 1, STAGE_DATA and FINDING reads refused while the unit holds column 2; host port and pins only, against the model |
-| Learning at fewer slots (model, 5 seeds, 30K iterations) | unlock found 5/5 at 32 slots, 4/5 at 16 and 8; the baseline 0/5 at every size |
+| Learning at fewer slots (model, 5 seeds, 30K iterations) | unlock found 5/5 at 32, 16 and 8 slots with the ring (4/5 at 16 and 8 before it); the baseline 0/5 at every size |
 
 ### 7.2 Departures from §2–§3 (for verification to confirm or change)
 | # | Spec | This RTL |
@@ -279,28 +298,48 @@ their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slo
 Measured cycles, from an op's start cycle (the budget is when its successor starts):
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.
 - **fz.end:** the unit is idle by s+23 in the campaigns; s+24 at worst (`formal/fuzz_budget`: a save with two tokens still queued). Budget 40.
-- **Proven** (`formal/fuzz_budget`, 12-10): from any idle state, any corpus and any LFSR, fz.next's rd by s+32 and idle by s+47, fz.end's rd by s+9 and idle by s+24. A hang's save is idle by abort+18 in every state.
+- **Proven** (`formal/fuzz_budget`, 12-10; rerun with the ring 12-11, the ring's state free too): from any idle state, any corpus and any LFSR, fz.next's rd by s+32 and idle by s+47, fz.end's rd by s+9 and idle by s+24. A hang's save is idle by abort+18 in every state.
 - **Hang:** idle at abort+18.
 
-### 7.3 Learning at the chip's configuration (2026-12-04)
+### 7.3 Learning at the chip's configuration (2026-12-04, ring 2026-12-11)
 
 The Dec 15 gate's model condition, rerun at what the chip builds: **32 slots and a 4096-bit
-bitmap** (§7.2 #1; `FuzzConfig`'s default now). Otherwise as §6.1: 5 seeds, 30K iterations,
-`cd toolchain && python -m emu.fuzz` (80 s).
+bitmap** (§7.2 #1; `FuzzConfig`'s default now), with the ring (§3.2). Otherwise as §6.1: 5 seeds,
+30K iterations, `cd toolchain && python -m emu.fuzz` (80 s).
 
 | Device | 0x1d2c | 0x5eed | 0x7a3b | 0xace1 | 0xbeef | Found |
 |---|---|---|---|---|---|---|
-| unlock, learning | 16005 / 29 | 17016 / 28 | 7063 / 28 | 9246 / 30 | 26858 / 31 | 5/5 |
+| unlock, learning | 3309 / 28 | 13750 / 31 | 732 / 29 | 11713 / 31 | 4442 / 30 | 5/5 |
 | unlock, baseline | – / 5 | – / 5 | – / 5 | – / 5 | – / 5 | 0/5 |
-| leak, learning | 16005 / 29 | 17016 / 28 | 7063 / 28 | 9246 / 30 | 26858 / 31 | 5/5 |
+| leak, learning | 3309 / 28 | 13750 / 31 | 732 / 29 | 11713 / 31 | 4442 / 30 | 5/5 |
 | leak, baseline | – / 5 | – / 5 | – / 5 | – / 5 | – / 5 | 0/5 |
-| hang, learning | 631 / 16 | 2014 / 15 | 5947 / 15 | 3174 / 15 | 5187 / 14 | 5/5 |
+| hang, learning | 1274 / 15 | 1681 / 16 | 3393 / 16 | 3181 / 15 | 1810 / 16 | 5/5 |
 | hang, baseline | – / 5 | – / 5 | – / 6 | – / 5 | – / 5 | 0/5 |
 | magic, learning | – / 1 | – / 1 | – / 1 | – / 1 | – / 1 | 0/5 |
 | magic, baseline | – / 1 | – / 1 | – / 1 | – / 1 | – / 1 | 0/5 |
 
 - **Learning beats the baseline** on every device with partial feedback, in every seed: 5/5
   against 0/5, and ~3–6× the coverage.
-- **The same as §6.1's 8K table, cell for cell.** A run sees at most 31 distinct fingerprints
-  (the coverage), and in no run do two of them share their low 12 bits, so a 4K bitmap marks
-  exactly what 8K does (checked by a rerun at each size that counts those collisions).
+- **The ring against the old pick** (§6.1's table, which this one matched cell for cell before
+  the ring): median iterations to a find fall from 16005 to 4442 on unlock and leak, and from 3174
+  to 1810 on hang. Single seeds can get slower: 0xace1's unlock moves from 9246 to 11713. Five
+  seeds are too few for a ratio; the held-out table below has one.
+- **4K marks what 8K does.** A rerun with an 8K bitmap gives this table cell for cell, coverage
+  included, so no run loses a fingerprint to the smaller bitmap.
+
+**The ring on held-out seeds (measured 2026-12-11, devOps review, model).** LFSR seeds never used
+to tune the ring (one of the 400, 0xb7ec, prompted keeping 4 saves rather than 1); the corpus
+starts as §6.1's all-zero seed. Cells: the median iterations (or chip
+cycles) to the first find, and the ring's median over the old pick's with a 2000-resample
+bootstrap 95% interval.
+
+| Device | Iterations, 400 seeds | Ratio | Chip cycles, 200 seeds: ratio |
+|---|---|---|---|
+| unlock | 14020 → 6405 | 0.457 [0.393, 0.505] | 0.469 [0.397, 0.582] |
+| leak | as unlock | as unlock | 0.486 [0.411, 0.614] |
+| hang | 4188 → 1726 | 0.412 [0.350, 0.462] | 0.399 [0.322, 0.480] |
+
+- Every seed finds unlock and hang within 100K iterations with either pick. The slowest unlock
+  falls from 93537 iterations to 50822.
+- Chip cycles are engine 0's, summed to the find, on `emu/fuzz/onchip.py`'s looping image.
+  Leak gains less than in iterations: its newer messages wait longer for RDY.

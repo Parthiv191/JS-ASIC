@@ -750,7 +750,7 @@ module engine #(
                 // (when tb + H <= start; cpha 0's first edge is at max(tb, start) + H, and H >= 1),
                 // so the start cycle needs one compare.
                 // From the raw tb_age: a stall re-base (tbx) doesn't apply to it; cpha 0's
-                // max(tb, start) is the same either way, and its tb is set at the last edge.
+                // max(tb, start) is the same either way, and its tb is set at completion.
                 if (fresh) begin
                   if (c_cpha && tb_age >= nom) begin ck_ev = 1'b1; slot_nx = 24'sd1 - nom; end
                   else if (c_cpha || tb_age <= 24'sd0) slot_nx = tb_p1 - nom;
@@ -801,8 +801,8 @@ module engine #(
                 ck_v = c_cpol ^ lead;
                 if (lead == !c_cpha && c_own) sr_nx[0] = 1'b1;
                 if (c_own && c_str && ck_v) begin wt_nx = 1'b1; samp_nx = 24'sd1; end   // a release
-                if (busy && e_nx == e_last) begin   // the n-th trailing edge: tb, the anchor
-                  tb_upd = 1'b1; tb_nx = c_own ? 24'sd1 : EDGE_LAT + 24'sd1;
+                if (busy && e_nx == e_last) begin   // the n-th trailing edge: the anchor; a follower's tb
+                  tb_upd = !c_own; tb_nx = c_own ? 24'sd1 : EDGE_LAT + 24'sd1;
                   anc_upd = 1'b1; acc_clr = 1'b1;
                 end
               end
@@ -844,6 +844,8 @@ module engine #(
                 else val_rx = 1'b1;
                 done  = 1'b1;
                 lg_reg = 1'b1;
+                // the clock owner's tb := its anchor (its last edge, or a stretch's real rise) only now
+                if (c_own) begin tb_upd = 1'b1; if (!anc_upd) tb_nx = anc_p1; end
               end
               // OD let-go (isa §4.3): it keeps an OD line it drove until the lane's next launching
               // edge (cpha 1, or after a timeout), or releases it ldelay after its last edge (cpha

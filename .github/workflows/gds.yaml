@@ -45,9 +45,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.hw == 'true'
     runs-on: ubuntu-24.04
-    # post-GRT design repair is marked experimental ("may result in hangs"). One engine took 40-56 min;
-    # two engines take ~95 min of flow steps locally (detailed routing 72 min), so ~2.2 h here
-    timeout-minutes: 240
+    # post-GRT design repair is marked experimental ("may result in hangs"). The flow takes 1.2-2.4 h
+    # here, detailed routing 60-125 min of it; #155's took 196 min and the flow finished, but the job's
+    # 240 min ran out in the steps after it (12-14). 330 leaves a slow route room to finish or fail at
+    # its own 64-iteration limit; GitHub's ceiling is 360
+    timeout-minutes: 330
     env:
       PDK_HASH: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008  # the ihp-sg13 version the flow resolves (see 'Fetch the PDK')
     steps:

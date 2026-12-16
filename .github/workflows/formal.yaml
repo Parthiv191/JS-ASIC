@@ -30,8 +30,8 @@ jobs:
 
       # check.sh logs to a mktemp folder: put it in the workspace so the logs can be uploaded.
       # MAKEFLAGS runs sby's tasks one at a time: host_fifo's 5 reach tasks read the whole chip, one
-      # alone peaks at 7.4 GB, all at once ran the 16 GB runner out of memory (12-06), and 2 at once
-      # (12.1 GB locally) did too once #129 grew the chip (12-14, ci-failures.md)
+      # alone peaks at 7.4 GB (9.5 GB for reach_full with ring4), all at once ran the 16 GB runner out
+      # of memory (12-06), and 2 at once (12.1 GB locally) did too once #129 grew the chip (12-14, ci-failures.md)
       - name: Proofs and reach tasks
         env:
           MAKEFLAGS: -j1
