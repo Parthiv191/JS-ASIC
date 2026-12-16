@@ -36,6 +36,11 @@ RUN_S0 = 263
 # engine's pushes at many phases. A read is one pair-mode word: about 400 clk with chip.py's host.
 POLL_GAPS = (0, 37, 101, 13, 211, 59)
 
+# Clk from the edge that starts a host write of one TXDATA word (chip.py's SPI frame) to the cycle
+# whose TX FIFO first holds it. A replay with `late_tx` starts its write this many ticks early (after
+# the RUN write, so its tick must be past this), and the run checks the word lands in the model's tick.
+HOST_TX_LAT = 325
+
 # `ph` (project.v: engine e fetches on cycles with ph = e) at the Monitor's start in a run after
 # a reset. RUN takes effect on the next ph = 0 cycle, so a run without a reset waits for this ph
 # first, or its s0 lands one edge late. RTL only (the netlist has no `ph`).
@@ -253,9 +258,14 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     r0-r7 and `evt` (the model run must start from them: EngineSpec.regs, .evt), the TX FIFO
     (its first `tx_kept` words of `rep.tx`, which aren't written again) and IRQ_ID
     (`irq_id_kept`). The harness stops the engines and clears VIOL and IRQ, as a host would.
-    One engine on the chip, RTL only."""
+    One engine on the chip, RTL only.
+    With `rep.late_tx` = (t, words), the host writes `words` into an empty TX FIFO mid-run, so that
+    they land in tick t (HOST_TX_LAT); RTL, one engine."""
     _check_build(dut)
     both = rep.engine1 is not None
+    if rep.late_tx is not None and (GATES or both or loopback or poll_rx or stop_at is not None or rep.tx
+                                    or not fresh):
+        raise ValueError("late_tx: RTL, one engine, after a reset, an empty TX FIFO at RUN, no polling or stop")
     if poll_rx and both:
         raise ValueError("poll_rx: one engine at a time")
     if loopback and (not both or set(rep.stimulus) != {0xFF}):
@@ -297,7 +307,14 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         else:
             while int(dut.user_project.ph.value) != PH0[0]:
                 await RisingEdge(dut.clk)
-    mon = Monitor(dut, stim, RUN_S0, GATES, sample2=sample2, both=both)
+    late = None
+    if rep.late_tx is not None:
+        t, words = rep.late_tx
+        if t <= HOST_TX_LAT:
+            raise ValueError(f"late_tx at tick {t}: the host's write must start after RUN's, past tick {HOST_TX_LAT}")
+        data = [b for w in words for b in (w & 0xFF, w >> 8)]
+        late = (t - HOST_TX_LAT, lambda: host.write(ENG0 + E_TXDATA, data, pair=True))
+    mon = Monitor(dut, stim, RUN_S0, GATES, sample2=sample2, both=both, late=late)
     await host.write(RUN, [3 if both else 1])
     if stop_at is not None:
         return await _stopped(dut, host, mon, rep, stop_at, margin)
@@ -311,6 +328,12 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         await poller
     mon.stop()
     _check_alignment(mon)
+    if late is not None:
+        if mon.late_task is None or not mon.late_task.done():
+            raise CosimMismatch("late_tx: the host's TXDATA write didn't finish within the run")
+        if mon.tx_arrival != rep.late_tx[0]:
+            raise CosimMismatch(f"late_tx: the word reached the TX FIFO in tick {mon.tx_arrival}, the model's in "
+                                f"tick {rep.late_tx[0]} (HOST_TX_LAT = {HOST_TX_LAT})")
     if not GATES:
         for c, exp in enumerate((rep.expected, rep.expected1)[:len(ets)]):
             m = compare(exp, mon.pulses_of[c])

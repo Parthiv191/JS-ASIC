@@ -66,6 +66,8 @@ devOps's SPI host (`test/chip.py`) without editing it.
 - No PP contention in the model run.
 - **Host words:** the model pushes each engine's host words at tick 0. For the RTL's engine the
   harness writes them to TXDATA before RUN (RUN keeps the TX FIFO), so at most 4, the TX depth.
+  A replay's `late_tx` = (t, words) has the host write into an empty TX FIFO mid-run instead: the
+  harness starts the write `HOST_TX_LAT` (325) ticks early and checks the word lands in tick t.
   After the run it compares the TX and RX counts at 0x03 and reads RX out over RXDATA.
 
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
@@ -171,6 +173,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | input at now 1 | P1 | `uio_in` during `now = 1` is the stimulus at tick 1 |
 | idle 0 start | P0, P1 | the idle drive lands at `now = 1`: owner and follower read 1 at `now = 2`, then 0 |
 | hold, cond | P0, P1 | HOLD and COND do and follow; EARLY, TIMEOUT, ABORT into `abort_pc` |
+| hold follower at sample | P1 | a followed HOLD that starts exactly at its sample point is on time; one cycle later is OVERRUN |
 | cond meas | P0, P1, MON | COND with MEAS, unbounded and bounded, against peers up to 2% slow: the step's trace value is the measurement MEAS writes; a TIMEOUT writes and traces 0xFFFF; an edge 70000 ticks into an unbounded window clamps to 0xFFFF (`test_cond_meas_clamp`) |
 | xfer follower | P1 | unclocked XFER, every MSB/CHK/RESYNC combination, against a 2% slow sender with a glitch |
 | cond do slack | P0 | a bounded COND done with nom 0 starts ISSUE cycles after its tb with no OVERRUN; with nom 1 the same start logs OVERRUN (isa §4.1) |
@@ -180,6 +183,10 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | xfer owner late | P0 | an unclocked XFER's owner starting 30 cycles late: OVERRUN on each overdue bit, the bits (0101, an edge each) out one a cycle on the pins |
 | shared step | P0, P1, MON | a SHARED HOLD 0 then 1 on an OD line: P0 and P1 each drive it, MON only follows |
 | fifo src empty | P0, P1 | an owner's src = FIFO, empty (no host words): an unclocked XFER's owner waits (here forever); a clocked data owner without the clock can't, so UNDERRUN and ONES |
+| bus cond bound | P1 | a bounded followed COND START with SELECT confirm 8: TIMEOUT at max + QUANT + confirm + E + 1, and a START confirmed in that last cycle completes |
+| select stop mid xfer | P1 | a SELECT STOP mid-XFER, no ABORT: the gated MISO (and SCK, when gated) released and not driven again in the step; an ungated SCK keeps clocking |
+| to cleared by next step | P1 | `to` set by a TIMEOUT is cleared when the next timed step starts |
+| pop stall rebases once | P0 | a POP stalled until a host write mid-run (`late_tx`): the next owned step re-bases, a later late one doesn't (OVERRUN) |
 | master runs no detector | P1 | b owns CS and makes a START and a STOP: P0 and MON detect them, the master (the RTL) logs neither in EVT (isa §4.7) |
 | cond timeout reanchors | P1, P0 | a COND that times out re-anchors and drops the bits accumulated since the last anchor: a followed COND FALL nobody makes, and a stretch clock's COND RISE that starts past its bound; the next frame's CHK windows count from there, its edges (a glitch) on time |
 | uart frame | tx, rx, mon | a UART frame with register src/dst, peers up to 2% slow and out of phase (model clocks only run slower) |
@@ -188,6 +195,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | od readback | tx, rx | on an OD line a glitch over a released 1 reaches `dst` in every role; the owner completes on its last readback |
 | od release | rx | HALT and an abort release the OD lines and keep the PP drives, with the lines on pins 5, 2 and 6. It found the unused-slot collision that #24 fixes. |
 | od letgo | rx | isa §4.3's OD let-go, the RTL driving OD data on the other party's clock: released ldelay after its last edge on a cpha 0 lane (ldelay 6, past EDGE_LAT); after a timeout with the clock idle at its launch level, held until a real launching edge; a duplex lane with both lines OD, its second line held from one XFER into the next and through a timeout; a release at completion (ldelay 0) in the cycle the RTL drives another line |
+| od letgo stretched | P0 | the clock owner's OD let-go after a stretched last edge (cpha 0): released at tb + ldelay, tb the real rise |
 | time clamp | tx | after a gap of about 4.2 M cycles, `tb` trails `now` by 2^22 (slow: `COSIM_SLOW=1`) |
 | illegal | P0 | a reserved code halts as ILLEGAL |
 | raw delay 0 | P0 | RAW DELAY 0 takes `U`, as RAW DELAY 1 does (isa §4.1; raw words: the compiler doesn't emit 0), seen in when ACT falls |

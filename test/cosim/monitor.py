@@ -17,10 +17,13 @@ class Monitor:
 
     `both` watches engine 1 too, into `pulses1`, `run_edge1`, `bad_now1` and `halted1`: its
     `run` input rises with engine 0's, and its `now` is the tick less 1, as it starts 1 clk
-    behind (isa §4.0). `pulses_of`, `run_edges` and `bad_nows` list them per engine watched."""
+    behind (isa §4.0). `pulses_of`, `run_edges` and `bad_nows` list them per engine watched.
+
+    `late` = (tick, write): at the edge that ends that tick it starts `write()` (a host write into
+    the TX FIFO, mid-run), and records in `tx_arrival` the first tick whose TX FIFO isn't empty."""
 
     def __init__(self, dut, stim: list[int], run_s0: int, gates: bool, eng: int = 0,
-                 sample2: bool = False, both: bool = False):
+                 sample2: bool = False, both: bool = False, late=None):
         self.dut, self.stim, self.run_s0, self.gates = dut, stim, run_s0, gates
         self.index = (0, 1) if both else (eng,)
         self.engs = [] if gates else [getattr(dut.user_project, f"u_eng{i}") for i in self.index]
@@ -46,6 +49,7 @@ class Monitor:
         # run's halt still showing (the engine's state stays readable when RUN falls, architecture
         # §4) until RUN starts it again, and that is no halt of this run
         self._was_halted = [int(e.tr_halted.value) for e in self.engs]
+        self.late, self.late_task, self.tx_arrival = late, None, None
         self.stopped = False
         cocotb.start_soon(self._run())
 
@@ -84,6 +88,11 @@ class Monitor:
             self.act.append(int(d.uo_out.value) & ACT and 1)
             if not self.gates:
                 self._trace(tick)
+            if self.late is not None:
+                if self.tx_arrival is None and int(self.eng.tx_count.value):
+                    self.tx_arrival = tick
+                if self.late_task is None and tick >= self.late[0]:
+                    self.late_task = cocotb.start_soon(self.late[1]())
             if tick >= 0:  # on the wire from the next cycle
                 d.uio_in.value = self.stim[min(tick + 1, last)]
 
