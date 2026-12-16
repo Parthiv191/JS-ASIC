@@ -55,10 +55,10 @@ jobs:
       - uses: ./.github/actions/apt-retry
 
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
         with:
           pdk: ihp-sg13cmos5l
-          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077  # tt-support-tools main, 12-01
+          tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd  # tt-support-tools main, 12-10: the shuttle repo's tt submodule, whose precheck judges the submission
 
       # how close each sign-off check is to its limit (the flow's reports list violators only), the
       # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
@@ -75,9 +75,9 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+        uses: TinyTapeout/tt-gds-action/precheck@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
         with:
-          tools-ref: 01145c35bd99e27b4b7499883aca2d238b9b8077
+          tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
   # the TT gl_test action's steps (gl_test@df73a1e), in shards: the whole suite took 63 min on
   # main (run 49086998084). test/shard.py takes every Nth test; N and k come from the matrix, so
@@ -218,4 +218,4 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # ttihp27a, 11-24
+      - uses: TinyTapeout/tt-gds-action/viewer@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
