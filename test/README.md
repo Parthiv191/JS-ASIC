@@ -1,15 +1,24 @@
 # Testbench
 
-cocotb tests for `tt_um_prot_emu_SAP` (`test.py`, wrapped by `tb.v`). See the
+cocotb tests for `tt_um_prot_emu_SAP`, wrapped by `tb.v`; `make` runs the modules in the
+Makefile's `COCOTB_TEST_MODULES`. See the
 [Tiny Tapeout testing guide](https://tinytapeout.com/hdl/testing/) for background.
 
-| Test | Checks |
+| Module | Checks |
 |---|---|
-| `test_idle_high` | TX idles high, not busy |
-| `test_send_one_byte`, `test_send_several_bytes` | UART frames decode to the bytes sent |
-| `test_mem_word_roundtrip` | 32-bit words survive in both SRAM macros at every address bit |
-| `test_mem_chase_follows_pointers` | the macro's output drives its own address every cycle: a memory stress test (the engine's real fetch registers the output first, isa §4.0) |
-| `test_uart_still_works_with_mem_view_off` | the memory harness leaves the UART pins alone |
+| `test.py` | bring-up layers 1-4 (architecture §5) through the pins: TESTMODE and pads, host SPI, GPIO override and LOOPBACK, SRAM through the host |
+| `test_engine.py`, `test_engine1.py` | layers 5 and 6: engine 0 running a program from column 1; engine 1 and LOOPBACK between the engines |
+| `test_timed.py`, `test_clocked.py` | timed steps (isa §4.1-4.3) and clocked XFER, with their violations |
+| `test_bus.py` | the bus (isa §4.7): the detector, COND START/STOP, bus exits, gated lines |
+| `test_fifo.py` | the FIFOs (isa §1, §4.9): PUSH, POP, XFER to and from a FIFO, TXDATA and RXDATA |
+| `test_host_regs.py`, `test_host_path.py` | register map and reset rules; the host read path and column 2's clients |
+| `test_capture.py` | the capture writer (isa §7) |
+| `test_fz.py` | FZ ops with no fuzz unit (isa §4.6) |
+| `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
+| `test_chaos.py` | random host activity during a run |
+| `test_inv.py` | runs last: fails if any `tb.v` invariant fired |
+
+`chip.py` holds the shared helpers.
 
 `reset()` holds `rst_n` low for 10 cycles. The design releases its reset two
 clocks after `rst_n` rises (`src/project.v`).
