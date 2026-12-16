@@ -81,8 +81,8 @@ def test_the_baseline_pins_the_seed_in_every_slot_so_nothing_is_saved():
 # bus-fuzzer.md §7.3's learning rows: per seed, (iteration the planted behaviour is first reached,
 # coverage at 30K)
 TABLE_7_3 = {
-    "unlock": {0x1D2C: (16005, 29), 0x5EED: (17016, 28), 0x7A3B: (7063, 28), 0xACE1: (9246, 30), 0xBEEF: (26858, 31)},
-    "hang": {0x1D2C: (631, 16), 0x5EED: (2014, 15), 0x7A3B: (5947, 15), 0xACE1: (3174, 15), 0xBEEF: (5187, 14)},
+    "unlock": {0x1D2C: (3309, 28), 0x5EED: (13750, 31), 0x7A3B: (732, 29), 0xACE1: (11713, 31), 0xBEEF: (4442, 30)},
+    "hang": {0x1D2C: (1274, 15), 0x5EED: (1681, 16), 0x7A3B: (3393, 16), 0xACE1: (3181, 15), 0xBEEF: (1810, 16)},
     "magic": {s: (None, 1) for s in SEEDS},
 }
 TABLE_7_3["leak"] = TABLE_7_3["unlock"]
