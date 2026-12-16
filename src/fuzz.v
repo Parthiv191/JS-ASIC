@@ -85,7 +85,7 @@ module fuzz #(
                    S_OO = 5'd15, S_FIN = 5'd16, S_EDR = 5'd17, S_EF0 = 5'd18, S_EF1 = 5'd19,
                    S_EBR = 5'd20, S_EBC = 5'd21, S_EBT = 5'd22, S_DR = 5'd23, S_DC = 5'd24,
                    S_DW = 5'd25, S_SR = 5'd26, S_SC = 5'd27, S_SW = 5'd28, S_SK = 5'd29,
-                   S_SCP = 5'd30, S_FW = 5'd31;
+                   S_FW = 5'd31;
 
   // ---- functions ----
   function [31:0] draw16;   // 16 steps of the 32-bit Galois LFSR, poly 0x80200003
@@ -132,7 +132,6 @@ module fuzz #(
   reg  [1:0]  bsz;
   reg  [31:0] mask;
   reg  [15:0] iter, fcount;
-  reg  [23:0] fl0, fl1;          // SRAM_STORE 0's findings: {kind, slot (0x3F none), iteration}
   reg  [4:0]  st;
   reg  [8:0]  ci;                // clear index; scan issue index; copy job index
   reg  [1:0]  rnd;               // pick round
@@ -457,12 +456,7 @@ module fuzz #(
           st_n = S_SCAN;
         end else st_n = S_IDLE;
       end
-      // ---- save staging into v_slot: swap buffers (SRAM_STORE 1) or copy (0) ----
-      S_SCP: begin   // SRAM_STORE 0: staging's 8 words into v_slot's buffer
-        s_en = 1'b1; s_we = 1'b1; s_ix = (9'd0 | {1'b0, v_slot, ci[2:0]});
-        s_wd = 32'h0; s_be = 4'hF;
-        if (ci[2:0] == 3'd7) st_n = S_SW;
-      end
+      // ---- save staging into v_slot: swap buffers ----
       S_SR: begin s_en = 1'b1; s_rg = RG_LP; s_ix = v_slot >> 1; st_n = S_SC; end
       S_SC, S_FW: begin   // the finding into FL (the port is free while the LP read lands)
         s_en = 1'b1; s_we = 1'b1; s_rg = RG_K; s_ix = KW | {8'd0, ~fcount[0]};   // FL: the words after K
@@ -542,7 +536,7 @@ module fuzz #(
       tq0 <= 8'h0; tq1 <= 8'h0; tq2 <= 8'h0; tq3 <= 8'h0; tqn <= 3'd0;
       armed <= 1'b0; token_lost <= 1'b0; ready <= 1'b0;
       fz_len <= 6'd8; wire_m <= 1'b0; bsz <= BSZ_MAX; mask <= 32'hFFFFFFFF;
-      iter <= 16'h0; fcount <= 16'h0; fl0 <= 24'h0; fl1 <= 24'h0;
+      iter <= 16'h0; fcount <= 16'h0;
       st <= S_IDLE; ci <= 9'd0; rnd <= 2'd0;
       slot_q <= {SB{1'b0}}; donor <= {SB{1'b0}}; keep_q <= 4'h0;
       plen <= 6'd0; dlen <= 6'd0; n_q <= 6'd8;
@@ -601,7 +595,7 @@ module fuzz #(
           else if (st_n == S_CLR) clr_pend <= 1'b0;
           else if (st_n == S_RST) begin   // FZ_CTRL bit 1, once no op is in flight
             rst_pend <= 1'b0;
-            armed <= 1'b0; token_lost <= 1'b0; iter <= 16'h0; fcount <= 16'h0; fl0 <= 24'h0; fl1 <= 24'h0;
+            armed <= 1'b0; token_lost <= 1'b0; iter <= 16'h0; fcount <= 16'h0;
             tqn <= 3'd0; irq <= 1'b0;
           end
         end
@@ -680,7 +674,6 @@ module fuzz #(
             fcount <= fcount + 16'd1; irq <= 1'b1; sv_hang <= 1'b0;
           end
         end
-        S_SCP: ci <= ci + 9'd1;
         S_RST: if (grant) ci <= ci + 9'd1;
         S_SW: stg_phys <= rdq[{v_slot[0], 4'b1000} +: PB];   // the slot's old buffer
         default: ;
@@ -755,15 +748,11 @@ module fuzz #(
       8'h09: hrd_b = mask[15:8];
       8'h0A: hrd_b = mask[23:16];
       8'h0B: hrd_b = mask[31:24];
-      8'h0C: hrd_b = fl0[7:0];
-      8'h10: hrd_b = fl1[7:0];
       default: hrd_b = 8'h00;
     endcase
     case (off)
       8'h04: hrd_up = {16'h0, lfsr[31:24]};
       8'h06: hrd_up = {16'h0, fcount[15:8]};
-      8'h0C: hrd_up = {6'd0, fl0[23:22], 2'b00, fl0[21:8]};
-      8'h10: hrd_up = {6'd0, fl1[23:22], 2'b00, fl1[21:8]};
       default: hrd_up = 24'h0;
     endcase
   end
