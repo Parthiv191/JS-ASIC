@@ -48,11 +48,27 @@ jobs:
     # post-GRT design repair is marked experimental ("may result in hangs"). One engine took 40-56 min;
     # two engines take ~95 min of flow steps locally (detailed routing 72 min), so ~2.2 h here
     timeout-minutes: 240
+    env:
+      PDK_HASH: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008  # the ihp-sg13 version the flow resolves (see 'Fetch the PDK')
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
 
       - uses: ./.github/actions/apt-retry
+
+      # LibreLane downloads the PDK itself, once, and a stalled download fails the whole flow
+      # (httpx ReadTimeout, main 12-16). Fetch it first, with retries, into the root LibreLane reads
+      # (~/.ciel); it then finds the version installed. The hash is the ihp-sg13 version LibreLane
+      # 3.1.0.dev4 asks for (resolved.json's PDK_ROOT). If it drifts, LibreLane fetches its own
+      # and this only costs a minute; if every try fails, the flow still tries once itself
+      - name: Fetch the PDK
+        run: |
+          for i in 1 2 3 4 5; do
+            { [ -x /tmp/ciel/bin/ciel ] || { python3 -m venv /tmp/ciel && /tmp/ciel/bin/pip install -q 'ciel>=3.2,<4'; }; } &&
+              timeout 600 /tmp/ciel/bin/ciel enable --pdk-family ihp-sg13 "$PDK_HASH" && exit 0
+            rm -rf "$HOME/.ciel/ciel/ihp-sg13/versions/$PDK_HASH"; echo "PDK fetch failed ($i), retrying"; sleep 30
+          done
+          echo "::warning::PDK prefetch failed 5 times; LibreLane will try itself"
 
       - name: Build GDS
         uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
@@ -64,6 +80,13 @@ jobs:
       # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
       # warns), and gates on hold, setup and routing iterations that main passes with margin
       # (headroom.py). A failed gate or a crash fails gds, so precheck, gl_test and cosim_gl skip
+      # the prefetch above only helps while its hash is the one the flow resolves
+      - name: Check the prefetched PDK was the one used
+        if: success() || failure()
+        run: |
+          grep -q "$PDK_HASH" runs/wokwi/resolved.json 2>/dev/null ||
+            echo "::warning::the flow used a PDK other than the prefetched one; update PDK_HASH"
+
       - name: Sign-off headroom
         if: success() || failure()
         run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
