@@ -56,7 +56,7 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `T1-sample` | `test_analysis.py`, `test_mutation_analysis.py` |
 | `T1-unanchored` | `test_analysis.py`, `test_mutation_analysis.py` |
 | `T2-window` | `test_analysis.py`, `test_engine_timed.py`, `test_gen.py`, `test_mutation_analysis.py` |
-| `T3-latency` | `test_analysis.py`, `test_lead.py`, `test_mutation_analysis.py` |
+| `T3-latency` | `test_analysis.py`, `test_gen.py`, `test_lead.py`, `test_mutation_analysis.py` |
 | `T4-profile` | `test_analysis.py`, `test_mutation_analysis.py` |
 | `T5-abort` | `test_analysis.py`, `test_engine_bus.py`, `test_fz.py`, `test_lead.py`, `test_mutation_analysis.py` |
 | `T5-overrun` | `test_analysis.py`, `test_hold_level.py`, `test_mutation_analysis.py` |
@@ -173,6 +173,7 @@ cross-check's random half.
 | Level walk didn't follow the others' bus exit into `abort_pc`, so a COND found its line already low on the second pass; hang | Lead-block family | [#79](https://github.com/Parthiv191/JS-ASIC/pull/79) |
 | A HALT in a HOLD 0's slot (followers sampled a released line: LEVEL), and a HALT releasing SCL while an SDA let-go may still release (a STOP no COND made); both compiled on main | Plain bus programs | [#79](https://github.com/Parthiv191/JS-ASIC/pull/79) |
 | Test helper: `runs_clean` couldn't see P1 and MON misreading, so two earlier tests passed on broken programs | The new bus oracle | [#77](https://github.com/Parthiv191/JS-ASIC/pull/77) |
+| T3-latency took a cpha 0 data owner's start as its bit 0's launch, but a party that finished the HOLD it owns before the step starts early, and launches at `max(start, tb)` (isa §4.1): a UART stop bit then a clocked frame (4 bits as found, 1 after shrinking) with the data on the clock follower compiled, and with P1 2 % slow, 360 cycles after the start edge, its bit 0 came after the first capture edge; MON read the wrong bit 0, no violation | A fresh-context review's lines-family draw at the tolerance corners: 2 of 2394 runs (seed 953876394), shrunk; `gen_corpus/t3_latency_bit0_of_an_early_data_owner.json` | this PR |
 
 Should have caught earlier: #77 and #79 say every hole the reviews found in
 [#73](https://github.com/Parthiv191/JS-ASIC/pull/73)–[#76](https://github.com/Parthiv191/JS-ASIC/pull/76)
@@ -331,7 +332,7 @@ A row can hold several closely related holes (for example #78's ten), so these c
 | Model and cross-role tests | 3 | 0 |
 | Rule coverage | 1 | 0 |
 | Co-sim | 7 | 2 |
-| Constrained-random programs | 10 | 0 |
+| Constrained-random programs | 11 | 0 |
 | Rule cross-check (directed) | 1 | 0 |
 | Formal | 5 | 2 |
 | Gate level | 2 | 2 |
@@ -340,7 +341,7 @@ A row can hold several closely related holes (for example #78's ten), so these c
 | Fresh-context reviews | 38 | 2 (#83, #82) |
 | Held-out oracles | 5 | 0 |
 | Other checks | 8 | 5 |
-| **Total** | **95** | **15** |
+| **Total** | **96** | **15** |
 
 Most finds are compiler timing and level rules (programs the compiler accepted that hung or misread
 on the model), because the model and compiler were built and attacked first. The RTL bugs came from

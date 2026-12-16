@@ -76,6 +76,9 @@ CORPUS_EXPECT = {   # each case's verdict and rules after its fix
     "r2_edge_clocked_then_start_bit": ("rejected", {"R2-edge"}),
     "r2_edge_od_xfer_held_low": ("rejected", {"R2-edge"}),
     "r2_edge_raw_pulse_before_a_cond": ("rejected", {"R2-edge"}),
+    # a data owner that finished its stop bit early launches a cpha 0 bit 0 at the step start, not
+    # its own: 360 cycles after the UART's start edge, P1 2 % slow put it after the first edge (12-15)
+    "t3_latency_bit0_of_an_early_data_owner": ("rejected", {"T3-latency"}),
 }
 
 
