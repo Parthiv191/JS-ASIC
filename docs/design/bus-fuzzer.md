@@ -260,14 +260,15 @@ within 30K), then the distinct fingerprints at the end.
 ## 7. Stage 3: the RTL, as built (2026-12-03)
 
 `src/fuzz.v`, attached to engine 0, behind `localparam FUZZ` in `project.v` (0: FZ ops only take
-their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`), with 32 slots.
+their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`, the only value that builds: the
+flop-storage path, `SRAM_STORE = 0`, was removed on 12-16), with 32 slots.
 
 ### 7.1 Fit and checks
 | Item | Result |
 |---|---|
 | gds, full chip with the unit (two engines, capture) | passes: slow corner +2.75 ns, fast hold +0.082 ns, 60.2% utilisation, 0 DRC/LVS (GitHub run 47084970940) |
 | What made room | the engines slimmed by 22.1K µm² with no observable change (8 steps proven equivalent); the unit shrunk by ~2K; `take_late` taken from the latched step fields (a false path off the start cycle) |
-| Unit area | ~53K µm² at synthesis (406 flops), of which the ring (§3.2) is ~2.7K and 24 flops; storage in flops instead (`SRAM_STORE = 0`) is ~112K (Yosys, 12-11) |
+| Unit area | ~53K µm² at synthesis (406 flops), of which the ring (§3.2) is ~2.7K and 24 flops; storage in flops instead (`SRAM_STORE = 0`, since removed) was ~112K (Yosys, 12-11) |
 | Against the model | `test_fuzz.py`: draw for draw against `emu/fuzz/unit.py` (campaign with every mutation op and hangs, pinned, burst, wire, send; duplex tokens both ways and bus exits; a forced `token_lost`; fz.next right after a hang, on the tightest legal path and two illegal ones; FZ_CTRL bit 1's cycles; the ring's rules, each shown on the model to change the run if broken); `make FZ_SLOTS=16` runs it at 16 slots |
 | Gate level | `test_fuzz_gl.py`: clear, status and a 16-iteration campaign, FZ_CTRL bit 1 and the findings it clears, SLOT_META in MEM2_MODE 1, STAGE_DATA and FINDING reads refused while the unit holds column 2; host port and pins only, against the model |
 | Learning at fewer slots (model, 5 seeds, 30K iterations) | unlock found 5/5 at 32, 16 and 8 slots with the ring (4/5 at 16 and 8 before it); the baseline 0/5 at every size |

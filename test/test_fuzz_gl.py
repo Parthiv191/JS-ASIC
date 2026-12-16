@@ -411,8 +411,8 @@ async def test_fuzz_gl_reset(dut):
 @cocotb.test()
 async def test_fuzz_gl_reset_finding(dut):
     """After FZ_CTRL bit 1, FINDING[0..1] read 0 as well: the reset clears the findings ring in
-    column 2 (§7.2 #15, decided by verification on #100), as the model's log is empty and
-    SRAM_STORE 0's flops are zeroed. The next finding goes to FINDING[0] again."""
+    column 2 (§7.2 #15, decided by verification on #100), as the model's log is empty. The next
+    finding goes to FINDING[0] again."""
     cfg = FuzzConfig(seed=0x1234, length=ECHO, bitmap_bits=1024)
     host, unit = await echo_setup(dut, cfg, {0: (bytes(ECHO), 15, False)})
     await run_owned(host, fz_echo(3), unit)
