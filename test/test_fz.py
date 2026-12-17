@@ -5,7 +5,6 @@ fz.next and fz.end set rd := 0. FZ is ILLEGAL on engine 1, and FZ subs 3-15 are 
 (isa §3). src = FZ reads 0 on both engines. Times come from isa §4.0: instruction 0 starts at
 now = 2, an untimed instruction costs U = 2, and a halted engine's NOW is its HALT's start."""
 
-import os
 import sys
 from pathlib import Path
 
@@ -16,15 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import CondKind, Dst, FzOp, Instr, Op, Owner, Src, cond_operand, encode, li, xfer_operand
 
-from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, LINE, RUN, Host, eng_read,
-                  get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
+from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, GL, HALT, LINE, RUN, UNUSED, Host,
+                  eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
 
-GL = os.environ.get("GATES") == "yes"
 U = 2
 K_ILLEGAL = 10
 FZ_COST = {FzOp.NEXT: 48, FzOp.TOK: 2, FzOp.END: 40}   # isa §4.6, U included
-HALT, NOP = Instr(Op.HALT), Instr(Op.NOP)
-UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
+NOP = Instr(Op.NOP)
 
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
