@@ -23,14 +23,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Instr, Op, Owner, RawOp,
                      Role, Src, cond_operand, encode, li, xfer_operand)
 
-from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, Bench, Host, eng_read, get_reg, line_byte, reset,
-                  run_program, wait_halted, write_tables)
+from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, UNUSED, Bench, Host, eng_read, get_reg, line_byte,
+                  reset, run_program, wait_halted, write_tables)
 
 EDGE_LAT = 3
 OVERRUN, EARLY, TIMEOUT, LEVEL, EDGE, ABORT = 0, 1, 2, 3, 4, 6
 INF = 0xFFFF
-HALT = Instr(Op.HALT)
-UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
 
 
 def even_up(t):

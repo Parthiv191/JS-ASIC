@@ -21,13 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import (Dst, F_ABORT, F_CHK, F_MSB, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand)
 
-from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, Bench, Host, clocked_lane, eng_read, get_reg, line_byte,
-                  reset, run_program, wait_halted, write_tables)
+from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, UNUSED, Bench, Host, clocked_lane, eng_read, get_reg,
+                  line_byte, reset, run_program, wait_halted, write_tables)
 
 EDGE_LAT = 3
 TIMEOUT, CLK_PHASE, ABORT, UNDERRUN = 2, 5, 6, 8
-HALT = Instr(Op.HALT)
-UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
 CLK, DAT = 0, 1   # lines and pins
 
 

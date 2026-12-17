@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
-from chip import COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, STATUS_HOST_ERR, Host, reset, run_program, wait_halted
+from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, Host, reset, run_program,
+                  wait_halted)
 
 STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x03, 0x0A, 0x10, 0x12, 0x14
 MEM2_BUSY = 1 << 3
 T_DATA, T_BUS, T_EVENT, T_MARK, T_MEAS, T_TIME_EXT = 0, 1, 2, 3, 4, 15
 K_OVERRUN, K_LEVEL = 0, 3
-HALT = Instr(Op.HALT)
 
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))

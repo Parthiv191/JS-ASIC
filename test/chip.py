@@ -1,10 +1,16 @@
 """Shared test helpers: pin constants, the SPI host, reset, and engine access."""
 
 import os
+import sys
+from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # test.py and test_inv.py set no path
+
+from emu.isa import Instr, Op  # noqa: E402
 
 GL = os.environ.get("GATES") == "yes"   # a gate-level run (make GATES=yes)
 
@@ -97,6 +103,10 @@ E_FIFO_COUNTS, E_TXDATA, E_RXDATA = 0x03, 0x30, 0x32
 def line_byte(pin, od=False, owner=2, idle=1, gated=False):
     """LINE[i]: pin[2:0] od[3] owner[5:4] idle[6] gated[7] (architecture §4)."""
     return pin | int(od) << 3 | owner << 4 | idle << 6 | int(gated) << 7
+
+
+HALT = Instr(Op.HALT)
+UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]   # LINE with every line unused
 
 
 async def eng_read(host, off, n=1, eng=0):

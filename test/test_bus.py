@@ -13,9 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import Instr, Op, RawOp, encode
 
-from chip import GL, Bench, Host, get_reg, line_byte, reset, run_program
+from chip import GL, HALT, Bench, Host, get_reg, line_byte, reset, run_program
 
-HALT = Instr(Op.HALT)
 BUS_KIND, BUS_AB, BUS_CONFIRM = 0x0454, 0x0455, 0x0456
 
 if not GL:

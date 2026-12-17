@@ -15,14 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import CondKind, Dst, FzOp, Instr, Op, Owner, Src, cond_operand, encode, li, xfer_operand
 
-from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, GL, LINE, RUN, Host, eng_read, get_reg,
-                  line_byte, reset, set_reg, wait_halted, write_tables)
+from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, GL, HALT, LINE, RUN, UNUSED, Host,
+                  eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
 
 U = 2
 K_ILLEGAL = 10
 FZ_COST = {FzOp.NEXT: 48, FzOp.TOK: 2, FzOp.END: 40}   # isa §4.6, U included
-HALT, NOP = Instr(Op.HALT), Instr(Op.NOP)
-UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
+NOP = Instr(Op.NOP)
 
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
