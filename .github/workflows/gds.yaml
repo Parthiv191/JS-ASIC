@@ -62,6 +62,12 @@ jobs:
           pdk: ihp-sg13cmos5l
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd  # tt-support-tools main, 12-10: the shuttle repo's tt submodule, whose precheck judges the submission
 
+      # prog_mem's fixed SRAM pin drivers (TECH_CELLS) must survive the resizer (RSZ_DONT_TOUCH_RX)
+      - name: Check the SRAM pin cells reached the routed netlist
+        run: |
+          n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v)
+          [ "$n" = 6 ] || { echo "::error::$n of prog_mem's 6 fixed SRAM pin cells are in the routed netlist; the resizer removed or renamed the rest"; exit 1; }
+
       # how close each sign-off check is to its limit (the flow's reports list violators only), the
       # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
       # warns), and gates on hold, setup and routing iterations that main passes with margin

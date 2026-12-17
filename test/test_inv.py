@@ -1,9 +1,7 @@
 """The gate for the invariants in tb.v: runs last and fails if any invariant fired in any test before it."""
-import os
-
 import cocotb
 
-GL = os.environ.get("GATES") == "yes"
+from chip import GL
 
 
 @cocotb.test(skip=GL)

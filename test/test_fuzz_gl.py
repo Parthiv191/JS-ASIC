@@ -26,7 +26,7 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
+from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
                   set_reg, wait_halted)
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
@@ -411,8 +411,8 @@ async def test_fuzz_gl_reset(dut):
 @cocotb.test()
 async def test_fuzz_gl_reset_finding(dut):
     """After FZ_CTRL bit 1, FINDING[0..1] read 0 as well: the reset clears the findings ring in
-    column 2 (§7.2 #15, decided by verification on #100), as the model's log is empty and
-    SRAM_STORE 0's flops are zeroed. The next finding goes to FINDING[0] again."""
+    column 2 (§7.2 #15, decided by verification on #100), as the model's log is empty. The next
+    finding goes to FINDING[0] again."""
     cfg = FuzzConfig(seed=0x1234, length=ECHO, bitmap_bits=1024)
     host, unit = await echo_setup(dut, cfg, {0: (bytes(ECHO), 15, False)})
     await run_owned(host, fz_echo(3), unit)
@@ -529,7 +529,7 @@ async def test_fuzz_gl_read_busy(dut, reg):
     refused, midway, changed = [], [], 0
     # gate level samples every 3rd offset (still hitting refusals) to keep gl_test well inside its
     # timeout; the RTL run sweeps all 140 (READ_BUSY_STEP overrides)
-    step = int(os.environ.get("READ_BUSY_STEP", "3" if os.environ.get("GATES") == "yes" else "1"))
+    step = int(os.environ.get("READ_BUSY_STEP", "3" if GL else "1"))
     for x in range(BUSY_AT - 40, BUSY_AT + 100, step):
         if reg == "stage":
             await host.write(FZ + STAGE_SEL, [x % msg])
