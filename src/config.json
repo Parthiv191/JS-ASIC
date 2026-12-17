@@ -37,7 +37,9 @@
   "//": "hold by 0.014 ns at the fast corner after routing (#105). Hold was repaired only after CTS (the GRT",
   "//": "margin below is read only by the post-GRT resizer, off by default), so a margin there changed nothing.",
   "//": "The post-GRT resizer repairs hold with routed parasitics; setup has +3.8 ns for it to spend.",
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.10,
+  "//": "0.10 -> 0.20 (12-16): main with #155 and ring4 routed to fast hold +0.004 ns from a post-GRT +0.10;",
+  "//": "detailed routing eroded ~0.1 ns (17 endpoints repaired post-GRT, flop-to-flop engine paths, e.g. cand_n).",
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.20,
   "RUN_POST_GRT_RESIZER_TIMING": true,
 
   "//": "Hold clock uncertainty 0.10 ns, setup 0.25: base.sdc applied the PDK's 0.25 to hold too, and",
