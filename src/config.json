@@ -37,6 +37,8 @@
   "//": "hold by 0.014 ns at the fast corner after routing (#105). Hold was repaired only after CTS (the GRT",
   "//": "margin below is read only by the post-GRT resizer, off by default), so a margin there changed nothing.",
   "//": "The post-GRT resizer repairs hold with routed parasitics; setup has +3.8 ns for it to spend.",
+  "//": "experiment 12-17 (not for merge): RT_CLOCK_MIN_LAYER = "Metal3" against clock-leaf detours after routing",
+  "RT_CLOCK_MIN_LAYER": "Metal3",
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.10,
   "RUN_POST_GRT_RESIZER_TIMING": true,
 
