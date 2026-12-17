@@ -788,14 +788,7 @@ module col2_port (
   assign bm = {{8{u_be[3] | ~u_en}}, {8{u_be[2] | ~u_en}}, {8{u_be[1] | ~u_en}}, {8{u_be[0] | ~u_en}}};
 `endif
 
-  // A_WEN, for the same reason: synthesis gave it an o21ai_1, 0.619 ns at the slow corner against
-  // the pin's 0.595 (run 49168412967). A mux2_2 drives it in the hardened build.
-  wire we;
-`ifdef TECH_CELLS
-  sg13cmos5l_mux2_2 u_wen (.A0(we_q), .A1(u_we), .S(u_en), .X(we));
-`else
-  assign we = u_en ? u_we : we_q;
-`endif
+  wire we = u_en ? u_we : we_q;   // prog_mem's fixed buf_2 drives A_WEN
 
   prog_mem #(.AW(9)) u_pm (
       .clk(clk), .en(u_en | en_q), .we(we), .addr(u_en ? u_addr : addr_q),
