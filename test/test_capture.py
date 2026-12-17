@@ -11,7 +11,6 @@ model's trace into records by isa §7 and the writer's choices (decisions.md, 12
 - column 2 holds 512 records; later ones are dropped and counted.
 The first record's Δt counts from the CAP_CTRL write, so it isn't checked."""
 
-import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -23,10 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
-from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, RUN, STATUS_HOST_ERR, Host, reset, run_program,
-                  wait_halted)
-
-GL = os.environ.get("GATES") == "yes"
+from chip import COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, STATUS_HOST_ERR, Host, reset, run_program, wait_halted
 
 STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x03, 0x0A, 0x10, 0x12, 0x14
 MEM2_BUSY = 1 << 3

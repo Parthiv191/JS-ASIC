@@ -1,8 +1,12 @@
 """Shared test helpers: pin constants, the SPI host, reset, and engine access."""
 
+import os
+
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
+
+GL = os.environ.get("GATES") == "yes"   # a gate-level run (make GATES=yes)
 
 SCK, MOSI, CS_N = 1 << 0, 1 << 1, 1 << 2
 TM_DIR, TM_STRAP = 1 << 6, 1 << 7

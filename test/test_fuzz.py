@@ -26,10 +26,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolchain"))
 sys.path.insert(0, str(HERE / "cosim"))
 
-from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, IRQ, RUN, Host, eng_read, get_reg,  # noqa: E402
-                  reset, set_reg)
-
-GL = os.environ.get("GATES") == "yes"
+from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, GL, IRQ, RUN, Host, eng_read,  # noqa: E402
+                  get_reg, reset, set_reg)
 
 FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04

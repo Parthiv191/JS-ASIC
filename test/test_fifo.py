@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
 from emu.isa import CondKind, cond_operand
 
-from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL,
-                  E_RXDATA, E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, MOSI, RUN, SCK,
-                  SOFT_RESET, STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program,
-                  wait_halted, write_tables)
+from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
+                  E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, MOSI, RUN, SCK, SOFT_RESET,
+                  STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
+                  write_tables)
 
 HALT = Instr(Op.HALT)
 OVERRUN, OVERFLOW = 0, 7
@@ -255,7 +255,7 @@ async def test_soft_reset_empties_fifos(dut):
     assert await counts(host) == (0, 0)
 
 
-@cocotb.test(skip=__import__("os").environ.get("GATES") == "yes")
+@cocotb.test(skip=GL)
 async def test_pop_retries_on_own_cycles(dut):
     """RTL trace: a stalled POP sees the word in the first cycle w where TX holds it, completes on
     the first own (even) cycle >= w, and its successor starts 2 later (isa §4.0). Pushed at two

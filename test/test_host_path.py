@@ -2,7 +2,6 @@
 defects the 12-04 review reported there, reproduced from the host's side (bytes read and
 STATUS.host_err), so the tests survive a restructure of project.v."""
 
-import os
 import sys
 from pathlib import Path
 
@@ -16,12 +15,10 @@ from emu.desc import Description
 from emu.fuzz.unit import FuzzConfig
 from emu.isa import BrCond, FzOp, Instr, Op, RawOp, Role, encode
 
-from chip import (ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, RUN, STATUS_HOST_ERR, Host, reset, set_reg,
-                  wait_halted)
+from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, STATUS_HOST_ERR, Host, reset, set_reg, wait_halted
 from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read,
                        fz_setup, wait_idle)
 
-GL = os.environ.get("GATES") == "yes"
 STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x0003, 0x000A, 0x0010, 0x0012
 FL_BASE = K_BASE + 8                 # the findings ring's two words (fuzz.v, 32 slots)
 PRIME = 0x130                        # unused column 2 words (fuzz.v's regions)

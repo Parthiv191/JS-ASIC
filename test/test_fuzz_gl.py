@@ -26,7 +26,7 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
+from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
                   set_reg, wait_halted)
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
@@ -529,7 +529,7 @@ async def test_fuzz_gl_read_busy(dut, reg):
     refused, midway, changed = [], [], 0
     # gate level samples every 3rd offset (still hitting refusals) to keep gl_test well inside its
     # timeout; the RTL run sweeps all 140 (READ_BUSY_STEP overrides)
-    step = int(os.environ.get("READ_BUSY_STEP", "3" if os.environ.get("GATES") == "yes" else "1"))
+    step = int(os.environ.get("READ_BUSY_STEP", "3" if GL else "1"))
     for x in range(BUSY_AT - 40, BUSY_AT + 100, step):
         if reg == "stage":
             await host.write(FZ + STAGE_SEL, [x % msg])

@@ -16,10 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import (BrCond, CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, encode,
                      li, role_if_operand, xfer_operand)
 
-from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, LOOPBACK,
+from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, GL, LOOPBACK,
                   PIN_CTRL, RUN, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
 
-GL = os.environ.get("GATES") == "yes"
 CUT = os.environ.get("CUT", "")   # make CUT=fuzz,capture: a build without those units
 if not GL:
     from emu.compiler import compile_desc

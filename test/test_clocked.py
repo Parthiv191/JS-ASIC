@@ -11,7 +11,6 @@ test_timed's docstring). For the clocked lane, with H = nom:
 - tb := base + 2nH (the clock owner, when it completes) or detect(last trailing edge) - EDGE_LAT
   (others)."""
 
-import os
 import random
 import sys
 from pathlib import Path
@@ -22,10 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import (Dst, F_ABORT, F_CHK, F_MSB, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand)
 
-from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, Bench, Host, clocked_lane, eng_read, get_reg,
-                  line_byte, reset, run_program, wait_halted, write_tables)
+from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, Bench, Host, clocked_lane, eng_read, get_reg, line_byte,
+                  reset, run_program, wait_halted, write_tables)
 
-GL = os.environ.get("GATES") == "yes"
 EDGE_LAT = 3
 TIMEOUT, CLK_PHASE, ABORT, UNDERRUN = 2, 5, 6, 8
 HALT = Instr(Op.HALT)
