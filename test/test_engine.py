@@ -22,7 +22,7 @@ from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode,
 
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
                   E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, Host, eng_read, get_reg,
-                  line_byte, reset, run_program, set_reg, wait_halted)
+                  line_byte, reset, run_program, set_reg, wait_halted, words)
 
 U = 2
 IRQ_PIN, ERR_PIN = 1 << 1, 1 << 2
@@ -43,11 +43,6 @@ def raw(op, line=0, rd=0, operand=0):
 
 
 NOP = Instr(Op.NOP)
-
-
-def words(prog):
-    """Encode a program; a plain int is a raw word (e.g. a free opcode the encoder refuses)."""
-    return [i if isinstance(i, int) else encode(i) for i in prog]
 
 
 def delay_cost(n):

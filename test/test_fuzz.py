@@ -994,10 +994,6 @@ def fz_spi(fuzzer, exit_end=True):
     return compile_desc(d, check_timing=False)
 
 
-def frame2_token(staged):
-    return ((staged[0] + 7) | 0x10) & 0x1F
-
-
 @cocotb.test(skip=GL)
 @cocotb.parametrize(fuzzer=["m", "t"])
 async def test_fuzz_duplex(dut, fuzzer):

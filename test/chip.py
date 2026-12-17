@@ -10,7 +10,7 @@ from cocotb.triggers import ClockCycles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # test.py and test_inv.py set no path
 
-from emu.isa import Instr, Op  # noqa: E402
+from emu.isa import Instr, Op, encode  # noqa: E402
 
 GL = os.environ.get("GATES") == "yes"   # a gate-level run (make GATES=yes)
 
@@ -93,7 +93,7 @@ LINE = 0x0430
 ENG0 = 0x2000
 E_ROLE, E_STATUS, E_PC, E_VIOL, E_EVT, E_IRQ_ID = 0x00, 0x02, 0x04, 0x06, 0x08, 0x0A
 E_FV_PC, E_FV_KIND, E_REG_SEL, E_REG_DATA, E_TB, E_NOW = 0x0C, 0x0E, 0x12, 0x14, 0x16, 0x1A
-STATUS_HOST_ERR = 1 << 2
+STATUS, STATUS_HOST_ERR = 0x0003, 1 << 2
 E_RUNNING, E_HALTED = 1 << 0, 1 << 1
 E_TX_FULL, E_TX_EMPTY, E_RX_FULL, E_RX_EMPTY = 1 << 2, 1 << 3, 1 << 4, 1 << 5
 FIFOS_EMPTY = E_TX_EMPTY | E_RX_EMPTY
@@ -107,6 +107,45 @@ def line_byte(pin, od=False, owner=2, idle=1, gated=False):
 
 HALT = Instr(Op.HALT)
 UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]   # LINE with every line unused
+
+
+def lines_with(**cfg):
+    """UNUSED with some entries set: lines_with(L0=...) sets LINE[0]."""
+    t = list(UNUSED)
+    for k, v in cfg.items():
+        t[int(k[1:])] = v
+    return t
+
+
+def words(prog):
+    """Encode a program; a plain int is a raw word (e.g. a free opcode the encoder refuses)."""
+    return [i if isinstance(i, int) else encode(i) for i in prog]
+
+
+def even_up(t):
+    return t + (t & 1)
+
+
+def nxt(start, done):
+    """isa §4.0: the successor's start."""
+    return even_up(max(done + 1, start + 2))
+
+
+def after_abort(t):
+    return even_up(t + 1) + 2
+
+
+def model(img, role, glitches=()):
+    """The model's run of `img` for a co-sim: the RTL's engine 0 in `role`, the others in every other role."""
+    from emu.cosim import replay
+    from emu.isa import Role
+    from emu.model.system import EngineSpec
+    specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
+    return replay(specs, 0, glitches=glitches)
+
+
+async def host_err(host):
+    return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
 
 
 async def eng_read(host, off, n=1, eng=0):

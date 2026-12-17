@@ -15,7 +15,7 @@ from emu.desc import Description
 from emu.fuzz.unit import FuzzConfig
 from emu.isa import BrCond, FzOp, Instr, Op, RawOp, Role, encode
 
-from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, STATUS_HOST_ERR, Host, reset, set_reg, wait_halted
+from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, Host, reset, set_reg, wait_halted, host_err
 from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read,
                        fz_setup, wait_idle)
 
@@ -27,10 +27,6 @@ SENTINEL = 0xEEEEEEEE
 
 def br_self(at):
     return Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=at)
-
-
-async def host_err(host):
-    return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
 
 
 async def wait_act(dut):

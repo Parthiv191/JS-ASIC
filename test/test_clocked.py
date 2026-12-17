@@ -22,24 +22,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import (Dst, F_ABORT, F_CHK, F_MSB, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand)
 
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, UNUSED, Bench, Host, clocked_lane, eng_read, get_reg,
-                  line_byte, reset, run_program, wait_halted, write_tables)
+                  line_byte, reset, run_program, wait_halted, write_tables, nxt, after_abort, model)
 
 EDGE_LAT = 3
 TIMEOUT, CLK_PHASE, ABORT, UNDERRUN = 2, 5, 6, 8
 CLK, DAT = 0, 1   # lines and pins
-
-
-def even_up(t):
-    return t + (t & 1)
-
-
-def nxt(start, done):
-    """isa §4.0: the successor's start."""
-    return even_up(max(done + 1, start + 2))
-
-
-def after_abort(t):
-    return even_up(t + 1) + 2
 
 
 def xfer(n, owner, src, dst, prof=1, flags=0, lane=0):
@@ -269,10 +256,9 @@ if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import RUN_S0, cosim
     from emu.compiler import compile_desc
-    from emu.cosim import replay
     from emu.desc import Description
     from emu.isa import Role
-    from emu.model.system import EngineSpec, Glitch
+    from emu.model.system import Glitch
 
 SPI = {   # name: lane mode, data owner and kind, H
     "mode0": dict(),
@@ -305,11 +291,6 @@ def spi(cpol=0, cpha=0, ld=0, dat_owner="a", kind="pp", n=8, H=6, sck_kind="pp",
         d.li("r2", 0xA4)
     d.halt()
     return compile_desc(d)
-
-
-def model(img, role, glitches=()):
-    specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
-    return replay(specs, 0, glitches=glitches)
 
 
 @cocotb.test(skip=GL)

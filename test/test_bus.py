@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import Instr, Op, RawOp, encode
 
-from chip import GL, HALT, Bench, Host, get_reg, line_byte, reset, run_program
+from chip import GL, HALT, Bench, Host, get_reg, line_byte, reset, run_program, model
 
 BUS_KIND, BUS_AB, BUS_CONFIRM = 0x0454, 0x0455, 0x0456
 
@@ -25,11 +25,6 @@ if not GL:
     from emu.desc import Description
     from emu.isa import Role
     from emu.model.system import EngineSpec, Glitch
-
-
-def model(img, role, glitches=()):
-    specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
-    return replay(specs, 0, glitches=glitches)
 
 
 async def cosim_pins(dut, rep, role, sample2=False):

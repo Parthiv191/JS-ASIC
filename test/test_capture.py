@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
 from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, Host, reset, run_program,
-                  wait_halted)
+                  wait_halted, model)
 
 STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x03, 0x0A, 0x10, 0x12, 0x14
 MEM2_BUSY = 1 << 3
@@ -35,10 +35,10 @@ if not GL:
     from harness import RUN_S0
     from monitor import Monitor
     from emu.compiler import compile_desc
-    from emu.cosim import EVENT_CODES, compare, replay
+    from emu.cosim import EVENT_CODES, compare
     from emu.desc import Description
     from emu.isa import unpack_cond
-    from emu.model.system import EngineSpec, Glitch
+    from emu.model.system import Glitch
     from test_bus import i2c_write, spi_select
 
 
@@ -246,11 +246,6 @@ def reference(rep, role, shift=0):
             p, queued = t, queued + len(acc)
         hv, last = len(acc) == 2 or (hv and len(acc) == 1), t
     return out, lost
-
-
-def model(img, role, glitches=()):
-    specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
-    return replay(specs, 0, glitches=glitches)
 
 
 async def run_replay(dut, rep, role, shift, n):
