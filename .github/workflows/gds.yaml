@@ -18,7 +18,10 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      hw: ${{ steps.diff.outputs.hw }}
+      # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
+      # branch (gds_pass below): a docs fix or a merge of main that changes no hardware skips the 2 h chain
+      hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      key: ${{ steps.key.outputs.key }}
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -40,6 +43,27 @@ jobs:
           else
             echo "hw=false" >> "$GITHUB_OUTPUT"
           fi
+
+      # every input the gds chain reads from the repo; the same paths as the hardware filter above
+      - name: Hardware tree key
+        id: key
+        shell: bash
+        run: |
+          echo "key=gds-pass-$(git ls-tree -r HEAD -- src flow test info.yaml .github/workflows/gds.yaml .github/actions .github/scripts | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+
+      # main always runs the chain (its viewer and artifacts); a branch skips a tree that already passed
+      - name: Look for a passed run of this hardware tree
+        id: cache
+        if: steps.diff.outputs.hw == 'true' && github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: .gds-pass
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Say why gds skips
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: |
+          echo "gds, precheck and the GL tests skip: this hardware tree (${{ steps.key.outputs.key }}) passed in $(cat .gds-pass/run)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   gds:
     needs: changes
@@ -221,3 +245,16 @@ jobs:
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
       - uses: TinyTapeout/tt-gds-action/viewer@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+
+  # records that this hardware tree passed the whole chain, for the changes job's skip above
+  gds_pass:
+    needs: [changes, gds, precheck, gl_test, cosim_gl]
+    if: needs.gds.result == 'success' && needs.precheck.result == 'success' && needs.gl_test.result == 'success' && needs.cosim_gl.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record the passing run
+        run: mkdir -p .gds-pass && echo "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.sha }})" > .gds-pass/run
+      - uses: actions/cache/save@v4
+        with:
+          path: .gds-pass
+          key: ${{ needs.changes.outputs.key }}
