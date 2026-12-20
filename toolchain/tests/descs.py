@@ -1,4 +1,4 @@
-"""Shared descriptions for tests, and `diags`. UART is the library one; SPI moves to emu.protocols in Task 10."""
+"""Shared descriptions for tests, `diags` and `shortest`. UART is the library one; SPI moves to emu.protocols in Task 10."""
 from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
 from emu.isa import INF
@@ -41,3 +41,11 @@ def diags(d, **checks) -> list[tuple[str, str]]:
     except CompileError as e:
         return [(x.rule, x.msg) for x in e.diags]
     return []
+
+
+def shortest(build, lo: int, hi: int, what: str = "period") -> int:
+    """The smallest n in [lo, hi) for which the description `build(n)` compiles."""
+    for n in range(lo, hi):
+        if not diags(build(n)):
+            return n
+    raise AssertionError(f"no {what} compiles")

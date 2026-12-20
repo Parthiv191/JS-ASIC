@@ -11,11 +11,13 @@ from dataclasses import replace
 
 import pytest
 
-from emu.compiler import CompileError, compile_desc
+from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.lin import ERR, checksum, expect, pid
+
+from descs import shortest
 
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
@@ -90,13 +92,7 @@ def test_drift_within_tolerance(fast, phase):
 
 
 def shortest_bit(ppm=20000):
-    for p in range(8, 200):
-        try:
-            compile_desc(get("lin").build(bit_cycles=p, tolerance_ppm=ppm))
-            return p
-        except CompileError:
-            pass
-    raise AssertionError("no bit compiles")
+    return shortest(lambda p: get("lin").build(bit_cycles=p, tolerance_ppm=ppm), 8, 200, "bit")
 
 
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
