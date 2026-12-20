@@ -145,9 +145,6 @@ class FuzzUnit:
         self.pinned[slot] = pinned
         self.ring = [None] * RING            # the host changed the corpus: the ring empties (§3.2)
 
-    def clear_bitmap(self) -> None:
-        self.bitmap = bytearray(self.bitmap_bits // 8)
-
     @property
     def coverage(self) -> int:
         """Bitmap bits set: distinct fingerprints seen (up to bitmap collisions)."""

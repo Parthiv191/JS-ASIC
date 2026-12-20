@@ -165,8 +165,6 @@ def pins(trace: Trace, e: int | tuple[int, ...], ticks: range) -> list[tuple[int
 ACT_FROM = 2  # ACT first reads 1 in the cycle with now = 2 (architecture §8)
 
 # isa §7: the event kinds' codes, as VIOL bits, EVENT records and FIRST_VIOL kinds
-KIND_CODE = {"OVERRUN": 0, "EARLY": 1, "TIMEOUT": 2, "LEVEL": 3, "EDGE": 4, "CLK_PHASE": 5, "ABORT": 6,
-             "OVERFLOW": 7, "UNDERRUN": 8, "BUS": 9, "ILLEGAL": 10}
 FIRST_VIOL_KINDS = frozenset({0, 1, 2, 3, 4, 5, 6, 10})   # fatal or timing
 
 
@@ -188,11 +186,11 @@ def status(trace: Trace, e: int, image: Image) -> Status:
     events = trace.engines[e].events
     viol = 0
     for ev in events:
-        code = KIND_CODE.get(ev.kind)
-        if code is not None and code != KIND_CODE["BUS"]:
+        code = EVENT_CODES.get(ev.kind)
+        if code is not None and code != EVENT_CODES["BUS"]:
             viol |= 1 << code
-    timing = [(ev.cycle, KIND_CODE[ev.kind], ev.pc) for ev in events
-              if KIND_CODE.get(ev.kind) in FIRST_VIOL_KINDS]
+    timing = [(ev.cycle, EVENT_CODES[ev.kind], ev.pc) for ev in events
+              if EVENT_CODES.get(ev.kind) in FIRST_VIOL_KINDS]
     first = None
     if timing:
         c = min(t[0] for t in timing)

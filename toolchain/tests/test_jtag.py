@@ -10,10 +10,12 @@ import random
 
 import pytest
 
-from emu.compiler import CompileError, compile_desc
+from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.protocols import get, run_roles
 from emu.protocols.jtag import DEFAULT_IDCODE, build
+
+from descs import shortest
 
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
@@ -125,13 +127,7 @@ def test_jtag_drift_within_tolerance(ctl_fast, phase):
 
 
 def shortest_half(ppm):
-    for h in range(2, 80):
-        try:
-            compile_desc(build(half_cycles=h, tolerance_ppm=ppm))
-            return h
-        except CompileError:
-            pass
-    raise AssertionError("no half period compiles")
+    return shortest(lambda h: build(half_cycles=h, tolerance_ppm=ppm), 2, 80, "half period")
 
 
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
