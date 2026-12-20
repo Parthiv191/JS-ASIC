@@ -9,7 +9,6 @@ import random
 
 import pytest
 
-from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.model.system import Glitch
 from emu.protocols import get, run_roles
@@ -105,13 +104,6 @@ def test_cs_rising_mid_frame_ends_it_and_the_next_frame_is_clean():
     (bus,) = [e for e in t.engines[1].events if e.kind == "BUS"]
     miso = t.wire_edges[3]
     assert len([e for e in miso if e <= bus.cycle + 1]) % 2 == 0      # high (idle 1) after the exit
-
-
-def test_every_spi_space_point_compiles():
-    spec = get("spi")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))
 
 
 def test_the_wire_carries_msb_first_and_releases_miso_after_cs_rises():

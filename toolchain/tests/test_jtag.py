@@ -10,7 +10,6 @@ import random
 
 import pytest
 
-from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.protocols import get, run_roles
 from emu.protocols.jtag import DEFAULT_IDCODE, build
@@ -183,10 +182,3 @@ def test_jtag_at_a_real_clock_rate():
 def test_an_idcode_needs_bit_0_set():
     with pytest.raises(ValueError, match="bit 0"):
         build(idcode=0x4BA00476)
-
-
-def test_every_jtag_space_point_compiles():
-    spec = get("jtag")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))

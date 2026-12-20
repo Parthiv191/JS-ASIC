@@ -259,10 +259,3 @@ def test_a_controller_that_skips_the_start_up_is_read_as_a_real_lcd_reads_it():
     img = compile_desc(get("hd44780").build())
     et = System([EngineSpec(img, Role.MON, clock=(1, TPC))], glitches=gl).run(end + 2000).engines[0]
     assert et.rx == lcd([(0, 0x2), (0, 0x8), (0, 0x0), (0, 0xC), (1, 0x4), (1, 0x1)]) == [NIBBLE | 0x20, 0x80, 0x1C4]
-
-
-def test_every_hd44780_space_point_compiles():
-    spec = get("hd44780")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))

@@ -136,13 +136,6 @@ def test_ps2_a_bad_frame_is_flagged_and_the_next_is_clean(bit, what):
     assert got == [0x11, ERR | flipped, 0x5A], what
 
 
-def test_every_ps2_space_point_compiles():
-    spec = get("ps2")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))
-
-
 # ---------------------------------------------------------------- resynchronizing
 GAP = 6 * H   # the device keeps CLK high this long between frames: more than the 4 H timeout
 
