@@ -29,7 +29,7 @@ module tt_um_prot_emu_SAP (
   // parameters, not localparams, so a cut build's test can override them (test/cut.v)
   parameter CAPTURE = 1;    // the capture writer (capture.v); 0 cuts it
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
-  localparam SRAM_STORE = 1;  // 1: its staging and slot metadata live in column 2; 0: in flops
+  localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
 
   // ---- Reset: async assert, sync release (2 flops) ----

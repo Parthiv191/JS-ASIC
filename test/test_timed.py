@@ -11,7 +11,6 @@ Every expected cycle is derived from isa.md in the test, never read off the RTL:
 The bench (chip.Bench) maps every pin sample to `now` through the ACT pin, so these tests run
 at gate level too, except test_timed_trace (the RTL trace port)."""
 
-import os
 import random
 import sys
 from pathlib import Path
@@ -24,28 +23,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Instr, Op, Owner, RawOp,
                      Role, Src, cond_operand, encode, li, xfer_operand)
 
-from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, Bench, Host, eng_read, get_reg, line_byte,
-                  reset, run_program, wait_halted, write_tables)
+from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, Bench, Host, eng_read, get_reg, line_byte, reset,
+                  run_program, wait_halted, write_tables, nxt, after_abort, lines_with)
 
-GL = os.environ.get("GATES") == "yes"
 EDGE_LAT = 3
 OVERRUN, EARLY, TIMEOUT, LEVEL, EDGE, ABORT = 0, 1, 2, 3, 4, 6
 INF = 0xFFFF
-HALT = Instr(Op.HALT)
-UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
-
-
-def even_up(t):
-    return t + (t & 1)
-
-
-def nxt(start, done):
-    """isa §4.0: the successor's start."""
-    return even_up(max(done + 1, start + 2))
-
-
-def after_abort(t):
-    return even_up(t + 1) + 2
 
 
 def cond(kind, line, owner, prof, meas=None, flags=0):
@@ -58,13 +41,6 @@ def hold(line, level, owner, prof, flags=0):
 
 def xfer(n, lane, owner, src, dst, prof, flags=0):
     return Instr(Op.XFER, owner=owner, line=lane, prof=prof, operand=xfer_operand(n, src, dst), flags=flags)
-
-
-def lines_with(**cfg):
-    t = list(UNUSED)
-    for k, v in cfg.items():
-        t[int(k[1:])] = v
-    return t
 
 
 async def setup(dut, prog, role=0, lines=None, profs=None, lanes=None, abort_pc=None, uio=0):
