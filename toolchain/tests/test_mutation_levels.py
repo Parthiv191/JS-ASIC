@@ -25,7 +25,6 @@ def said(d: Description, words: str) -> bool:
 
 
 RISES = "rises while a let-go may still release SDA"
-MAYBE = "may or may not have an edge"
 
 
 def stop_after(d, sda, scl, lane, half, w):

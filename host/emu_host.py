@@ -80,9 +80,6 @@ class Chip:
     def run(self, mask: int) -> None:
         self.write(RUN, [mask])
 
-    def stop(self) -> None:
-        self.write(RUN, [0])
-
     def reg(self, engine: int, i: int) -> int:
         base = ENG0 + 0x100 * engine
         self.write(base + E_REG_SEL, [i])
