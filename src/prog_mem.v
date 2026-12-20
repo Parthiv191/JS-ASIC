@@ -18,20 +18,26 @@ module prog_mem #(
     output wire [31:0]   rdata
 );
 
-  // A_REN gets a fixed and2_2 in the hardened build. Left to synthesis it came out too weak for the
-  // SRAM pin's 0.595 ns slew limit: 0.619 ns at the slow corner, on main since #138 (run 49188852254).
-  wire ren;
+  // Every SRAM control pin has a fixed 2x driver in the hardened build (TECH_CELLS). Left to synthesis,
+  // a pin's driver is sized by the cell's 2.5 ns slew limit, not the pin's 0.595 ns, and an RTL change
+  // elsewhere can leave a 1x gate on it: A_REN 0.619 ns (run 49188852254), A_WEN 0.619 and 0.667
+  // (49168412967, 49253341033), A_BM 0.64 (47439712532; project.v's or2_1 per pin)
+  wire men, wen, ren;
 `ifdef TECH_CELLS
   wire nwe = ~we;
+  sg13cmos5l_buf_2  u_men (.A(en), .X(men));
+  sg13cmos5l_buf_2  u_wen (.A(we), .X(wen));
   sg13cmos5l_and2_2 u_ren (.A(en), .B(nwe), .X(ren));
 `else
+  assign men = en;
+  assign wen = we;
   assign ren = en & ~we;
 `endif
 
   RM_IHPSG13_1P_512x32_c2_bm_bist u_sram (
       .A_CLK      (clk),
-      .A_MEN      (en),
-      .A_WEN      (we),
+      .A_MEN      (men),
+      .A_WEN      (wen),
       .A_REN      (ren),
       .A_ADDR     (addr),
       .A_DIN      (wdata),

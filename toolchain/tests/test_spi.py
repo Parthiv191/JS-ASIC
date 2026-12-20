@@ -9,10 +9,12 @@ import random
 
 import pytest
 
-from emu.compiler import CompileError, compile_desc
+from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.model.system import Glitch
 from emu.protocols import get, run_roles
+
+from descs import shortest
 
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
@@ -60,13 +62,7 @@ def test_spi_every_mode_at_2pct(cpol, cpha, ctl_fast):
 
 
 def shortest_half_period(ppm, **kw):
-    for H in range(2, 64):
-        try:
-            compile_desc(get("spi").build(half_cycles=H, tolerance_ppm=ppm, **kw))
-            return H
-        except CompileError:
-            pass
-    raise AssertionError("no half period compiles")
+    return shortest(lambda H: get("spi").build(half_cycles=H, tolerance_ppm=ppm, **kw), 2, 64, "half period")
 
 
 @pytest.mark.parametrize("cpha", [0, 1])

@@ -1,7 +1,6 @@
 """Host-visible rules of the register map and of reset (architecture §2, §4, §5; isa §3) that no
 other RTL test checks. Every check reads the host port or the pins, never the RTL's internals."""
 
-import os
 import random
 import sys
 from pathlib import Path
@@ -13,30 +12,21 @@ from cocotb.utils import get_sim_time
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import (F_IRQ, NUM_ENGINES, NUM_LANES, NUM_PROFILES, PROG_DEPTH, U, AluOp, BrCond, Instr, Op, RawOp,
-                     Role, decode, encode, li, reserved, role_if_operand)
+                     Role, decode, li, reserved, role_if_operand)
 
 from chip import (COL1, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_REG_DATA, E_REG_SEL, E_ROLE,
-                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
-                  STATUS_HOST_ERR, UO_RESET, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted)
+                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, GL, HALT, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
+                  STATUS_HOST_ERR, UNUSED, UO_RESET, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted,
+                  words, host_err)
 
-GL = os.environ.get("GATES") == "yes"
 STATUS, SIZES = 0x0003, 0x001A
 K_ILLEGAL = 10   # isa §7
 IRQ_PIN, ERR_PIN, ACT_PIN = 1 << 1, 1 << 2, 1 << 7
-NOP, HALT = Instr(Op.NOP), Instr(Op.HALT)
-UNUSED = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
-
-
-def words(prog):
-    return [i if isinstance(i, int) else encode(i) for i in prog]
+NOP = Instr(Op.NOP)
 
 
 def eng_base(eng):
     return ENG0 + 0x100 * eng
-
-
-async def host_err(host):
-    return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
 
 
 async def load_run(host, prog, run, roles=(0, 0), lines=None):

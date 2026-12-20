@@ -8,14 +8,12 @@ from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
 from emu.isa import INF
 
+from descs import diags as all_diags
+
 
 def diags(desc: Description) -> list[tuple[str, str]]:
     """(rule, message) for each diagnostic, timing checks on, level checks (R2-edge) off."""
-    try:
-        compile_desc(desc, check_levels=False)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
+    return all_diags(desc, check_levels=False)
 
 
 def rules(desc: Description) -> set[str]:

@@ -4,7 +4,6 @@ and gated lines (isa §2), and RAW EVT against a flag set in its own start cycle
 The co-sim cases also compare the RTL's own pins, cycle by cycle, with the model's drives
 (`EngineTrace.drives`): a gated line's release and an exit's releases show only on the pins."""
 
-import os
 import sys
 from pathlib import Path
 
@@ -14,10 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from emu.isa import Instr, Op, RawOp, encode
 
-from chip import Bench, Host, get_reg, line_byte, reset, run_program
+from chip import GL, HALT, Bench, Host, get_reg, line_byte, reset, run_program, model
 
-GL = os.environ.get("GATES") == "yes"
-HALT = Instr(Op.HALT)
 BUS_KIND, BUS_AB, BUS_CONFIRM = 0x0454, 0x0455, 0x0456
 
 if not GL:
@@ -28,11 +25,6 @@ if not GL:
     from emu.desc import Description
     from emu.isa import Role
     from emu.model.system import EngineSpec, Glitch
-
-
-def model(img, role, glitches=()):
-    specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
-    return replay(specs, 0, glitches=glitches)
 
 
 async def cosim_pins(dut, rep, role, sample2=False):

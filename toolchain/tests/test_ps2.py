@@ -14,6 +14,8 @@ from emu.model.system import Glitch
 from emu.protocols import get, run_roles
 from emu.protocols.ps2 import ERR, frame, resync_gap
 
+from descs import shortest
+
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 DATA, CLK = 0, 1                            # line indices: the glitches' wires
@@ -64,13 +66,7 @@ def test_ps2_drift_within_tolerance(dev_fast, phase):
 
 
 def shortest_half(ppm):
-    for h in range(2, 200):
-        try:
-            compile_desc(get("ps2").build(half_cycles=h, tolerance_ppm=ppm, gap_cycles=0))
-            return h
-        except CompileError:
-            pass
-    raise AssertionError("no half period compiles")
+    return shortest(lambda h: get("ps2").build(half_cycles=h, tolerance_ppm=ppm, gap_cycles=0), 2, 200, "half period")
 
 
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))

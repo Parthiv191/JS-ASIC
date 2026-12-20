@@ -1,4 +1,5 @@
-"""Shared descriptions for tests. UART is the library one; SPI moves to emu.protocols in Task 10."""
+"""Shared descriptions for tests, `diags` and `shortest`. UART is the library one; SPI moves to emu.protocols in Task 10."""
+from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
 from emu.isa import INF
 from emu.protocols import slack, uart  # noqa: F401  (slack is re-exported for tests)
@@ -30,3 +31,21 @@ def spi_like(H, ppm=20000):
     d.cond("rise", cs, owner="ctrl", prof=hd)
     d.br("txn")
     return d
+
+
+def diags(d, **checks) -> list[tuple[str, str]]:
+    """(rule, message) for each diagnostic compiling `d` gives (none if it compiles); `checks` go
+    to `compile_desc` (`check_timing`, `check_levels`)."""
+    try:
+        compile_desc(d, **checks)
+    except CompileError as e:
+        return [(x.rule, x.msg) for x in e.diags]
+    return []
+
+
+def shortest(build, lo: int, hi: int, what: str = "period") -> int:
+    """The smallest n in [lo, hi) for which the description `build(n)` compiles."""
+    for n in range(lo, hi):
+        if not diags(build(n)):
+            return n
+    raise AssertionError(f"no {what} compiles")

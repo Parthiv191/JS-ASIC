@@ -16,10 +16,9 @@ from cocotb.triggers import ClockCycles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from chip import (E_REG_DATA, E_REG_SEL, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0, LOOPBACK, PIN_CTRL, RUN,
+from chip import (E_REG_DATA, E_REG_SEL, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0, GL, LOOPBACK, PIN_CTRL, RUN,
                   SOFT_RESET, Host, reset)
 
-GL = os.environ.get("GATES") == "yes"
 CASES = int(os.environ.get("CHAOS", "12"))
 FIRST = int(os.environ.get("CHAOS_FROM", "0"))
 ACTIONS = 48

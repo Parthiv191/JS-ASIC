@@ -8,7 +8,6 @@ rounded up to a multiple of 2 (n = 0 counts as 1). A halted engine's NOW is its 
 All checks go through the pins, except test_trace_port, which reads the tr_* trace port by
 hierarchy and is skipped at gate level (synthesis removes it)."""
 
-import os
 import random
 import sys
 from pathlib import Path
@@ -22,10 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
-                  E_VIOL, ENG0, ERR_CLR, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, Host, eng_read,
-                  get_reg, line_byte, reset, run_program, set_reg, wait_halted)
+                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, Host, eng_read, get_reg,
+                  line_byte, reset, run_program, set_reg, wait_halted, words)
 
-GL = os.environ.get("GATES") == "yes"
 U = 2
 IRQ_PIN, ERR_PIN = 1 << 1, 1 << 2
 K_ILLEGAL = 10
@@ -44,13 +42,7 @@ def raw(op, line=0, rd=0, operand=0):
     return Instr(Op.RAW, rd=rd, ra=line, sub=int(op), operand=operand)
 
 
-HALT = Instr(Op.HALT)
 NOP = Instr(Op.NOP)
-
-
-def words(prog):
-    """Encode a program; a plain int is a raw word (e.g. a free opcode the encoder refuses)."""
-    return [i if isinstance(i, int) else encode(i) for i in prog]
 
 
 def delay_cost(n):
