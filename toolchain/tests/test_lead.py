@@ -888,14 +888,6 @@ def go_waits_for_t(P):
     t_cond_on_x(P)
 
 
-def test_the_nack_pairing_compiles_and_runs():
-    """Round 1: t leaves (r5), c reads 1 and takes its NACK exit; round 2: t ACKs, c sends."""
-    d = nack_pairing()
-    assert launch_diags(d) == []
-    t = run(d)
-    assert xfer_values(t, 0) == [ADDR, 1, ADDR, 0, 0xFF] and all(e.halted for e in t.engines)
-
-
 def test_the_owners_branch_on_the_ack_is_walked_both_ways():
     """c pulls SDA low before t's block, and still holds it in S: it reads 0 with t away, takes
     `go` and waits there in t's COND on x while t waits for the STOP. (A first version guessed

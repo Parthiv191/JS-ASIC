@@ -234,7 +234,5 @@ def test_ws2812_host_running_dry_mid_frame_stretches_a_low():
 
 def test_no_leds_is_refused():
     """leds = 0 would wrap the 16-bit byte count (review #133)."""
-    import pytest
-    from emu.protocols import get
     with pytest.raises(ValueError, match="leds"):
         get("ws2812").build(leds=0)
