@@ -126,8 +126,10 @@ def test_uart_framing_error_aborts_and_resyncs():
         assert t.engines[i].rx == data
 
 
-def test_every_uart_space_point_compiles():
-    spec = get("uart")
+@pytest.mark.parametrize("name", sorted(PROTOCOLS))
+def test_every_space_point_compiles(name):
+    """Every point of each library protocol's parameter space compiles."""
+    spec = get(name)
     keys = sorted(spec.space)
     for values in itertools.product(*(spec.space[k] for k in keys)):
         compile_desc(spec.build(**dict(zip(keys, values))))

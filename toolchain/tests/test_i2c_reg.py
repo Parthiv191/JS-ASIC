@@ -122,12 +122,6 @@ def test_a_repeated_start_and_the_last_byte_nacked_on_the_wire():
                     + byte(values_for(**params())[0]) + "1" + "0")
 
 
-def test_every_i2c_reg_space_point_compiles():
-    keys = sorted(SPEC.space)
-    for values in itertools.product(*(SPEC.space[k] for k in keys)):
-        compile_desc(SPEC.build(**dict(zip(keys, values))))
-
-
 # ---- the review of the register read: what a real device on the other end needs
 A = SPEC.defaults["address"]
 LD = SPEC.defaults["ldelay"]
@@ -294,4 +288,3 @@ def test_an_mcu_reading_more_bytes_than_the_target_serves_gets_ff():
     t = s.run(600_000)
     assert t.engines[0].rx == [0x68, 0xFF] * 2 and t.engines[1].rx == [0x44] * 2
     assert [e.kind for e in t.engines[1].events if e.kind in VIOLATIONS] == []
-

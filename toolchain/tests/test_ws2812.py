@@ -232,13 +232,6 @@ def test_ws2812_host_running_dry_mid_frame_stretches_a_low():
     assert len(t.wire_edges[DIN]) % 2 == 1        # the start-up fall, then whole pulses: DIN ends low
 
 
-def test_every_ws2812_space_point_compiles():
-    spec = get("ws2812")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))
-
-
 def test_no_leds_is_refused():
     """leds = 0 would wrap the 16-bit byte count (review #133)."""
     import pytest

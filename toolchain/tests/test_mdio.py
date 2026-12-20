@@ -11,7 +11,6 @@ import random
 
 import pytest
 
-from emu.compiler import compile_desc
 from emu.isa import EDGE_LAT, Role
 from emu.protocols import get, run_roles
 from emu.protocols.mdio import build, header
@@ -209,10 +208,3 @@ def test_bad_parameters():
         build(op="modify")
     with pytest.raises(ValueError, match="5 bits"):
         build(phy=32)
-
-
-def test_every_mdio_space_point_compiles():
-    spec = get("mdio")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))

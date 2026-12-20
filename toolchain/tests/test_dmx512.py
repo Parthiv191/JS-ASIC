@@ -176,13 +176,6 @@ def test_a_fixture_started_mid_packet_resynchronizes(late):
         assert {e.kind for e in t.engines[i].events} <= {"LEVEL", "ABORT", "EARLY"}
 
 
-def test_every_dmx512_space_point_compiles():
-    spec = get("dmx512")
-    keys = sorted(spec.space)
-    for v in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, v))))
-
-
 def test_a_slot_taken_for_a_break_pushes_nothing_after_it():
     """Packets longer than the receivers count, of dimmer data that is mostly 0 (all channels off
     but the first three): once a receiver has counted its 8 slots it waits for a BREAK, takes slot

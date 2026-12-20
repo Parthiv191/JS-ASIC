@@ -104,13 +104,6 @@ def test_start_and_stop_on_the_wire():
     assert bits == [1, 0, 1, 1, 0, 1, 0, 0]
 
 
-def test_every_i2c_space_point_compiles():
-    spec = get("i2c")
-    keys = sorted(spec.space)
-    for values in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, values))))
-
-
 def test_a_glitch_on_the_idle_bus_costs_no_transaction():
     """An SDA low pulse on the idle bus is a START and a STOP that no controller made; the flags
     stay set until the next transaction, whose address XFER (ABORT) bus-exits on them, and the

@@ -151,10 +151,3 @@ def test_a_short_break_is_early():
     assert t.engines[1].rx == resp and t.engines[2].rx == cmd
     for et in t.engines[1:]:
         assert [e.kind for e in et.events] == ["EARLY"] * len(IDS)
-
-
-def test_every_lin_space_point_compiles():
-    spec = get("lin")
-    keys = sorted(spec.space)
-    for v in itertools.product(*(spec.space[k] for k in keys)):
-        compile_desc(spec.build(**dict(zip(keys, v))))
