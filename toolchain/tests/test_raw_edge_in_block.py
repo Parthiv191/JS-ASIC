@@ -4,23 +4,16 @@ is taken as the step's own (R2-edge, isa §4.2, §4.3), even a pulse whose level
 step's own edge. Found by the random I2C programs: the controller pulsed SCL low and up in its
 block before its COND FALL on SCL, and the followers logged EARLY at the COND RISE after it."""
 
-from emu.compiler import CompileError, compile_desc
+from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.isa import INF, Role
 from emu.model.engine import VIOLATIONS
 from emu.model.system import EngineSpec, System
 
 from test_edge_rule import runs_clean
+from descs import diags
 
 SAYS = "while the others already wait in the"
-
-
-def diags(d):
-    try:
-        compile_desc(d)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
 
 
 def run(d):

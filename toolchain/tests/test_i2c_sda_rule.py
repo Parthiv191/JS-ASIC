@@ -10,16 +10,9 @@ from emu.isa import INF, Role
 from emu.model.system import EngineSpec, System
 
 from test_edge_rule import model_goes_wrong, runs_clean
+from descs import diags
 
 SAYS = "only COND START/STOP change SDA"
-
-
-def diags(d):
-    try:
-        compile_desc(d)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
 
 
 def said(d, what=""):

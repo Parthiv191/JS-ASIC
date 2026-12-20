@@ -4,15 +4,12 @@ from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
 from emu.isa import INF
 
-from descs import spi_like, uart_like  # noqa: F401
+from descs import diags, spi_like, uart_like  # noqa: F401
 
 
 def diag_rules(desc, check_timing=True):
-    try:  # R2-edge has its own tests (test_edge_rule.py); these loops fall on a low line
-        compile_desc(desc, check_timing=check_timing, check_levels=False)
-    except CompileError as e:
-        return {d.rule for d in e.diags}
-    return set()
+    # R2-edge has its own tests (test_edge_rule.py); these loops fall on a low line
+    return {rule for rule, _ in diags(desc, check_timing=check_timing, check_levels=False)}
 
 
 def two_party():

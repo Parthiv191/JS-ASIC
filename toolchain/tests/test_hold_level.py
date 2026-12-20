@@ -11,14 +11,7 @@ from emu.model.engine import VIOLATIONS
 from emu.model.system import EngineSpec, System
 
 from test_edge_rule import runs_clean
-
-
-def diags(d):
-    try:
-        compile_desc(d)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
+from descs import diags
 
 
 def events(d):
