@@ -10,11 +10,13 @@ import random
 
 import pytest
 
-from emu.compiler import CompileError, compile_desc
+from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.hd44780 import NIBBLE, RS, start_up
+
+from descs import shortest
 
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
@@ -109,14 +111,8 @@ def test_hd44780_drift_within_tolerance(ctl_fast, phase):
     assert_clean(t, perm, data)
 
 
-def shortest(param, ppm, lo):
-    for p in range(lo, 200):
-        try:
-            compile_desc(get("hd44780").build(gap=GAP, tolerance_ppm=ppm, **{param: p}))
-            return p
-        except CompileError:
-            pass
-    raise AssertionError(f"no {param} compiles")
+def shortest_time(param, ppm, lo):
+    return shortest(lambda p: get("hd44780").build(gap=GAP, tolerance_ppm=ppm, **{param: p}), lo, 200, param)
 
 
 @pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
@@ -127,7 +123,7 @@ def test_hd44780_shortest_times_run_clean_at_2pct(ctl_fast, perm):
     its longest work after a fall, the low nibble's), and they run clean with the full 2% drift at
     every sub-cycle phase, in every role assignment. The lows have no rule beyond that: the COND
     RISEs have no maximum, so a controller late with its RAW SETs makes no OVERRUN."""
-    p, n = shortest("pulse", 20000, 1), shortest("nibble", 20000, 20)
+    p, n = shortest_time("pulse", 20000, 1), shortest_time("nibble", 20000, 20)
     assert (p, n) == (3, 64)
     ctl = perm.index(Role.P0)
     fast, slow = (BASE, SLOW) if ctl_fast else (SLOW, BASE)

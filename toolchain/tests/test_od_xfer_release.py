@@ -5,22 +5,15 @@ target sent a byte from its FIFO, and every role read 0, with no violation; only
 oracle saw it."""
 import pytest
 
-from emu.compiler import CompileError, compile_desc
+from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.isa import INF, Role
 from emu.model.system import EngineSpec, System
 
 from test_edge_rule import runs_clean
+from descs import diags
 
 SAYS = "another party may hold it low here, so its 1 bits read 0"
-
-
-def diags(d):
-    try:
-        compile_desc(d)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
 
 
 def flagged(d, who="P1"):

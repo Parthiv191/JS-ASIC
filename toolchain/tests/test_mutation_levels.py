@@ -4,20 +4,11 @@ count it keeps. The rules are isa §5 (R2-edge, R1-bus); the let-go is isa §4.3
 import pytest
 
 from emu.analysis import _LG, _LGU, _LGX, _SHUT, _SHUT1, _join, drift
-from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
 from emu.isa import EDGE_LAT as E, INF, QUANT as Q
 
 from test_edge_rule import i2c_byte, model_goes_wrong, runs_clean
-
-
-def diags(d: Description) -> list[tuple[str, str]]:
-    """(rule, message) for each diagnostic, every check on."""
-    try:
-        compile_desc(d)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
+from descs import diags
 
 
 def said(d: Description, words: str) -> bool:
@@ -25,7 +16,6 @@ def said(d: Description, words: str) -> bool:
 
 
 RISES = "rises while a let-go may still release SDA"
-MAYBE = "may or may not have an edge"
 
 
 def stop_after(d, sda, scl, lane, half, w):
