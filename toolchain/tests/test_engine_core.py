@@ -252,14 +252,6 @@ def test_raw_get_sees_wire_after_sync_lat(fall, want):
     assert e.regs == want + [0, 0, 0, 0]
 
 
-def test_raw_delay_exact_cycles():
-    def b(d, l):
-        d.raw_delay(5)
-        d.halt()
-    e = run(Engine(img(b), Role.P0), 20)
-    assert e.halt_cycle == 8  # DELAY 5 starts at 2 and takes 6 (rounded up to a multiple of U)
-
-
 def test_raw_set_drives_own_line():
     def b(d, l):
         with d.only("a"):

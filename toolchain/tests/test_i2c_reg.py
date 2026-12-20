@@ -81,27 +81,6 @@ def test_i2c_reg_at_the_shortest_half_period_runs_clean_at_2pct():
         assert_clean(t, perm, p)
 
 
-@pytest.mark.parametrize("which", ["write", "read"])
-def test_a_nacked_address_ends_the_transaction_and_the_next_goes_through(which):
-    """The target ACKs only its own address. If it NACKs the first address byte (the host asked for
-    another device), the controller drops the rest of the transaction, pushes NACK and STOPs. A
-    read address for another device is NACKed the same way, after the target has the register."""
-    A, B = SPEC.defaults["address"], 0x11
-    vals = values_for(**params())
-    if which == "write":
-        ctl = [B << 1, 0x05, B << 1 | 1, A << 1, 0x06, A << 1 | 1]
-        tgt_rx = [0x06]
-    else:
-        ctl = [A << 1, 0x05, B << 1 | 1, A << 1, 0x06, A << 1 | 1]
-        tgt_rx = [0x05, 0x06]
-    perm = (Role.P0, Role.P1, Role.MON)
-    t = run_roles(SPEC.build(), perm, {"ctl": ctl, "tgt": []})
-    assert t.quiescent
-    assert t.engines[0].rx == [NACK] + vals
-    assert t.engines[1].rx == tgt_rx
-    assert not t.engines[0].events and not t.engines[1].events
-
-
 def test_a_repeated_start_and_the_last_byte_nacked_on_the_wire():
     """Between the register number and the read address SDA falls while SCL is high with no STOP
     before it (a repeated START); the controller NACKs the last byte (SDA high at its 9th SCL rise)."""

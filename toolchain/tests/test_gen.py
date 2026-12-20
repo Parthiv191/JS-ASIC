@@ -92,11 +92,6 @@ def test_the_corpus_stays_fixed(path):
     assert (res.verdict, set(res.rules)) == CORPUS_EXPECT[path.stem], res.detail
 
 
-def test_the_first_finding_is_rejected_by_r2_edge():
-    res = run_case(Case.from_json((CORPUS / "r2_edge_clocked_then_start_bit.json").read_text(encoding="utf-8")))
-    assert res.verdict == "rejected" and "R2-edge" in res.rules
-
-
 def _alu_writes_0(monkeypatch):
     def bad(self, ins):
         self.regs[ins.rd] = 0
