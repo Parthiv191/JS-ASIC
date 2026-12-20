@@ -101,12 +101,6 @@ class Image:
     def instrs(self) -> list[Instr]:
         return [decode(w) for w in self.words]
 
-    def profile_index(self, name: str) -> int:
-        for i, p in enumerate(self.profiles):
-            if p.name == name:
-                return i
-        raise KeyError(name)
-
     def with_profiles(self, scale: dict[str, float]) -> "Image":
         """Copy with the named profiles' nominal times scaled; windows unchanged.
 

@@ -1,4 +1,4 @@
-"""Cycle-level engine interpreter: ISA v1 encoding, v0 execution (docs/design/isa-v0.md §4).
+"""Cycle-level engine interpreter for ISA v1 (docs/design/isa.md §4).
 
 Each engine runs one Python generator. Every `yield` ends one engine cycle; on
 resume `self.now` has advanced by one and `self.inp`/`self.prev_inp` hold this

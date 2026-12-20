@@ -3,7 +3,6 @@ they already wait in the next timed step when it acts: an edge it makes that the
 is taken as the step's own (R2-edge, isa §4.2, §4.3), even a pulse whose level is back before the
 step's own edge. Found by the random I2C programs: the controller pulsed SCL low and up in its
 block before its COND FALL on SCL, and the followers logged EARLY at the COND RISE after it."""
-import pytest
 
 from emu.compiler import CompileError, compile_desc
 from emu.desc import Description

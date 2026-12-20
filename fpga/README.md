@@ -78,8 +78,8 @@ the board points at the board, the pins or the build, not the sequence. Layer 6 
 thread) on 4 of its 15 cases, both ways, and checks that no pad is driven; the library, random and
 fuzz layers run there on a case or two each (LIN both ways, a program from each random family, two
 fz programs back to back), a 3-iteration campaign whose second iteration hangs, plus the `src = FZ`
-repro (§5.8's second fuzz unit bug, fixed by #108). CI runs neither
-`fpga/sim` nor `host/`'s tests, and both draw from `emu/gen`. After merging `main` into a branch,
+repro (§5.8's second fuzz unit bug, fixed by #108). CI runs `host/`'s tests
+(since #136) but not `fpga/sim`, and both draw from `emu/gen`. After merging `main` into a branch,
 run `cd host && python -m pytest` (13 s): it checks that the drawn cases these tests use still
 exist.
 
