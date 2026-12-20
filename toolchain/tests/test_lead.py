@@ -14,6 +14,7 @@ from emu.compiler import CompileError, compile_desc, lower
 from emu.desc import Description
 from emu.isa import INF, Op, Role, unpack_role_if
 
+from descs import diags
 from simutil import run_sys
 
 ADDR = 0x5A
@@ -494,11 +495,7 @@ def spi_lead(k: int = 0, mx: int = 20, s_nom: int = 20, pre_hold: bool = False, 
 
 
 def t3(d) -> list[str]:
-    try:
-        compile_desc(d)
-    except CompileError as e:
-        return [x.msg for x in e.diags if x.rule == "T3-latency"]
-    return []
+    return [msg for rule, msg in diags(d) if rule == "T3-latency"]
 
 
 @pytest.mark.parametrize("k,bad", [(0, False), (10, True)])
@@ -1341,11 +1338,7 @@ def test_a_bus_exit_keeps_a_pp_bit_s_drove():
 
 
 def level_diags(d):
-    try:
-        compile_desc(d, check_timing=False)
-    except CompileError as e:
-        return [(x.rule, x.msg) for x in e.diags]
-    return []
+    return diags(d, check_timing=False)
 
 
 def test_t5_abort_covers_s_s_data_owner_too():
