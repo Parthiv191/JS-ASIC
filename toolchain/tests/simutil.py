@@ -27,3 +27,13 @@ def run_sys(image, roles=(Role.P0, Role.P1, Role.MON), tx=None, images=None, clo
 
 def kinds(trace, i):
     return [e.kind for e in trace.engines[i].events]
+
+
+def run_engine(engine, cycles, wire=lambda c: [1] * 8):
+    """Cycle one engine alone, fed `wire(c)` (the 8 line levels) in cycle c, until it halts or
+    `cycles` cycles pass; returns the engine."""
+    for c in range(cycles):
+        if engine.halted:
+            break
+        engine.cycle(wire(c))
+    return engine

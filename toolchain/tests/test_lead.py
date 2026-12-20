@@ -22,17 +22,26 @@ DATA = 0xC3
 H = 20
 
 
+def i2c_head(extra=None):
+    """The I2C setup the tests below share: parties c and t, OD lines sda (shared) and scl (c's)
+    as bus "i2c", then any `extra(d)` lines (declared before the bus, as their tests had them),
+    lane L on sda clocked by scl, and the profiles bit (B), wait (W) and hold (Ho)."""
+    d = Description("i2c", parties=("c", "t"))
+    sda = d.line("sda", "od", owner="shared", idle=1)
+    scl = d.line("scl", "od", owner="c", idle=1)
+    more = extra(d) if extra else {}
+    d.bus("i2c", sda, scl)
+    return SimpleNamespace(d=d, sda=sda, scl=scl, L=d.lane("L", sda, clk=scl, cpol=1, cpha=1),
+                           bit=d.profile("B", nom=H, min=0, max=INF), wait=d.profile("W", nom=H, min=0, max=INF),
+                           hold=d.profile("Ho", nom=H), **more)
+
+
 def i2c(addr_sent=ADDR, target=None, ack=None, after=None, pre=None, start_min=0):
     """top: START, the address byte (t receives it into r2), `target` (default: t's ACK block),
     then at "ack" the ACK bit (`ack`; default: t sends 0, c reads it into r4), then `after`
     (default: c's STOP sequence and HALT). abort_pc is "top"."""
-    d = Description("i2c", parties=("c", "t"))
-    sda = d.line("sda", "od", owner="shared", idle=1)
-    scl = d.line("scl", "od", owner="c", idle=1)
-    d.bus("i2c", sda, scl)
-    P = SimpleNamespace(d=d, sda=sda, scl=scl, L=d.lane("L", sda, clk=scl, cpol=1, cpha=1),
-                        bit=d.profile("B", nom=H, min=0, max=INF), wait=d.profile("W", nom=H, min=0, max=INF),
-                        hold=d.profile("Ho", nom=H))
+    P = i2c_head()
+    d = P.d
     d.abort_to("top")
     d.li("r1", addr_sent)
     if pre:
@@ -330,13 +339,8 @@ def test_an_eight_bit_successor_outlasts_the_stop_sequence():
 def i2c_start_successor(at_role_if, exit_start=False, start_before=False):
     """c may send a bus-clearing STOP before the first START, in a lead block whose successor is
     the followed START; abort_pc is that START, or the block's own ROLE_IF."""
-    d = Description("i2c", parties=("c", "t"))
-    sda = d.line("sda", "od", owner="shared", idle=1)
-    scl = d.line("scl", "od", owner="c", idle=1)
-    d.bus("i2c", sda, scl)
-    P = SimpleNamespace(d=d, sda=sda, scl=scl, L=d.lane("L", sda, clk=scl, cpol=1, cpha=1),
-                        bit=d.profile("B", nom=H, min=0, max=INF), wait=d.profile("W", nom=H, min=0, max=INF),
-                        hold=d.profile("Ho", nom=H))
+    P = i2c_head()
+    d = P.d
     d.abort_to("top")
     d.li("r1", ADDR)
     d.li("r5", 1)
@@ -1141,15 +1145,8 @@ START_BACK = ("a START successor waits through the exit's STOP only: the exit's 
 def start_way_back(t_step):
     """c leads, S its own START; abort_pc, top, runs c's COND on y (and with `t_step` t's on x)
     before the block: c's way back from its exit STOP, while t and MON wait in S."""
-    d = Description("i2c", parties=("c", "t"))
-    sda = d.line("sda", "od", owner="shared", idle=1)
-    scl = d.line("scl", "od", owner="c", idle=1)
-    y = d.line("y", owner="c", idle=1)
-    x = d.line("x", owner="t", idle=1)
-    d.bus("i2c", sda, scl)
-    P = SimpleNamespace(d=d, sda=sda, scl=scl, L=d.lane("L", sda, clk=scl, cpol=1, cpha=1),
-                        bit=d.profile("B", nom=H, min=0, max=INF), wait=d.profile("W", nom=H, min=0, max=INF),
-                        hold=d.profile("Ho", nom=H))
+    P = i2c_head(lambda d: dict(y=d.line("y", owner="c", idle=1), x=d.line("x", owner="t", idle=1)))
+    d, y, x = P.d, P.y, P.x
     d.abort_to("top")
     d.li("r1", ADDR)
     d.li("r5", 1)
@@ -1339,13 +1336,8 @@ def test_t5_abort_covers_s_s_data_owner_too():
     def build(t_sends):
         def pre(P):
             P.d.li("r5", 1)
-        d = Description("i2c", parties=("c", "t"))
-        sda = d.line("sda", "od", owner="shared", idle=1)
-        scl = d.line("scl", "od", owner="c", idle=1)
-        d.bus("i2c", sda, scl)
-        P = SimpleNamespace(d=d, sda=sda, scl=scl, L=d.lane("L", sda, clk=scl, cpol=1, cpha=1),
-                            bit=d.profile("B", nom=H, min=0, max=INF), wait=d.profile("W", nom=H, min=0, max=INF),
-                            hold=d.profile("Ho", nom=H))
+        P = i2c_head()
+        d = P.d
         d.abort_to("top")
         d.li("r1", ADDR)
         pre(P)
@@ -1544,13 +1536,8 @@ def test_a_bus_exit_shuts_the_others_gated_lines():
 def test_t5_abort_leaves_the_master_out():
     """The master runs no detector, so a bus exit never restarts it: its FZ before abort_pc's START
     is fine where it does S itself."""
-    d = Description("i2c", parties=("c", "t"))
-    sda = d.line("sda", "od", owner="shared", idle=1)
-    scl = d.line("scl", "od", owner="c", idle=1)
-    d.bus("i2c", sda, scl)
-    P = SimpleNamespace(d=d, sda=sda, scl=scl, L=d.lane("L", sda, clk=scl, cpol=1, cpha=1),
-                        bit=d.profile("B", nom=H, min=0, max=INF), wait=d.profile("W", nom=H, min=0, max=INF),
-                        hold=d.profile("Ho", nom=H))
+    P = i2c_head()
+    d = P.d
     d.abort_to("top")
     d.li("r1", ADDR)
     d.li("r5", 1)
@@ -1660,14 +1647,8 @@ def test_the_leader_back_at_abort_pc_meets_the_owner_as_its_run_on_left_it():
     RAW pulse on SDA passed; on the wire it is a START no COND made (found by the re-review; it
     compiled on main too)."""
     from emu.gen.check import bus_mismatches
-    d = Description("i2c", parties=("c", "t"))
-    sda = d.line("sda", "od", owner="shared", idle=1)
-    scl = d.line("scl", "od", owner="c", idle=1)
-    d.bus("i2c", sda, scl)
-    lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1)
-    bit = d.profile("B", nom=H, min=0, max=INF)
-    w = d.profile("W", nom=H, min=0, max=INF)
-    hold = d.profile("Ho", nom=H)
+    P = i2c_head()
+    d, sda, scl, lane, bit, w, hold = P.d, P.sda, P.scl, P.L, P.bit, P.wait, P.hold
     d.abort_to("retry")
     d.li("r1", ADDR)
     d.li("r5", 1)
@@ -1746,15 +1727,8 @@ def test_halt_release_and_halt_after():
 def test_a_halted_owner_leaves_an_untouched_od_line_released():
     """c halts after its STOP, and t, back at abort_pc, does a COND FALL and RISE on a shared w
     c never drove: c's w is released (1), not unknown, so both are legal."""
-    d = Description("i2c", parties=("c", "t"))
-    sda = d.line("sda", "od", owner="shared", idle=1)
-    scl = d.line("scl", "od", owner="c", idle=1)
-    w_ = d.line("w", "od", owner="shared", idle=1)
-    d.bus("i2c", sda, scl)
-    lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1)
-    bit = d.profile("B", nom=H, min=0, max=INF)
-    w = d.profile("W", nom=H, min=0, max=INF)
-    hold = d.profile("Ho", nom=H)
+    P = i2c_head(lambda d: dict(w_=d.line("w", "od", owner="shared", idle=1)))
+    d, sda, scl, w_, lane, bit, w, hold = P.d, P.sda, P.scl, P.w_, P.L, P.bit, P.wait, P.hold
     d.abort_to("retry")
     d.li("r1", ADDR)
     d.li("r5", 1)
