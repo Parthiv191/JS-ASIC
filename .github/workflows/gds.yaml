@@ -18,8 +18,8 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
-      # branch (gds_pass below): a docs fix or a merge of main that changes no hardware skips the 2 h chain
+      # false also when this exact hardware tree already passed gds, precheck and the GL tests on any
+      # branch, main included (gds_pass below): a docs fix or a merge of main that changes no hardware skips the 2 h chain
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -44,12 +44,13 @@ jobs:
             echo "hw=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # every input the gds chain reads from the repo; the same paths as the hardware filter above
+      # every input the gds chain reads from the repo: the hardware filter's paths plus toolchain/, which
+      # the GL tests import (test/*.py and test/cosim put it on sys.path)
       - name: Hardware tree key
         id: key
         shell: bash
         run: |
-          echo "key=gds-pass-$(git ls-tree -r HEAD -- src flow test info.yaml .github/workflows/gds.yaml .github/actions .github/scripts | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+          echo "key=gds-pass-$(git ls-tree -r HEAD -- src flow test toolchain info.yaml .github/workflows/gds.yaml .github/actions .github/scripts | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
 
       # main always runs the chain (its viewer and artifacts); a branch skips a tree that already passed
       - name: Look for a passed run of this hardware tree
@@ -89,7 +90,7 @@ jobs:
       # prog_mem's fixed SRAM pin drivers (TECH_CELLS) must survive the resizer (RSZ_DONT_TOUCH_RX)
       - name: Check the SRAM pin cells reached the routed netlist
         run: |
-          n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v)
+          n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v || true)
           [ "$n" = 6 ] || { echo "::error::$n of prog_mem's 6 fixed SRAM pin cells are in the routed netlist; the resizer removed or renamed the rest"; exit 1; }
 
       # how close each sign-off check is to its limit (the flow's reports list violators only), the
