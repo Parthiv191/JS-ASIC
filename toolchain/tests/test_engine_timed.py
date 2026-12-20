@@ -8,7 +8,7 @@ from emu.isa import EDGE_LAT, INF, QUANT, Role
 from emu.model.engine import Engine
 from emu.model.system import EngineSpec, Glitch, System
 
-from simutil import kinds, run_sys
+from simutil import kinds, run_engine, run_sys
 
 P = 16
 
@@ -334,11 +334,7 @@ def _owner_holds(first_nom, second_nom, pre_li=False):
     d.hold(ln, 1, owner="a", prof=d.profile("B", nom=second_nom))
     d.halt()
     e = Engine(compile_desc(d, check_timing=False), Role.P0)
-    for _ in range(40):
-        if e.halted:
-            break
-        e.cycle([1] * 8)
-    return e
+    return run_engine(e, 40)
 
 
 def test_hold_at_pc0_is_two_late_without_overrun():
@@ -369,10 +365,7 @@ def test_late_follower_takes_one_sample_per_cycle():
     d.xfer(4, ln, owner="a", prof=d.profile("B", nom=2), dst="r0")
     d.halt()
     e = Engine(compile_desc(d, check_timing=False), Role.P1)
-    for _ in range(40):
-        if e.halted:
-            break
-        e.cycle([1] * 8)
+    run_engine(e, 40)
     assert [s.cycle for s in e.samples] == [22, 23, 24, 25]
     assert [(ev.kind, ev.measured) for ev in e.events] == [
         ("OVERRUN", 18), ("OVERRUN", 17), ("OVERRUN", 16), ("OVERRUN", 15)]
@@ -409,10 +402,7 @@ def test_abort_restart_costs_3_or_4(mx, t, cost):
     d.mark(1)
     d.halt()
     e = Engine(compile_desc(d, check_timing=False), Role.P1)
-    for _ in range(40):
-        if e.halted:
-            break
-        e.cycle([1] * 8)
+    run_engine(e, 40)
     assert [(ev.kind, ev.cycle) for ev in e.events if ev.kind in ("TIMEOUT", "ABORT")] == [
         ("TIMEOUT", t), ("ABORT", t)]
     assert e.starts[:2] == [(0, 2), (2, t + cost)]

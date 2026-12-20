@@ -9,20 +9,14 @@ from emu.isa import BrCond, Dst, Instr, Op, Owner, Role, Src, encode, xfer_opera
 from emu.model.bus import resolve
 from emu.model.engine import Branch, Engine
 
+from simutil import run_engine as run
+
 
 def img(build, lines=(("l", "pp", "a", 1),)):
     d = Description("t", parties=("a", "b"))
     refs = [d.line(n, kind=k, owner=o, idle=i) for n, k, o, i in lines]
     build(d, *refs)
     return compile_desc(d, check_timing=False)
-
-
-def run(engine, cycles, wire=lambda c: [1] * 8):
-    for c in range(cycles):
-        if engine.halted:
-            break
-        engine.cycle(wire(c))
-    return engine
 
 
 def with_words(words):
