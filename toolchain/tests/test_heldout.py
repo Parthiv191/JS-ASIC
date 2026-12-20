@@ -60,6 +60,8 @@ from emu.protocols.mdio import header as mdio_header  # noqa: E402
 from emu.protocols.onewire import default_rom  # noqa: E402
 from emu.protocols.uart import parity_ok  # noqa: E402
 
+from descs import shortest  # noqa: E402
+
 CLK = 40_000_000
 OFFSET = 400    # ticks before an oracle's tick 0: the receivers start up first
 ALL = (Role.P0, Role.P1, Role.MON)
@@ -594,13 +596,7 @@ def test_mdio_phy_at_2_5_mhz(op, rest):
 # ---------------------------------------------------------------- the compiler's limits against their controllers
 def shortest_half(name, **params):
     """The shortest half period the compiler accepts for `name` with no drift (0 ppm)."""
-    for h in range(2, 120):
-        try:
-            compile_desc(get(name).build(half_cycles=h, tolerance_ppm=0, **params))
-            return h
-        except CompileError:
-            pass
-    raise AssertionError(f"no half period compiles for {name}")
+    return shortest(lambda h: get(name).build(half_cycles=h, tolerance_ppm=0, **params), 2, 120, f"half period for {name}")
 
 
 def ns(cycles):

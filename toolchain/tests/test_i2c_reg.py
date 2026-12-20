@@ -14,6 +14,8 @@ from emu.isa import Role
 from emu.protocols import get, run_roles
 from emu.protocols.i2c_reg import NACK, values_for
 
+from descs import shortest
+
 PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
 BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 SDA, SCL = 0, 1
@@ -66,13 +68,7 @@ def test_i2c_reg_drift_within_tolerance(ctl_fast, phase):
 
 
 def shortest_half_period(ppm):
-    for H in range(2, 120):
-        try:
-            compile_desc(SPEC.build(half_cycles=H, tolerance_ppm=ppm))
-            return H
-        except Exception:
-            continue
-    raise AssertionError("nothing compiles")
+    return shortest(lambda H: SPEC.build(half_cycles=H, tolerance_ppm=ppm), 2, 120, "half period")
 
 
 def test_i2c_reg_at_the_shortest_half_period_runs_clean_at_2pct():
