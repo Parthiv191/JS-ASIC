@@ -1,0 +1,166 @@
+"""The library's wire, decoded by sigrok (emu/sigrok.py): an outside decoder, written by people who
+never saw this chip, reads what every role of a protocol put on the wire.
+
+Each test runs one description in all three roles on the model, writes the wire as a VCD and
+compares sigrok's decode with the words the hosts sent. Skipped when sigrok-cli isn't installed
+(set SIGROK_CLI). The reference is sigrok-cli 0.8.0-git-f44dd91 (the nightly of 12-21):
+libsigrokdecode 0.5.3's PS/2 decoder emits a frame only on the 12th falling clock edge (a frame
+has 11, so every later frame is misaligned too), its DMX512 decoder reads the line itself (it
+doesn't stack on UART) and misreads E1.11 frames that its UART decoder reads, and its WS281x
+decoder has no wireorder option, so those three need the newer decoders.
+"""
+import functools
+import os
+import re
+import subprocess
+
+import pytest
+
+from emu import sigrok
+from emu.isa import Role
+from emu.protocols import get, run_roles
+
+ALL = (Role.P0, Role.P1, Role.MON)
+TAIL = 20_000     # idle after the run (500 µs): a WS2812 decoder shows the last LED at the latch
+EXE = sigrok.find()
+# a SIGROK_CLI that names no file fails the tests (in decode) rather than skipping them
+pytestmark = pytest.mark.skipif(EXE is None and not os.environ.get("SIGROK_CLI"),
+                                reason="sigrok-cli not found: install it or set SIGROK_CLI")
+
+
+@functools.cache
+def _decoders_version() -> tuple[int, ...]:
+    if EXE is None:
+        return (0,)
+    out = subprocess.run([EXE, "--version"], capture_output=True, text=True).stdout
+    m = re.search(r"libsigrokdecode (\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else (0,)
+
+
+def needs_newer(why: str):
+    """Skip on libsigrokdecode 0.5.3 or older (module docstring)."""
+    v = _decoders_version()
+    return pytest.mark.skipif(v <= (0, 5, 3), reason=f"libsigrokdecode {v}: {why}")
+
+
+def run(name: str, words: dict[str, list[int]], max_ticks: int = 3_000_000, **params):
+    desc = get(name).build(**params)
+    t = run_roles(desc, ALL, words, max_ticks=max_ticks)
+    assert t.quiescent, f"{name}: the run didn't finish in {max_ticks} ticks"
+    return t
+
+
+def decode(t, decoders: list[str], annotations: str) -> list[str]:
+    return [text for _, text in sigrok.decode(sigrok.levels(t), t.ticks + TAIL, decoders, annotations, exe=EXE)]
+
+
+# ---------------------------------------------------------------- UART
+@pytest.mark.parametrize("data_bits,parity,stop_bits", [(8, "none", 1), (8, "even", 1), (7, "odd", 2)])
+def test_uart(data_bits, parity, stop_bits):
+    words = [0x55, 0x00, 0x7F, 0x2A, 0x01] + ([0xA4, 0xFF] if data_bits == 8 else [])
+    t = run("uart", {"tx": words}, bit_cycles=347, data_bits=data_bits, parity=parity, stop_bits=stop_bits)
+    got = decode(t, [f"uart:rx=line:baudrate={40e6 / 347:.0f}:data_bits={data_bits}:parity={parity}"
+                     f":stop_bits={float(stop_bits)}"], "uart=rx-data")
+    assert got == [f"{w:02X}" for w in words]
+    assert not decode(t, [f"uart:rx=line:baudrate={40e6 / 347:.0f}:data_bits={data_bits}:parity={parity}"
+                          f":stop_bits={float(stop_bits)}"], "uart=rx-warnings")
+
+
+# ---------------------------------------------------------------- SPI
+@pytest.mark.parametrize("cpol,cpha", [(0, 0), (0, 1), (1, 0), (1, 1)])
+def test_spi(cpol, cpha):
+    mosi, miso = [0x44, 0x20, 0x82], [0x3C, 0xFD, 0xE6]
+    t = run("spi", {"ctl": [w for m in mosi for w in (0, m)], "per": miso}, cpol=cpol, cpha=cpha)
+    dec = [f"spi:clk=sck:mosi=mosi:miso=miso:cs=cs:wordsize=8:cpol={cpol}:cpha={cpha}"]
+    assert decode(t, dec, "spi=mosi-data") == [f"{w:02X}" for w in mosi]
+    assert decode(t, dec, "spi=miso-data") == [f"{w:02X}" for w in miso]
+
+
+# ---------------------------------------------------------------- I2C
+def test_i2c_write():
+    data = [0x44, 0x20, 0x82]
+    t = run("i2c", {"ctl": [w for d in data for w in (0x5A << 1, d)]})
+    got = decode(t, ["i2c:scl=scl:sda=sda"], "i2c=start:address-write:data-write:ack:nack:stop")
+    assert got == [x for d in data for x in ("Start", "Write", "Address write: 5A", "ACK", f"Data write: {d:02X}", "ACK",
+                                             "Stop")]
+
+
+# ---------------------------------------------------------------- MDIO
+@pytest.mark.parametrize("op", ["read", "write"])
+def test_mdio(op):
+    from emu.protocols.mdio import header
+    regs = [8, 4, 16]
+    sta = [w for r in regs for w in ([header(op, 1, r)] + ([0xBEEF ^ r] if op == "write" else []))]
+    t = run("mdio", {"sta": sta}, op=op, phy=1, value=0x1622)
+    want = [f"{op.upper() + ':':7}{(0x1622 if op == 'read' else 0xBEEF ^ r):04X} PHYAD: 01 REGAD: {r:02d}" for r in regs]
+    assert decode(t, ["mdio:mdc=mdc:mdio=mdio"], "mdio=decode") == want
+
+
+# ---------------------------------------------------------------- JTAG
+def test_jtag_idcode():
+    tdi = [0x44CB, 0x204F, 0x8298, 0x3C5F]
+    t = run("jtag", {"ctl": tdi}, idcode=0x4BA00477)
+    got = decode(t, ["jtag:tdi=tdi:tdo=tdo:tck=tck:tms=tms"], "jtag=bitstring-tdi:bitstring-tdo")
+    assert [g.split("(")[1].split(")")[0] for g in got] == ["0x204f44cb", "0x4ba00477", "0x3c5f8298", "0x4ba00477"]
+
+
+# ---------------------------------------------------------------- LIN
+def test_lin():
+    """IDs with each pair of parity bits and 0x3C (the classic checksum), every field built from
+    what the hosts sent. sigrok shows a frame when the next BREAK comes (a frame's length isn't on
+    the wire), so a last frame ends the one before; a bad parity or checksum would come out as an
+    error, not as data."""
+    from emu.protocols.lin import checksum, pid
+    ids = [0x11, 0x02, 0x00, 0x01, 0x3C, 0x08]
+    resp = [0x3C, 0xFD, 0xE6, 0xF1, 0x10, 0x20, 0x00, 0xFF, 0x55, 0xAA, 0x01, 0x80]
+    assert [pid(i) >> 6 for i in ids[:4]] == [0, 1, 2, 3]
+    t = run("lin", {"cmd": ids, "resp": resp})
+    got = decode(t, ["uart:rx=line:baudrate=19203", "lin"], "lin=data")
+    want = []
+    for i, ident in enumerate(ids[:-1]):
+        data = resp[2 * i:2 * i + 2]
+        want += ["Sync", f"ID: {ident:02X} Parity: {pid(ident) >> 6} (ok)", *(f"Data: 0x{b:02X}" for b in data),
+                 f"Checksum: 0x{checksum(pid(ident), data):02X}"]
+    assert got == want
+
+
+# ---------------------------------------------------------------- DMX512
+@needs_newer("its DMX512 decoder doesn't stack on UART, and alone misreads E1.11 frames")
+def test_dmx512():
+    slots = [0x44, 0x20, 0x82, 0x3C, 0xFD, 0xE6, 0xF1, 0xC2]
+    t = run("dmx512", {"ctl": slots}, slots=8)
+    got = decode(t, ["uart:rx=line:baudrate=250000:stop_bits=2.0", "dmx512"], "dmx512=startcode:chan_data")
+    assert got == ["STARTCODE 0"] + [f"CHANNEL {i + 1}: {v}" for i, v in enumerate(slots)]
+
+
+# ---------------------------------------------------------------- PS/2
+@needs_newer("its PS/2 decoder waits for a 12th clock edge")
+def test_ps2():
+    data = [0x44, 0x20, 0x82, 0x00, 0xFF]
+    t = run("ps2", {"dev": data})
+    got = decode(t, ["ps2:clk=clk:data=data"], "ps2=word:parity-ok:parity-err")
+    assert got == [x for d in data for x in (f"Data: {d:02x}", "Parity OK")]
+
+
+# ---------------------------------------------------------------- 1-Wire
+def test_onewire_reset_presence_and_command():
+    t = run("onewire", {"ctl": [0x33]})
+    assert decode(t, ["onewire_link:owr=dq", "onewire_network"], "onewire_network=text") == [
+        "Reset/presence: true", "ROM command: 0x33 'Read ROM'"]
+
+
+@pytest.mark.xfail(strict=True, reason="documented limit (onewire.py, verification.md held-out round 1): in a read "
+                                       "slot DQ is released for 0.5 µs between the controller's low and the "
+                                       "device's 0, so a decoder sees a second fall inside the slot")
+def test_onewire_read_slots():
+    t = run("onewire", {"ctl": [0x33]})
+    assert not decode(t, ["onewire_link:owr=dq"], "onewire_link=warning")
+
+
+# ---------------------------------------------------------------- WS2812
+@needs_newer("its WS281x decoder has no wireorder option")
+def test_ws2812():
+    grb = [0x10, 0xFF, 0x00, 0x81, 0x7E, 0x2A]
+    t = run("ws2812", {"ctl": grb}, leds=2)
+    got = decode(t, ["rgb_led_ws281x:din=din:wireorder=GRB:textorder=RGB"], "rgb_led_ws281x=rgb")
+    assert got == [f"#{grb[i + 1]:02x}{grb[i]:02x}{grb[i + 2]:02x}" for i in range(0, len(grb), 3)]
