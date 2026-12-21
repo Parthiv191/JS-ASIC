@@ -17,10 +17,8 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.lin import ERR, checksum, expect, pid
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 P = 64
 IDS = [0x3D, 0x10, 0x01]   # 0x3D (a diagnostic response) has the classic checksum
 DATA = [0x11, 0xA4, 0x00, 0xFF, 0x80, 0x7F]
@@ -63,7 +61,7 @@ def test_slow_rising_edges_log_nothing():
     assert_clean(t, perm, IDS, DATA)
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_all_role_permutations(perm):
     t = run_roles(get("lin").build(bit_cycles=P), perm, {"cmd": IDS, "resp": DATA})
     assert t.quiescent
@@ -95,7 +93,7 @@ def shortest_bit(ppm=20000):
     return shortest(lambda p: get("lin").build(bit_cycles=p, tolerance_ppm=ppm), 8, 200, "bit")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_shortest_bit_runs_clean_at_2pct(perm):
     """Rule cross-check: the shortest bit the compiler accepts at 2% (T5-watch: the commander's
     and monitor's checksum work between a byte's stop bit and the next start edge) runs clean

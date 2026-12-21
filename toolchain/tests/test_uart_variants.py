@@ -14,10 +14,8 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.uart import parity_bit, parity_ok, wire_word
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 FORMATS = [("even", 1), ("odd", 1), ("none", 2), ("even", 2), ("odd", 2)]
 P = 24
 
@@ -49,7 +47,7 @@ def test_parity_helpers():
 
 
 @pytest.mark.parametrize("fmt", FORMATS, ids=fmt_id)
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_all_role_permutations(perm, fmt):
     parity, stop = fmt
     data = words()
@@ -89,7 +87,7 @@ SHORTEST = {("even", 1): 16, ("odd", 1): 16, ("none", 2): 14, ("even", 2): 16, (
 
 
 @pytest.mark.parametrize("fmt", FORMATS, ids=fmt_id)
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_shortest_bit_runs_clean_at_2pct(perm, fmt):
     """Rule cross-check: the shortest bit the compiler accepts at 2% for each format (T5-watch:
     the receivers' branch back before the next start edge, which the transmitter's parity

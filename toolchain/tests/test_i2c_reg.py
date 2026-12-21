@@ -4,7 +4,6 @@ A transaction: START, the address with W, the register number, a repeated START,
 R, then `data_bytes` bytes from the target, the controller ACKing each but the last, then STOP.
 The target serves `values` (compiled in) and tells its host which register was asked for. On a
 NACKed address the controller pushes NACK (0x100) and STOPs."""
-import itertools
 import random
 
 import pytest
@@ -14,10 +13,8 @@ from emu.isa import Role
 from emu.protocols import get, run_roles
 from emu.protocols.i2c_reg import NACK, values_for
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 SDA, SCL = 0, 1
 SPEC = get("i2c_reg")
 
@@ -51,7 +48,7 @@ def assert_clean(t, perm, p, **kw):
         assert et.rx == want(role, p, **kw), f"engine {i} ({role.name})"
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_i2c_reg_all_role_permutations(perm):
     p = data()
     assert_clean(run_roles(SPEC.build(), perm, p), perm, p)

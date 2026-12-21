@@ -14,8 +14,8 @@ from emu.isa import Role
 from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
+from descs import BASE, perm_id, PERMS, SLOW
+
 DIN = 0
 RESET = 200                                 # a short reset keeps the runs fast
 
@@ -40,7 +40,7 @@ def pulses(edges, scale=1):
     return highs, lows
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_ws2812_all_role_permutations(perm):
     data = [0x00, 0xFF, 0xA5, 0x5A, 0x01, 0x80] + ctl_bytes()   # no ones, all ones, then random
     t = run_roles(get("ws2812").build(leds=2, reset=RESET), perm, {"ctl": data})
@@ -180,7 +180,7 @@ def shortest_period(ppm):
     raise AssertionError("no period compiles")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 @pytest.mark.parametrize("ctl_fast", [True, False], ids=["ctl-fast", "ctl-slow"])
 def test_ws2812_shortest_period_runs_clean_at_2pct(ctl_fast, perm):
     """Rule cross-check: at 2% the shortest bit the compiler accepts from its own controller is 41
@@ -202,7 +202,7 @@ def test_ws2812_shortest_period_runs_clean_at_2pct(ctl_fast, perm):
 ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MON, Role.P0)]
 
 
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_ws2812_on_chip_engine_1_one_clk_behind(perm):
     """The chip's own arrangement (isa §4.0): engine 1 one clk behind engine 0."""
     data = ctl_bytes(frames=1)

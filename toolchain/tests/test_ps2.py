@@ -3,7 +3,6 @@ role assignment, at 2% drift, and with the start, stop and parity checks failing
 
 The device's host pushes bytes; the device sends each as an 11-bit frame on a clock it drives.
 The host and a monitor push each byte, with ERR (0x100) added when a frame's checks fail."""
-import itertools
 import random
 
 import pytest
@@ -14,10 +13,8 @@ from emu.model.system import Glitch
 from emu.protocols import get, run_roles
 from emu.protocols.ps2 import ERR, frame, resync_gap
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 DATA, CLK = 0, 1                            # line indices: the glitches' wires
 H = 60                                      # a short half period keeps the runs fast
 
@@ -45,7 +42,7 @@ def test_frame_layout():
         assert bin(frame(b) >> 1 & 0x1FF).count("1") % 2 == 1
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_ps2_all_role_permutations(perm):
     data = [0x00, 0xFF, 0x1C, 0xF0, 0x1C] + dev_bytes()  # no ones, all ones, then 'A' pressed and released
     t = run_roles(get("ps2").build(half_cycles=H), perm, {"dev": data})
@@ -69,7 +66,7 @@ def shortest_half(ppm):
     return shortest(lambda h: get("ps2").build(half_cycles=h, tolerance_ppm=ppm, gap_cycles=0), 2, 200, "half period")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 @pytest.mark.parametrize("dev_fast", [True, False], ids=["dev-fast", "dev-slow"])
 def test_ps2_at_tolerance_edge_min_half_period(dev_fast, perm):
     """Rule cross-check: the shortest half period the compiler accepts at 2%, frames back to back (T5-watch: the
@@ -90,7 +87,7 @@ def test_ps2_at_tolerance_edge_min_half_period(dev_fast, perm):
 ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MON, Role.P0)]
 
 
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_ps2_on_chip_engine_1_one_clk_behind(perm):
     """The chip's own arrangement (isa §4.0): engine 1 one clk behind engine 0."""
     data = dev_bytes(n=4)

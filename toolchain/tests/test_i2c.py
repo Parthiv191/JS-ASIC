@@ -3,7 +3,6 @@
 A transaction: START, the address byte (the target ACKs only its own address, in a lead block),
 then `data_bytes` bytes each ACKed by the target, then STOP. On a NACK the controller STOPs and
 starts over; a target that isn't addressed waits for the STOP and restarts."""
-import itertools
 import random
 
 import pytest
@@ -12,10 +11,8 @@ from emu.compiler import compile_desc
 from emu.isa import Role
 from emu.protocols import get, run_roles
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 SDA, SCL = 0, 1
 
 
@@ -38,7 +35,7 @@ def assert_clean(t, perm, p, k=None):
         assert et.rx == ([] if role == Role.P0 else want), f"engine {i} ({role.name})"
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_i2c_all_role_permutations(perm):
     p = data()
     t = run_roles(get("i2c").build(), perm, p)

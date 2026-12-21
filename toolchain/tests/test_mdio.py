@@ -15,10 +15,8 @@ from emu.isa import EDGE_LAT, Role
 from emu.protocols import get, run_roles
 from emu.protocols.mdio import build, header
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 TICKS = 4                                  # ticks per engine cycle at BASE
 MDC, MDIO = 0, 1                           # line indices
 SHORTEST = {"read": 19, "write": 17}       # the shortest half periods the compiler accepts at 2%
@@ -131,7 +129,7 @@ def test_the_phy_answers_after_the_fall(ldelay):
 
 
 @pytest.mark.parametrize("op", ["read", "write"])
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_mdio_all_role_permutations(perm, op):
     fr = frames(op)
     t = run(op, perm, fr)
@@ -157,7 +155,7 @@ def shortest_half(op, ppm):
 
 
 @pytest.mark.parametrize("op", ["read", "write"])
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_mdio_at_tolerance_edge_min_half_period(perm, op):
     """Rule cross-check: at 2% the compiler accepts MDC half periods from 19 cycles for a read and
     17 for a write (T5-watch: the PHY and a monitor push at a frame's end, before the next
@@ -180,7 +178,7 @@ ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MO
 
 
 @pytest.mark.parametrize("op", ["read", "write"])
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_mdio_on_chip_engine_1_one_clk_behind(perm, op):
     """The chip's own arrangement (isa §4.0): engine 1 one clk behind engine 0. With no PHY on
     the bus MDIO stays released, so a read gets 0xFFFF; with no STA nothing moves."""

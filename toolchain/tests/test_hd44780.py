@@ -16,10 +16,8 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.hd44780 import NIBBLE, RS, start_up
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 LINE = {"rs": 0, "e": 1, "d4": 2, "d5": 3, "d6": 4, "d7": 5}
 GAP = 200                                   # a short gap between words keeps the runs fast
 # the 4-bit start-up from power-on, clear, "Hi~" and 0xFF, back to 8 bits (0x33) and into 4 again
@@ -71,7 +69,7 @@ def latched(trace):
              sum(level(trace.wire_edges[LINE[f"d{4 + k}"]], f) << k for k in range(4))) for f in falls]
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_hd44780_all_role_permutations(perm):
     t = run_roles(get("hd44780").build(gap=GAP), perm, {"ctl": INIT}, max_ticks=200_000)
     assert t.quiescent
@@ -115,7 +113,7 @@ def shortest_time(param, ppm, lo):
     return shortest(lambda p: get("hd44780").build(gap=GAP, tolerance_ppm=ppm, **{param: p}), lo, 200, param)
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 @pytest.mark.parametrize("ctl_fast", [True, False], ids=["ctl-fast", "ctl-slow"])
 def test_hd44780_shortest_times_run_clean_at_2pct(ctl_fast, perm):
     """Rule cross-check: at 2% the compiler accepts an E pulse from 3 cycles (T5-watch: the LCD
@@ -138,7 +136,7 @@ def test_hd44780_shortest_times_run_clean_at_2pct(ctl_fast, perm):
 ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MON, Role.P0)]
 
 
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_hd44780_on_chip_engine_1_one_clk_behind(perm):
     """The chip's own arrangement (isa §4.0): engine 1 one clk behind engine 0."""
     t = run_roles(get("hd44780").build(pulse=3, nibble=64, gap=GAP), perm, {"ctl": INIT}, phases={1: 1},

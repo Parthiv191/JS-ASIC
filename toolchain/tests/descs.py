@@ -1,8 +1,21 @@
-"""Shared descriptions for tests, `diags` and `shortest`. UART is the library one; SPI moves to emu.protocols in Task 10."""
+"""Shared descriptions, constants and helpers (`diags`, `shortest`) for tests. UART is the library one; SPI moves to emu.protocols in Task 10."""
+import itertools
+
 from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
-from emu.isa import INF
+from emu.isa import INF, Role
 from emu.protocols import slack, uart  # noqa: F401  (slack is re-exported for tests)
+
+
+# the library protocol tests': every role order, and the drift clocks (1/4 of the tick rate, and
+# 1.96% slower, a ratio of 1.01999)
+PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
+BASE, SLOW = (2500, 10000), (2451, 10000)
+
+
+def perm_id(perm) -> str:
+    """A role order's test id: P0-P1-MON."""
+    return "-".join(r.name for r in perm)
 
 
 def uart_like(P, ppm=20000):

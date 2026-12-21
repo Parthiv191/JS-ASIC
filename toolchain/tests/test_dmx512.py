@@ -15,10 +15,8 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 from emu.protocols.dmx512 import window
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 P = 40
 WIN = dict(slots=8, first=3, count=4)
 
@@ -42,7 +40,7 @@ def mixed(ctl_desc, rx_desc, vals, glitches=()):
     return s.run(500_000)
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_all_role_permutations(perm):
     vals = values()
     t = run_roles(get("dmx512").build(bit_cycles=P, **WIN), perm, {"ctl": vals})
@@ -74,7 +72,7 @@ def shortest_bit(ppm=20000):
     return shortest(lambda p: get("dmx512").build(bit_cycles=p, tolerance_ppm=ppm, **WIN), 4, 100, "bit")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_shortest_bit_runs_clean_at_2pct(perm):
     """Rule cross-check: the shortest bit the compiler accepts at 2% (T5-watch: the receivers'
     window check before the next start edge) runs clean with the full drift at every sub-cycle
