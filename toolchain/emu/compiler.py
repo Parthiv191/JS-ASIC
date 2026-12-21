@@ -11,7 +11,7 @@ from .desc import MON, SHARED, Description, LaneRef, LineRef, Step
 from .image import IDLE, BusCfg, Image, LaneCfg, LineCfg
 from .isa import (
     F_ABORT, F_CHK, F_IRQ, F_MSB, F_REG, F_RESYNC, INF, NUM_LANES, NUM_LINES, NUM_PROFILES, PROG_DEPTH, TIMED_OPS,
-    AluOp, BrCond, BusKind, CondKind, Dst, FzOp, Instr, Op, Owner, RawOp, Role, Src, cond_operand, encode, li,
+    AluOp, BrCond, BusKind, CondKind, CrcOp, Dst, FzOp, Instr, Op, Owner, RawOp, Role, Src, cond_operand, encode, li,
     role_if_operand, role_mask, unpack_cond, unpack_xfer, xfer_operand,
 )
 
@@ -289,8 +289,12 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
             # its owner drives idle from now = 1 (isa §2): an idle-0 CS would fall at start-up, a
             # START to every detector that no COND START made
             err("S-bus", anchor, f"a SELECT bus's CS line {lines[a.index].name!r} idles at 1 (a fall is START)")
+    c = desc.crc_cfg
+    if not 1 <= c.width <= 16 or any(v < 0 or v >> c.width for v in (c.poly, c.init, c.xorout)):
+        anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
+        err("S-flags", anchor, f"CRC config {c}: width 1..16, and poly, init and xorout fit it (isa §4.4)")
     image = Image(desc.name, desc.parties, words, profiles, lines, lanes, abort_pc, desc.tolerance_ppm, debug,
-                  bus=bus)
+                  bus=bus, crc=c)
     if not any(d.rule == "S-table" for d in diags):
         try:
             image.table_bytes()  # the bytes the host writes: every field must fit its slot
@@ -817,6 +821,14 @@ def _instr(desc, s: Step, a: dict, target, lane_index) -> Instr:
         return Instr(Op.FZ, rd=reg(a["rd"]), sub=int(FzOp.NEXT if k == "fz_next" else FzOp.END))
     if k == "fz_tok":
         return Instr(Op.FZ, ra=reg(a["ra"]), sub=int(FzOp.TOK))
+    if k == "crc_reset":
+        return Instr(Op.CRC, sub=int(CrcOp.RESET))
+    if k == "crc_feed":
+        if not 1 <= a["n"] <= 16:
+            raise ValueError(f"crc_feed {a['n']} bits not in 1..16")
+        return Instr(Op.CRC, ra=reg(a["ra"]), sub=int(CrcOp.FEED), operand=a["n"] - 1)
+    if k == "crc_get":
+        return Instr(Op.CRC, rd=reg(a["rd"]), sub=int(CrcOp.GET))
     if k == "halt":
         return Instr(Op.HALT)
     if k == "nop":

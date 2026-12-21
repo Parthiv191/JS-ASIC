@@ -358,13 +358,13 @@ def test_an_image_that_runs_past_its_last_word_halts_there():
     assert e.halted and e.regs[1] == 5 and e.halt_cycle == 4 and [pc for pc, _ in e.starts] == [0]
 
 
-@pytest.mark.parametrize("word", [encode(Instr(Op.CRC, sub=0)), encode(Instr(Op.PROF, sub=7))],
-                         ids=["CRC", "PROF"])
-def test_unbuilt_crc_and_prof_halt_as_illegal(word):
-    """CRC and PROF aren't built (isa's status line): the chip halts on them as ILLEGAL, and so does
-    the model, which raised NotImplementedError (review #133). ILLEGAL sets a VIOL bit (isa §7), so
-    it is one of the model's violations."""
-    e = run(Engine(with_words([word, HALT]), Role.P0), 20)
+@pytest.mark.parametrize("word,crc_unit", [(encode(Instr(Op.CRC, sub=0)), False), (encode(Instr(Op.PROF, sub=7)), True)],
+                         ids=["CRC without the unit", "PROF"])
+def test_unbuilt_crc_and_prof_halt_as_illegal(word, crc_unit):
+    """PROF isn't built (isa's status line), nor CRC on a chip built without the CRC unit (isa §4.4):
+    the chip halts on them as ILLEGAL, and so does the model, which raised NotImplementedError
+    (review #133). ILLEGAL sets a VIOL bit (isa §7), so it is one of the model's violations."""
+    e = run(Engine(with_words([word, HALT]), Role.P0, crc_unit=crc_unit), 20)
     assert e.starts == [(0, 2)]
     assert [(ev.kind, ev.pc, ev.cycle) for ev in e.events] == [("ILLEGAL", 0, 2)]
     assert e.halted and e.halt_cycle == 2 and e.events[0].violation
