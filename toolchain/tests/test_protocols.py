@@ -158,9 +158,10 @@ def test_registers_an_earlier_run_left_change_nothing(name, regs):
     r0-r7 left set by an earlier one as from reset. 1-Wire's device and monitor shifted the first
     byte into whatever r0 held (0x33 arrived as 0xBB; review #133); on the board SOFT_RESET hid it."""
     spec = PROTOCOLS[name]
-    desc = spec.build(**spec.defaults)
+    params = {**spec.defaults, **spec.quick}
+    desc = spec.build(**params)
     img = compile_desc(desc)
-    pay = spec.payload(random.Random(7), 2, **spec.defaults)
+    pay = spec.payload(random.Random(7), 2, **params)
     perm = (Role.P0, Role.P1, Role.MON)
 
     def run(start):
@@ -168,10 +169,11 @@ def test_registers_an_earlier_run_left_change_nothing(name, regs):
         for i, r in enumerate(perm):
             if r != Role.MON:
                 s.host_push(i, pay.get(desc.parties[int(r)], []))
-        return s.run(500_000)
+        return s.run(spec.run_ticks or 500_000)
 
     clean, dirty = run(None), run(DIRTY[regs])
-    assert clean.quiescent and dirty.quiescent
+    assert (clean.quiescent and dirty.quiescent) or spec.run_ticks
+    assert any(e.rx for e in clean.engines), "the run must deliver something to compare"
     for r, a, b in zip(perm, clean.engines, dirty.engines):
         assert b.rx == a.rx, f"{r.name}: RX {b.rx} from a dirty start, {a.rx} from reset"
         assert [(e.kind, e.pc) for e in b.events] == [(e.kind, e.pc) for e in a.events], r.name

@@ -29,6 +29,7 @@ from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
 from emu.protocols.lin import expect as lin_expect
 from emu.protocols.uart import wire_word
+from emu.protocols.wiegand import frame_words as wiegand_frame_words
 
 ALU_OPS = ("add", "sub", "and", "or", "xor", "shl", "shr", "eq", "ne", "lt")
 P = 20        # bit cycles: UART at 2% needs P >= 19 (isa §6)
@@ -42,19 +43,20 @@ def gl_one(roles):
 
 
 def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
-          fuzz=None, regs=None, evt=0, late=None, crc=0):
+          fuzz=None, regs=None, evt=0, late=None, crc=0, settle=True):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
     `host` maps a party role to its host's TX words (the RTL's are written before RUN). `late`
     maps a party role to more, written during the run: (tick, word) each, the tick it enters the
     TX FIFO (the harness writes the RTL's then). `fuzz`: the RTL's engine's fuzz unit, set up (a
     `FuzzUnit`), as the RTL's will be before RUN. `regs`, `evt` and `crc`: what an earlier run left
-    in the RTL's engine (isa §1, §4.1, §4.4); the peers start clean."""
+    in the RTL's engine (isa §1, §4.1, §4.4); the peers start clean. `settle=False`: the run need
+    not go quiescent, for a test the host stops (`stop_at`)."""
     specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt, crc=crc)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
     late = {i: (late or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
-    return replay(specs, 0, glitches=glitches, tx=tx, max_ticks=max_ticks, late=late)
+    return replay(specs, 0, glitches=glitches, tx=tx, max_ticks=max_ticks, late=late, settle=settle)
 
 
 def kinds(rep):
@@ -1095,6 +1097,25 @@ OW_US = 4   # cycles per µs: a slow clock keeps the run short (the compiler acc
 # after the run. The 7th byte still comes from r7, so the device's byte rotation is all used.
 OW_ROM = list(default_rom())[:7]
 OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
+
+
+WIEGAND_QUICK = dict(pulse_cycles=40, interval_cycles=600, timeout_cycles=2000)
+WIEGAND_WORDS = [w for fc in (17 << 16 | 4242, 200 << 16 | 65535) for w in wiegand_frame_words(fc)]
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_wiegand_protocol(dut, role):
+    """The library Wiegand (emu/protocols/wiegand.py) at short timings (40-cycle pulses every 600),
+    as reader, panel and mon, against peers 2% slow: two H10301 frames, d0 or d1 pulled low per
+    bit from the reader's role block, the panel and monitor polling both lines with RAW JPIN.
+    They poll forever, so the model never goes quiescent: the host stops the run (RUN 0) after
+    both frames, and the RTL is compared with the model cut there, RX included."""
+    img = compile_desc(get("wiegand").build(**WIEGAND_QUICK))
+    rep = model(img, role, (49, 50), host={Role.P0: WIEGAND_WORDS}, max_ticks=40_000, settle=False)
+    assert all(e.rx == WIEGAND_WORDS for e in rep.trace.engines if e.role != Role.P0) and not rep.trace.engines[0].events
+    assert cut(rep, 38_000).trace.engines[0].rx == ([] if role == Role.P0 else WIEGAND_WORDS)
+    await cosim(dut, rep, role, stop_at=38_000)
 
 
 def onewire(role, peers=True):
