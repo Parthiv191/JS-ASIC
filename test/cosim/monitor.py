@@ -38,6 +38,17 @@ class Monitor:
         self.last_running: int | None = None          # the tick of the last cycle the engine ran
         self.bad_now: tuple[int, int] | None = None   # (tick, tr_now)
         self.halted = False
+        # each watched engine's TB as the host would read it (architecture §4: NOW less tb's age),
+        # at each change: (tick, tb), the cycle that edge ends; engine 1's in `tbs1`
+        self.tbs: list[tuple[int, int]] = []
+        self.tbs1: list[tuple[int, int]] = []
+        # r0-r7 and the event register as a RUN stop there would leave them: with the write still in
+        # flight (wq_*, which lands at the end of the cycle) and the late event bits (evt_late)
+        # applied, as the stopped cycle applies them; per change, (tick, value), engine 1's in `*1`
+        self.regs: list[tuple[int, tuple[int, ...]]] = []
+        self.regs1: list[tuple[int, tuple[int, ...]]] = []
+        self.evts: list[tuple[int, int]] = []
+        self.evts1: list[tuple[int, int]] = []
         self.pulses1: list[Pulse] = []                # engine 1's, with `both`
         self.run_edge1: int | None = None
         self.bad_now1: tuple[int, int] | None = None
@@ -97,6 +108,21 @@ class Monitor:
         which of the watched engines it is."""
         tick = mine + self.index[k]
         add = (self.pulses if k == 0 else self.pulses1).append
+        if tick >= 0:
+            log = self.tbs if k == 0 else self.tbs1
+            tb = (int(e.now_o.value) - int(e.tb_age_o.value)) & MASK24
+            if not log or log[-1][1] != tb:
+                log.append((tick, tb))
+            regs = [int(e.r[i].value) for i in range(8)]
+            if int(e.wq_v.value) and not int(e.s0.value):
+                regs[int(e.wq_rd.value)] = int(e.wq_val.value)
+            log = self.regs if k == 0 else self.regs1
+            if not log or log[-1][1] != tuple(regs):
+                log.append((tick, tuple(regs)))
+            evt = int(e.evt.value) | int(e.evt_late.value)
+            log = self.evts if k == 0 else self.evts1
+            if not log or log[-1][1] != evt:
+                log.append((tick, evt))
         now, pc, halted = int(e.tr_now.value), int(e.tr_pc.value), int(e.tr_halted.value)
         if int(e.running.value):
             self.last_running = tick

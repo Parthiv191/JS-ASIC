@@ -183,6 +183,42 @@ def test_clock_owner_rebase_ignores_a_pop_stall(cpha, data_owner):
 
 
 @pytest.mark.parametrize("cpha", [0, 1])
+@pytest.mark.parametrize("stall", ["none", "pop", "fifo", "pop_fifo"])
+def test_clock_owner_tb_moves_at_completion(cpha, stall):
+    """What a host reads as TB during a clock owner's clocked XFER, as a RUN stop there shows it
+    (decisions 12-04, 12-14; `EngineTrace.tbs`, ticks run): the tb the step started with until it
+    completes, then its last edge. A stall re-base moves tb when it happens, as the RTL's does: a
+    POP stall of the owner of the step in its first cycle, a src = FIFO wait at the take (its start
+    cycle). The edges are timed from tb as it was before the start cycle's re-base (isa §4.1): after
+    a POP stall and a FIFO wait, from the first one's. The host pushes at 30 (the POP's word) and
+    33 (the XFER's), 1 and 2 ticks after the XFER's first cycle, within H."""
+    head = None
+    if stall in ("pop", "pop_fifo"):
+        def head(d):
+            with d.only("a"):
+                d.pop("r7")
+    s = System([EngineSpec(spi(cpha=cpha, head=head, src="fifo" if "fifo" in stall else "r0"), r)
+                for r in (Role.P0, Role.P1, Role.MON)])
+    if stall == "pop_fifo":
+        s.host_push(0, [1], at_tick=30)
+        s.host_push(0, [VALUE], at_tick=33)
+    elif stall != "none":
+        s.host_push(0, [1] if stall == "pop" else [VALUE], at_tick=30)
+    t = s.run(50_000)
+    et = t.engines[0]
+    xfer = next(r for r in et.records if r.op == "XFER")
+    first = next(now for pc, now in et.starts if pc == xfer.pc)   # the step's first cycle
+    take = {"none": first, "pop": first, "fifo": 30, "pop_fifo": 33}[stall]
+    moved = {"none": [], "pop": [(first + 1, first)], "fifo": [(31, 30)],
+             "pop_fifo": [(first + 1, first), (34, 33)]}[stall]
+    assert et.tbs == [(0, 0)] + moved + [(xfer.cycle + 1, xfer.tb)]
+    ref = first if stall == "pop_fifo" else 0   # tb before the start cycle's re-base
+    base = max(ref, take) if cpha == 0 else max(ref, take - H)
+    assert drive_cycles(t.wire_edges[0])[0] == base + H   # the first edge
+    assert not et.events and got(t, 0) == VALUE
+
+
+@pytest.mark.parametrize("cpha", [0, 1])
 @pytest.mark.parametrize("data_owner", ["a", "b"])
 def test_ldelay_delays_the_edge_launches(cpha, data_owner):
     """A launch triggered by an edge waits ldelay: the clock owner's at edge + ldelay, the clock
