@@ -264,6 +264,7 @@ class Replay:
     specs: list[EngineSpec] = field(default_factory=list)       # to run the model again (`cut`)
     glitches: list[Glitch] = field(default_factory=list)
     host_tx: dict[int, list[int]] = field(default_factory=dict)  # every engine's host words
+    settled: bool = True   # the run went quiescent; False only from replay(settle=False): stop it (stop_at)
     late: list[tuple[int, int]] = field(default_factory=list)  # the RTL engine's host words written
     #     during the run, (tick, word): each enters the TX FIFO in that tick (EngineTrace.tx_in)
     host_late: dict[int, list[tuple[int, int]]] = field(default_factory=dict)  # every engine's, as `late`
@@ -282,13 +283,15 @@ def _push_late(s: System, late: dict[int, list[tuple[int, int]]]) -> None:
 
 def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple = (),
            tx: dict[int, list[int]] | None = None, max_ticks: int = 50_000,
-           engine1: int | None = None, late: dict[int, list[tuple[int, int]]] | None = None) -> Replay:
+           engine1: int | None = None, late: dict[int, list[tuple[int, int]]] | None = None,
+           settle: bool = True) -> Replay:
     """Run every party on the model; the RTL's engine 0 will play `specs[engine]`, and with
     `engine1` its engine 1 `specs[engine1]` (both on the chip: the others are the stimulus).
     `tx`: each engine's host words, in its TX FIFO at tick 0. `late`: more, written during the run,
     (tick, word) each, in tick order; the RTL engine's must find room in its FIFO at that tick (a
     host that polled the counts would wait). Raises ValueError when the run can't be replayed
-    exactly (test/cosim/README.md §1)."""
+    exactly (test/cosim/README.md §1). `settle=False` drops the check that the run ends quiescent,
+    for a run the host stops first (co-sim's `stop_at`): a receiver that polls never goes idle."""
     me = specs[engine]
     if me.clock != (1, 1) or me.phase != 0 or me.engine != 0:
         raise ValueError(f"the RTL's engine 0 must run at clock (1, 1) and phase 0, not {me.clock}, {me.phase} "
@@ -329,7 +332,7 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
         if full:
             raise ValueError(f"the RTL engine's late host words at ticks {full} entered its TX FIFO as a word left it: "
                              f"the RTL's push, a cycle earlier, finds it full and drops the word")
-    if not trace.quiescent:
+    if settle and not trace.quiescent:
         raise ValueError(f"the model run didn't settle within {max_ticks} ticks")
     if trace.contention:
         raise ValueError(f"push-pull contention in the model run: (tick, line) {trace.contention[:4]}")
@@ -342,7 +345,8 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
                     raise ValueError(f"glitch on line {g.wire} at tick {t} is over the RTL's own drive")
     rep = Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, chip), mine[engine],
                  specs=list(specs), glitches=list(glitches),
-                 host_tx={i: list(w) for i, w in (tx or {}).items()}, late=late.get(engine, []), host_late=late)
+                 host_tx={i: list(w) for i, w in (tx or {}).items()}, late=late.get(engine, []), host_late=late,
+                 settled=trace.quiescent)
     if engine1 is not None:
         rep.engine1, rep.expected1, rep.tx1 = engine1, expected(trace, engine1), mine[engine1]
     return rep

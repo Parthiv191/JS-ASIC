@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from ..compiler import compile_desc
@@ -26,6 +26,10 @@ class ProtocolSpec:
     defaults: dict
     space: dict[str, list]                          # every point compiles (tested)
     payload: Callable[..., dict[str, list[int]]]    # (rng, n, **build params) -> words per party
+    # A protocol whose receivers poll in a loop of untimed instructions (Wiegand) never goes
+    # quiescent: the shared tests run it `run_ticks` with `quick` over `defaults` instead
+    quick: dict = field(default_factory=dict)
+    run_ticks: int | None = None
 
 
 def run_roles(desc: Description, perm, payload: dict[str, list[int]], clocks=None, phases=None,
@@ -44,10 +48,11 @@ def run_roles(desc: Description, perm, payload: dict[str, list[int]], clocks=Non
     return s.run(max_ticks)
 
 
-from . import dmx512, hd44780, i2c, i2c_reg, jtag, lin, mdio, onewire, ps2, spi, uart, ws2812  # noqa: E402  (registers after the helpers it uses)
+from . import dmx512, hd44780, i2c, i2c_reg, jtag, lin, mdio, onewire, ps2, spi, uart, wiegand, ws2812  # noqa: E402  (registers after the helpers it uses)
 
 PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC)}
+                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
+                                                           wiegand.SPEC)}
 
 
 def get(name: str) -> ProtocolSpec:

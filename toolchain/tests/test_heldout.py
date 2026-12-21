@@ -46,6 +46,7 @@ import onewire as HO  # noqa: E402
 import ps2 as HP  # noqa: E402
 import spi as HS  # noqa: E402
 import uart as HU  # noqa: E402
+import wiegand as HG  # noqa: E402
 import ws2812 as HW  # noqa: E402
 
 from emu.compiler import CompileError, compile_desc  # noqa: E402
@@ -59,6 +60,7 @@ from emu.protocols.lin import expect  # noqa: E402
 from emu.protocols.mdio import header as mdio_header  # noqa: E402
 from emu.protocols.onewire import default_rom  # noqa: E402
 from emu.protocols.uart import parity_ok  # noqa: E402
+from emu.protocols.wiegand import build as wiegand_build, frame_words  # noqa: E402
 
 from descs import shortest  # noqa: E402
 
@@ -696,3 +698,31 @@ def test_spi_modes_1_and_3_lean_on_our_controllers_cs_high(mode, monkeypatch):
     desc = get("spi").build(half_cycles=h, tolerance_ppm=0, **params)
     assert at_both_phases(monkeypatch, lambda: their_spi(desc, mode, h, high=8)) == [True, True]
     assert at_both_phases(monkeypatch, lambda: their_spi(desc, mode, h, high=4)) == [False, False]
+
+
+# ---------------------------------------------------------------- Wiegand (set 3, 12-21)
+# Polling receivers never go idle, so every run goes to its tick limit: one sender profile each
+# way keeps the time down (about 40 s each). The 1 ms reader with jitter passes too (100 s).
+WIEGAND = [(17, 4242), (200, 65535)]
+WIEGAND_WORDS = [w for f, c in WIEGAND for w in frame_words(f << 16 | c)]
+
+
+def test_wiegand_their_fastest_reader_into_our_panels():
+    """SIA AC-01's fastest legal reader (20 µs pulses every 200 µs) into the library's panel and
+    monitor at its defaults (a 25 ms timeout): both frames, H10301 parity right, nothing short."""
+    img = compile_desc(wiegand_build())
+    frames = [HG.h10301(f, c) for f, c in WIEGAND]
+    t = receive(img, [Role.P1, Role.MON], HG.waveform(frames, "spec_fast", CLK, rng_seed=3), {"d0": "d0", "d1": "d1"},
+                tail=1_200_000)
+    clean(t, (0, 1), WIEGAND_WORDS)
+
+
+def test_wiegand_our_reader_into_their_panel():
+    """The library's reader at 50 µs pulses every 200 µs, its frames a resync gap apart (past the
+    25 ms end of frame their decoder takes): two H10301 frames, no violation."""
+    desc = wiegand_build(pulse_cycles=2000, interval_cycles=8000)
+    t = run_roles(desc, ALL, {"reader": WIEGAND_WORDS}, max_ticks=2_700_000)
+    assert [e.rx for e in t.engines[1:]] == [WIEGAND_WORDS] * 2
+    frames, viol = HG.decode(wire(t, compile_desc(desc), {"d0": "d0", "d1": "d1"}), CLK)
+    assert (frames, viol) == ([HG.h10301(f, c) for f, c in WIEGAND], [])
+    assert all(HG.parse_h10301(b) == (f, c, True) for b, (f, c) in zip(frames, WIEGAND))

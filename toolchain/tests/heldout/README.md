@@ -85,3 +85,29 @@ violations, and every decoder check fires on a planted violation).
 | `onewire.py` | Standard speed: reset/presence, write-1/write-0/read slots, ROM commands 33h, 55h, CCh, F0h, ECh, A5h (overdrive 3Ch/69h reported), Search ROM triplets with one target, Dallas CRC-8 (`crc8`, AN27 test vector). Limits from the DS18B20: tRSTL 480-960, tRSTH 480, tPDHIGH 15-60, tPDLOW 60-240, tSLOT+tREC 61, tREC 1, tLOW0 60-120, tLOW1 1-15, tRDV 15 (us). Reports missing presence, bad ROM CRC, Search with no answer or an impossible bit, unknown ROM command, partial bytes. | `an126_standard`, `linux_w1`, `arduino_onewire`, `spec_fastest`, `spec_slowest` | Write-1 and read-1 look the same on the wire, so a 0xFF data byte's direction is `?` unless `decode(..., dirs=[...])` is given; without directions a too-short write-0 (15-60 us) reads as a read-0. Read-0 release limit taken as 60 us (my reading of "by the end of the time slot"). tSLOT max 120 us not checked (recovery may be infinite). A 60 us low with unknown direction is read as a write-0. AN126 values are from memory (they match Linux w1). |
 | `jtag.py` | IEEE 1149.1 TAP: the 16-state controller replayed from TMS on TCK rising, TDI/TDO shifted LSB first, TDO changing on TCK falling and `Z` outside Shift states, ops `reset`/`idle`/`ir`/`dr` (Pause detours accepted). Checks: TMS/TDI not changing at a rising edge, TDO only while TCK is low, Capture-IR `...01` pattern, IDCODE (bit 0 = 1, manufacturer not 0x7F) on the first DR scan after Test-Logic-Reset, optional TCK/setup/hold/TDO-delay limits. | `static_slowest_1khz`, `ftdi_mpsse_30mhz`, `adapter_1mhz`, `bitbang_100khz_late_data` | 1149.1 sets no numeric timing; device limits must be passed in as `limits=`. The standard is not freely available: rules quoted from memory. The decoder assumes the power-up state Test-Logic-Reset. TRST* is not modelled. |
 | `mdio.py` | 802.3 Clause 22: 32-bit preamble, ST 01, OP read 10 / write 01, PHYAD, REGAD, turnaround (read Z then PHY 0; write 10), 16 data bits, IDLE; both drives with `conflicts()`. Checks: MDC high/low >= 160 ns and period >= 400 ns, STA setup/hold 10 ns, PHY output 0-300 ns after MDC rising, short preamble, write TA, read TA (no PHY), ST 00 (Clause 45) and bad OP skipped. | `spec_fastest`, `spec_edges` (160 ns high, 10 ns hold, PHY at 300 ns), `slow_10khz`, `linux_mdio_bitbang` | 802.3 numbers are from memory, corroborated by Linux mdio-bitbang.c. Preamble suppression is reported as a violation (legal only toward PHYs that set 1.6). The PHY's release after the last data bit is not checked. |
+
+## Set 3 (NEC IR, Wiegand; 12-21)
+
+Written by an agent with no access to this repository, for plan A1's breadth sprint, before
+it saw the library's modules. `tests/test_heldout.py` runs the library's Wiegand both ways (both
+pass with no violation); NEC follows with its library module.
+
+Pure Python 3.11, standard library only. Written from public standards and drivers
+(each module's `SOURCES` names them; all are marked "from memory", no document was
+opened while writing). Self-tests: `python -m pytest -p no:cacheprovider test_heldout3_self.py`
+(152 passed).
+
+| Module | Lines | Frames | What's covered | Profiles | Open questions |
+|---|---|---|---|---|---|
+| `nec.py` | 386 | `{"address": a8, "command": c}`, `{"address": a16, "command": c, "extended": True}`, `"REPEAT"`; decode adds `"error": "inversion"`; waveform also takes `{"raw32": n}` to plant bad frames | line `ir`, idle 1, active low; leader, leader space, repeat space, 32 bit bursts and spaces, trailing burst, each against a strict window (reported) and a lenient window (still decodes); command inversion; message period too short; orphan repeat; glitches, truncation, stuck-low, malformed or out-of-order edges | `nec_nominal`, `spec_fast` (-10 %), `spec_slow` (+10 %), `irremote_sender` (560 us unit, 110 ms period), `tsop_stretched` / `tsop_shortened` (bursts +/-120 us) | NEC states no tolerance, so the +/-10 % "legal sender" range is an assumption. An extended address whose high byte is the inverse of its low byte decodes as standard (as in IRremote and Linux). A failed address inversion is not an error: the frame is read as extended. Is a repeat code with no frame before it a violation (here: yes, reported, still returned)? |
+| `wiegand.py` | 217 | bit strings, MSB first as sent; `h10301(f, c)`, `parse_h10301(bits)` | lines `d0`, `d1`, idle 1; pulse width 20-100 us; interval 200 us-20 ms falling edge to falling edge; end of frame after 25 ms quiet; both lines low at once; line low at start or end; 26-bit parity | `spec_fast` (20 us / 200 us), `spec_slow` (100 us / 20 ms), `hid_typical` (50 us / 2 ms, jittered), `reader_1ms` (40 us / 1 ms, jittered) | Interval measured start to start (SIA AC-01 drawing as remembered); some documents measure the gap between pulses. Parity is checked only for 26-bit frames (H10301); other lengths (34, 35, 37 bit) have vendor-specific parity. Gaps between 20 ms and 25 ms are reported but kept in the frame. |
+
+### Tolerances
+
+| Check | Window | Why |
+|---|---|---|
+| NEC strict | nominal +/- max(25 %, 160 us) + 1 tick | 25 %: IRremote's `TOLERANCE`. 160 us: Vishay TSOP output pulse width tpi - 5/f0 .. tpi + 6/f0 (158 us at 38 kHz), which is more than 25 % of a 562.5 us burst |
+| NEC lenient | max(strict, Linux ir-nec-decoder margin) | Linux: header +/- 2 units, header space +/- 1 unit, repeat space, bits and trailer +/- unit/2. Only bit bursts, 0 spaces and the trailer have a lenient band wider than strict (+/- 281 us) |
+| NEC period | start to start >= 0.75 x 108 ms; repeat within 1.25 x 108 ms of a message | NEC 108 ms period, same 25 % |
+| Wiegand | the SIA AC-01 limits above, +/- 1 tick | SIA AC-01; 25 ms end of frame from the monkeyboard Arduino library |
+
