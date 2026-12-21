@@ -68,13 +68,16 @@ devOps's SPI host (`test/chip.py`) without editing it.
 - **Host words:** the model pushes each engine's host words at tick 0. For the RTL's engine the
   harness writes them to TXDATA before RUN (RUN keeps the TX FIFO), so at most 4, the TX depth.
   After the run it compares the TX and RX counts at 0x03 and reads RX out over RXDATA.
-- **Late host words** (`Replay.late`, the RTL's engine 0 alone, no polling or stop): more words
+- **Late host words** (`Replay.late`, the RTL's engine 0 alone, no polling): more words
   the host writes during the run, each with the tick it enters the TX FIFO, where a POP or a
   src = FIFO step in that tick takes it (the model's `tx_in`). The harness starts each TXDATA
   write `TX_PUSH_LAT` (324) clk before, so the engine's `tx_push` is in the cycle before that
   tick, and RTL runs check the push cycles. A write takes `TX_WRITE_CLK` (334) clk, so the words
   are at least that far apart, and the first comes after the RUN write. Each must find room in
-  the FIFO (`replay` checks): a host polling the counts would wait otherwise.
+  the FIFO (`replay` checks): a host polling the counts would wait otherwise. With a RUN stop
+  the host, which has one port, finishes a write it has started and writes no more, then RUN 0;
+  each word it didn't write must have been due after the stop, and the model's TX count less
+  those words is what the FIFO holds.
 
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
 ROLE at `0x2000`, the RTL engine's host words to TXDATA, RUN = 1. With both engines, engine 1's ROLE
@@ -223,6 +226,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | role branches | P0 | `tr_br` pulses for ROLE_IF and RAW JPIN (both gaps in #13 were fixed in #14) |
 | uart protocol | tx, rx, mon | the library UART (`emu/protocols/uart.py`) from the FIFOs: tx POPs its host's 4 words (the RTL's from TXDATA), rx and mon push them into RX (the RTL's read over RXDATA); peers up to 2% slow |
 | uart late host | tx | the library UART's tx with one word before RUN and three written during the run, each after the last frame ends, in both cycle parities: the POP stalls for each and takes it on the next own cycle. An RTL whose stalled POP completes on any cycle fails it (TB differs at the take) and passes `uart protocol` in every role |
+| uart late host stop | tx | `uart late host` stopped by the host while the POP waits for the next word, once after the first frame and once after the second (a TXDATA write in flight when the stop is due finishes first): what a stop leaves of a stall, PC, NOW, TB, r0-r7 and the FIFO counts, against the model cut there |
 | spi protocol | ctl, per, mon | the library SPI (`emu/protocols/spi.py`), a 2-byte frame in all four modes against peers 2% slow: the SELECT bus, the gated MISO, duplex XFERs from TXDATA to RXDATA; MON's MISO samples on `tr_sample2` (`sample2=True`) |
 | i2c protocol | ctl, tgt, mon | the library I2C write (`emu/protocols/i2c.py`) with two data bytes, against peers up to 2% slow: COND START and STOP, the OD lane and its lets-go, the lead blocks. ack: the target and MON push the bytes. nack: the controller pushes 1, and MON's speculative data byte ends in a bus exit |
 | i2c short ldelay | ctl, tgt | `ldelay` 1 and 4: the let-go counts down from the owner's edge, or `ldelay` − 3 from a detected one, down to 0 |
@@ -250,7 +254,7 @@ only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 1. Random programs with aborts other than bus exits, duplex and more host words than TX holds (emu/gen's next slice).
 2. When ERR and IRQ rise, cycle by cycle (only their state after the run is compared).
 3. Engine 1 alone (RUN = 2), so ACT's rise comes from engine 1: at gate level the only view of when engine 1 starts.
-4. Late host words with a RUN stop, with polling, and for engine 1.
+4. Late host words with polling, and for engine 1.
 
 ## 5. Running
 

@@ -227,14 +227,24 @@ async def _check_status(dut, host, rep: Replay, fuzz_irq: bool = False, irq_id_k
                             + f"\n  model events: {events[0] if len(events) == 1 else events}")
 
 
-async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, margin: int) -> int:
+async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, margin: int,
+                   pushing: list) -> int:
     """A RUN stop mid-run (architecture §4's RUN row): the host writes RUN 0 once the model tick
     `stop_at` has passed, and everything is compared with the model run cut after the last cycle
     the engine ran (`emu.cosim.cut`): the pulses up to it, the pins (released from the first
     stopped cycle on), ACT, and what the host reads after it: r0-r7, the FIFOs, VIOL, FIRST_VIOL,
-    IRQ_ID, EVT, PC, NOW and TB."""
+    IRQ_ID, EVT, PC, NOW and TB.
+
+    With late host words (`rep.late`) the host has one port: it finishes a TXDATA write it has
+    started (`pushing`), writes no more, then writes RUN 0. Each word it didn't write must have
+    been due after the stop, so the cut model run, which pushes it at its tick, never sees it."""
     while mon.tick < stop_at:
         await RisingEdge(dut.clk)
+    for start in [t for t in mon.hooks if t > mon.tick]:
+        del mon.hooks[start]
+    for task in pushing:
+        await task
+    written = len(pushing)
     await host.write(RUN, [0])
     for _ in range(margin):
         await RisingEdge(dut.clk)
@@ -251,6 +261,13 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
         raise CosimMismatch(f"the first stopped cycle has tick {end}: a RUN write takes effect on a ph = 0 cycle, an even tick (isa §4.0)")
     if not GATES and mon.last_running is not None and mon.last_running + 1 != end:
         raise CosimMismatch(f"the engine last ran in tick {mon.last_running}, but ACT last read 1 at tick {end}")
+    unwritten = [t for t, _ in rep.late[written:]]
+    if unwritten and unwritten[0] <= end:
+        raise ValueError(f"stop_at {stop_at}: the stop landed at tick {end}, after the late host word due at "
+                         f"tick {unwritten[0]}, which the host didn't write (one port): stop earlier or later")
+    if not GATES and mon.tx_pushes != [t - 1 for t, _ in rep.late[:written]]:
+        raise CosimMismatch(f"the harness's TXDATA writes pushed in the cycles of ticks {mon.tx_pushes}, "
+                            f"not {[t - 1 for t, _ in rep.late[:written]]} (TX_PUSH_LAT)")
     et_full = rep.trace.engines[rep.engine]
     if et_full.halt_cycle is not None and end > et_full.halt_cycle or end >= rep.trace.ticks:
         raise ValueError(f"stop_at {stop_at}: the stop landed at tick {end}, after the model's run ended "
@@ -282,8 +299,10 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
         errs += [f"r{i}: {g:#06x}, the model {w:#06x}" for i, (w, g) in enumerate(zip(et.regs, got)) if w != g]
     counts = await eng_read(host, E_FIFO_COUNTS)
     tx_left, rx_n = counts & 0x7, counts >> 4
-    if (tx_left, rx_n) != (et.tx_left, len(et.rx)):
-        errs.append(f"FIFO counts TX {tx_left}, RX {rx_n}; the model TX {et.tx_left}, RX {len(et.rx)}")
+    # the model's tx_left counts words still with the host too: late ones not due by the stop
+    tx_in = et.tx_left - len(unwritten)
+    if (tx_left, rx_n) != (tx_in, len(et.rx)):
+        errs.append(f"FIFO counts TX {tx_left}, RX {rx_n}; the model TX {tx_in}, RX {len(et.rx)}")
     elif rx_n:
         b = await host.read(ENG0 + E_RXDATA, 2 * rx_n, pair=True)
         words = [b[2 * i] | b[2 * i + 1] << 8 for i in range(rx_n)]
@@ -314,7 +333,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     after the last running cycle.
     `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would.
     `rep.late`: the host writes these TX words during the run, each so it enters the FIFO in its
-    tick, as in the model run (one engine, no polling, no stop).
+    tick, as in the model run (one engine, no polling; with `stop_at`, none after the stop is due).
     `before_run(host)` runs after the reset, before the image is loaded; `after_run(host)` after
     every other check, and returns a list of what differs (the fuzz unit's state, fz.py).
     `fuzz_irq`: the model's fuzz unit logged a finding, so the IRQ pin is high too.
@@ -337,8 +356,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if stop_at is not None and (both or loopback or poll_rx):
         raise ValueError("stop_at: one engine, no LOOPBACK, no polling")
     starts = [t - 1 - TX_PUSH_LAT for t, _ in rep.late]
-    if rep.late and (both or loopback or poll_rx or stop_at is not None):
-        raise ValueError("late host words: one engine, no LOOPBACK, no polling, no stop")
+    if rep.late and (both or loopback or poll_rx):
+        raise ValueError("late host words: one engine, no LOOPBACK, no polling")
     gap = next((b - a for a, b in zip(starts, starts[1:]) if b - a < TX_WRITE_CLK), None)
     if gap is not None:
         raise ValueError(f"late host words {gap} clk apart: a TXDATA write takes {TX_WRITE_CLK}")
@@ -386,7 +405,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         raise ValueError(f"late host word at tick {rep.late[0][0]}: the host is still writing RUN at tick "
                          f"{mon.tick}, and the write must start at {starts[0]}")
     if stop_at is not None:
-        return await _stopped(dut, host, mon, rep, stop_at, margin)
+        return await _stopped(dut, host, mon, rep, stop_at, margin, pushing)
     polled: list[int] = []
     stop: list[bool] = []
     poller = cocotb.start_soon(_poll(dut, host, polled, stop)) if poll_rx else None

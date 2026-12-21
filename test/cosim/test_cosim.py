@@ -917,6 +917,22 @@ async def test_uart_late_host(dut):
     await cosim(dut, rep, Role.P0)
 
 
+@cocotb.test()
+@cocotb.parametrize(stop=[420, 600])
+async def test_uart_late_host_stop(dut, stop):
+    """`test_uart_late_host` stopped by the host (RUN 0) while the POP waits for the next word: what
+    a RUN stop leaves of a stall, checked against the model cut there (PC, TB, r0-r7, the FIFOs,
+    every tick up to the stop). The host has one port, so it finishes a TXDATA write it has started
+    and writes no more: asked at 420, before the second word's write starts, the stop lands in
+    the wait after the first frame; asked at 600, during that write, in the wait after the second."""
+    rep = model(compile_desc(get("uart").build(bit_cycles=P)), Role.P0, (49, 50),
+                host={Role.P0: UART_WORDS[:1]}, late={Role.P0: UART_LATE})
+    end = await cosim(dut, rep, Role.P0, stop_at=stop)
+    ticks = [t for t, _ in UART_LATE]
+    # each frame takes 10 P after its word lands; the next word lands at the next tick in the list
+    assert any(t + 10 * P < end < nxt for t, nxt in zip(ticks, ticks[1:])), (end, ticks)
+
+
 POLL_PUSHES = [0x1111 * (i + 1) for i in range(8)]  # 8: the RX FIFO's depth, so none overflows
 POLL_EVERY = 1500                                     # clk between pushes: DELAY 1495 (1496), LI, PUSH
 
