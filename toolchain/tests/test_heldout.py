@@ -42,6 +42,7 @@ import i2c as HI  # noqa: E402
 import jtag as HJ  # noqa: E402
 import lin as HL  # noqa: E402
 import mdio as HM  # noqa: E402
+import nec as HN  # noqa: E402
 import onewire as HO  # noqa: E402
 import ps2 as HP  # noqa: E402
 import spi as HS  # noqa: E402
@@ -58,6 +59,7 @@ from emu.protocols.hd44780 import NIBBLE  # noqa: E402
 from emu.protocols.i2c_reg import values_for  # noqa: E402
 from emu.protocols.lin import expect  # noqa: E402
 from emu.protocols.mdio import header as mdio_header  # noqa: E402
+from emu.protocols.nec import REPEAT as NEC_REPEAT, build as nec_build  # noqa: E402
 from emu.protocols.onewire import default_rom  # noqa: E402
 from emu.protocols.uart import parity_ok  # noqa: E402
 from emu.protocols.wiegand import build as wiegand_build, frame_words  # noqa: E402
@@ -726,3 +728,40 @@ def test_wiegand_our_reader_into_their_panel():
     frames, viol = HG.decode(wire(t, compile_desc(desc), {"d0": "d0", "d1": "d1"}), CLK)
     assert (frames, viol) == ([HG.h10301(f, c) for f, c in WIEGAND], [])
     assert all(HG.parse_h10301(b) == (f, c, True) for b, (f, c) in zip(frames, WIEGAND))
+
+
+# ---------------------------------------------------------------- NEC IR (set 3, 12-21)
+# At NEC's own 562.5 µs unit (22500 cycles) a code is about 2.7 M ticks, so each case sends one
+# code and a repeat code (about 50 s each on the model)
+NEC_CODES = [{"address": 0x04, "command": 0x08}, "REPEAT"]
+NEC_WORDS = [0x04, 0x08, 0, NEC_REPEAT]
+
+
+@pytest.mark.parametrize("profile", ["nec_nominal", "tsop_shortened", "spec_slow"])
+def test_nec_their_remotes_into_our_receivers(profile):
+    """Their remotes (NEC's timings, a receiver module's bursts 120 µs short, NEC 10 % slow) into
+    the library's rx and monitor at the real unit. IRremote's 560 µs sender and bursts 120 µs long
+    pass too (12-21, left out for time: about 50 s each)."""
+    img = compile_desc(nec_build())
+    t = receive(img, [Role.P1, Role.MON], HN.waveform(NEC_CODES, profile, CLK, rng_seed=3), {"ir": "ir"},
+                tail=3_000_000)
+    clean(t, (0, 1), NEC_WORDS)
+
+
+@pytest.mark.xfail(strict=True, reason="documented limit (nec.py): a repeat code's burst must span the sample "
+                                       "4.5 units after its fall, which a remote 10 % fast, with jitter, misses")
+def test_nec_a_repeat_code_10_percent_fast():
+    """NEC 10 % fast (their `spec_fast`): its codes decode (12-21), its repeat code doesn't."""
+    img = compile_desc(nec_build())
+    t = receive(img, [Role.P1, Role.MON], HN.waveform(["REPEAT"], "spec_fast", CLK, rng_seed=3), {"ir": "ir"},
+                tail=1_000_000)
+    clean(t, (0, 1), [0, NEC_REPEAT])
+
+
+def test_nec_our_remote_into_their_receiver():
+    """The library's remote at the real unit: a code and a repeat code, decoded with no violation
+    (the repeat comes 2 + gap_units units after the code, inside their 1.25 × 108 ms)."""
+    desc = nec_build()
+    t = run_roles(desc, ALL, {"tx": NEC_WORDS}, max_ticks=8_000_000)
+    assert [e.rx for e in t.engines[1:]] == [NEC_WORDS] * 2
+    assert HN.decode(wire(t, compile_desc(desc), {"ir": "ir"}), CLK) == (NEC_CODES, [])

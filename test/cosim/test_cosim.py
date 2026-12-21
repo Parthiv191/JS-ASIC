@@ -1101,6 +1101,7 @@ OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
 
 WIEGAND_QUICK = dict(pulse_cycles=40, interval_cycles=600, timeout_cycles=2000)
 WIEGAND_WORDS = [w for fc in (17 << 16 | 4242, 200 << 16 | 65535) for w in wiegand_frame_words(fc)]
+NEC_WORDS = [0x04, 0x08, 0, 0x200]     # a code (address, command), then a repeat code
 
 
 @cocotb.test()
@@ -1116,6 +1117,20 @@ async def test_wiegand_protocol(dut, role):
     assert all(e.rx == WIEGAND_WORDS for e in rep.trace.engines if e.role != Role.P0) and not rep.trace.engines[0].events
     assert cut(rep, 38_000).trace.engines[0].rx == ([] if role == Role.P0 else WIEGAND_WORDS)
     await cosim(dut, rep, role, stop_at=38_000)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_nec_protocol(dut, role):
+    """The library NEC IR (emu/protocols/nec.py) at a unit of 200 cycles (the compiler takes 55 at
+    2%), as tx, rx and mon, against peers 2% slow: the leading burst as HOLD 0 steps and a bounded
+    COND RISE, each bit and frame-or-repeat decided by a 1-bit XFER the remote drives from a
+    register, and the receivers' inverse checks in role blocks; a code, then a repeat code."""
+    img = compile_desc(get("nec").build(unit=200, gap_units=4))
+    rep = model(img, role, (49, 50), host={Role.P0: NEC_WORDS}, max_ticks=200_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else NEC_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
 
 
 def onewire(role, peers=True):
