@@ -11,7 +11,7 @@ toolchain alone, defining `build() -> Description`.
 | Check | Passes when |
 |---|---|
 | `compile` | `compile_desc(build())` accepts it, with the card's parties and line names |
-| `roles` | every role at once on the model (the sender's host pushes the task's words): each receiver and the monitor push what the task expects and log nothing, at nominal clocks and with either side off by the card's tolerance |
+| `roles` | every role at once on the model (the sender's host pushes the task's words): each receiver and the monitor push what the task expects and log nothing, at nominal clocks and with the sender, the receiver or the monitor off by the card's tolerance |
 | `to_oracle` | the attempt's wire, from that nominal run, decodes in the task's oracle to the task's frames, with no violation the task doesn't allow |
 | `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log nothing |
 | `rtl` | the attempt runs on the frozen RTL against the model in every role (test/cosim's `test_trial`, with the task's first 4 words: the RTL's TX FIFO, written before RUN), and none of tb.v's invariants fires; `grade --rtl` runs it (Icarus and cocotb on the PATH) |
@@ -109,16 +109,25 @@ class Report:
 
 
 def load(path: Path, name: str) -> ModuleType:
-    """Import a file as a module, with its own directory first on the path (a task's oracle)."""
+    """Import a file as module `name`, with its own directory first on the path while it runs
+    (a task's oracle next to it). Whatever it imports from that directory is dropped from
+    `sys.modules` afterwards, so the next task's `import oracle` finds its own, not this one's."""
     path = Path(path).resolve()
-    sys.path.insert(0, str(path.parent))
+    here = str(path.parent)
+    before = set(sys.modules)
+    sys.path.insert(0, here)
     try:
         spec = importlib.util.spec_from_file_location(name, path)
         mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod     # dataclasses and pickling look a module up here
         spec.loader.exec_module(mod)
         return mod
     finally:
-        sys.path.remove(str(path.parent))
+        sys.path.remove(here)
+        for k in set(sys.modules) - before:
+            f = getattr(sys.modules[k], "__file__", None)
+            if k == name or (f and Path(f).resolve().is_relative_to(path.parent)):
+                del sys.modules[k]
 
 
 def load_task(task_dir: Path) -> Task:
@@ -185,7 +194,8 @@ def run_all(desc: Description, task: Task, slow: int | None = None) -> Trace:
 def check_roles(desc: Description, task: Task) -> tuple[Check, Trace | None]:
     c = Check("roles")
     bad, nominal = [], None
-    for slow, what in ((None, "nominal"), (task.send_role, "sender slow"), (task.receivers[0], "receiver slow")):
+    for slow, what in ((None, "nominal"), (task.send_role, "sender slow"), (task.receivers[0], "receiver slow"),
+                       (Role.MON, "monitor slow")):
         t = run_all(desc, task, slow)
         if slow is None:
             nominal = t
@@ -201,7 +211,7 @@ def check_roles(desc: Description, task: Task) -> tuple[Check, Trace | None]:
             bad.append(f"{what}: the sender logged {sorted({str(ev.kind) for ev in snd.events})}")
         if snd.tx_left:
             bad.append(f"{what}: the sender left {snd.tx_left} words unsent")
-    c.status, c.detail = ("fail", "; ".join(bad)) if bad else ("pass", "nominal, sender slow, receiver slow")
+    c.status, c.detail = ("fail", "; ".join(bad)) if bad else ("pass", "nominal, sender slow, receiver slow, monitor slow")
     return c, nominal
 
 
@@ -305,7 +315,7 @@ def check_rtl(task_dir: Path, attempt: Path, cosim: Path) -> Check:
 
 # ---- the pool: its hash and the draw ---------------------------------------------------------------
 def pool_files(pool: Path) -> list[Path]:
-    return sorted((p for p in Path(pool).rglob("*") if p.is_file() and "__pycache__" not in p.parts),
+    return sorted((p for p in Path(pool).rglob("*") if p.is_file() and p.suffix != ".pyc"),
                   key=lambda p: p.relative_to(pool).as_posix())
 
 
@@ -328,7 +338,7 @@ def draw(pool: Path, randomness: str, k: int) -> list[str]:
     randomness's bytes followed by the task's id, first k."""
     seed = bytes.fromhex(randomness)
     ids = tasks(pool)
-    if k > len(ids):
+    if not 0 <= k <= len(ids):
         raise ValueError(f"asked for {k} tasks, the pool has {len(ids)}")
     return sorted(ids, key=lambda t: hashlib.sha256(seed + t.encode()).hexdigest())[:k]
 

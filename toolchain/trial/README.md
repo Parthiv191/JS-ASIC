@@ -21,8 +21,8 @@ An attempt is one Python file defining `build()`, which returns a `Description`.
 
 `python -m emu.trial grade TASK_DIR ATTEMPT.py --rtl --out report.json` (from `toolchain/`, with
 Icarus and the cocotb venv on the PATH, as for co-sim). The checks are in `emu/trial.py`'s
-docstring: `compile`, `roles` (every role together on the model, at nominal clocks and either side
-off by the card's tolerance), `to_oracle` (its wire into the oracle's decoder), `from_oracle` (the
+docstring: `compile`, `roles` (every role together on the model, at nominal clocks and with the
+sender, the receiver or the monitor off by the card's tolerance), `to_oracle` (its wire into the oracle's decoder), `from_oracle` (the
 oracle's senders into its receivers), `rtl` (test/cosim's `test_trial`). Full is every check;
 partial is a compile and at least one more; failed is less. Without `--rtl` the `rtl` check
 stays "not run", so the grade is partial at best.
@@ -40,7 +40,7 @@ the library UART as its attempt: it grades full, `rtl` included, in about 25 s.
 | after the trial, commit the pool | anyone can rerun `hash` and `draw` to check both |
 
 The hash is SHA-256 over one `<sha256>  <path>` line per file, sorted by path, with line endings
-taken as LF and `__pycache__` left out, so it is the same on any checkout. The draw sorts the
+taken as LF and `.pyc` files left out, so it is the same on any checkout. The draw sorts the
 tasks by SHA-256 of the randomness's bytes followed by the task's name, and takes the first `K`.
 The pool stays outside this repository until the trial ends, as a session with the toolchain
 could otherwise read it.

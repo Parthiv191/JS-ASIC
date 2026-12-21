@@ -1,11 +1,9 @@
 """The practice task's grader side: the held-out UART oracle (tests/heldout/uart.py)."""
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests" / "heldout"))
-import uart as oracle  # noqa: E402
+from emu.trial import Task, load
 
-from emu.trial import Task  # noqa: E402
+oracle = load(Path(__file__).resolve().parents[3] / "tests" / "heldout" / "uart.py", "trial_oracle_uart")
 
 TASK = Task(
     id="uart_115200",

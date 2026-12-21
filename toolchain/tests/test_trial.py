@@ -52,11 +52,12 @@ def test_seven_data_bits(tmp_path, task):
 
 
 def test_a_rate_off_by_4_percent(tmp_path, task):
-    """bit_cycles 333 for 347: a UART 4 % fast, past the oracle's ±2.3 %; its own roles still
-    talk at nominal, but not with the receiver's clock slow by the card's tolerance too."""
+    """bit_cycles 333 for 347: a UART 4 % fast, past the oracle's ±2.3 %. Its own roles agree,
+    drift included (they all run fast together), so only the oracle checks catch it."""
     rep = grade(task, attempt(tmp_path, "    return get('uart').build(bit_cycles=333)"))
     st = statuses(rep)
-    assert st["to_oracle"] == "fail" and "violations" in rep.checks["to_oracle"].detail, rep.to_json()
+    assert st["roles"] == "pass" and st["to_oracle"] == "fail" and "violations" in rep.checks["to_oracle"].detail, \
+        rep.to_json()
     assert st["from_oracle"] == "fail"
 
 
@@ -133,6 +134,9 @@ def test_the_hash_ignores_line_endings_and_caches_but_not_edits(tmp_path):
     (root / "task03" / "__pycache__").mkdir()
     (root / "task03" / "__pycache__" / "task.cpython-312.pyc").write_bytes(b"\0")
     assert pool_hash(root) == h
+    (root / "task03" / "__pycache__" / "helper.py").write_bytes(b"X = 1\n")    # importable: hashed
+    assert pool_hash(root) != h
+    (root / "task03" / "__pycache__" / "helper.py").unlink()
     card.write_bytes(card.read_bytes() + b" ")
     assert pool_hash(root) != h
     card.write_bytes(card.read_bytes()[:-1])
@@ -147,5 +151,34 @@ def test_the_draw_is_reproducible_and_depends_on_the_randomness(tmp_path):
     assert a == draw(root, r1, 4) and len(set(a)) == 4 and set(a) <= set(trial.tasks(root))
     assert draw(root, r1, 10)[:4] == a          # a bigger draw starts with the smaller one
     assert draw(root, r2, 10) != draw(root, r1, 10)
-    with pytest.raises(ValueError, match="pool has 10"):
-        draw(root, r1, 11)
+    for k in (11, -1):
+        with pytest.raises(ValueError, match="pool has 10"):
+            draw(root, r1, k)
+
+
+def test_a_dataclass_attempt_loads(tmp_path, task):
+    """An attempt with string annotations and a dataclass: `load` puts it in sys.modules first,
+    or dataclasses can't resolve it (the review)."""
+    body = ("    return get('uart').build(bit_cycles=Cfg().bit)\n\n\n"
+            "import dataclasses\n\n\n@dataclasses.dataclass\nclass Cfg:\n    bit: 'int' = 347")
+    p = tmp_path / "attempt.py"
+    p.write_text("from __future__ import annotations\nfrom emu.protocols import get\n\n\ndef build():\n" + body + "\n",
+                 encoding="utf-8")
+    assert grade(task, p).checks["compile"].status == "pass"
+
+
+def test_tasks_get_their_own_oracles(tmp_path):
+    """Two tasks each importing their own `oracle.py` by that name, loaded in one process."""
+    for name in ("A", "B"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "oracle.py").write_text(f"WHO = {name!r}\n", encoding="utf-8")
+        (d / "task.py").write_text("import oracle\nfrom emu.trial import Task\n"
+                                   "TASK = Task(id=oracle.WHO, parties=('a', 'b'), sender='a', lines={}, words=[], "
+                                   "oracle=oracle, profiles=[])\n", encoding="utf-8")
+    assert [load_task(tmp_path / n).oracle.WHO for n in ("A", "B")] == ["A", "B"]
+
+
+def test_the_monitor_runs_slow_too(tmp_path, task):
+    rep = grade(task, PRACTICE / "attempt_library.py")
+    assert "monitor slow" in rep.checks["roles"].detail
