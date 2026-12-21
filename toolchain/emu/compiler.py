@@ -82,7 +82,7 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
     profiles = [IDLE] + list(desc.profiles)
     lanes = [LaneCfg(la.data.index, None if la.clk is None else la.clk.index, la.cpol, la.cpha,
                      data2=None if la.data2 is None else la.data2.index, ldelay=la.ldelay,
-                     stretch=int(la.stretch))
+                     stretch=int(la.stretch), nrzi=int(la.nrzi), stuff_n=la.stuff_n, d2_comp=int(la.d2_comp))
              for la in desc.lanes]
 
     # ---- pass 1: layout (pcs, labels, spans) ----
@@ -272,6 +272,8 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
         anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
         if kind == "i2c" and (lines[a.index].kind != "od" or lines[b.index].kind != "od"):
             err("S-bus", anchor, "an I2C bus needs OD lines for SDA (a) and SCL (b)")
+        if kind == "se0" and a.index == b.index:
+            err("S-bus", anchor, "an SE0 bus needs two lines: D+ (a) and D- (b)")
         if kind == "i2c" and a.index == b.index:
             err("S-bus", anchor, "an I2C bus needs two lines: SDA (a) and SCL (b)")
         if kind == "i2c" and not any(la.data.index == a.index and la.clk is not None and la.clk.index == b.index
@@ -323,7 +325,10 @@ def _drives(desc, s: Step) -> set[int]:
     """The lines a step may drive: a COND FALL/RISE's, a HOLD's or a RAW SET/REL's line, every
     line of an XFER's lane. (COND START/STOP name no line.)"""
     a = s.args
-    if s.kind in ("cond", "hold", "raw_set", "raw_rel"):
+    if s.kind == "hold":   # on a d2_comp lane's data line, data2 too (isa §4.10)
+        return {a["line"].index} | {la.data2.index for la in desc.lanes
+                                    if la.d2_comp and la.data2 is not None and la.data.index == a["line"].index}
+    if s.kind in ("cond", "raw_set", "raw_rel"):
         return {a["line"].index} if a.get("line") is not None else set()
     if s.kind == "xfer":
         ref = a["lane"]
@@ -348,6 +353,8 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
                 err("S-bus", s, f"COND {a['kind']} needs a bus (bus_kind is NONE)")
                 return
             kind, bus_a, bus_b = desc.bus_cfg[0], desc.bus_cfg[1], desc.bus_cfg[2]
+            if kind == "se0" and a["kind"] == "start":
+                err("S-bus", s, "an SE0 bus has no START: only STOP, the end of packet (isa §4.7)")
             master = lines[(bus_b if kind == "i2c" else bus_a).index]
             if master.owner != _owner(desc, s.owner):
                 err("R1-bus", s, f"COND {a['kind']} is owned by {master.name!r}'s owner, "
@@ -387,7 +394,23 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
             if len(set(used)) != len(used):
                 err("S-lane", s, f"lane {la.name!r} uses one line twice (data, clk and data2 are "
                                  f"distinct lines)")
-        if s.kind == "xfer" and isinstance(ref, LaneRef) and la.data2 is not None:
+        codec = s.kind == "xfer" and isinstance(ref, LaneRef) and (la.nrzi or la.stuff_n or la.d2_comp)
+        if codec:  # isa §4.10, §5 S-lane
+            if clk is not None:
+                err("S-lane", s, f"CODEC lane {la.name!r} has a clock: a CODEC lane is unclocked")
+            if any(lines[x.index].kind != "pp" for x in (la.data, la.data2) if x is not None):
+                err("S-lane", s, f"CODEC lane {la.name!r} on an OD line: CODEC lanes are push-pull")
+            if la.stuff_n == 1:
+                err("S-lane", s, f"CODEC lane {la.name!r} has stuff_n 1, which would stuff after every slot")
+            if la.d2_comp and (la.data2 is None or lines[la.data2.index].owner != ln.owner):
+                err("S-lane", s, f"CODEC lane {la.name!r} has d2_comp: it needs a data2 line with the data "
+                                 f"line's owner")
+            if not la.d2_comp and la.data2 is not None:
+                err("S-lane", s, f"data2 on CODEC lane {la.name!r} needs d2_comp")
+            if s.lead:
+                err("S-lane", s, f"XFER on CODEC lane {la.name!r} in a lead block: nobody follows it there, "
+                                 f"so the engines' line state would part (isa §4.10)")
+        if s.kind == "xfer" and isinstance(ref, LaneRef) and la.data2 is not None and not codec:
             d2 = lines[la.data2.index]
             if clk is None:
                 err("S-lane", s, f"data2 line {d2.name!r} on an unclocked lane (duplex needs a clock)")

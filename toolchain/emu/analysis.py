@@ -202,17 +202,23 @@ def _leaves(ins: Instr, ln: int, lines, lanes):
     unknown (unclocked); a RAW: unknown."""
     if ins.op == Op.COND:
         return 0 if CondKind(unpack_cond(ins.operand)[0]) in (CondKind.FALL, CondKind.START) else 1
-    if ins.op == Op.HOLD:
-        return ins.operand & 1
+    if ins.op == Op.HOLD:   # on a d2_comp lane's data2, the complement (isa §4.10)
+        return ins.operand & 1 if ln == ins.line else 1 - (ins.operand & 1)
     if ins.op == Op.XFER:
         la = lanes[ins.line]
         const = {Src.ZERO: 0, Src.ONES: 1}.get(unpack_xfer(ins.operand)[1])
         if ln == la.clk:
             return la.cpol
+        if _is_codec(la):  # NRZI and stuffing: the last level isn't the last bit (isa §4.10)
+            return None
         if lines[ln].kind == "pp" or const == 1:
             return const
         return (_LG if const == 0 else _LGX) if la.clk is not None else None
     return None
+
+
+def _is_codec(la) -> bool:
+    return bool(la.nrzi or la.stuff_n or la.d2_comp)
 
 
 def _halt_after(instrs: list[Instr], ends, role: Role, apc) -> bool:
@@ -346,6 +352,9 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             line = edge_line(ins)[1] if ins.op == Op.COND else ins.line
             if line is not None:
                 out += [(q, line) for q in ex if does(ins.owner, q)]
+            if ins.op == Op.HOLD:   # a HOLD on a d2_comp lane's data line drives data2 too (isa §4.10)
+                out += [(q, la.data2) for la in lanes if la.d2_comp and la.data == ins.line
+                        and la.data2 is not None for q in ex if does(ins.owner, q)]
         elif ins.op == Op.XFER:
             la = lanes[ins.line]
             out += [(q, la.data) for q in ex if does(ins.owner, q)]
@@ -800,6 +809,11 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             for q in ex:
                 if does(ins.owner, q):
                     st[int(q)][line] = _join(level, st[int(q)][line]) if gone(q, pc, walker) else level
+                    if ins.op == Op.HOLD:   # a d2_comp lane's data2 takes the complement (isa §4.10)
+                        for la in lanes:
+                            if la.d2_comp and la.data == line and la.data2 is not None:
+                                st[int(q)][la.data2] = (_join(1 - level, st[int(q)][la.data2])
+                                                        if gone(q, pc, walker) else 1 - level)
             clock_after(st, line, before, pc)
             # the STOP shuts the gate it opened: for a follower that holds only because T5-watch
             # has it start the COND STOP by the confirm cycle (a later start would reopen it)
@@ -817,6 +831,8 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             for q, dl in drives(pc):
                 if dl == la.clk:
                     v = la.cpol
+                elif _is_codec(la):  # NRZI and stuffing: the last level isn't the last bit (isa §4.10)
+                    v = None
                 elif lines[dl].kind == "pp" or const == 1:
                     v = const
                 elif la.clk is not None:  # the let-go holds the last bit until the next clock edge
@@ -1040,6 +1056,7 @@ class _Step:
     owner: Owner
     prof: Profile
     n: int = 1
+    smax: int = 0  # a CODEC XFER's most slots, data and stuffed (isa §4.10); 0: n, no stuffing
     clocked: bool = False
     clk_owner: Role | None = None
     clk_line: int | None = None
@@ -1053,9 +1070,12 @@ class _Step:
     cpol: int = 0
     stretch_wait: bool = False  # a COND RISE on a stretch lane's clock (never HOLD 1, S-bus): its owner waits
     bus_wait: int = 0  # COND START/STOP: a follower completes bus_confirm + 1 after the edge is seen
+    follow_only: bool = False  # an SE0 COND STOP: every role follows it, its owner too (isa §5 R1-bus)
     ldelay: int = 0
 
     def does(self, r: Role) -> bool:
+        if self.follow_only:
+            return False
         return r != Role.MON and (self.owner == Owner.SHARED or int(self.owner) == int(r))
 
     def is_clk_owner(self, r: Role) -> bool:
@@ -1089,6 +1109,9 @@ def _steps(low: Lowered) -> dict[int, _Step]:
             kw["chk"] = bool(ins.flags & F_CHK)
             lane = img.lanes[ins.line]
             kw["od"] = any(x is not None and img.lines[x].kind == "od" for x in (lane.data, lane.data2))
+            if lane.clk is None and lane.stuff_n >= 2:  # isa §4.10: the most stuffs n bits can need
+                n = kw["n"]
+                kw["smax"] = n + 1 + (n - 1) // (lane.stuff_n - 1)
             if lane.clk is not None:
                 kw.update(clocked=True, cpha=lane.cpha, clk_owner=Role(int(img.lines[lane.clk].owner)), clk_line=lane.clk,
                           ldelay=lane.ldelay, stretch=bool(lane.stretch), cpol=lane.cpol)
@@ -1102,6 +1125,7 @@ def _steps(low: Lowered) -> dict[int, _Step]:
                 kw["od_drivers"] = frozenset(od)
         if ins.op == Op.COND and unpack_cond(ins.operand)[0] in (CondKind.START, CondKind.STOP):
             kw["bus_wait"] = img.bus.confirm_cycles + 1
+            kw["follow_only"] = img.bus.kind == BusKind.SE0
         elif ins.op == Op.COND and ins.line in stretch_clocks:
             # isa §4.3: COND RISE clk waits for the release to be seen
             kw["stretch_wait"] = ins.op == Op.COND and unpack_cond(ins.operand)[0] == CondKind.RISE
@@ -1185,7 +1209,7 @@ def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict
         work = [start]
         while work:
             pc = work.pop()
-            out = {_advance(steps.get(pc), t) for t in state[pc]}
+            out = {u for t in state[pc] for u in _advances(steps.get(pc), t)}
             for s in successors(instrs, pc):
                 cur = state.setdefault(s, set())
                 new = out - cur
@@ -1207,15 +1231,22 @@ def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict
     return state
 
 
-def _advance(s: _Step | None, t: tuple[int, int, int]) -> tuple[int, int, int]:
+def _slots(s: _Step) -> range:
+    """The slot counts an unclocked step can take: n, or for a CODEC XFER with stuffing, n to
+    its most (isa §4.10: every engine counts the same slots from the wire)."""
+    return range(s.n, max(s.n, s.smax) + 1)
+
+
+def _advances(s: _Step | None, t: tuple[int, int, int]) -> set[tuple[int, int, int]]:
+    """The anchor states after step s, one per slot count it can take."""
     if s is None:
-        return t
+        return {t}
     if s.op == Op.COND or s.clocked:
-        return (0, 0, 0)
+        return {(0, 0, 0)}
     a, lo, hi = t
     p = s.prof
-    hi_add = BIG if p.max == INF else s.n * p.max
-    return (a + s.n * p.nom, lo + s.n * p.min, min(BIG, hi + hi_add))
+    return {(a + k * p.nom, lo + k * p.min, min(BIG, hi + (BIG if p.max == INF else k * p.max)))
+            for k in _slots(s)}
 
 
 def check_timing(desc, low: Lowered) -> list[Diagnostic]:
@@ -1263,7 +1294,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
         if s.op == Op.HOLD or (s.op == Op.XFER and not s.clocked):
             P = p.nom
             for a, lo, hi in tuples:
-                dr = drift(ppm, a + s.n * P)
+                dr = drift(ppm, a + max(_slots(s)) * P)
                 if dr + Q + ISSUE >= P // 2:
                     diags.add("T1-sample", pc, f"last sample of slot length {P} at anchor distance {a}: "
                                                f"needs drift {dr} + QUANT {Q} + ISSUE {ISSUE} = {dr + Q + ISSUE} "
@@ -1271,7 +1302,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
         # T2: accumulated windows of CHK unclocked XFER
         if s.op == Op.XFER and not s.clocked and s.chk:
             for a, lo, hi in tuples:
-                for j in range(s.n):
+                for j in range(max(_slots(s))):
                     nominal = a + j * p.nom
                     m = drift(ppm, nominal) + Q
                     wlo, whi = lo + j * p.min, min(BIG, hi + (BIG if p.max == INF else j * p.max))
@@ -1306,8 +1337,9 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
     bus_on = int(low.image.bus.kind) != 0
     if bus_on:  # a bus exit takes any role but the master's out of a step with ABORT, its data owner too
         master_ln = low.image.bus.b if low.image.bus.kind == BusKind.I2C else low.image.bus.a
+        se0 = low.image.bus.kind == BusKind.SE0   # its detector runs in every role (isa §4.7)
         aborting |= {r for s in steps.values() if s.abort for r in ROLES
-                     if r == Role.MON or int(r) != int(low.image.lines[master_ln].owner)}
+                     if se0 or r == Role.MON or int(r) != int(low.image.lines[master_ln].owner)}
     # FZ ops that cost more than U on the way to that step: the timing rules don't time the path
     # from an abort or a bus exit into abort_pc, so its 40-48 cycles could miss the re-sync
     no_fz = [Instr(Op.NOP) if ins.op == Op.FZ else ins for ins in instrs]
@@ -1365,7 +1397,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                                                   f"{confirm}, or it replaces that one's candidate")
             # anchor distance along this edge only (untimed instructions don't move it)
             a_edge = 0 if prev is None else max(
-                (_advance(prev, t)[0] for t in states.get(prev.pc, set())), default=0)
+                (u[0] for t in states.get(prev.pc, set()) for u in _advances(prev, t)), default=0)
             if s.owner_role is None:
                 # a SHARED step: both parties do it. Each drives a HOLD when it starts, so each
                 # starts by ISSUE (T5-overrun); the rest of a SHARED step's checks wait for ARB (open)

@@ -473,8 +473,10 @@ program sees.
   so a slow host can't desync it.
 
 ### 4.10 CODEC lanes **[P]** (USB-LS; Plus, behind a parameter, chip-spec §4)
-Model status: not in the model or the compiler yet (plan C0b, by Dec 31); `image.py` packs the
-fields. A CODEC lane is an unclocked lane (§4.3) with `nrzi`, `stuff_n ≠ 0` or `d2_comp`, on PP
+Model status: in the model and the compiler, with the SE0 detector. The compiler doesn't take the
+T1 credit below yet: it checks a CODEC XFER's samples at its most slots from the anchor, which is
+stricter. After an XFER on a CODEC lane it knows neither line's level (`R2-edge`): with NRZI or
+stuffing the last level isn't the last bit. A CODEC lane is an unclocked lane (§4.3) with `nrzi`, `stuff_n ≠ 0` or `d2_comp`, on PP
 lines. Its XFER times **slots**: each data bit and each stuffed bit takes one slot of `P`. §4.3's
 unclocked rules hold with slot `s` in place of bit `k`: the owner drives slot `s` at the later of
 `tb + s·P` and one cycle after slot `s − 1`; a follower samples it at
@@ -502,7 +504,8 @@ slot count `S`.
   - CAN: no `nrzi`, `stuff_n = 5`.
 - **Decode (every other engine).** In a slot where a stuff is due (`r = stuff_n`), a level `¬lv` is
   dropped (`lv := ¬lv`, `r := 1`); a level `lv` is a **stuff error**: it logs `EDGE(0)` (kind 4,
-  with ABORT a fatal abort), the slot is decoded as a data bit, and `r := 1`. In any other slot,
+  with ABORT a fatal abort), the slot is decoded as a data bit, and `r := 1`. In the stuff slot
+  after the last data bit no bit is left: the error ends the step there. In any other slot,
   the bit is `1` if `L = lv`, else `0` (with `nrzi`), or `L` (without); `lv` and `r` update as on
   encode.
 - **`d2_comp`.** `data2`'s line has the data line's owner. The owner drives `data2` as `¬data` in

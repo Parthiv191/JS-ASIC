@@ -107,13 +107,16 @@ class Engine:
         self._bus_kind = BusKind(bus.kind)
         self._bus_a, self._bus_b, self._confirm = bus.a, bus.b, bus.confirm_cycles
         if self._bus_kind == BusKind.SE0:
-            raise NotImplementedError("the SE0 bus (USB-LS, isa §4.10) is not in the model")
-        if self._bus_kind != BusKind.NONE:
+            self._detects = True   # isa §4.7: for SE0 the detector runs in every role
+        elif self._bus_kind != BusKind.NONE:
             master = self.lines[bus.b if self._bus_kind == BusKind.I2C else bus.a].owner
             self._detects = self.role == Role.MON or int(master) != int(self.role)
         else:
             self._detects = False
         self._cand: tuple[int, int, int] | None = None   # (cycle seen, flag bit, bus_a level)
+        # CODEC lanes (isa §4.10): per lane, the last slot's level and the run at it
+        self._codec = {i: [0, 0] for i, la in enumerate(image.lanes) if la.nrzi or la.stuff_n or la.d2_comp}
+        self._codec_reset()
         self.start_e = self.stop_e = 0
         self.bus_events: list[tuple[int, str]] = []     # (cycle confirmed, START/STOP)
         self._step: Instr | None = None                   # the timed step a bus flag may exit
@@ -203,17 +206,26 @@ class Engine:
         visible from the next cycle. A new candidate replaces the old; a failed confirm drops it.
         True when it confirmed one this cycle."""
         a, b, i2c = self._bus_a, self._bus_b, self._bus_kind == BusKind.I2C
+        se0 = self._bus_kind == BusKind.SE0
         confirmed = False
         # the pending candidate first: a new edge in its confirm cycle doesn't undo a full window
         if self._cand is not None and self.now > self._cand[0]:
-            holds = self.inp[b] == 1 if i2c else self.inp[a] == self._cand[2]
+            if se0:
+                holds = self.inp[a] == 0 and self.inp[b] == 0
+            else:
+                holds = self.inp[b] == 1 if i2c else self.inp[a] == self._cand[2]
             if not holds:
                 self._cand = None
             elif self.now >= self._cand[0] + self._confirm:
                 confirmed = self._confirm_candidate()
-        new = (self.edge(a) and self.inp[b] == 1 and self.prev_inp[b] == 1) if i2c else self.edge(a)
+        if se0:  # both lines 0 in their first cycle: an end of packet, STOP (isa §4.7)
+            new = (self.inp[a] == 0 and self.inp[b] == 0
+                   and not (self.prev_inp[a] == 0 and self.prev_inp[b] == 0))
+        else:
+            new = (self.edge(a) and self.inp[b] == 1 and self.prev_inp[b] == 1) if i2c else self.edge(a)
         if new:
-            self._cand = (self.now, START_BIT if self.inp[a] == 0 else STOP_BIT, self.inp[a])
+            bit = STOP_BIT if se0 or self.inp[a] == 1 else START_BIT
+            self._cand = (self.now, bit, self.inp[a])
             if self._confirm == 0:
                 confirmed = self._confirm_candidate() or confirmed
         return confirmed
@@ -248,6 +260,7 @@ class Engine:
             if ln.kind == "od":
                 self.drv[i] = None
         self._close_gates()
+        self._codec_reset()
         self.tb = self.now
         self._reanchor(self.now)
         self.pc = self.image.abort_pc
@@ -323,6 +336,9 @@ class Engine:
             self.drv[line] = 0 if value == 0 else None
 
     def does(self, ins: Instr) -> bool:
+        if (ins.op == Op.COND and self._bus_kind == BusKind.SE0
+                and unpack_cond(ins.operand)[0] in (CondKind.START, CondKind.STOP)):
+            return False   # isa §5 R1-bus: follow-only on SE0, its owner too
         return self.role != Role.MON and (ins.owner == Owner.SHARED or int(ins.owner) == int(self.role))
 
     def _step_start(self, ins: Instr, rebase: bool = True) -> None:
@@ -451,6 +467,7 @@ class Engine:
             if ln.kind == "od":
                 self.drv[i] = None
         self._close_gates()
+        self._codec_reset()
         self.tb = self.now
         self._reanchor(self.now)
         self.pc = self.image.abort_pc
@@ -637,7 +654,14 @@ class Engine:
         yield
 
     # ------------------------------------------------------------------ timed steps (isa-v0 §4.1-4.3)
+    def _codec_reset(self) -> None:
+        """isa §4.10: every CODEC lane's level to its data line's idle level (J), its run to 0, at
+        RUN, any COND, an abort and a bus exit."""
+        for i, st in self._codec.items():
+            st[:] = [self.lines[self.image.lanes[i].data].idle, 0]
+
     def _op_cond(self, ins: Instr) -> Gen:
+        self._codec_reset()
         p = self.image.profiles[ins.prof]
         kind, meas, rd = unpack_cond(ins.operand)
         bus = kind in (CondKind.START, CondKind.STOP)
@@ -745,12 +769,20 @@ class Engine:
         p = self.image.profiles[ins.prof]
         level = ins.operand & 1
         self._step_start(ins)
+        # isa §4.10: a HOLD on a CODEC lane's data line sets its level, in every engine
+        codec = [self.image.lanes[i] for i in self._codec if self.image.lanes[i].data == ins.line]
+        for i in self._codec:
+            if self.image.lanes[i].data == ins.line:
+                self._codec[i][:] = [level, 0]
         planned = self.tb
         if self.does(ins):
             yield from self.wait_until(planned)
             if ins.prof != 0:  # IDLE steps never overrun
                 self._late(planned, slot0=True)
             self.drive(ins.line, level)
+            for la in codec:  # d2_comp: data2 is driven as the complement during the HOLD too
+                if la.d2_comp:
+                    self.drive(la.data2, 1 - level)
             self.tb = planned + p.nom
             self._accumulate(p, 1)
             self._record(ins, "do", level)
@@ -784,6 +816,9 @@ class Engine:
             yield from self._xfer_clocked(ins, p, lane, n, src, dst, msb)
             return
         self._step_start(ins)
+        if ins.line in self._codec:
+            yield from self._xfer_codec(ins, p, lane, n, src, dst, msb)
+            return
         line, P, mask = lane.data, p.nom, (1 << n) - 1
 
         def pos(k: int) -> int:  # value bit carried by wire slot k
@@ -876,6 +911,132 @@ class Engine:
         if dst >= Dst.R0:
             self.regs[reg_of(dst)] = v & REG_MASK
         self._accumulate(p, n)
+        self._record(ins, mode, v)
+        self.pc += 1
+        yield
+
+    def _xfer_src(self, src: Src, mask: int) -> Gen:
+        """The owner's value for an unclocked XFER: an empty src = FIFO waits for a word, checking
+        every cycle, then re-bases (isa §4.3). Returns it through StopIteration."""
+        if src == Src.FIFO:
+            if not self.tx:
+                self.host_wait = True
+                while not self.tx:
+                    self.idle = True
+                    yield
+                self.host_wait = False
+                self.tb = max(self.tb, self.now)
+                self.host_waits.append(self.now)
+            v = self.tx.popleft()
+        elif src == Src.ZERO:
+            v = 0
+        elif src == Src.ONES:
+            v = mask
+        elif src == Src.FZ:
+            v = self._fz_byte()
+        else:
+            v = self.regs[reg_of(src)]
+        return v & mask
+
+    def _xfer_codec(self, ins: Instr, p, lane, n: int, src: Src, dst: Dst, msb: bool) -> Gen:
+        """An XFER on a CODEC lane (isa §4.10): it times slots, data bits and stuffed bits alike;
+        NRZI and stuffing work on line levels, from the lane's state, which persists."""
+        line, P, mask = lane.data, p.nom, (1 << n) - 1
+        st = self._codec[ins.line]
+        stuff_n = lane.stuff_n
+
+        def pos(k: int) -> int:
+            return n - 1 - k if msb else k
+
+        if self.does(ins):
+            v = yield from self._xfer_src(src, mask)
+            slots = []  # the line level of each slot
+            lv, r = st
+            for k in range(n):
+                b = v >> pos(k) & 1
+                level = (lv if b else 1 - lv) if lane.nrzi else b
+                r = r + 1 if level == lv else 1
+                lv = level
+                slots.append(level)
+                if stuff_n and r == stuff_n:  # a stuffed slot at the other level
+                    lv, r = 1 - lv, 1
+                    slots.append(lv)
+            st[:] = [lv, r]
+            base = self.tb
+            for s_, level in enumerate(slots):
+                planned = base + s_ * P
+                yield from self.wait_until(planned)
+                self._late(planned, slot0=s_ == 0)
+                self.drive(line, level)
+                if lane.d2_comp:
+                    self.drive(lane.data2, 1 - level)
+                if s_ < len(slots) - 1:
+                    yield
+            self.tb = base + len(slots) * P
+            S, mode = len(slots), "do"
+        else:
+            _, acc_lo, acc_hi = self.acc
+            a, aslot, v, k, slot = self.tb, 0, 0, 0, 0
+            fresh = True
+            while True:
+                if fresh and self.edge(line):
+                    # an edge seen before the sample of slot `slot` sits at boundary `slot`
+                    e = self.now - EDGE_LAT
+                    m = e - self.anchor
+                    lo = acc_lo + slot * p.min - QUANT
+                    hi = min(BIG, acc_hi + (BIG if p.max == INF else slot * p.max)) + QUANT
+                    inside = lo <= m <= hi
+                    if ins.flags & F_CHK and not inside:
+                        self.log("EDGE", measured=m, lo=lo, hi=hi)
+                        if ins.flags & F_ABORT:
+                            self._abort()
+                            yield
+                            return
+                    if ins.flags & F_RESYNC and inside:
+                        a, aslot = e, slot
+                fresh = False
+                at = a + (slot - aslot) * P + P // 2 + EDGE_LAT
+                if self.now >= at:
+                    if self.now > at:
+                        self.log("OVERRUN", measured=self.now - at)
+                    self.samples.append(Sample(self.pc, line, self.now, P))
+                    level = self.inp[line]
+                    lv, r = st
+                    slot += 1
+                    if stuff_n and r == stuff_n:  # a stuff is due here
+                        if level != lv:
+                            st[:] = [level, 1]   # dropped
+                            if k == n:
+                                break
+                            yield
+                            fresh = True
+                            continue
+                        self.log("EDGE", measured=0)   # a stuff error (isa §4.10)
+                        if ins.flags & F_ABORT:
+                            self._abort()
+                            yield
+                            return
+                        if k == n:   # the stuff after the last data bit: no bit left, the step ends
+                            st[:] = [level, 1]
+                            break
+                        b, r = (1 if lane.nrzi else level), 1
+                    else:
+                        b = (1 if level == lv else 0) if lane.nrzi else level
+                        r = r + 1 if level == lv else 1
+                    st[:] = [level, r]
+                    v |= b << pos(k)
+                    k += 1
+                    if k == n and not (stuff_n and st[1] == stuff_n):
+                        break
+                yield
+                fresh = True
+            self.tb = a + (slot - aslot) * P
+            S, mode = slot, "follow"
+            if dst == Dst.FIFO:
+                self._push_rx(v)
+        if dst >= Dst.R0:
+            self.regs[reg_of(dst)] = v & REG_MASK
+        self._accumulate(p, S)
         self._record(ins, mode, v)
         self.pc += 1
         yield
