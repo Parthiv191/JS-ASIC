@@ -472,18 +472,59 @@ program sees.
   sends ONES and logs UNDERRUN. Guidance: a target should use `src = FIFO`, not POP + register,
   so a slow host can't desync it.
 
-### 4.10 CODEC lanes **[P]** (USB-LS; stretch tier, built only if feasible)
-- `nrzi`: a 0 is a transition, a 1 is none.
-- `stuff_n`: after N identical bits, a stuffed opposite bit is sent (or removed on receive).
-  Stuffed bits take their own bit slot and extend `tb`.
-- `d2_comp`: `data2` is driven as the complement of `data`, and `data2` is allowed on an
-  unclocked CODEC lane.
-- The NRZI level and the stuff count persist across XFERs. They reset to the line's idle level
-  (J) at a COND or an abort.
-- On receive, `data2` is ignored except by the SE0 detector.
-- A receive stuff error logs EDGE (kind 4).
-- T1 credit: on a CODEC lane, RESYNC counts as an anchor every `stuff_n + 1` bits
-  (`A ≤ (stuff_n + 1)·P`), because stuffing guarantees an edge that often.
+### 4.10 CODEC lanes **[P]** (USB-LS; Plus, behind a parameter, chip-spec §4)
+Model status: not in the model or the compiler yet (plan C0b, by Dec 31); `image.py` packs the
+fields. A CODEC lane is an unclocked lane (§4.3) with `nrzi`, `stuff_n ≠ 0` or `d2_comp`, on PP
+lines. Its XFER times **slots**: each data bit and each stuffed bit takes one slot of `P`. §4.3's
+unclocked rules hold with slot `s` in place of bit `k`: the owner drives slot `s` at the later of
+`tb + s·P` and one cycle after slot `s − 1`; a follower samples it at
+`a + (s − as)·P + P//2 + EDGE_LAT`; CHK windows and RESYNC count slots; every sampled slot, a
+stuffed one too, pulses `tr_sample` (architecture §5); and at completion `tb` moves by the step's
+slot count `S`.
+
+- **Data bits.** Data bit `k` is the `k`-th slot that isn't stuffed. Its value is `value >> k`, or
+  `value >> (n−1−k)` with `msb` (§4.3), and a follower puts it at the same index of `dst`.
+- **Line state.** Each engine keeps, per CODEC lane, the last slot's level `lv` and the run `r`
+  (slots in a row at `lv`, never more than `stuff_n`). Both persist across XFERs, so every engine
+  runs every XFER on the lane (none lies in a lead block, `S-lane`). Every CODEC
+  lane resets to `lv :=` its data line's idle level (J), `r := 0` at RUN, at any COND, at an abort
+  and at a bus exit; a HOLD on the lane's data line sets `lv :=` the held level, `r := 0`.
+- **Encode (the owner).** Data bit `b` becomes level `L`: with `nrzi`, `L = lv` for a 1 and `¬lv`
+  for a 0 (a 0 is a transition); without it, `L = b`. Then `r := r + 1` if `L = lv`, else
+  `r := 1`; and `lv := L`. The owner's slots come from its encode alone; its readback fills `dst`
+  (on PP lines it equals `src`).
+- **Stuffing** (`stuff_n ≥ 2`). When `r` reaches `stuff_n`, the next slot is a stuffed slot at
+  `¬lv` (then `lv := ¬lv`, `r := 1`). A stuff due after the step's last data bit is sent in that
+  step, so `S = n +` its stuffed slots, and a step starts with `r < stuff_n`. Stuffing counts line
+  levels, so one rule serves both:
+  - USB-LS: `nrzi`, `stuff_n = 7` (six 1s after a transition are seven slots at one level; the
+    SYNC's last 1 counts, as USB has it);
+  - CAN: no `nrzi`, `stuff_n = 5`.
+- **Decode (every other engine).** In a slot where a stuff is due (`r = stuff_n`), a level `¬lv` is
+  dropped (`lv := ¬lv`, `r := 1`); a level `lv` is a **stuff error**: it logs `EDGE(0)` (kind 4,
+  with ABORT a fatal abort), the slot is decoded as a data bit, and `r := 1`. In any other slot,
+  the bit is `1` if `L = lv`, else `0` (with `nrzi`), or `L` (without); `lv` and `r` update as on
+  encode.
+- **`d2_comp`.** `data2`'s line has the data line's owner. The owner drives `data2` as `¬data` in
+  every slot and during a HOLD on the data line; both keep their last level after the step.
+  Followers ignore `data2`; only the SE0 detector reads it (§4.7).
+- **T1 credit.** With stuffing, no `stuff_n + 1` slots in a row of one step share a level, so the
+  line changes level at a slot boundary inside any such run. On an XFER with RESYNC, slot
+  `k ≥ stuff_n` is checked with `min(A + (k+1)·P, (stuff_n+1)·P)` in place of `A + (k+1)·P`
+  (T1-sample), and with `n > stuff_n` the step leaves `A = min(A + S·P, stuff_n·P)`. Earlier slots
+  get no credit: after a reset, slot 0 can match the idle level with no edge before it.
+- **Slot count.** `S` depends on the data, but every engine counts the same slots from the wire.
+  With stuffing, the compiler checks every `S` from `n` to `n + 1 + (n − 1) // (stuff_n − 1)`, the
+  most stuffs `n` data bits can need from `r < stuff_n`.
+- **Users.**
+  - A USB-LS sniffer: `data` = D+ and `data2` = D− with `d2_comp`, idle 0 (J). The start of packet
+    is D+ rising, and an SE0 (end of packet, keep-alive) makes no edge on D+, so a COND RISE waits
+    for the next packet. With `data` = D− an SE0 would look like a start of packet.
+  - v1 sniffs only. A device answering needs SE0 sent (both lines low at once), which no step
+    does yet (open).
+  - CAN: sniffing works through a transceiver's RXD. A node's arbitration and ACK need one
+    wired-AND line, which CODEC lanes (PP only) don't support, and CAN's fixed-form tail (CRC
+    delimiter, ACK, end of frame) goes on a second, unstuffed lane on the same line.
 
 ## 5. Well-formedness rules (compiler)
 
@@ -500,7 +541,7 @@ program sees.
 | `R3-raw-drive` | `RAW SET/REL` only in a role block without MON; on a PP line, also only if the block's mask ⊆ {line owner} |
 | `R3-escape` | No branch into a role block from outside. A branch out of a role block may go only to its exit, or from a lead block to `abort_pc` (the `abort_to` target, under `R3-lead`). `abort_pc` is not inside a block body. |
 | `R3-fz` | `FZ` only in a block for exactly one party, the same party everywhere; that party sends in every `XFER src = FZ` (its owner, or a duplex lane's data2 owner) |
-| `S-*` | Names resolve (`S-label`); fields in range and program ≤ 512 (`S-range`); no role's path runs past the last word, by falling through it or by skipping a role block at the end, and the program isn't empty (`S-end`: the chip has no program length and would run what the SRAM holds next; the model halts there); tables fit the chip's sizes (`S-table`); `data2` only on a clocked lane (or a CODEC lane with `d2_comp`); duplex `n ≤ 8`; a clocked lane's clock line idles at `cpol` (an OD clock rests released, so at 1), and its `data`, `clk` and `data2` are distinct lines (`S-lane`); CRC config valid; unclocked ABORT only with CHK or an active bus (`S-flags`); immediate shift < 16; `PROF` p = 7; `RAW DELAY` 1 ≤ n ≤ 4095; `BR ROLE` mask ≠ 0; `gated` only on PP lines with idle 1, and not on a line the SELECT master owns (`S-line`) |
+| `S-*` | Names resolve (`S-label`); fields in range and program ≤ 512 (`S-range`); no role's path runs past the last word, by falling through it or by skipping a role block at the end, and the program isn't empty (`S-end`: the chip has no program length and would run what the SRAM holds next; the model halts there); tables fit the chip's sizes (`S-table`); `data2` only on a clocked lane (or a CODEC lane with `d2_comp`); a CODEC lane is unclocked, on PP lines, with `stuff_n ≠ 1` (`stuff_n` 1 would stuff after every slot), with `d2_comp` its `data2` line has the data line's owner, and no XFER on it lies in a lead block (nobody follows it there, so the engines' line state would part, §4.10); duplex `n ≤ 8`; a clocked lane's clock line idles at `cpol` (an OD clock rests released, so at 1), and its `data`, `clk` and `data2` are distinct lines (`S-lane`); CRC config valid; unclocked ABORT only with CHK or an active bus (`S-flags`); immediate shift < 16; `PROF` p = 7; `RAW DELAY` 1 ≤ n ≤ 4095; `BR ROLE` mask ≠ 0; `gated` only on PP lines with idle 1, and not on a line the SELECT master owns (`S-line`) |
 | `S-bus` | I2C: `bus_a` and `bus_b` are two OD lines, used with a cpol 1, cpha 1 lane on (`bus_a`, `bus_b`). The master line (I2C `bus_b`, SELECT `bus_a`) has a party owner: only its owner runs no detector. SELECT: `bus_a` is a PP line idling at 1 (CS is active low; an idle-0 CS would fall at start-up, a START no COND START made). COND START/STOP need `bus_kind ≠ NONE` and line field 0. `stretch` needs an OD `clk`, and its clock is released with COND RISE, not HOLD 1. |
 
 ## 6. Timing rules (compiler)
