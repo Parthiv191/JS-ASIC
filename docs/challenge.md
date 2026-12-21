@@ -4,7 +4,7 @@ Owner: supervisor role. Maps every requirement in the brief and every Tiny Tapeo
 submission rule to where the repo meets it. Re-checked against `main` weekly.
 
 Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted Sep 10, 2026;
-"Update November 9th" read on 2026-11-10; re-checked 2026-12-10: no newer update and no submission form yet). Status: **Met**, **Partial**, **Not yet**, **Open**
+"Update November 9th" read on 2026-11-10; re-checked 2026-12-20: no newer update and no submission form yet). Status: **Met**, **Partial**, **Not yet**, **Open**
 (a question to ask).
 
 ## 1. Facts from the brief
@@ -32,15 +32,15 @@ Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted S
 |---|---|---|---|
 | R1 | Open-source, general-purpose protocol emulator | timing-engine ISA, no fixed protocol logic (chip-spec §1); Apache 2.0 `LICENSE` | Met: both engines on `main` with every Core feature (#48–#51, #91, #92); the Novel fuzz unit too (#100) |
 | R2 | Reprogrammable after fabrication | programs load over host SPI into the program SRAM (architecture §4); standalone boot from flash is Plus | Met: the host loads the program SRAM and tables over SPI (`host/`, #46), on the FPGA 100 times in a row; standalone boot (Plus) not built |
-| R3 | UART, SPI, I2C | all three in every role (chip-spec §5) | Met in simulation, partly on the FPGA: every role at RTL, a subset at gate level (#25, #53, #56, #115); on the board both ways under LOOPBACK (F2, #46). Against real devices: M2, Dec 13 |
-| R4 | Stretch: low-speed USB, 10 Mbit Ethernet | USB-LS sniffer is Stretch (chip-spec §4); Ethernet not planned | Not planned: USB-LS is Stretch and isn't built; Ethernet out of scope |
+| R3 | UART, SPI, I2C | all three in every role (chip-spec §5) | Met in simulation, partly on the FPGA: every role at RTL, a subset at gate level (#25, #53, #56, #115); on the board both ways under LOOPBACK (F2, #46). Against a microcontroller (M2, 12-15): UART both ways, SPI both roles, the monitor on UART and SPI, 100 in a row; I2C waived on the board (no level shifter) |
+| R4 | Stretch: low-speed USB, 10 Mbit Ethernet | USB-LS sniffer is Stretch (chip-spec §4); Ethernet not planned | Not yet: USB-LS is Stretch; its CODEC lane (isa §4.10) and the CRC unit are proposed for this round (plan §7 C1, C2). 10BASE-T at 40 MHz is out of reach (a 10 Mbit/s half-bit is 2 clk) |
 | R5 | Controller and target roles (a plus) | role switching: one description, every role | Met: every library protocol runs as controller, target and monitor from one description (#109, #115) |
 | R6 | IHP 130 nm CMOS5L through the TT IHP Verilog template | decisions 11-02; CI on the CMOS5L template | Met |
 | R7 | At most 8x4 tiles | `info.yaml` `tiles: "8x4"` | Met |
 | R8 | Program loading is part of the design; any documented host | host SPI (architecture §4); host software in `host/` | Met: `host/emu_host.py` (driver) and `host/bringup.py` (#46), from a PC through the FPGA bridge; a port to the demo board's RP2350 is optional |
 | R9 | Use `rst_n`; state is lost when deselected, so programs reload | reset sync and safe reset (architecture §2) | Met in the RTL (#11); programs reload after reset through the host |
 | R10 | Software side: assembler or toolchain plus example programs | `toolchain/` (compiler, model); `toolchain/emu/protocols/` | Met: the compiler and model (`toolchain/`) and 11 protocols in `toolchain/emu/protocols/` (#42, #73, #103, #109) |
-| R11 | Public repo with RTL, tests and a passing GDS and precheck from the TT flow | CI `gds.yaml` (harden, precheck, `gl_test`) | Met: gds, precheck, `gl_test` and gate-level co-sim pass on `main` (0c490e8, 12-10) |
+| R11 | Public repo with RTL, tests and a passing GDS and precheck from the TT flow | CI `gds.yaml` (harden, precheck, `gl_test`) | Met: gds, precheck, `gl_test` and gate-level co-sim pass on every `main` commit (83f09f4, 12-20) |
 | R12 | Architecture and ISA documentation | `docs/design/architecture.md`, `isa.md` | Met (kept current by verification) |
 | R13 | Verification write-up | `docs/design/verification.md`; `docs/writeup.md` | Partial: `design/verification.md` has 11 layers and the 89 bugs they caught (#104); `writeup.md` §6 drafted (12-10) |
 | R14 | Describe AI use in the write-up | `decisions.md` "Claude (delegated)" rows; `docs/writeup.md` | Partial: `writeup.md` §8 drafted (12-10); finished at freeze |
@@ -61,7 +61,7 @@ Brief: https://blog.janestreet.com/protocol-emulator-asic-competition/ (posted S
 | Demo board I/O is 3.3 V; external parts go on a Pmod | architecture §8 | Partial: no on-chip pull-ups or pull-downs (TT, 11-21); the rest of architecture §8 "Verify against the TT demo-board docs" still to check |
 | IHP SRAM macros allowed, several, if they fit and pass precheck | 2 × `RM_IHPSG13_1P_512x32` (architecture §3) | Met: both macros at 8x4 in every passing gds run (architecture §9) |
 | Precheck clean | CI `gds.yaml` | Met on every passing gds run |
-| Flow: "use the latest ttihp27a release" of TT's action (FAQ, on the custom GDS route) | CI pins tt-gds-action `df73a1e7` (11-24) | **Behind (12-10):** the `ttihp27a` tag is 4 commits ahead (12-03 to 12-08: an IHP PDK and LibreLane bump, LibreLane 3.1.0rc1 for CMOS5L). Moving needs a full harden (plan A22) |
+| Flow: "use the latest ttihp27a release" of TT's action (FAQ, on the custom GDS route) | CI pins tt-gds-action `df73a1e7` (11-24) | **Behind, fix in review (12-20):** the `ttihp27a` tag is 4 commits ahead (LibreLane 3.1.0rc1, PDK e73adb40). #171 moves CI onto it and is green; tt-support-tools is already the shuttle's own (#170) |
 | Timing at `clock_hz` (40 MHz) | sign-off clock 40 MHz (verification, 11-11, #45); both corners reported in every hardware PR | Met: slow corner +4.09 ns at 25 ns, fast hold +0.10 ns, with everything on (#108) |
 | Open-source license: **Apache 2.0 is required** for TT designs (11-21) | `LICENSE` (Apache 2.0), `NOTICE` (our copyright and the third-party files); every file in the repo is Apache-2.0 (§6) | Met |
 

@@ -22,8 +22,8 @@ owner-labelled description. The same program runs in any role: controller, targe
   and tables over SPI, starts the engines and moves data through the FIFOs.
 - **Learning bus fuzzer** on engine 0: it mutates the bytes the chip sends and keeps the inputs
   that make the device respond in a new way (reply, ACK, timing). Its corpus and coverage bitmap
-  live in the second SRAM. (Novel tier: if the Dec 15 gate disables it, the host runs the same
-  algorithm over SPI.)
+  live in the second SRAM. The Dec 15 gate kept it in the build; a `FUZZ` parameter of 0 builds
+  the chip without it, and the host then runs the same algorithm over SPI.
 - **Capture log:** timestamped records of one engine's bus events, read back by the host.
 - **Debug:** TESTMODE pad test, LOOPBACK (the two engines talk on-chip), GPIO override, DBG_HALT
   and register readback.
