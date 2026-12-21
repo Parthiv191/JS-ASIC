@@ -11,12 +11,12 @@ license = { text = "Apache-2.0" }
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "hypothesis>=6.100"]
+dev = ["pytest>=8", "hypothesis>=6.100", "pytest-xdist>=3.5"]
 
 [tool.setuptools.packages.find]
 include = ["emu*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--color=no -q"
+addopts = "--color=no -q -n auto"  # parallel: tests/conftest.py picks the worker count
 filterwarnings = ["error::emu.compiler.CompileWarning"]
