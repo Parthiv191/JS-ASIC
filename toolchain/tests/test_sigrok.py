@@ -209,3 +209,29 @@ def test_rc5(protocol):
         want += ([f"CMD[6]#: {1 - (c >> 6)}"] if protocol == "extended" else []) + [
             f"Togglebit: {tg}", f"Address: {a}", f"Command: {c}"]
     assert [g.split(" (")[0] for g in got] == want
+# ---------------------------------------------------------------- SWD
+SWD_DP = {("R", 0x0): "IDCODE", ("R", 0x4): "R CTRL/STAT", ("R", 0x8): "RESEND", ("R", 0xC): "RDBUFF",
+          ("W", 0x0): "W ABORT", ("W", 0x4): "W CTRL/STAT", ("W", 0x8): "W SELECT", ("W", 0xC): "W RESERVED"}
+
+
+@pytest.mark.parametrize("op", ["read", "write"])
+def test_swd(op):
+    """At 1 MHz: the line reset, the JTAG-to-SWD switch and a second line reset, then DP and AP
+    accesses, each named from the request the host sent (ADIv5's DP registers), ACK OK and the
+    data: the target's value for a read, the host's words for a write. A bad parity would come out
+    as an extra annotation. The SELECT write keeps CTRLSEL 0, so the names stay the bank 0 ones.
+    8 idle cycles: after a read sigrok takes the turnaround's 1 as a request bit and finds the
+    request by its pattern, so with some idle counts a request can match a few bits early (with
+    2, one to 0x8 after a read: the turnaround, the two 0s and its first five bits look like a
+    request); with 7 or more none can."""
+    from emu.protocols.swd import request
+    rw = "R" if op == "read" else "W"
+    value = 0x2BA01477
+    acc = [(0, 0x0, 0x1234, 0xABCD), (1, 0xC, 0x0000, 0x0000), (1, 0x4, 0xFFFF, 0xFFFF), (0, 0x8, 0x00F0, 0x0F00)]
+    host = [w for ap, a, lo, hi in acc for w in [request(ap, int(op == "read"), a)] + ([lo, hi] if op == "write" else [])]
+    t = run("swd", {"host": host}, op=op, value=value, idle=8)
+    want = ["LINERESET", "JTAG->SWD", "LINERESET"]
+    for ap, a, lo, hi in acc:
+        name = f"{rw} AP{a:x}" if ap else SWD_DP[rw, a]
+        want += [name, "OK", f"0x{(value if op == 'read' else hi << 16 | lo):08x}"]
+    assert decode(t, ["swd:swclk=swclk:swdio=swdio"], "swd=reset:enable:read:write:ack:data:parity") == want

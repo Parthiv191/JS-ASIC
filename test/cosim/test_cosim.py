@@ -28,6 +28,7 @@ from emu.protocols.mdio import read_header, write_header
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
 from emu.protocols.rc5 import word as rc5_word
+from emu.protocols.swd import DEFAULT_IDCODE as SWD_IDCODE, request as swd_request
 from emu.protocols.lin import expect as lin_expect
 from emu.protocols.uart import wire_word
 from emu.protocols.wiegand import frame_words as wiegand_frame_words
@@ -1148,6 +1149,27 @@ async def test_rc5_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: RC5_WORDS}, max_ticks=200_000)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else RC5_WORDS) and et.tx_left == 0 and not et.events
+SWD_BAD = swd_request(1, 1, 0x4) ^ 0x20     # parity flipped: the target doesn't answer
+SWD_HOST = {"read": [swd_request(0, 1, 0x0), SWD_BAD],   # 8 RX words: RX_DEPTH
+            "write": [swd_request(0, 0, 0x8), 0xBEEF, 0x1234]}
+
+
+@cocotb.test()
+@cocotb.parametrize(op=["read", "write"], role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_swd_protocol(dut, op, role):
+    """The library SWD (emu/protocols/swd.py) at a 1 MHz SWCLK, as host, target and mon, against
+    peers 2% slow: the line reset and JTAG-to-SWD switch, then a read the target answers with
+    its IDCODE and a request with a bad parity it doesn't answer, or one write; each party checks
+    the request and data parity, the turnarounds release SWDIO (open drain), and every role
+    pushes request, data halves and ACK per packet."""
+    img = compile_desc(get("swd").build(op=op))
+    rep = model(img, role, (49, 50), host={Role.P0: SWD_HOST[op]}, max_ticks=100_000)
+    if op == "read":     # the bad request: ACK as read 7 (none), data all 1s, parity error (8)
+        want = [SWD_HOST[op][0], SWD_IDCODE & 0xFFFF, SWD_IDCODE >> 16, 1, SWD_BAD, 0xFFFF, 0xFFFF, 7 | 8]
+    else:
+        want = SWD_HOST[op] + [1]
+    et = rep.trace.engines[0]
+    assert et.rx == want and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 
