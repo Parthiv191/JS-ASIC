@@ -27,8 +27,8 @@ under an `ifdef` naming FORMAL.
 
 Each mutant runs the stages in order and stops at the first that fails (STAGES: the fast directed
 co-sim tests, the protocol and random ones, the library protocols, the FZ programs and the two
-engines together, which between them are the whole co-sim module but `test_time_clamp`, which runs
-only with COSIM_SLOW=1, then devOps's RTL tests; `formal` runs formal/'s proofs and bounded
+engines together, which between them are the whole co-sim module but `test_time_clamp` and
+`test_window_at_the_clamp`, which run only with COSIM_SLOW=1, then devOps's RTL tests; `formal` runs formal/'s proofs and bounded
 checks that read the target, FORMAL, with sby from `--formal-tools`). A stage whose simulator
 dies with no results is a crash, not a kill (most likely the machine, such as a worker out of
 memory), and `--resume` runs those again; cocotb's random seed is fixed (COCOTB_RANDOM_SEED, 1
@@ -387,7 +387,7 @@ _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|random_pr
               r"no_invariant_fired)\b")
 _LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"
             r"uart_protocol|uart_parity_protocol|lin_protocol|dmx512_\w+|onewire_\w+|mdio_\w+|jtag_\w+|"
-            r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|no_invariant_fired)\b")
+            r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|window_at_the_clamp|no_invariant_fired)\b")
 _FZ = r"test_cosim\.test_(random_fz_program|fz_auto_tokens|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
 _BOTH = r"test_cosim\.test_(both_engines|random_program_both_engines|no_invariant_fired)\b"
 STAGES = {  # name: (directory under the repo, filter); each runs if the stages before it passed
