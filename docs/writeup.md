@@ -108,8 +108,10 @@ feedback, as designed.
 A design flaw the model caught early: a 16-bit LFSR with one step per draw replays the same
 ~5,200 mutations and can't learn, so the unit uses a 32-bit LFSR with 16 steps per draw.
 
-*To come:* the Dec 15 gate's ruling (on-chip, or the host-driven fallback), and a run against a
-real device on the FPGA.
+The Dec 15 gate kept the unit on the chip (decisions 12-15). Since then a fourth-round seed pick
+(ring4, #139) reaches every planted finding in about half the iterations. *To come:* the campaign
+against real microcontroller firmware on the FPGA (`campaign-external`, #130), with a finding
+replayed in capture mode.
 
 ## 6. Verification
 
@@ -184,8 +186,8 @@ access) and for the fresh-context reviews.
 | Milestone | Result |
 |---|---|
 | M1, first end-to-end chip (Nov 29) | met late, on 12-05: an engine, host SPI and SRAM run UART; hardened, precheck and gate level clean; co-sim passes at gate level on `main`'s netlist (133 of 134) |
-| M2, Core on the FPGA (Dec 13) | in progress: layers 2–6, LOOPBACK (15 cases both ways, 100 in a row) and 1,000 random programs pass on the Basys 3; the device rows (real UART, I2C, SPI peers) are next |
-| Dec 15 gate | *to come* |
+| M2, Core on the FPGA (Dec 13) | met on 12-15, two days late, on a bitstream built from `main`: with an Arduino Mega as the device, UART both ways, SPI as controller and target, the monitor on UART and SPI, and pulse widths to the clock, each 100 times in a row. The I2C rows were waived for want of a 5 V to 3.3 V shifter; I2C stays covered by co-sim in every role, at RTL and gate level |
+| Dec 15 gate | passed: Core on the FPGA, and learning beats the baseline (5/5 against 0/5 on each planted behaviour). The fuzz unit stays in the submitted build |
 | Improvement rounds, final tag | *to come* |
 
 ## 10. Limits
