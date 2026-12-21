@@ -190,3 +190,22 @@ def test_nec():
     t = run("nec", {"tx": [0x04, 0x08, 0, REPEAT]}, max_ticks=8_000_000)
     got = decode(t, ["ir_nec:ir=ir"], "ir_nec=addr:addr-inv:cmd:cmd-inv:repeat-code:warning")
     assert got == ["Address: 0x04", "Address#: 0xFB", "Command: 0x08", "Command#: 0xF7", "Repeat code"]
+
+
+# ---------------------------------------------------------------- RC-5 IR
+@pytest.mark.parametrize("protocol", ["standard", "extended"])
+def test_rc5(protocol):
+    """At RC-5's own 889 µs half-bit, two frames with each toggle, all-ones and all-zero fields, and
+    for extended RC-5 commands past 63 (bit 6 goes out as S2 inverted, ERR in the word). Fields
+    from the words sent (rc5.fields); sigrok names each address and command after a dash."""
+    from emu.protocols.rc5 import fields, word
+    cmds = [(31, 127, 1), (0, 64, 0)] if protocol == "extended" else [(31, 63, 1), (0, 0, 0)]
+    words = [word(*c) for c in cmds]
+    t = run("rc5", {"tx": words}, max_ticks=3_000_000, period=32)
+    got = decode(t, [f"ir_rc5:ir=ir:protocol={protocol}"], "ir_rc5=address:command:togglebit-0:togglebit-1")
+    want = []
+    for w in words:
+        a, c, tg = fields(w)
+        want += ([f"CMD[6]#: {1 - (c >> 6)}"] if protocol == "extended" else []) + [
+            f"Togglebit: {tg}", f"Address: {a}", f"Command: {c}"]
+    assert [g.split(" (")[0] for g in got] == want

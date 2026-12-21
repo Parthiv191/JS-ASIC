@@ -27,6 +27,7 @@ from emu.protocols.jtag import DEFAULT_IDCODE
 from emu.protocols.mdio import read_header, write_header
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
+from emu.protocols.rc5 import word as rc5_word
 from emu.protocols.lin import expect as lin_expect
 from emu.protocols.uart import wire_word
 from emu.protocols.wiegand import frame_words as wiegand_frame_words
@@ -1130,6 +1131,23 @@ async def test_nec_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: NEC_WORDS}, max_ticks=200_000)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else NEC_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+RC5_WORDS = [rc5_word(31, 63, 1), rc5_word(0, 0, 0), rc5_word(5, 0x6A, 1)]   # the last is extended RC-5 (S2 = 0)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_rc5_protocol(dut, role):
+    """The library RC-5 IR (emu/protocols/rc5.py) at a half-bit of 200 cycles (RC-5's is 35556 at
+    40 MHz), as tx, rx and mon, against peers 2% slow: each bit's first half a 1-bit XFER from the
+    sender's register, sampled by every role, then a COND FALL or RISE for the mid-bit edge that
+    re-anchors; three frames, all-ones, all-zeros and an extended command."""
+    img = compile_desc(get("rc5").build(half=200, period=40))
+    rep = model(img, role, (49, 50), host={Role.P0: RC5_WORDS}, max_ticks=200_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else RC5_WORDS) and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 
