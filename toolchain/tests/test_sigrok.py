@@ -43,10 +43,11 @@ def needs_newer(why: str):
     return pytest.mark.skipif(v <= (0, 5, 3), reason=f"libsigrokdecode {v}: {why}")
 
 
-def run(name: str, words: dict[str, list[int]], max_ticks: int = 3_000_000, **params):
+def run(name: str, words: dict[str, list[int]], max_ticks: int = 3_000_000, settle: bool = True, **params):
+    """`settle=False` for receivers that poll for ever (Wiegand): the run goes to `max_ticks`."""
     desc = get(name).build(**params)
     t = run_roles(desc, ALL, words, max_ticks=max_ticks)
-    assert t.quiescent, f"{name}: the run didn't finish in {max_ticks} ticks"
+    assert t.quiescent or not settle, f"{name}: the run didn't finish in {max_ticks} ticks"
     return t
 
 
@@ -164,3 +165,28 @@ def test_ws2812():
     t = run("ws2812", {"ctl": grb}, leds=2)
     got = decode(t, ["rgb_led_ws281x:din=din:wireorder=GRB:textorder=RGB"], "rgb_led_ws281x=rgb")
     assert got == [f"#{grb[i + 1]:02x}{grb[i]:02x}{grb[i + 2]:02x}" for i in range(0, len(grb), 3)]
+
+
+# ---------------------------------------------------------------- Wiegand
+def test_wiegand():
+    """Two H10301 frames at 50 µs pulses every 200 µs, a resync gap apart: 26 bits each, even
+    parity over the first 12, the facility code, the card number, odd parity over the last 12."""
+    from emu.protocols.wiegand import frame_words
+    cards = [(17, 4242), (200, 65535)]
+    t = run("wiegand", {"reader": [w for f, c in cards for w in frame_words(f << 16 | c)]}, max_ticks=2_700_000,
+            settle=False, pulse_cycles=2000, interval_cycles=8000)
+    want = []
+    for f, c in cards:
+        body = f"{f:08b}{c:016b}"
+        want.append(f"26 bits {body[:12].count('1') % 2}{body}{1 - body[12:].count('1') % 2}")
+    assert decode(t, ["wiegand:d0=d0:d1=d1:bitwidth_ms=1"], "wiegand=state") == want
+
+
+# ---------------------------------------------------------------- NEC IR
+def test_nec():
+    """At NEC's own 562.5 µs unit (about 6.4 M ticks, the slowest test here): a code, its inverted
+    bytes, then a repeat code."""
+    from emu.protocols.nec import REPEAT
+    t = run("nec", {"tx": [0x04, 0x08, 0, REPEAT]}, max_ticks=8_000_000)
+    got = decode(t, ["ir_nec:ir=ir"], "ir_nec=addr:addr-inv:cmd:cmd-inv:repeat-code:warning")
+    assert got == ["Address: 0x04", "Address#: 0xFB", "Command: 0x08", "Command#: 0xF7", "Repeat code"]
