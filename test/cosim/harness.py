@@ -355,6 +355,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     stim = [0] * len(rep.stimulus) if loopback else rep.stimulus
     if stop_at is not None and (both or loopback or poll_rx):
         raise ValueError("stop_at: one engine, no LOOPBACK, no polling")
+    if not rep.settled and stop_at is None:
+        raise ValueError("the model run never went quiescent (replay(settle=False)): the host must stop it, stop_at")
     starts = [t - 1 - TX_PUSH_LAT for t, _ in rep.late]
     if rep.late and (both or loopback or poll_rx):
         raise ValueError("late host words: one engine, no LOOPBACK, no polling")

@@ -264,6 +264,7 @@ class Replay:
     specs: list[EngineSpec] = field(default_factory=list)       # to run the model again (`cut`)
     glitches: list[Glitch] = field(default_factory=list)
     host_tx: dict[int, list[int]] = field(default_factory=dict)  # every engine's host words
+    settled: bool = True   # the run went quiescent; False only from replay(settle=False): stop it (stop_at)
     late: list[tuple[int, int]] = field(default_factory=list)  # the RTL engine's host words written
     #     during the run, (tick, word): each enters the TX FIFO in that tick (EngineTrace.tx_in)
     host_late: dict[int, list[tuple[int, int]]] = field(default_factory=dict)  # every engine's, as `late`
@@ -344,7 +345,8 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
                     raise ValueError(f"glitch on line {g.wire} at tick {t} is over the RTL's own drive")
     rep = Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, chip), mine[engine],
                  specs=list(specs), glitches=list(glitches),
-                 host_tx={i: list(w) for i, w in (tx or {}).items()}, late=late.get(engine, []), host_late=late)
+                 host_tx={i: list(w) for i, w in (tx or {}).items()}, late=late.get(engine, []), host_late=late,
+                 settled=trace.quiescent)
     if engine1 is not None:
         rep.engine1, rep.expected1, rep.tx1 = engine1, expected(trace, engine1), mine[engine1]
     return rep

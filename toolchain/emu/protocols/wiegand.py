@@ -136,7 +136,7 @@ def resync_gap(timeout_cycles: int, interval_cycles: int, pulse_cycles: int, tol
     period = POLL + poll_delay(timeout_cycles)
     turns = -(-timeout_cycles // period)
     t = turns * period + period + GUARD
-    drift = -(-2 * tolerance_ppm * t // 1_000_000)
+    drift = -(-2 * tolerance_ppm * t // 1_000_000)   # twice isa §6's d·A: on the safe side, ~2 % of t long
     return max(GUARD, even_up(t + drift - (interval_cycles - pulse_cycles)))
 
 
@@ -170,6 +170,8 @@ def build(bits: int = 26, pulse_cycles: int = 2000, interval_cycles: int = 40000
     least = resync_gap(timeout_cycles, I, W, tolerance_ppm)
     if gap_cycles is None:
         gap_cycles = least
+    if gap_cycles < 0:
+        raise ValueError(f"gap_cycles {gap_cycles}: 0 or more")
     if 0 < gap_cycles < least:
         raise ValueError(f"gap_cycles {gap_cycles}: a receiver out of step would not time out before the next frame; "
                          f"use 0 or at least {least}")

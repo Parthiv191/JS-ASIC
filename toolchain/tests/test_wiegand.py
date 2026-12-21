@@ -217,6 +217,8 @@ def test_build_rejects_timing_the_receivers_cannot_follow():
     get("wiegand").build(gap_cycles=least, **Q)
     with pytest.raises(ValueError, match="gap_cycles"):
         get("wiegand").build(gap_cycles=least - 2, **Q)
+    with pytest.raises(ValueError, match="gap_cycles -1"):
+        get("wiegand").build(gap_cycles=-1, **Q)
     with pytest.raises(ValueError, match="timeout_cycles"):
         get("wiegand").build(**{**Q, "timeout_cycles": 600})
     with pytest.raises(ValueError, match="pulse_cycles"):
@@ -284,3 +286,16 @@ def test_a_waveform_with_uneven_intervals():
     want = as_words(f0) + short + as_words(f2)
     for i in (0, 1):
         assert r.engines[i].rx == want, f"engine {i}: {[hex(w) for w in r.engines[i].rx]}"
+
+
+def test_a_replay_that_never_settles_says_so():
+    """`replay(settle=False)` marks the run unsettled, so co-sim's harness refuses it without a stop
+    (test/cosim/harness.py): the RTL would go on polling while the host read registers."""
+    from emu.cosim import replay
+    from emu.model.system import EngineSpec
+    img = compile_desc(get("wiegand").build(**Q))
+    specs = [EngineSpec(img, r) for r in (Role.P0, Role.P1, Role.MON)]
+    rep = replay(specs, 1, tx={0: frame_words(17 << 16 | 4242)}, max_ticks=20_000, settle=False)
+    assert not rep.settled and rep.trace.engines[1].rx == frame_words(17 << 16 | 4242)
+    with pytest.raises(ValueError, match="settle"):
+        replay(specs, 1, tx={0: frame_words(17 << 16 | 4242)}, max_ticks=20_000)
