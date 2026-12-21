@@ -377,7 +377,7 @@ def diff(text: str, index: int, context: int = 2) -> str:
 
 # test name regexes for cocotb's COCOTB_TEST_FILTER (re.search on "module.test/params"); no ' or $
 _DIRECTED = (r"test_cosim\.test_(untimed|input_at_now_1|idle_0_start|hold_cond|cond_\w+|xfer_follower|"
-             r"clocked_follower_checks|xfer_stretch|xfer_owner_late|fifo_src_empty|fifo_src_late|uart_late_host|pop_stall_rebases_once|master_runs_no_detector|shared_step|"
+             r"clocked_follower_checks|xfer_stretch|xfer_owner_late|fifo_src_empty|fifo_src_late|uart_late_host|uart_late_host_stop|pop_stall_rebases_once|master_runs_no_detector|shared_step|"
              r"raw_evt|raw_delay_0|od_readback|od_release|od_letgo|mark_irq|illegal|role_branches|glitch_on_the_receiver|"
              r"back_to_back_flags|both_engines_status|rxdata_polled|soft_reset|reset_state|hold_follower_at_sample|"
              r"to_cleared_by_next_step|bus_cond_bound|select_stop_mid_xfer|od_letgo_stretched|"
