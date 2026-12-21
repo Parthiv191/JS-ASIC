@@ -16,7 +16,7 @@ from ..isa import (
     EDGE_LAT, F_ABORT, F_CHK, F_MSB, F_REG, F_RESYNC, INF, ISSUE, MEAS_MAX, NUM_REGS, QUANT, REG_MASK, RX_DEPTH,
     SYNC_LAT, FZ_END_CYCLES, FZ_HANG_CYCLES, FZ_NEXT_CYCLES, FZ_TOK_CYCLES,
     TIME_CLAMP, U, AluOp,
-    BrCond, BusKind, CondKind, Dst, FzOp, Instr, Op, Owner, RawOp, Role, Src, decode, li_imm, reg_of, reserved,
+    BrCond, BusKind, CondKind, CrcOp, Dst, FzOp, Instr, Op, Owner, RawOp, Role, Src, decode, li_imm, reg_of, reserved,
     unpack_cond,
     unpack_role_if, unpack_xfer,
 )
@@ -30,7 +30,7 @@ EVT_BIT = {"TIMEOUT": 1 << 2, "LEVEL": 1 << 3, "EDGE": 1 << 3, "CLK_PHASE": 1 <<
            "OVERFLOW": 1 << 4, "UNDERRUN": 1 << 5}
 EVT_MASK = 0x3F
 FZ_COST = {FzOp.NEXT: FZ_NEXT_CYCLES, FzOp.TOK: FZ_TOK_CYCLES, FzOp.END: FZ_END_CYCLES}  # isa §4.6
-UNBUILT = frozenset({Op.CRC, Op.PROF})   # halt as ILLEGAL on the model and the chip until built
+UNBUILT = frozenset({Op.PROF})   # halts as ILLEGAL on the model and the chip until built
 BIG = 1 << 40  # upper edge of an accumulated window that contains an unbounded step
 START_BIT, STOP_BIT = 1 << 0, 1 << 1
 
@@ -90,9 +90,14 @@ def _decode(w: int) -> Instr | None:
         return None
 
 
+def _reflect(v: int, w: int) -> int:
+    return int(format(v, f"0{w}b")[::-1], 2)
+
+
 class Engine:
     def __init__(self, image: Image, role: Role, name: str = "", regs: list[int] | None = None,
-                 evt: int = 0, engine: int = 0, fuzz: FuzzUnit | None = None):
+                 evt: int = 0, engine: int = 0, fuzz: FuzzUnit | None = None, crc: int = 0,
+                 crc_unit: bool = True):
         self.image = image
         self.engine = engine  # FZ ops are ILLEGAL on engine 1 (isa §4.6)
         self.fuzz = fuzz      # engine 0's fuzz unit (bus-fuzzer.md), None if not enabled
@@ -131,6 +136,12 @@ class Engine:
         if len(self.regs) != NUM_REGS:
             raise ValueError(f"need {NUM_REGS} registers, got {len(self.regs)}")
         self.evt = evt & EVT_MASK  # sticky; survives RUN like r0-r7 (reset and SOFT_RESET clear it)
+        # the CRC unit (isa §4.4): a build parameter; the state survives RUN like r0-r7. The model
+        # keeps it right-justified in `width` bits, reflected when lsb_first (the RTL's register is
+        # left-justified, isa §4.4's RTL note; only GET shows it, as state ^ xorout)
+        self.crc_unit = crc_unit
+        self._crc_mask = (1 << image.crc.width) - 1
+        self.crc = crc & self._crc_mask
         self.tb = 0
         self.to = False            # timeout flag (isa-v0 §4)
         self.anchor = 0            # cycle of the last re-anchoring event (COND, clocked XFER, abort)
@@ -501,8 +512,9 @@ class Engine:
             start = self.now
             self._tb0 = self.tb
             self.starts.append((self.pc, start))
-            # isa §3: halts in its start cycle, as HALT does; CRC and PROF aren't built (isa status)
-            if ins is None or reserved(ins) or ins.op in UNBUILT:
+            # isa §3: halts in its start cycle, as HALT does; PROF isn't built (isa status), and CRC
+            # only with the CRC unit (isa §4.4)
+            if ins is None or reserved(ins) or ins.op in UNBUILT or (ins.op == Op.CRC and not self.crc_unit):
                 self.log("ILLEGAL")
                 yield from self._halt()
             handler = getattr(self, f"_op_{ins.op.name.lower()}", None)
@@ -601,6 +613,34 @@ class Engine:
         self.pc += 1
         for _ in range(FZ_COST[op]):
             yield
+
+    def _op_crc(self, ins: Instr) -> Gen:
+        """RESET, FEED ra n, GET rd (isa §4.4): untimed, U cycles like ALU."""
+        c = self.image.crc
+        w, mask = c.width, self._crc_mask
+        op = CrcOp(ins.sub)
+        if op == CrcOp.RESET:
+            self.crc = _reflect(c.init & mask, w) if c.lsb_first else c.init & mask
+        elif op == CrcOp.FEED:
+            n = (ins.operand & 15) + 1
+            v = self.regs[ins.ra]
+            if c.lsb_first:  # a reflected register: shift right, low bit of ra first
+                poly = _reflect(c.poly & mask, w)
+                for i in range(n):
+                    fb = (self.crc ^ v >> i) & 1
+                    self.crc >>= 1
+                    if fb:
+                        self.crc ^= poly
+            else:
+                for i in reversed(range(n)):
+                    fb = (self.crc >> (w - 1) ^ v >> i) & 1
+                    self.crc = self.crc << 1 & mask
+                    if fb:
+                        self.crc ^= c.poly & mask
+        else:
+            self.regs[ins.rd] = (self.crc ^ c.xorout) & mask
+        self.pc += 1
+        yield
 
     def _op_push(self, ins: Instr) -> Gen:
         self._push_rx(self.regs[ins.ra])

@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
-from .image import Profile
+from .image import CrcCfg, Profile
 from .isa import INF, NUM_REGS
 
 REGS = tuple(f"r{i}" for i in range(NUM_REGS))
@@ -101,6 +101,7 @@ class Description:
         self.profiles: list[Profile] = []
         self.lanes: list[LaneDecl] = []
         self.bus_cfg: tuple[str, LineRef, LineRef | None, int | None] | None = None  # (kind, a, b, confirm)
+        self.crc_cfg = CrcCfg()  # isa §4.4; the default is CRC-16/CCITT-FALSE
         self.steps: list[Step] = []
         self.abort_label: str | None = None
         self._pending_labels: list[str] = []
@@ -206,6 +207,11 @@ class Description:
                              "SELECT only a (CS)")
         self.bus_cfg = (kind, self._line(a), None if b is None else self._line(b), confirm)
 
+    def crc(self, width: int = 16, poly: int = 0x1021, init: int = 0xFFFF, xorout: int = 0,
+            lsb_first: bool = False) -> None:
+        """The CRC unit's configuration (isa §4.4), in catalogue form: `lsb_first` is refin = refout."""
+        self.crc_cfg = CrcCfg(width, poly, init, xorout, lsb_first)
+
     def hold(self, line: LineRef, level: int, owner: str, prof: ProfRef, abort: bool = False) -> None:
         if level not in (0, 1):
             raise ValueError("level must be 0 or 1")
@@ -256,6 +262,18 @@ class Description:
 
     def fz_end(self, rd: str) -> None:
         self._add("fz_end", None, rd=self._reg(rd))
+
+    # ---- CRC unit (isa §4.4) ----------------------------------------------------------
+    def crc_reset(self) -> None:
+        self._add("crc_reset", None)
+
+    def crc_feed(self, ra: str, n: int = 8) -> None:
+        """Shift in the low `n` (1-16) bits of `ra`, MSB first (LSB first with lsb_first)."""
+        self._add("crc_feed", None, ra=self._reg(ra), n=n)
+
+    def crc_get(self, rd: str) -> None:
+        """rd := state ^ xorout."""
+        self._add("crc_get", None, rd=self._reg(rd))
 
     def mark(self, id: int, irq: bool = False) -> None:
         """MARK id (isa §4.5); `irq` also latches it in IRQ_ID and raises the host's IRQ."""

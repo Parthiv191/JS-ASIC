@@ -12,7 +12,7 @@ from .image import Profile
 from .isa import (
     EDGE_LAT as E, F_ABORT, F_CHK, F_REG, INF, ISSUE, NUM_REGS, QUANT as Q, TIMED_OPS, U, BrCond, BusKind, Dst,
     Instr, Op, Owner,
-    CondKind, FzOp, RawOp, Role, Src, FZ_END_CYCLES, FZ_NEXT_CYCLES, FZ_TOK_CYCLES,
+    CondKind, CrcOp, FzOp, RawOp, Role, Src, FZ_END_CYCLES, FZ_NEXT_CYCLES, FZ_TOK_CYCLES,
     reg_of, unpack_cond, unpack_role_if, unpack_xfer,
 )
 
@@ -127,8 +127,8 @@ def check_branches(desc, low: Lowered) -> list[Diagnostic]:
     od_lanes = {i for i, la in enumerate(img.lanes)
                 if any(x is not None and img.lines[x].kind == "od" for x in (la.data, la.data2))}
     abort_pc = img.abort_pc if any(_aborts(ins) for ins in instrs) else None
-    all_tainted = (1 << NUM_REGS) - 1
-    state: dict[int, int] = {0: all_tainted}  # registers keep their values across RUN (isa §1)
+    all_tainted = (1 << NUM_REGS + 1) - 1  # r0-r7 and the CRC state (bit 8, isa §5 R2)
+    state: dict[int, int] = {0: all_tainted}  # registers and the CRC state keep their values across RUN (isa §1)
     work = [0]
     while work:
         pc = work.pop()
@@ -1020,6 +1020,9 @@ def _entries(low: Lowered) -> list[int]:
     return [0] + ([apc] if apc and any(_aborts(ins) for ins in low.instrs) else [])
 
 
+CRC_SLOT = NUM_REGS
+
+
 def _taint(ins: Instr, t: int, inblock: bool, od_lanes: frozenset[int] | set[int] = frozenset()) -> int:
     def put(reg: int, tainted: bool) -> int:
         return t | (1 << reg) if tainted else t & ~(1 << reg)
@@ -1040,6 +1043,13 @@ def _taint(ins: Instr, t: int, inblock: bool, od_lanes: frozenset[int] | set[int
         return put(ins.rd, True)
     if ins.op == Op.FZ and ins.sub in (FzOp.NEXT, FzOp.END):  # the fuzzing party's alone
         return put(ins.rd, True)
+    if ins.op == Op.CRC:  # the CRC state is the ninth taint slot (isa §5 R2)
+        if ins.sub == CrcOp.RESET:
+            return put(CRC_SLOT, inblock)
+        if ins.sub == CrcOp.FEED:
+            return put(CRC_SLOT, inblock or bool(t >> ins.ra & 1) or bool(t >> CRC_SLOT & 1))
+        if ins.sub == CrcOp.GET:
+            return put(ins.rd, inblock or bool(t >> CRC_SLOT & 1))
     if ins.op == Op.XFER:
         dst = unpack_xfer(ins.operand)[2]
         if dst >= Dst.R0:

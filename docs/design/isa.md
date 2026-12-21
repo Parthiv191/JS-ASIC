@@ -12,8 +12,9 @@ Tags: **[P]** Proposed, **[O]** Open. Everything else is Decided.
 (§4.1), an OD owner's readback (§4.3), the FIFO depths with OVERFLOW (§4.9) and the stall re-base
 (§4.1) and clocked XFER, duplex and OD data with the let-go included (§4.3, with CLK_PHASE,
 TIMEOUT and UNDERRUN) and clock stretching, the I2C and SELECT bus detector with COND START/STOP and
-bus exits (§4.7), COND MEAS, `gated` lines and lead blocks (`R3-lead`) are v1. `CRC` and `PROF`
-aren't built: the model and the RTL halt on them as ILLEGAL (§3) until they are. The model keeps fractional clocks only to stand in for external devices.
+bus exits (§4.7), COND MEAS, `gated` lines, lead blocks (`R3-lead`) and `CRC` (§4.4) are v1. A chip
+built without the CRC unit, as the RTL is until it lands, halts on `CRC` as ILLEGAL. `PROF` isn't
+built: the model and the RTL halt on it as ILLEGAL (§3) until it is. The model keeps fractional clocks only to stand in for external devices.
 
 ## 1. Constants and per-engine state
 
@@ -31,7 +32,7 @@ aren't built: the model and the RTL halt on them as ILLEGAL (§3) until they are
 | Program | 512 words, one image shared by both engines | branch targets are 12-bit (JPIN 11-bit) |
 | FIFOs | TX 4, RX 8 (16-bit words) | the model must use these depths |
 | Time | `now`, `tb`, anchors: 24 bit | §4.1 time rule |
-| CRC | 16-bit state | §4.4 |
+| CRC | 16-bit state | §4.4. Each engine has its own. It keeps its value across RUN; reset and SOFT_RESET clear it to 0. |
 | `INF` | `0xFFFF` | `max = INF`: no timeout |
 
 The chip reports its sizes (architecture §4). The compiler rejects images that don't fit.
@@ -371,6 +372,10 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - RTL note: keep the state and poly left-justified, and apply `lsb_first` as a bit reverse.
 - `GET rd`: `rd := state ^ xorout`.
 - Check values for "123456789": CCITT-FALSE `0x29B1`, MODBUS `0x4B37`, CRC-5/USB `0x19`.
+- The CRC unit is a build parameter. A chip built without it halts on every `CRC` op as ILLEGAL (§3).
+- Each op is untimed: U cycles (§4.0). `FEED` takes `n` = 1–16 (operand `n−1`).
+- The state is `width` bits, held reflected when `lsb_first`. The compiler checks `width` 1–16 and
+  that `poly`, `init` and `xorout` fit in `width` bits (`S-flags`).
 
 ### 4.5 `MARK id [IRQ]`
 Logs `MARK(id)` (a capture MARK record, §7). With IRQ it also latches `id` in IRQ_ID, replacing

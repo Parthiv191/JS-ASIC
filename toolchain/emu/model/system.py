@@ -27,6 +27,8 @@ class EngineSpec:
     fuzz: FuzzUnit | None = None      # engine 0's fuzz unit, set up and enabled; None: none
     regs: tuple[int, ...] | None = None   # r0-r7 an earlier RUN left (isa §1); None: 0, as after reset
     evt: int = 0                      # the sticky event register an earlier RUN left (isa §4.1); 0 after reset
+    crc: int = 0                      # the CRC state an earlier RUN left (isa §4.4); 0 after reset
+    crc_unit: bool = True             # built with the CRC unit (isa §4.4); without it CRC is ILLEGAL
 
     def __post_init__(self):
         if self.engine not in (0, 1):
@@ -60,6 +62,7 @@ class EngineTrace:
     starts: list[tuple[int, int]] = field(default_factory=list)  # (pc, now) per instruction start
     bus_events: list[tuple[int, str]] = field(default_factory=list)  # detector confirmations (isa §4.7)
     evt: int = 0  # the sticky event register at the end of the run (isa §4.1)
+    crc: int = 0  # the CRC state at the end of the run, right-justified in `width` bits (Engine.crc)
     halt_cycle: int | None = None  # the HALT's (or ILLEGAL's) start cycle
     drives: list[tuple[int | None, ...]] = field(default_factory=list)  # per tick, the drive that
     #     tick's wire was resolved from, then one more: the drive after the run, which holds from then on
@@ -117,7 +120,8 @@ class System:
         self.specs = list(engines)
         self.lines = engines[0].image.lines
         self.engines = [Engine(s.image, s.role, name=f"E{i}", engine=s.engine, fuzz=s.fuzz,
-                              regs=None if s.regs is None else list(s.regs), evt=s.evt)
+                              regs=None if s.regs is None else list(s.regs), evt=s.evt, crc=s.crc,
+                              crc_unit=s.crc_unit)
                         for i, s in enumerate(engines)]
         self.glitches = list(glitches)
         self._pushes: list[tuple[int, int, list[int]]] = []
@@ -210,7 +214,7 @@ class System:
                 EngineTrace(e.name, e.role, e.records, e.events, self._got[i] + e.rx, e.samples, e.branches,
                             e.halted, e.idle,
                             len(e.tx) + len(self._backlog[i]) + sum(len(p[2]) for p in self._pushes if p[1] == i),
-                            self._cycle_tick[i], e.starts, bus_events=e.bus_events, evt=e.evt,
+                            self._cycle_tick[i], e.starts, bus_events=e.bus_events, evt=e.evt, crc=e.crc,
                             halt_cycle=e.halt_cycle, drives=drives[i], regs=list(e.regs), tbs=tbs[i],
                             reg_log=reg_log[i], evt_log=evt_log[i], tx_in=self._tx_in[i], tx_in_level=self._tx_in_level[i],
                             host_waits=list(e.host_waits))

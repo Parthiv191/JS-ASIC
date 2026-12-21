@@ -42,14 +42,14 @@ def gl_one(roles):
 
 
 def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), host=None, max_ticks=50_000,
-          fuzz=None, regs=None, evt=0, late=None):
+          fuzz=None, regs=None, evt=0, late=None, crc=0):
     """The RTL plays `role`; the model also runs every other role (unless `peers` is False).
     `host` maps a party role to its host's TX words (the RTL's are written before RUN). `late`
     maps a party role to more, written during the run: (tick, word) each, the tick it enters the
     TX FIFO (the harness writes the RTL's then). `fuzz`: the RTL's engine's fuzz unit, set up (a
-    `FuzzUnit`), as the RTL's will be before RUN. `regs` and `evt`: what an earlier run left in the
-    RTL's engine (isa §1, §4.1); the peers start clean."""
-    specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt)]
+    `FuzzUnit`), as the RTL's will be before RUN. `regs`, `evt` and `crc`: what an earlier run left
+    in the RTL's engine (isa §1, §4.1, §4.4); the peers start clean."""
+    specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt, crc=crc)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -1681,6 +1681,35 @@ async def test_illegal(dut):
     img = replace(frame(), words=[encode(Instr(Op.ALU, sub=10)), encode(Instr(Op.HALT))], debug={})
     rep = model(img, Role.P0, peers=False)
     assert pulse(2, Kind.EVT, 0, 10) in rep.expected
+    await cosim(dut, rep, Role.P0)
+
+
+# Off until the RTL has the CRC unit (plan C1); then COSIM_CRC=1 runs it, and the gate goes
+@cocotb.test(skip=os.environ.get("COSIM_CRC") != "1")
+@cocotb.parametrize(cfg=[(16, 0x1021, 0xFFFF, 0, False), (16, 0x8005, 0x1234, 0x00F0, True), (5, 0x05, 0x1F, 0x1F, True)])
+async def test_crc(dut, cfg):
+    """isa §4.4: RESET, FEED of 1 to 16 bits and GET, in both bit orders (the reflected 16-bit one
+    with an init and xorout that a missing or extra bit reverse would change) and at width 5. A GET
+    before RESET reads what reset left (0 ^ xorout), one mid-frame reads the state so far; both
+    GETs are pushed to the host too."""
+    d = Description("crc", parties=("a", "b"))
+    d.line("l", owner="a")
+    d.crc(*cfg)
+    d.crc_get("r3")
+    d.push("r3")
+    d.crc_reset()
+    for v, n in [(0x31, 8), (0x3233, 16), (0x5, 3), (0x1AB, 9), (0x1, 1)]:
+        d.li("r1", v)
+        d.crc_feed("r1", n)
+        if n == 16:
+            d.crc_get("r3")
+            d.push("r3")
+    d.crc_get("r2")
+    d.push("r2")
+    d.halt()
+    rep = model(compile_desc(d), Role.P0, peers=False)
+    et = rep.trace.engines[0]
+    assert et.halted and not et.events and len(et.rx) == 3 and et.rx[0] == cfg[3], (et.events, et.rx)
     await cosim(dut, rep, Role.P0)
 
 
