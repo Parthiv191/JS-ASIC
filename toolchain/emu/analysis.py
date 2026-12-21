@@ -1185,7 +1185,7 @@ def _cost(ins: Instr) -> int:
 def gaps(instrs: list[Instr], timed: set[int], start: int, role: Role) -> dict[int, tuple[int, int]]:
     """Untimed cycles role spends from `start` until each reachable timed pc: {pc: (min, max)}."""
     found: dict[int, tuple[int, int]] = {}
-    cyclic = False
+    cyclic = looped = False
     paths = 0
     stack = [(start, 0, frozenset())]
     while stack:
@@ -1201,13 +1201,38 @@ def gaps(instrs: list[Instr], timed: set[int], start: int, role: Role) -> dict[i
                 break
             continue
         if pc in seen:
-            cyclic = True
+            looped = True
             continue
         for s in successors(instrs, pc, role):
             stack.append((s, g + _cost(instrs[pc]), seen | {pc}))
     if cyclic:
-        found = {pc: (lo, BIG) for pc, (lo, _) in found.items()}
+        return {pc: (lo, BIG) for pc, (lo, _) in found.items()}
+    if looped:
+        after = _after_loops(instrs, timed, start, role)
+        found = {pc: (lo, BIG if pc in after else hi) for pc, (lo, hi) in found.items()}
     return found
+
+
+def _after_loops(instrs: list[Instr], timed: set[int], start: int, role: Role) -> set[int]:
+    """The timed pcs that a loop of untimed instructions reachable from `start` can lead to: only
+    those are reached after unbounded cycles (isa §6, L: a loop between the two steps)."""
+    def nxt(pc: int) -> list[int]:
+        return [s for s in successors(instrs, pc, role) if s < len(instrs)]
+
+    def reach(froms) -> set[int]:
+        seen, work = set(), list(froms)
+        while work:
+            pc = work.pop()
+            if pc in seen:
+                continue
+            seen.add(pc)
+            if pc not in timed:
+                work.extend(nxt(pc))
+        return seen
+
+    untimed = {pc for pc in reach([start]) if pc not in timed}
+    on_loop = {pc for pc in untimed if pc in reach(nxt(pc))}
+    return {pc for pc in reach(on_loop) if pc in timed}
 
 
 def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict[int, set[tuple[int, int, int]]]:

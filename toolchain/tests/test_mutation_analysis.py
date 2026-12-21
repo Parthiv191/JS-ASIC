@@ -595,6 +595,45 @@ def test_an_untimed_loop_makes_the_gap_unbounded():
     assert msgs(d, "T5-watch") == [f"pc 4: {UNBOUNDED_B}"]
 
 
+def frames_after_a_wait(loop: bool) -> Description:
+    """Frames of a low pulse then pulses counted down from r1; after the last one BR goes back to
+    the top, where (with `loop`) the owner waits in an untimed loop before the next frame."""
+    d = Description("r", parties=("a", "b"))
+    x = d.line("x", owner="a", idle=1)
+    u = d.profile("U", nom=100)
+    r = d.profile("R", nom=100, min=0, max=200)
+    d.abort_to("top")
+    d.label("top")
+    if loop:
+        with d.only("a"):
+            d.li("r0", 3)
+            d.label("l")
+            d.raw_delay(100)
+            d.alu("sub", "r0", "r0", 1)
+            d.br("l", cond="nz", reg="r0")
+    d.li("r1", 2)
+    d.cond("fall", x, owner="a", prof=d.profile("S", nom=0, min=0, max=0xFFFF))
+    d.hold(x, 0, owner="a", prof=u)
+    d.cond("rise", x, owner="a", prof=r, abort=True)
+    d.hold(x, 1, owner="a", prof=u)
+    d.label("again")
+    d.alu("sub", "r1", "r1", 1)
+    d.hold(x, 0, owner="a", prof=u)
+    d.cond("rise", x, owner="a", prof=r, abort=True)
+    d.hold(x, 1, owner="a", prof=u)
+    d.br("again", cond="nz", reg="r1")
+    d.br("top")
+    return d
+
+
+@pytest.mark.parametrize("loop", [False, True])
+def test_an_untimed_loop_counts_only_for_the_steps_it_leads_to(loop):
+    """isa §6 (L): the loop lies between the last HOLD and the frame's COND FALL (unbounded, so
+    fine), not between that HOLD and the HOLD at 'again' (2 instructions on). That HOLD's start
+    stays bounded, so T5-overrun doesn't fire either way."""
+    assert diags(frames_after_a_wait(loop)) == []
+
+
 # ---------------------------------------------------------------- T5-stall
 def test_t5_stall_looks_only_at_lead_blocks_the_staller_leads():
     """After b's POP (in an only block) and a NOP, b's own unbounded COND makes the others wait.
