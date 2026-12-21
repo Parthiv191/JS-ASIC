@@ -10,7 +10,35 @@ the ones that make a device respond in new ways.
 
 Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
 
-## Status (2026-12-20)
+## For reviewers: check our claims
+
+| Claim | Where the evidence is | Reproduce it |
+|---|---|---|
+| One description runs in every role (controller, target, monitor) | [isa.md](docs/design/isa.md), [toolchain/emu/protocols/](toolchain/emu/protocols) | toolchain tests (below) |
+| The RTL matches the model on every pin, every cycle, both engines | [test/cosim/README.md](test/cosim/README.md) | co-sim (below) |
+| The tests would catch a planted bug | [verification.md](docs/design/verification.md) (RTL and model mutation rounds) | mutation testing (below) |
+| Small blocks proved (host SPI, fetch, bus detector, host FIFOs, fuzz budgets, let-go under DBG_HALT) | [formal/README.md](formal/README.md) | `formal/check.sh` (SymbiYosys, OSS CAD Suite) |
+| It runs on an FPGA against a real microcontroller, 100 times in a row | [verification.md](docs/design/verification.md) §4, [demo.md](docs/demo.md) | `host/bringup.py` on a Basys 3 ([fpga/README.md](fpga/README.md)) |
+| The on-chip fuzzer learns where a blind baseline doesn't | [bus-fuzzer.md](docs/design/bus-fuzzer.md) §7.3 | `FUZZ_LONG=1` in the toolchain tests |
+| Hardens at 8x4 for 40 MHz, precheck and gate-level clean | the `gds` workflow on every `main` commit | GitHub Actions |
+
+Setup: Python 3.11 or newer and Icarus Verilog, then
+`python3 -m venv .venv && .venv/bin/pip install -e "./toolchain[dev]" -r test/requirements.txt`.
+
+```sh
+# Compiler, model and analyses
+cd toolchain && PYTHONPATH=. ../.venv/bin/python -m pytest -q
+# RTL unit tests (make exits 0 even when a test fails, so check the results)
+cd test && PATH=$PWD/../.venv/bin:$PATH make && ../.venv/bin/python -m cocotb_tools.check_results results.xml
+# Co-sim, model against RTL, cycle by cycle (one test: COCOTB_TEST_FILTER='test_cosim.test_uart_protocol\b')
+cd test/cosim && PATH=$PWD/../../.venv/bin:$PATH make WAVES=0
+# RTL mutation testing: a sample of 50 planted bugs in the engine
+cd toolchain && PYTHONPATH="tests:." ../.venv/bin/python -m emu.mutate_rtl src/engine.v --sample 50 --workers 4
+```
+
+On Windows, the `PYTHONPATH` separator is `;`.
+
+## Status (2026-12-21)
 
 - **Milestones:** M1, the first end-to-end chip, met 12-05 (`m1-first-chip`). M2, Core on the
   FPGA, met 12-15 (`m2-core`), and the Dec 15 gate passed: the learning fuzz unit is in the
