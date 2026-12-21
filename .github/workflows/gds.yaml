@@ -18,7 +18,10 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      hw: ${{ steps.diff.outputs.hw }}
+      # false also when this exact hardware tree already passed gds, precheck and the GL tests on any
+      # branch, main included (gds_pass below): a docs fix or a merge of main that changes no hardware skips the 2 h chain
+      hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      key: ${{ steps.key.outputs.key }}
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
@@ -41,6 +44,28 @@ jobs:
             echo "hw=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # every input the gds chain reads from the repo: the hardware filter's paths plus toolchain/, which
+      # the GL tests import (test/*.py and test/cosim put it on sys.path)
+      - name: Hardware tree key
+        id: key
+        shell: bash
+        run: |
+          echo "key=gds-pass-$(git ls-tree -r HEAD -- src flow test toolchain info.yaml .github/workflows/gds.yaml .github/actions .github/scripts | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+
+      # main always runs the chain (its viewer and artifacts); a branch skips a tree that already passed
+      - name: Look for a passed run of this hardware tree
+        id: cache
+        if: steps.diff.outputs.hw == 'true' && github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: .gds-pass
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Say why gds skips
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: |
+          echo "gds, precheck and the GL tests skip: this hardware tree (${{ steps.key.outputs.key }}) passed in $(cat .gds-pass/run)" | tee -a "$GITHUB_STEP_SUMMARY"
+
   gds:
     needs: changes
     if: needs.changes.outputs.hw == 'true'
@@ -50,14 +75,30 @@ jobs:
     # 240 min ran out in the steps after it (12-14). 330 leaves a slow route room to finish or fail at
     # its own 64-iteration limit; GitHub's ceiling is 360
     timeout-minutes: 330
+    env:
+      PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0rc1 resolves (see 'Fetch the PDK')
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
 
       - uses: ./.github/actions/apt-retry
 
+      # LibreLane downloads the PDK itself, once, and a stalled download fails the whole flow
+      # (httpx ReadTimeout, main 12-16). Fetch it first, with retries, into the root LibreLane reads
+      # (~/.ciel); it then finds the version installed. PDK_HASH is the ihp-sg13 version the action's
+      # LibreLane asks for (resolved.json's PDK_ROOT). If it drifts, LibreLane fetches its own
+      # and this only costs a minute; if every try fails, the flow still tries once itself
+      - name: Fetch the PDK
+        run: |
+          for i in 1 2 3 4 5; do
+            { [ -x /tmp/ciel/bin/ciel ] || { python3 -m venv /tmp/ciel && /tmp/ciel/bin/pip install -q 'ciel>=3.2,<4'; }; } &&
+              timeout 600 /tmp/ciel/bin/ciel enable --pdk-family ihp-sg13 "$PDK_HASH" && exit 0
+            rm -rf "$HOME/.ciel/ciel/ihp-sg13/versions/$PDK_HASH"; echo "PDK fetch failed ($i), retrying"; sleep 30
+          done
+          echo "::warning::PDK prefetch failed 5 times; LibreLane will try itself"
+
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+        uses: TinyTapeout/tt-gds-action@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
         with:
           pdk: ihp-sg13cmos5l
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd  # tt-support-tools main, 12-10: the shuttle repo's tt submodule, whose precheck judges the submission
@@ -65,13 +106,20 @@ jobs:
       # prog_mem's fixed SRAM pin drivers (TECH_CELLS) must survive the resizer (RSZ_DONT_TOUCH_RX)
       - name: Check the SRAM pin cells reached the routed netlist
         run: |
-          n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v)
+          n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v || true)
           [ "$n" = 6 ] || { echo "::error::$n of prog_mem's 6 fixed SRAM pin cells are in the routed netlist; the resizer removed or renamed the rest"; exit 1; }
 
       # how close each sign-off check is to its limit (the flow's reports list violators only), the
       # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
       # warns), and gates on hold, setup and routing iterations that main passes with margin
       # (headroom.py). A failed gate or a crash fails gds, so precheck, gl_test and cosim_gl skip
+      # the prefetch above only helps while its hash is the one the flow resolves
+      - name: Check the prefetched PDK was the one used
+        if: success() || failure()
+        run: |
+          grep -q "$PDK_HASH" runs/wokwi/resolved.json 2>/dev/null ||
+            echo "::warning::the flow used a PDK other than the prefetched one; update PDK_HASH"
+
       - name: Sign-off headroom
         if: success() || failure()
         run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
@@ -83,7 +131,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+        uses: TinyTapeout/tt-gds-action/precheck@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
@@ -226,4 +274,17 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+      - uses: TinyTapeout/tt-gds-action/viewer@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
+
+  # records that this hardware tree passed the whole chain, for the changes job's skip above
+  gds_pass:
+    needs: [changes, gds, precheck, gl_test, cosim_gl]
+    if: needs.gds.result == 'success' && needs.precheck.result == 'success' && needs.gl_test.result == 'success' && needs.cosim_gl.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Record the passing run
+        run: mkdir -p .gds-pass && echo "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.sha }})" > .gds-pass/run
+      - uses: actions/cache/save@v4
+        with:
+          path: .gds-pass
+          key: ${{ needs.changes.outputs.key }}
