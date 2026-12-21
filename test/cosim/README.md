@@ -209,6 +209,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | od letgo | rx | isa §4.3's OD let-go, the RTL driving OD data on the other party's clock: released ldelay after its last edge on a cpha 0 lane (ldelay 6, past EDGE_LAT); after a timeout with the clock idle at its launch level, held until a real launching edge; a duplex lane with both lines OD, its second line held from one XFER into the next and through a timeout; a release at completion (ldelay 0) in the cycle the RTL drives another line |
 | od letgo stretched | P0 | the clock owner's OD let-go after a stretched last edge (cpha 0): released at tb + ldelay, tb the real rise |
 | time clamp | tx | after a gap of about 4.2 M cycles, `tb` trails `now` by 2^22 (slow: `COSIM_SLOW=1`) |
+| window at the clamp | P1 | a checked edge about 30 cycles past 2^22 after its anchor (the peer slightly slow), with the accumulated window's max exactly at the clamp: in the window, as the clamped anchor puts it; one of the two peer clocks puts the edge on each cycle parity (slow: `COSIM_SLOW=1`; compiled without the timing checks) |
 | illegal | P0 | a reserved code halts as ILLEGAL |
 | raw delay 0 | P0 | RAW DELAY 0 takes `U`, as RAW DELAY 1 does (isa §4.1; raw words: the compiler doesn't emit 0), seen in when ACT falls |
 | mark irq | P0 | two MARKs with IRQ, then one without: IRQ_ID is the second's id and the IRQ pin is up (raw words: a description can't ask for IRQ yet) |

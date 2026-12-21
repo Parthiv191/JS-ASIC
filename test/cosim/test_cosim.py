@@ -1535,6 +1535,36 @@ async def test_time_clamp(dut):
     await cosim(dut, rep, Role.P0)
 
 
+@cocotb.test(skip=os.environ.get("COSIM_SLOW") != "1")
+@cocotb.parametrize(den=[138_000, 133_000])
+async def test_window_at_the_clamp(dut, den):
+    """isa §4.1: a checked edge whose anchor has been clamped (it came just past 2^22 after it), with
+    the accumulated window's max exactly at the clamp. The RTL follows (P1): 64 bits of nom = max =
+    65534, then a 2-bit XFER of 124 whose second bit is 0; the peer runs (den - 1)/den slow, so
+    the edge comes about 30 cycles past 4,194,300. Clamped, e - anchor is 2^22 - E = max + QUANT
+    = 4,194,301: in the window (with max 123 the model logs EDGE). The RTL's anchor age must hold
+    at 2^22: a clamp that let it reach 2^22 + 1 every other cycle (RTL mutant `anc_age >=` -> `>`,
+    which needed an edge more than 2^22 after its anchor) logs EDGE on one of the two edge parities
+    (the two peer clocks). Compiled without the timing checks (T1-unanchored). Slow: COSIM_SLOW=1."""
+    d = Description("clamp_win", parties=("a", "b"))
+    ln = d.line("l", owner="a", idle=1)
+    lane = d.lane("L", ln)
+    edge = d.profile("E", nom=10, min=0, max=10)
+    big = d.profile("BIG", nom=65534, min=0, max=65534)
+    last = d.profile("LAST", nom=124, min=0, max=124)
+    d.li("r1", 0b01)                               # bit 0 is 1, bit 1 is 0: the edge at boundary 1
+    d.cond("fall", ln, owner="a", prof=edge)
+    d.cond("rise", ln, owner="a", prof=edge)      # the followers' anchor
+    for _ in range(4):                             # 64 bits of max 65534: 4,194,176
+        d.xfer(16, lane, owner="a", prof=big, src="ones", dst="discard", check=True)
+    d.xfer(2, lane, owner="a", prof=last, src="r1", dst="r2", check=True)
+    d.halt()
+    rep = model(compile_desc(d, check_timing=False), Role.P1, peer_clock=(den - 1, den), max_ticks=5_000_000)
+    et = rep.trace.engines[0]
+    assert not et.events and et.regs[2] == 0b01, (et.events, et.regs)   # the model first
+    await cosim(dut, rep, Role.P1)
+
+
 @cocotb.test()
 async def test_illegal(dut):
     """isa §3: a reserved ALU sub-code halts as ILLEGAL (EVT pulse, then the engine stops)."""
