@@ -2575,6 +2575,34 @@ async def test_soft_reset(dut, k):
                   f"read as after a reset, and run B matches a fresh engine both times")
 
 
+# ---------------------------------------------------------------- the blind trial's rtl check
+# emu/trial.py grades an attempt at a pool task on the model; `grade --rtl` runs this with
+# COSIM_TRIAL_TASK (the task's directory) and COSIM_TRIAL_ATTEMPT (the attempt's file) set
+TRIAL_TASK, TRIAL_ATTEMPT = os.environ.get("COSIM_TRIAL_TASK"), os.environ.get("COSIM_TRIAL_ATTEMPT")
+
+
+def trial(role):
+    from emu.isa import TX_DEPTH
+    from emu.trial import load, load_task
+    task = load_task(Path(TRIAL_TASK))
+    img = compile_desc(load(Path(TRIAL_ATTEMPT), "trial_attempt").build())
+    words = task.words[:TX_DEPTH]     # the harness writes the RTL's host words before RUN
+    return task, words, model(img, role, host={task.send_role: words}, max_ticks=task.max_ticks)
+
+
+@cocotb.test(skip=not (TRIAL_TASK and TRIAL_ATTEMPT))
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
+async def test_trial(dut, role):
+    """A blind-trial attempt (emu/trial.py) on the RTL against the model in every role, the RTL's
+    peers on the model: the sender's host writes the task's first TX_DEPTH words, and the receivers
+    must push what the task expects, with nothing logged, on the model first."""
+    task, words, rep = trial(role)
+    et = rep.trace.engines[0]
+    want = task.expect(words) if role in task.receivers else []
+    assert et.rx == want and not et.events, f"on the model: pushed {et.rx}, want {want}; logged {et.events[:4]}"
+    await cosim(dut, rep, role)
+
+
 # ---------------------------------------------------------------- last: tb.v's invariants
 @cocotb.test(skip=GATES)
 async def test_no_invariant_fired(dut):
