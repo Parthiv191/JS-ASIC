@@ -225,8 +225,7 @@ depth 66: the op's command comes at cycle 14 and both bounds are past by 62. Und
   one more than any campaign reached (23): a save with two tokens still queued. The harness lets
   a step's tokens come one cycle later than the engine can, so 24 may be one high.
 - **Not covered:** when the engine's first `fz.next` after a hang can come (the engine's side of
-  §7.2 #17: `test_fuzz_next_after_hang_legal`), FZ_CTRL bit 1's reset, and 16 slots or
-  `SRAM_STORE = 0`.
+  §7.2 #17: `test_fuzz_next_after_hang_legal`), FZ_CTRL bit 1's reset, and 16 slots.
 
 ### letgo_halt
 DBG_HALT freezes the let-go tracker with the engine's time (decisions 12-10). devOps's review of
