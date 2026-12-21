@@ -1,3 +1,5 @@
+import pytest
+
 from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.isa import INF, Role
@@ -85,12 +87,18 @@ def test_quiescence_stops_run():
     assert trace.quiescent and trace.ticks < 5
 
 
-def test_not_quiescent_while_host_push_pending():
+@pytest.mark.parametrize("at", [30, 31])
+def test_not_quiescent_while_host_push_pending(at):
+    """Nor while a word that came is still to be taken: a POP retries on own cycles only, so a word
+    that lands in another cycle waits there a cycle, and the run must not stop in it (found by
+    co-sim's late host, test_random_late_host: the model stopped a tick early)."""
     image = raw_image(lambda d, ln: (d.pop("r0"), d.halt()))
     sys_ = System([EngineSpec(image, Role.P1)])
-    sys_.host_push(0, [7], at_tick=30)
+    sys_.host_push(0, [7], at_tick=at)
     trace = sys_.run(10_000)
-    assert trace.quiescent and trace.engines[0].halted and trace.ticks > 30
+    et = trace.engines[0]
+    assert trace.quiescent and et.halted and trace.ticks > at
+    assert et.regs[0] == 7 and et.tx_left == 0 and et.tx_in == [at] and et.host_waits == [30 if at == 30 else 32]
 
 
 def test_host_push_is_delivered_at_tick():
@@ -258,3 +266,15 @@ def test_a_run_starts_with_the_registers_and_evt_an_earlier_run_left():
     assert t.engines[0].regs == [0b100101, 42, 0, 0, 0, 0, 0, 7] and t.engines[0].evt == 0b100101
     t = System([EngineSpec(img, Role.P0)]).run(100)
     assert t.engines[0].regs[:2] == [0, 1] and t.engines[0].evt == 0
+
+
+@pytest.mark.parametrize("clock", [(1, 2), (49, 50)])
+def test_not_quiescent_while_a_slow_engine_has_a_word_to_take(clock):
+    """A word that lands in a tick a slow engine skips: the engine's idle flag is from its last
+    cycle, so the run must not stop until it has taken the word (review of the late host)."""
+    image = raw_image(lambda d, ln: (d.pop("r0"), d.halt()))
+    for at in range(20, 160):
+        sys_ = System([EngineSpec(image, Role.P1, clock=clock)])
+        sys_.host_push(0, [7], at_tick=at)
+        et = sys_.run(10_000).engines[0]
+        assert et.halted and et.regs[0] == 7 and et.tx_left == 0, at

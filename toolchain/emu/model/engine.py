@@ -147,6 +147,8 @@ class Engine:
         self.samples: list[Sample] = []
         self.branches: list[Branch] = []
         self.starts: list[tuple[int, int]] = []  # (pc, now) per instruction start: the tr_issue trace
+        self.host_waits: list[int] = []  # now, each time a POP or src = FIFO step that waited takes its word
+        self.host_wait = False   # a POP or src = FIFO step is waiting on the host: not quiescent once a word is in
         self._abort_at: int | None = None        # decision cycle of an abort, until abort_pc starts
         self._stalled = False                    # POP waited since the last timed step (isa §4.1)
         # OD let-go (isa §4.3), one tracker per engine: OD data line -> (lane, owns the clock,
@@ -589,12 +591,16 @@ class Engine:
         yield
 
     def _op_pop(self, ins: Instr) -> Gen:
-        while not self.tx:  # retried only on own cycles; idle (waiting on the host) throughout
-            self._stalled = True
-            self.idle = True
-            yield
-            self.idle = True
-            yield
+        if not self.tx:
+            self.host_wait = True
+            while not self.tx:  # retried only on own cycles; idle (waiting on the host) until a word comes
+                self._stalled = True
+                self.idle = True
+                yield
+                self.idle = not self.tx   # a word that came this cycle is taken in the next, own, one
+                yield
+            self.host_wait = False
+            self.host_waits.append(self.now)
         self.regs[ins.rd] = self.tx.popleft() & REG_MASK
         self.pc += 1
         yield
@@ -786,10 +792,13 @@ class Engine:
         if self.does(ins):
             if src == Src.FIFO:
                 if not self.tx:
+                    self.host_wait = True
                     while not self.tx:  # checked every cycle: a step isn't tied to own cycles
                         self.idle = True
                         yield
+                    self.host_wait = False
                     self.tb = max(self.tb, self.now)  # the stall re-base: the step starts now
+                    self.host_waits.append(self.now)
                 v = self.tx.popleft()
             elif src == Src.ZERO:
                 v = 0
@@ -910,11 +919,13 @@ class Engine:
             if src == Src.FIFO:
                 if own_clk:
                     while not self.tx:  # checked every cycle; the step starts when it takes the word
-                        waited = True
+                        waited = self.host_wait = True
                         self.idle = True
                         yield
+                    self.host_wait = False
                     if waited:   # the take is the start cycle, after the first cycle's re-base
                         ref = self.tb
+                        self.host_waits.append(self.now)
                     v = self.tx.popleft()
                 elif self.tx:
                     v = self.tx.popleft()

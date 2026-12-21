@@ -437,3 +437,23 @@ def test_act_of_both_engines_is_either_running():
     h0, h1 = t.engines[0].halt_cycle, t.engines[1].halt_cycle
     assert h1 + 1 > h0 + 1   # engine 1 runs on past engine 0
     assert act(t, (0, 1), range(-1, h1 + 6)) == [int(2 <= k <= h1 + 2) for k in range(-1, h1 + 6)]
+
+
+def test_replay_rejects_a_late_word_the_rtl_would_drop():
+    """The RTL pushes a cycle before the word enters the model's FIFO, and drops it if the FIFO
+    is full then, even while a POP takes a word in that cycle: replay must not accept that tick."""
+    from test_system import raw_image
+    img = raw_image(lambda d, ln: (d.pop("r0"), d.raw_delay(50), d.pop("r1"), d.pop("r2"), d.pop("r3"),
+                                   d.pop("r4"), d.halt()))
+    takes = []
+    for t in range(1, 6):
+        try:
+            rep = replay([EngineSpec(img, Role.P1)], 0, tx={0: [1, 2, 3, 4]}, late={0: [(t, 5)]})
+            takes.append(t)
+            assert rep.trace.engines[0].regs[:5] == [1, 2, 3, 4, 5]
+        except ValueError as e:
+            assert "entered its TX FIFO" in str(e)
+            if t == 3:   # the first POP takes in tick 2, so the model has room at 3; the RTL's push at 2 doesn't
+                assert "drops the word" in str(e)
+    assert takes == [4, 5]
+

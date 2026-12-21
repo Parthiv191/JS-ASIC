@@ -32,6 +32,13 @@ GATES = os.environ.get("COSIM_GATES") == "1"
 # checks it against the engine's `run` input and tr_now, every run against ACT (README §1).
 RUN_S0 = 263
 
+# A late host word (Replay.late): the host starts its TXDATA write (one pair-mode word, 5 bytes)
+# TX_PUSH_LAT clk before the cycle the word is pushed in (the engine's tx_push), the cycle before the
+# tick it enters the FIFO; the write takes TX_WRITE_CLK clk with its CS-high gap. Both follow
+# chip.py's SPI timing; every RTL run checks the push cycles.
+TX_PUSH_LAT = 324
+TX_WRITE_CLK = 334
+
 # The gaps (clk) between the RXDATA reads of a polling host, in turn, so its reads meet the
 # engine's pushes at many phases. A read is one pair-mode word: about 400 clk with chip.py's host.
 POLL_GAPS = (0, 37, 101, 13, 211, 59)
@@ -306,6 +313,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     `stop_at`: the host writes RUN 0 once tick `stop_at` has passed (`_stopped`); returns the tick
     after the last running cycle.
     `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would.
+    `rep.late`: the host writes these TX words during the run, each so it enters the FIFO in its
+    tick, as in the model run (one engine, no polling, no stop).
     `before_run(host)` runs after the reset, before the image is loaded; `after_run(host)` after
     every other check, and returns a list of what differs (the fuzz unit's state, fz.py).
     `fuzz_irq`: the model's fuzz unit logged a finding, so the IRQ pin is high too.
@@ -327,6 +336,12 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     stim = [0] * len(rep.stimulus) if loopback else rep.stimulus
     if stop_at is not None and (both or loopback or poll_rx):
         raise ValueError("stop_at: one engine, no LOOPBACK, no polling")
+    starts = [t - 1 - TX_PUSH_LAT for t, _ in rep.late]
+    if rep.late and (both or loopback or poll_rx or stop_at is not None):
+        raise ValueError("late host words: one engine, no LOOPBACK, no polling, no stop")
+    gap = next((b - a for a, b in zip(starts, starts[1:]) if b - a < TX_WRITE_CLK), None)
+    if gap is not None:
+        raise ValueError(f"late host words {gap} clk apart: a TXDATA write takes {TX_WRITE_CLK}")
     if not fresh and (GATES or both or loopback or PH0[0] is None):
         raise ValueError("a run without a reset: RTL, one engine, after a run with a reset")
     if fresh:
@@ -362,7 +377,14 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
             while int(dut.user_project.ph.value) != PH0[0]:
                 await RisingEdge(dut.clk)
     mon = Monitor(dut, stim, RUN_S0, GATES, sample2=sample2, both=both)
+    pushing: list = []
+    for start, (_, w) in zip(starts, rep.late):
+        mon.hooks.setdefault(start, []).append(lambda w=w: pushing.append(
+            cocotb.start_soon(host.write(ENG0 + E_TXDATA, [w & 0xFF, w >> 8], pair=True))))
     await host.write(RUN, [3 if both else 1])
+    if starts and mon.tick >= starts[0]:
+        raise ValueError(f"late host word at tick {rep.late[0][0]}: the host is still writing RUN at tick "
+                         f"{mon.tick}, and the write must start at {starts[0]}")
     if stop_at is not None:
         return await _stopped(dut, host, mon, rep, stop_at, margin)
     polled: list[int] = []
@@ -373,7 +395,12 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if poller is not None:
         stop.append(True)
         await poller
+    for task in pushing:
+        await task
     mon.stop()
+    if rep.late and not GATES and mon.tx_pushes != [t - 1 for t, _ in rep.late]:
+        raise CosimMismatch(f"the harness's TXDATA writes pushed in the cycles of ticks {mon.tx_pushes}, "
+                            f"not {[t - 1 for t, _ in rep.late]} (TX_PUSH_LAT)")
     _check_alignment(mon)
     if not GATES:
         for c in range(len(ets)):
