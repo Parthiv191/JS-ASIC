@@ -1,0 +1,385 @@
+"""CODEC lanes (isa §4.10) and the SE0 bus (§4.7) on the model, and their compiler rules."""
+import random
+
+import pytest
+
+from emu.compiler import compile_desc
+from emu.desc import Description
+from emu.isa import INF, Role
+from emu.model.system import EngineSpec, Glitch, System
+
+from descs import diags
+
+P = 33  # USB-LS at 50 MHz: 1.5 Mb/s is 33.3 cycles a bit
+
+
+def usb_reference(data: bytes) -> list[int]:
+    """USB 2.0 §7.1.8–7.1.9, written apart from the model: stuff a 0 after six 1s in the data
+    (the run restarts after the stuffed 0, and a stuff due at the end is sent), then NRZI from J,
+    a 0 toggling the line. Levels are D+'s, so J (idle) is 0."""
+    stuffed, ones = [], 0
+    for byte in data:
+        for i in range(8):
+            b = byte >> i & 1
+            stuffed.append(b)
+            ones = ones + 1 if b else 0
+            if ones == 6:
+                stuffed.append(0)
+                ones = 0
+    level, out = 0, []
+    for b in stuffed:
+        if b == 0:
+            level ^= 1
+        out.append(level)
+    return out
+
+
+def can_reference(bits: list[int]) -> list[int]:
+    """CAN (ISO 11898-1 §10.5), apart from the model: after five equal bits, one of the other
+    value; the stuffed bit counts toward the next run."""
+    out, run, last = [], 0, None
+    for b in bits:
+        out.append(b)
+        run = run + 1 if b == last else 1
+        last = b
+        if run == 5:
+            out.append(1 - b)
+            last, run = 1 - b, 1
+    return out
+
+
+def usb_desc(data: bytes, tol=500, lead=4):
+    """The host sends `data` (SYNC first, usually) LSB first, one XFER a byte, after a J lead-in."""
+    d = Description("usb", parties=("host", "dev"), tolerance_ppm=tol)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    lane = d.lane("U", dp, data2=dm, nrzi=True, stuff_n=7, d2_comp=True)
+    bit = d.profile("BIT", nom=P, min=P - 2, max=P + 2)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=lead * P))
+    for i, b in enumerate(data):
+        d.li("r1", b)
+        d.xfer(8, lane, owner="host", prof=bit, src="r1", dst=f"r{2 + i}")
+    d.halt()
+    return d
+
+
+def wire(trace, line, start, slots):
+    """The owner's drive of `line` at each slot's midpoint, from tick `start` (the log's last
+    entry is the drive after the run, which holds from then on)."""
+    drv = trace.engines[0].drives
+    return [drv[min(start + s * P + P // 2, len(drv) - 1)][line] for s in range(slots)]
+
+
+def first_rise(trace, line):
+    drv = trace.engines[0].drives
+    return next(t for t in range(1, len(drv)) if drv[t][line] == 1 and drv[t - 1][line] == 0)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_usb_wire_matches_the_usb_rules(seed):
+    """SYNC, then bytes heavy in 1s, so stuffs land mid-byte, across byte XFERs and at the end."""
+    rng = random.Random(seed)
+    data = bytes([0x80] + [rng.choice((0xFF, 0xFE, 0x7F, 0x3F, rng.getrandbits(8))) for _ in range(4)])
+    t = System([EngineSpec(compile_desc(usb_desc(data)), Role.P0)]).run(20_000)
+    ref = usb_reference(data)
+    start = first_rise(t, 0)   # SYNC's first 0 toggles J to K: D+ rises
+    assert wire(t, 0, start, len(ref)) == ref
+    assert wire(t, 1, start, len(ref)) == [1 - x for x in ref]   # d2_comp
+    assert not t.engines[0].events
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_usb_followers_decode_what_the_owner_sent(seed):
+    rng = random.Random(seed)
+    data = bytes([0x80] + [rng.choice((0xFF, 0x7E, rng.getrandbits(8))) for _ in range(5)])
+    img = compile_desc(usb_desc(data))
+    t = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1), EngineSpec(img, Role.MON)]).run(20_000)
+    for e in t.engines:
+        assert e.regs[2:2 + len(data)] == list(data) and not e.events, (e.role, e.events)
+
+
+def test_a_stuff_after_the_last_bit_is_sent_in_that_step():
+    """0xFC (LSB first 0 0 1 1 1 1 1 1) after SYNC: its two 0s toggle, then six 1s leave seven
+    slots at one level, so its stuff falls after its last bit, in its own step: 9 slots. The next
+    byte starts on a fresh run (8 slots for 0x00)."""
+    data = bytes([0x80, 0xFC, 0x00])
+    img = compile_desc(usb_desc(data))
+    t = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.MON)]).run(20_000)
+    tbs = [r.tb for r in t.engines[1].records if r.op == "XFER"]
+    assert [b - a for a, b in zip(tbs, tbs[1:])] == [9 * P, 8 * P]
+    assert t.engines[1].regs[2:5] == list(data)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_can_stuffing_matches_can(seed):
+    rng = random.Random(seed)
+    bits = [0] + [rng.choice((0, 0, 0, 1, 1, 1, rng.getrandbits(1))) for _ in range(31)]   # SOF, then runs
+    d = Description("can", parties=("tx", "rx"), tolerance_ppm=500)
+    ln = d.line("c", owner="tx", idle=1)
+    lane = d.lane("C", ln, stuff_n=5)
+    bit = d.profile("B", nom=50, min=48, max=52)
+    d.hold(ln, 1, owner="tx", prof=d.profile("IDLE11", nom=11 * 50))
+    for i in range(2):
+        v = sum(b << k for k, b in enumerate(bits[16 * i:16 * i + 16]))
+        d.li("r1", v)
+        d.xfer(16, lane, owner="tx", prof=bit, src="r1", dst=f"r{2 + i}")
+    d.halt()
+    img = compile_desc(d)
+    t = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.MON)]).run(20_000)
+    ref = can_reference(bits)
+    drv = t.engines[0].drives
+    start = next(t_ for t_ in range(1, len(drv)) if drv[t_][0] == 0 and drv[t_ - 1][0] == 1)
+    assert [drv[start + s * 50 + 25][0] for s in range(len(ref))] == ref
+    got = t.engines[1].regs[2] | t.engines[1].regs[3] << 16
+    assert got == sum(b << k for k, b in enumerate(bits)) and not t.engines[1].events
+
+
+def test_a_stuff_error_logs_edge_0():
+    """Seven slots at one level: the follower expects a stuff in the 8th and gets the same level.
+    The host's engine sends with stuffing off. After the error the run restarts at 1, so the next
+    error comes 7 slots later: one toggle, then fifteen 1s give errors at slots 7 and 14."""
+    d = Description("err", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    lane = d.lane("U", dp, nrzi=True, stuff_n=7)
+    bit = d.profile("BIT", nom=P, min=P - 2, max=P + 2)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P))
+    d.li("r1", 0xFFFE)
+    d.xfer(16, lane, owner="host", prof=bit, src="r1", dst="r2")
+    d.halt()
+    img = compile_desc(d)
+    # the host's engine runs an image whose lane doesn't stuff, so the 8th slot isn't stuffed
+    from dataclasses import replace
+    raw = replace(img, lanes=[replace(img.lanes[0], stuff_n=0)])
+    t = System([EngineSpec(raw, Role.P0), EngineSpec(img, Role.MON)]).run(5000)
+    assert [(e.kind, e.measured) for e in t.engines[1].events] == [("EDGE", 0)] * 2
+    assert t.engines[1].regs[2] == 0xFFFE   # decoded as data all the same
+
+
+def test_hold_on_the_data_line_resets_the_level_and_drives_data2():
+    d = Description("hold", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    lane = d.lane("U", dp, data2=dm, nrzi=True, stuff_n=7, d2_comp=True)
+    bit = d.profile("BIT", nom=P, min=P - 2, max=P + 2)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P))
+    d.xfer(1, lane, owner="host", prof=bit, src="zero", dst="r2")   # one 0: J -> K
+    d.hold(dp, 0, owner="host", prof=d.profile("J2", nom=4 * P))   # back to J; data2 to 1
+    d.xfer(1, lane, owner="host", prof=bit, src="zero", dst="r3")   # from J again: K
+    d.halt()
+    img = compile_desc(d)
+    t = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.MON)]).run(5000)
+    drv = t.engines[0].drives
+    levels = [x[0] for x in drv]
+    rises = [i for i in range(1, len(levels)) if levels[i] == 1 and levels[i - 1] == 0]
+    assert len(rises) == 2   # each 0 after a J toggles to K: the HOLD put the level back at J
+    assert all(x[1] == 1 - x[0] for x in drv[rises[0]:])   # data2 the complement throughout
+    assert t.engines[1].regs[2:4] == [0, 0] and not t.engines[1].events
+
+
+def test_se0_is_a_stop_after_bus_confirm():
+    d = Description("se0", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    d.bus("se0", dp, dm, confirm=20)
+    d.nop()
+    d.cond("stop", owner="host", prof=d.profile("W", nom=100, min=0, max=INF))
+    d.halt()
+    img = compile_desc(d)
+    # nobody here drives D+, which reads released (1): an SE0 pulls both lines low
+    t = System([EngineSpec(img, Role.MON)], glitches=[Glitch(0, 300, 60, 0), Glitch(1, 300, 60, 0)]).run(5000)
+    e = t.engines[0]
+    assert [k for _, k in e.bus_events] == ["STOP"] and e.halted and not e.events
+    short = System([EngineSpec(img, Role.MON)], glitches=[Glitch(0, 300, 10, 0), Glitch(1, 300, 10, 0)]).run(2000)
+    assert short.engines[0].bus_events == [] and not short.engines[0].halted
+
+
+# ---- compiler ------------------------------------------------------------------------
+def lane_desc(**kw):
+    d = Description("l", parties=("a", "b"), tolerance_ppm=500)
+    x = d.line("x", kw.pop("kind", "pp"), owner="a", idle=0)
+    y = d.line("y", owner=kw.pop("d2_owner", "a"), idle=1)
+    clk = d.line("k", owner="a", idle=0) if kw.pop("clocked", False) else None
+    lane = d.lane("L", x, clk=clk, data2=y if kw.pop("data2", True) else None, **kw)
+    d.hold(x, 0, owner="a", prof=d.profile("J", nom=100))
+    d.xfer(8, lane, owner="a", prof=d.profile("B", nom=P, min=P - 2, max=P + 2))
+    d.halt()
+    return d
+
+
+@pytest.mark.parametrize("kw,msg", [
+    (dict(nrzi=True, clocked=True), "has a clock"),
+    (dict(nrzi=True, kind="od"), "OD line"),
+    (dict(stuff_n=1), "stuff_n 1"),
+    (dict(d2_comp=True, data2=False), "needs a data2 line"),
+    (dict(d2_comp=True, d2_owner="b"), "needs a data2 line"),
+    (dict(nrzi=True), "needs d2_comp"),
+])
+def test_s_lane_rules(kw, msg):
+    assert any(rule == "S-lane" and msg in m for rule, m in diags(lane_desc(**kw), check_timing=False))
+
+
+def test_no_codec_xfer_in_a_lead_block():
+    d = Description("l", parties=("a", "b"), tolerance_ppm=500)
+    x = d.line("x", owner="a", idle=0)
+    lane = d.lane("L", x, nrzi=True)
+    d.nop()
+    with d.lead("a"):
+        d.xfer(8, lane, owner="a", prof=d.profile("B", nom=P))
+    d.halt()
+    assert any(rule == "S-lane" and "lead block" in m for rule, m in diags(d, check_timing=False))
+
+
+def test_se0_has_no_start():
+    d = Description("s", parties=("host", "dev"))
+    dp, dm = d.line("dp", owner="host", idle=0), d.line("dm", owner="host", idle=1)
+    d.bus("se0", dp, dm)
+    d.nop()
+    d.cond("start", owner="host", prof=d.profile("W", nom=100, min=0, max=INF))
+    d.halt()
+    assert any(rule == "S-bus" and "no START" in m for rule, m in diags(d))
+
+
+def test_t1_counts_the_most_stuffed_slots():
+    """A 16-bit XFER whose last sample is safe at 16 slots but not at the most a stuffing lane can
+    take (16 + 1 + 15 // 1 = 32 with stuff_n 2): the compiler checks the longest."""
+    def build(stuff_n):
+        d = Description("t1", parties=("a", "b"), tolerance_ppm=20000)
+        x = d.line("x", owner="a", idle=0)
+        lane = d.lane("L", x, stuff_n=stuff_n)
+        d.nop()
+        d.hold(x, 0, owner="a", prof=d.profile("J", nom=40))
+        d.xfer(16, lane, owner="a", prof=d.profile("B", nom=40, min=38, max=42))
+        d.halt()
+        return d
+    assert not [r for r, _ in diags(build(0)) if r == "T1-sample"]
+    assert [r for r, _ in diags(build(2)) if r == "T1-sample"]
+
+
+def test_a_cond_resets_the_level_to_idle():
+    """A 0 leaves D+ at K (1). Any COND resets every CODEC lane (isa §4.10): here the device's, on
+    another line. So the next 0 sends `¬J` = K again, the line stays at K, and a follower that reset
+    too decodes it as 0; one that kept K as its level would read a 1."""
+    d = Description("cond", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    x = d.line("x", owner="dev", idle=1)
+    lane = d.lane("U", dp, nrzi=True, stuff_n=7)
+    bit = d.profile("BIT", nom=P, min=P - 2, max=P + 2)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P))
+    d.xfer(1, lane, owner="host", prof=bit, src="zero", dst="r2")
+    d.cond("fall", x, owner="dev", prof=d.profile("F", nom=4 * P, min=0, max=INF))
+    d.hold(x, 0, owner="dev", prof=d.profile("G", nom=4 * P))   # the host follows it, so its XFER is on time
+    d.xfer(1, lane, owner="host", prof=bit, src="zero", dst="r3")
+    d.halt()
+    img = compile_desc(d)
+    t = System([EngineSpec(img, r) for r in (Role.P0, Role.P1, Role.MON)]).run(5000)
+    levels = [v[0] for v in t.engines[0].drives if v[0] is not None]   # None: before RUN
+    assert sum(1 for i in range(1, len(levels)) if levels[i] != levels[i - 1]) == 1   # J -> K, once
+    for e in t.engines[1:]:
+        assert e.regs[2:4] == [0, 0] and not e.events, (e.role, e.regs[2:4], e.events)
+
+
+def test_r2_edge_knows_no_level_after_a_codec_xfer():
+    """With NRZI a 0 is a transition, so an XFER from ZERO doesn't leave the line at 0: the
+    compiler can't tell whether a COND FALL there makes an edge (on a plain lane it would know
+    the line is low, and reject it for that)."""
+    d = Description("r2", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    lane = d.lane("U", dp, nrzi=True)
+    d.hold(dp, 1, owner="host", prof=d.profile("K", nom=4 * P))
+    d.xfer(1, lane, owner="host", prof=d.profile("BIT", nom=P), src="ones")   # stays at K: high
+    d.cond("fall", dp, owner="host", prof=d.profile("F", nom=4 * P, min=0, max=INF))
+    d.halt()
+    assert [m.split(": ", 1)[1] for r, m in diags(d) if r == "R2-edge"] == [
+        "COND FALL by P0: dp may not be high here, so its drive makes no edge and the others wait for one (isa §4.2)"]
+
+
+def test_msb_first_matches_a_reference():
+    """`msb` sends bit n-1 first (isa §4.3): the wire is the USB reference for the bit-reversed
+    byte, so an order bug shared by the owner and the follower still shows."""
+    data = [0x01, 0x3F, 0xFE]   # 0x01 sent MSB first is SYNC
+    d = usb_desc(bytes(data))
+    for s in d.steps:
+        if s.kind == "xfer":
+            s.args["msb_first"] = True
+    t = System([EngineSpec(compile_desc(d), Role.P0)]).run(20_000)
+    rev = bytes(int(f"{b:08b}"[::-1], 2) for b in data)
+    ref = usb_reference(rev)
+    assert wire(t, 0, first_rise(t, 0), len(ref)) == ref
+
+
+def test_a_stuff_error_in_the_last_slot_ends_the_step():
+    """0xFC from J: two toggles then six 1s, so a stuff is due after the last bit. A sender that
+    doesn't stuff holds the level there: the follower logs EDGE(0) and completes (isa §4.10),
+    rather than taking it as a ninth bit."""
+    from dataclasses import replace
+    for msb in (False, True):
+        d = usb_desc(bytes([0xFC if not msb else 0x3F]))
+        for s in d.steps:
+            if s.kind == "xfer":
+                s.args["msb_first"] = msb
+        img = compile_desc(d)
+        raw = replace(img, lanes=[replace(img.lanes[0], stuff_n=0)])
+        t = System([EngineSpec(raw, Role.P0), EngineSpec(img, Role.MON)]).run(5000)
+        e = t.engines[1]
+        assert [(x.kind, x.measured) for x in e.events] == [("EDGE", 0)] and e.halted, (msb, e.events)
+        assert e.regs[2] == (0xFC if not msb else 0x3F)
+
+
+def test_chk_windows_count_slots():
+    """A CHK lane with tight windows. 0xDF after SYNC (LSB first 1 1 1 1 1 0 1 1): five 1s bring
+    the run to 7, a stuff follows, and the 0 after it is an edge at slot 6 with 5 data bits
+    sampled, so a window indexed by data bits would be a bit off and log EDGE. Counting slots,
+    none is logged."""
+    from dataclasses import replace
+    d = usb_desc(bytes([0x80, 0xDF, 0xFF]))
+    for s in d.steps:
+        if s.kind == "xfer":
+            s.args["check"] = True
+    d.profiles = [replace(p, min=p.nom - 4, max=p.nom + 4) if p.name == "J" else p for p in d.profiles]
+    img = compile_desc(d)
+    t = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.MON)]).run(20_000)
+    assert t.engines[1].regs[2:5] == [0x80, 0xDF, 0xFF] and not t.engines[1].events, t.engines[1].events
+
+
+def test_the_owner_follows_an_se0_stop_too():
+    """isa §5 R1-bus: COND STOP on SE0 is follow-only, so D+'s owner waits for the end of packet
+    like everyone else and drives nothing."""
+    d = Description("se0", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    d.bus("se0", dp, dm, confirm=20)
+    d.nop()
+    d.cond("stop", owner="host", prof=d.profile("W", nom=100, min=0, max=INF))
+    d.halt()
+    img = compile_desc(d)
+    t = System([EngineSpec(img, Role.P0)], glitches=[Glitch(0, 300, 60, 0), Glitch(1, 300, 60, 0)]).run(5000)
+    e = t.engines[0]
+    assert [k for _, k in e.bus_events] == ["STOP"] and e.halted and not e.events
+    assert {v[0] for v in e.drives} <= {None, 0}   # D+ stays at its idle 0: no rise made
+
+
+def test_se0_capture_records_say_end_of_packet():
+    from emu.capture import T_BUS, records
+    d = Description("se0", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    d.bus("se0", dp, dm, confirm=20)
+    d.nop()
+    d.cond("stop", owner="host", prof=d.profile("W", nom=100, min=0, max=INF))
+    d.halt()
+    img = compile_desc(d)
+    t = System([EngineSpec(img, Role.MON)], glitches=[Glitch(0, 300, 60, 0), Glitch(1, 300, 60, 0)]).run(5000)
+    recs, _ = records(t, 0, img, Role.MON)
+    assert [v for typ, _, v in recs if typ == T_BUS] == [2]
+
+
+def test_r2_edge_knows_a_hold_drives_data2_on_a_d2_comp_lane():
+    """HOLD D+ 1 drives D- to 0 on a d2_comp lane, so a COND FALL on D- after it makes no edge."""
+    d = Description("d2", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    d.lane("U", dp, data2=dm, nrzi=True, d2_comp=True)
+    d.hold(dp, 1, owner="host", prof=d.profile("K", nom=4 * P))
+    d.cond("fall", dm, owner="host", prof=d.profile("F", nom=4 * P, min=0, max=INF))
+    d.halt()
+    assert any(r == "R2-edge" and "dm may not be high" in m for r, m in diags(d))

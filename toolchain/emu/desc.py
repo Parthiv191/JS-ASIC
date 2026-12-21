@@ -19,7 +19,7 @@ REGS = tuple(f"r{i}" for i in range(NUM_REGS))
 SRCS = ("zero", "ones", "fifo", "fz") + REGS
 DSTS = ("discard", "fifo") + REGS
 COND_KINDS = ("fall", "rise", "start", "stop")
-BUS_KINDS = ("i2c", "select")
+BUS_KINDS = ("i2c", "select", "se0")
 ALU_OPS = ("add", "sub", "and", "or", "xor", "shl", "shr", "eq", "ne", "lt")
 BR_CONDS = ("always", "z", "nz", "to")
 MON = "mon"
@@ -63,6 +63,9 @@ class LaneDecl:
     data2: LineRef | None = None  # duplex: the second data line, with its own owner (isa §4.3)
     ldelay: int = 0               # launch delay after the launching clock edge, cycles
     stretch: bool = False         # the clock owner waits for each release to be seen (isa §4.3)
+    nrzi: bool = False            # CODEC (isa §4.10): a 0 is a transition
+    stuff_n: int = 0              # CODEC: after stuff_n slots at one level, a stuffed slot at the other (0: off)
+    d2_comp: bool = False         # CODEC: data2 is driven as the complement of data
 
 
 @dataclass
@@ -126,14 +129,19 @@ class Description:
         return ProfRef(name, len(self.profiles))
 
     def lane(self, name: str, data: LineRef, clk: LineRef | None = None, cpol: int = 0, cpha: int = 0,
-             data2: LineRef | None = None, ldelay: int = 0, stretch: bool = False) -> LaneRef:
+             data2: LineRef | None = None, ldelay: int = 0, stretch: bool = False, nrzi: bool = False,
+             stuff_n: int = 0, d2_comp: bool = False) -> LaneRef:
+        """`nrzi`, `stuff_n` and `d2_comp` make a CODEC lane (isa §4.10): USB-LS is nrzi, stuff_n 7."""
         self._unique(name, [la.name for la in self.lanes], "lane")
         if cpol not in (0, 1) or cpha not in (0, 1):
             raise ValueError("cpol/cpha must be 0 or 1")
         if not 0 <= ldelay <= 15:
             raise ValueError(f"ldelay must be 0..15 (4 bits), got {ldelay}")
+        if not 0 <= stuff_n <= 7:
+            raise ValueError(f"stuff_n must be 0..7 (3 bits), got {stuff_n}")
         self.lanes.append(LaneDecl(name, self._line(data), None if clk is None else self._line(clk), cpol, cpha,
-                                   None if data2 is None else self._line(data2), ldelay, bool(stretch)))
+                                   None if data2 is None else self._line(data2), ldelay, bool(stretch),
+                                   bool(nrzi), stuff_n, bool(d2_comp)))
         return LaneRef(name, len(self.lanes) - 1)
 
     def label(self, name: str) -> None:
@@ -189,11 +197,13 @@ class Description:
                   abort=abort, meas=meas)
 
     def bus(self, kind: str, a: LineRef, b: LineRef | None = None, confirm: int | None = None) -> None:
-        """The bus the detector watches (isa §2, §4.7): I2C (a = SDA, b = SCL) or SELECT
-        (a = CS). `confirm` in cycles; None = the kind's default."""
+        """The bus the detector watches (isa §2, §4.7): I2C (a = SDA, b = SCL), SELECT (a = CS) or
+        SE0 (a = D+, b = D-: both low is USB's end of packet, a STOP). `confirm` in cycles; None =
+        the kind's default."""
         self._choice(kind, BUS_KINDS, "bus kind")
-        if (kind == "i2c") != (b is not None):
-            raise ValueError("an I2C bus needs both lines (a = SDA, b = SCL); SELECT only a (CS)")
+        if (kind in ("i2c", "se0")) != (b is not None):
+            raise ValueError("an I2C bus needs both lines (a = SDA, b = SCL), SE0 both (a = D+, b = D-); "
+                             "SELECT only a (CS)")
         self.bus_cfg = (kind, self._line(a), None if b is None else self._line(b), confirm)
 
     def hold(self, line: LineRef, level: int, owner: str, prof: ProfRef, abort: bool = False) -> None:

@@ -39,21 +39,21 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `R1-owner` | `test_compiler.py`, `test_engine_clocked.py` |
 | `R1-shared` | `test_compiler.py` |
 | `R2-branch` | `test_analysis.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_fz.py`, `test_mutation_analysis.py` |
-| `R2-edge` | `test_edge_rule.py`, `test_gen.py`, `test_hold_level.py`, `test_i2c_sda_rule.py`, `test_lead.py`, `test_od_xfer_release.py`, `test_raw_edge_in_block.py` |
+| `R2-edge` | `test_codec.py`, `test_edge_rule.py`, `test_gen.py`, `test_hold_level.py`, `test_i2c_sda_rule.py`, `test_lead.py`, `test_od_xfer_release.py`, `test_raw_edge_in_block.py` |
 | `R3-escape` | `test_compiler.py`, `test_lead.py` |
 | `R3-fz` | `test_fz.py` |
 | `R3-lead` | `test_lead.py` |
 | `R3-raw-drive` | `test_compiler.py` |
 | `R3-timed-in-role` | `test_compiler.py`, `test_lead.py` |
-| `S-bus` | `test_engine_bus.py`, `test_engine_clocked.py` |
+| `S-bus` | `test_codec.py`, `test_engine_bus.py`, `test_engine_clocked.py` |
 | `S-end` | `test_analysis.py`, `test_raw_edge_in_block.py` |
 | `S-flags` | `test_compiler.py`, `test_engine_bus.py` |
 | `S-label` | `test_compiler.py` |
-| `S-lane` | `test_engine_clocked.py` |
+| `S-lane` | `test_codec.py`, `test_engine_clocked.py` |
 | `S-line` | `test_engine_bus.py` |
 | `S-range` | `test_compiler.py`, `test_engine_clocked.py` |
 | `S-table` | `test_compiler.py` |
-| `T1-sample` | `test_analysis.py`, `test_mutation_analysis.py` |
+| `T1-sample` | `test_analysis.py`, `test_codec.py`, `test_mutation_analysis.py` |
 | `T1-unanchored` | `test_analysis.py`, `test_mutation_analysis.py` |
 | `T2-window` | `test_analysis.py`, `test_engine_timed.py`, `test_gen.py`, `test_mutation_analysis.py` |
 | `T3-latency` | `test_analysis.py`, `test_gen.py`, `test_lead.py`, `test_mutation_analysis.py` |
@@ -68,7 +68,7 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `EARLY` | `test_cosim.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_timed.py`, `test_fuzz_unit.py`, `test_lead.py`, `test_lin.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py`, `test_startup.py` |
 | `TIMEOUT` | `test_cosim.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fuzz_unit.py`, `test_fz.py`, `test_lead.py`, `test_mutation_analysis.py`, `test_mutation_gaps.py`, `test_ps2.py`, `test_ws2812.py` |
 | `LEVEL` | `test_cosim.py`, `test_dmx512.py`, `test_engine_timed.py`, `test_hold_level.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_protocols.py`, `test_uart_variants.py` |
-| `EDGE` | `test_engine_timed.py`, `test_gen.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py` |
+| `EDGE` | `test_codec.py`, `test_engine_timed.py`, `test_gen.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py` |
 | `CLK_PHASE` | `test_engine_clocked.py`, `test_mutation_gaps.py` |
 | `ABORT` | `test_cosim.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_mutation_gaps.py`, `test_protocols.py`, `test_ps2.py`, `test_uart_variants.py`, `test_ws2812.py` |
 | `OVERFLOW` | `test_cosim.py`, `test_engine_core.py`, `test_mutation_gaps.py`, `test_system.py` |

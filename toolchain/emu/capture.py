@@ -20,7 +20,7 @@ from collections import defaultdict
 
 from .cosim import EVENT_CODES
 from .image import Image
-from .isa import Role, unpack_cond
+from .isa import BusKind, Role, unpack_cond
 from .model.system import Trace
 
 T_DATA, T_BUS, T_EVENT, T_MARK, T_MEAS, T_TIME_EXT = 0, 1, 2, 3, 4, 15
@@ -40,7 +40,8 @@ def records(trace: Trace, engine: int, img: Image, role: Role, shift: int = 0):
     et, ins = trace.engines[engine], img.instrs()
     by = defaultdict(list)   # cycle -> (order, type, value)
     for t, kind in et.bus_events:
-        by[t].append((0, T_BUS, int(kind == "STOP")))
+        # isa §7: 0 START, 1 STOP, 2 an SE0 end of packet
+        by[t].append((0, T_BUS, 2 if img.bus.kind == BusKind.SE0 else int(kind == "STOP")))
     for ev in et.events:
         if ev.kind == "MARK":
             by[ev.cycle].append((20, T_MARK, ev.measured))

@@ -453,15 +453,6 @@ def test_a_new_edge_at_the_confirm_cycle_confirms_first():
     assert [k for _, k in t.engines[1].bus_events][:2] == ["START", "STOP"]
 
 
-def test_an_se0_bus_fails_loudly():
-    from dataclasses import replace
-    from emu.image import BusCfg
-    from emu.isa import BusKind
-    img = replace(i2c(start_body), bus=BusCfg(BusKind.SE0, 0, 1))
-    with pytest.raises(NotImplementedError, match="SE0"):
-        run_sys(img)
-
-
 def test_i2c_needs_its_lane_and_a_party_owned_scl():
     """S-bus (isa §5): I2C START/STOP are used with a cpol 1, cpha 1 lane on (bus_a, bus_b), so
     SCL has a party owner; a shared SCL would make both parties detect their own START."""
