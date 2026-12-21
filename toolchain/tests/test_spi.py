@@ -4,7 +4,6 @@ The controller's host pushes a frame token, then the frame's `words` bytes. A fr
 controller takes the token (CS high), CS falls (a SELECT START), `words` duplex bytes (MOSI from
 the controller's TX FIFO, MISO from the peripheral's), CS rises (STOP). Every engine pushes
 (MISO << 8) | MOSI per byte."""
-import itertools
 import random
 
 import pytest
@@ -13,10 +12,8 @@ from emu.isa import Role
 from emu.model.system import Glitch
 from emu.protocols import get, run_roles
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 
 
 def data(frames=3, seed=1, **params):
@@ -41,7 +38,7 @@ def assert_clean(t, perm, p, k=None):
         assert et.rx == want, f"engine {i} ({role.name})"
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_spi_all_role_permutations(perm):
     p = data()
     t = run_roles(get("spi").build(), perm, p)

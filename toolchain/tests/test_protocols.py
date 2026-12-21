@@ -12,10 +12,8 @@ from emu.isa import PROG_DEPTH, Role
 from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import PROTOCOLS, get, run_roles
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower (ratio 1.01999)
 
 
 def uart_data(n=8, seed=1, **params):
@@ -31,7 +29,7 @@ def assert_clean(trace, perm, data):
         assert et.rx == ([] if role == Role.P0 else data), f"engine {i} ({role.name})"
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_uart_all_role_permutations(perm):
     data = uart_data()
     t = run_roles(get("uart").build(), perm, {"tx": data})
@@ -54,7 +52,7 @@ def shortest_bit(ppm):
     return shortest(lambda P: get("uart").build(bit_cycles=P, tolerance_ppm=ppm), 2, 64, "bit period")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 @pytest.mark.parametrize("tx_fast", [True, False], ids=["tx-fast", "tx-slow"])
 def test_uart_at_tolerance_edge_min_period(tx_fast, perm):
     """Rule cross-check: the shortest bit the compiler accepts at 2% is 19 cycles (2.1 Mbaud at
@@ -75,7 +73,7 @@ def test_uart_at_tolerance_edge_min_period(tx_fast, perm):
 ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MON, Role.P0)]
 
 
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_uart_on_chip_engine_1_one_clk_behind(perm):
     """The chip's own arrangement (isa §4.0): both engines on clk, engine 1 one clk behind engine 0.
     The shortest accepted UART runs clean whichever engine transmits."""

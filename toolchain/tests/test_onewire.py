@@ -16,8 +16,8 @@ from emu.model.system import EngineSpec, System
 from emu.protocols import get, run_roles
 from emu.protocols.onewire import NOPRES, READ_ROM, crc8, default_rom
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
+from descs import BASE, perm_id, PERMS, SLOW
+
 US = 4                                      # cycles per µs: a 4 MHz clock keeps the runs short
 ROM = list(default_rom())
 
@@ -48,7 +48,7 @@ def test_crc8_matches_maxims_example():
     assert crc8(ROM[:7]) == ROM[7] and crc8(ROM) == 0
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_read_rom_all_role_permutations(perm):
     t = run_roles(get("onewire").build(us=US), perm, {"ctl": [READ_ROM, READ_ROM]})
     assert t.quiescent
@@ -66,7 +66,7 @@ def test_read_rom_drift_within_tolerance(ctl_fast, phase):
     assert_clean(t, perm, [[READ_ROM]], ROM)
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_skip_rom_and_two_bytes_back(perm):
     """Two written bytes (Skip ROM 0xCC, Read Scratchpad 0xBE) and two read back (a DS18B20's
     temperature at power-up, 85 °C = 0x0550, LSB first), against a device 2% slow."""
@@ -78,7 +78,7 @@ def test_skip_rom_and_two_bytes_back(perm):
 
 
 @pytest.mark.parametrize("perm", [(Role.P0, Role.MON), (Role.MON, Role.P0), (Role.P0,)],
-                         ids=lambda p: "-".join(r.name for r in p))
+                         ids=perm_id)
 def test_no_device_answers(perm):
     """Nobody pulls DQ low for presence: the controller and a monitor push NOPRES, and every read
     slot reads 1s (0xFF), as on a real bus with nothing on it."""
@@ -94,7 +94,7 @@ def test_no_device_answers(perm):
 ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MON, Role.P1)]
 
 
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_on_chip_engine_1_one_clk_behind(perm):
     """The chip's own arrangement (isa §4.0): engine 1 one clk behind engine 0. A monitor with
     the device and no controller hears nothing and pushes nothing."""
@@ -119,7 +119,7 @@ def smallest_us(ppm):
     raise AssertionError("no clock compiles")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_slowest_clock_the_compiler_accepts_runs_clean_at_2pct(perm):
     """Rule cross-check: at 2% the compiler accepts 1-Wire down to 2 cycles per µs (T1-sample:
     at 1 the 6 µs sub-bits, 6 cycles, leave P//2 = 3, no more than drift, QUANT and ISSUE), and

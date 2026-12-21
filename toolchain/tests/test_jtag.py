@@ -5,7 +5,6 @@ The controller's host pushes 32 TDI bits as two words; the controller walks the 
 shifts 32 bits and returns to Run-Test/Idle. The controller and a monitor push the IDCODE, the
 target the TDI bits, each as two 16-bit words, low first."""
 import bisect
-import itertools
 import random
 
 import pytest
@@ -14,10 +13,8 @@ from emu.isa import Role
 from emu.protocols import get, run_roles
 from emu.protocols.jtag import DEFAULT_IDCODE, build
 
-from descs import shortest
+from descs import BASE, perm_id, PERMS, shortest, SLOW
 
-PERMS = list(itertools.permutations([Role.P0, Role.P1, Role.MON]))
-BASE, SLOW = (2500, 10000), (2451, 10000)  # 1/4 of the tick rate, and 1.96% slower
 TCK, TMS, TDI, TDO = 0, 1, 2, 3            # line indices
 H = 23                                     # the shortest half period the compiler accepts at 2%
 ALL_ONES = [0xFFFF, 0xFFFF]                # what real tools shift in while they read a DR
@@ -102,7 +99,7 @@ def test_tap_reference_sees_the_controllers_sequence_and_the_targets_idcode():
     assert_clean(t, perm, tdi)
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 def test_jtag_all_role_permutations(perm):
     tdi = ALL_ONES + tdi_words()
     t = run_roles(get("jtag").build(half_cycles=H), perm, {"ctl": tdi})
@@ -129,7 +126,7 @@ def shortest_half(ppm):
     return shortest(lambda h: build(half_cycles=h, tolerance_ppm=ppm), 2, 80, "half period")
 
 
-@pytest.mark.parametrize("perm", PERMS, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
 @pytest.mark.parametrize("ctl_fast", [True, False], ids=["ctl-fast", "ctl-slow"])
 def test_jtag_at_tolerance_edge_min_half_period(ctl_fast, perm):
     """Rule cross-check: the shortest half period the compiler accepts at 2% is 23 (T3-latency:
@@ -151,7 +148,7 @@ def test_jtag_at_tolerance_edge_min_half_period(ctl_fast, perm):
 ON_CHIP = [(Role.P0, Role.P1), (Role.P1, Role.P0), (Role.P0, Role.MON), (Role.MON, Role.P1)]
 
 
-@pytest.mark.parametrize("perm", ON_CHIP, ids=lambda p: "-".join(r.name for r in p))
+@pytest.mark.parametrize("perm", ON_CHIP, ids=perm_id)
 def test_jtag_on_chip_engine_1_one_clk_behind(perm):
     """The chip's own arrangement (isa §4.0): engine 1 one clk behind engine 0. With no target TDO
     floats high, so the controller and a monitor read all 1s, as real tools do on an empty chain;
