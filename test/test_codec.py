@@ -1,32 +1,42 @@
 """CODEC lanes (isa §4.10), on a chip built with them (`make CODEC=1`). Without them only
 test_lanes_off runs: the CODEC fields of a lane do nothing.
 
-`Code` is the reference, written from isa §4.10 and not from the RTL or the model: it keeps a lane's levels
-since its last reset. A `Script` is a program for the lines' owner together with what isa makes of it:
-every line's drives, the registers and `tb`. Each script runs both ways: as P0 it must make those
-drives, and as P1 or MON, with the drives put on the wire by the bench, it must read the same data."""
+`Code` is the reference, written from isa §4.10 and not from the RTL or the model: it looks for a due
+stuff in the list of levels sent, where they keep a count. A `Script` is a program for the lines'
+owner together with what isa makes of it: every line's drives, the registers and `tb`. Each script
+runs both ways: as P0 it must make those drives, and as P1 or MON, with the drives put on the wire
+by the bench, it must read the same data."""
 
 import os
 import random
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import cocotb
 
 from chip import (E_NOW, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, even_up, get_reg, line_byte,
                   lines_with, reset, run_program, wait_halted, words, write_tables)
-from emu.isa import CondKind, Dst, F_ABORT, F_MSB, BusKind, Owner, Role, Src, li
+from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Owner, Role, Src, li
 from test_bus import BUS_AB, BUS_CONFIRM, BUS_KIND
-from test_timed import ABORT, LEVEL, cond, hold, wire_from, xfer
+from test_timed import ABORT, EDGE, LEVEL, cond, hold, wire_from, xfer
 
 ON = os.environ.get("CODEC") == "1" and not GL
+if ON:
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
+    from harness import cosim
+    from emu.cosim import replay
+    from emu.image import Image, LaneCfg, LineCfg, Profile
+    from emu.model.system import EngineSpec, Glitch
 
 D, D2, X, E, E2 = range(5)                      # lines: two data lines with a complement each, and X
 PIN = {D: 3, D2: 5, X: 0, E: 6, E2: 1}
 P, LEAD = 20, 100                               # cycles: a slot; the HOLD before the first XFER
-BIT, IDLE_T, GAP = 1, 2, 3                      # profiles
-NOM = {BIT: P, IDLE_T: LEAD, GAP: 2 * P}
-PROFS = {i: (n - 2, n, n + 2) for i, n in NOM.items()}
+BIT, IDLE_T, GAP, EXACT = 1, 2, 3, 4            # profiles, each 2 cycles either way but EXACT
+NOM = {BIT: P, IDLE_T: LEAD, GAP: 2 * P, EXACT: P}
+PROFS = {i: (n - 2, n, n + 2) for i, n in NOM.items()} | {EXACT: (P, P, P)}
 EDGE_LAT = 3
+MID = P // 2 + EDGE_LAT                         # a follower's sample of a slot, from the slot's start
 
 
 # ---------------------------------------------------------------- the reference
@@ -36,29 +46,62 @@ class Lane:
     data: int
     data2: int | None = None     # with d2_comp, as a CODEC lane must have it
     nrzi: bool = False
+    stuff_n: int = 0
 
     def bytes(self):
         """b0 data · b1 data2[3:1] has_d2[4] nrzi[6] · b2 stuff_n[6:4] d2_comp[7] (architecture §4)."""
         d2 = self.data2 is not None
-        return [self.data, (self.data2 << 1 | 1 << 4 if d2 else 0) | self.nrzi << 6, d2 << 7, 0]
+        return [self.data, (self.data2 << 1 | 1 << 4 if d2 else 0) | self.nrzi << 6, self.stuff_n << 4 | d2 << 7, 0]
+
+
+USB = dict(nrzi=True, stuff_n=7)     # isa §4.10: six 1s after a transition are seven slots at one level
+CAN = dict(stuff_n=5)
 
 
 class Code:
-    """One lane's line code: its level, from which each data bit makes the next slot's."""
+    """One lane's line code: its level, and the levels of the slots since a reset or a stuff error."""
 
     def __init__(self, lane, level):
-        self.lane, self.level = lane, level
+        self.lane = lane
+        self.reset(level)
 
     def reset(self, level):
+        self.level, self.sent = level, []
+
+    def due(self):
+        """The last stuff_n slots are all at one level: the next one is a stuffed slot."""
+        n = self.lane.stuff_n
+        return n > 0 and len(self.sent) >= n and len(set(self.sent[-n:])) == 1
+
+    def put(self, level):
         self.level = level
+        self.sent.append(level)
 
     def encode(self, bits):
         """The slots' levels for `bits`, in wire order."""
         out = []
         for b in bits:
-            self.level = (self.level if b else 1 - self.level) if self.lane.nrzi else b
+            self.put((self.level if b else 1 - self.level) if self.lane.nrzi else b)
             out.append(self.level)
+            if self.due():
+                self.put(1 - self.level)
+                out.append(self.level)
         return out
+
+    def decode(self, levels, n):
+        """n data bits from the slots' levels: (the bits, the slots they took, which had a stuff error)."""
+        bits, slots, errors = [], 0, []
+        while len(bits) < n or self.due():
+            level, due = levels[slots], self.due()
+            if not due or level == self.level:
+                if due:
+                    errors.append(slots)
+                    self.sent = []
+                if len(bits) < n:
+                    bits.append(int(level == self.level) if self.lane.nrzi else level)
+            self.put(level)
+            slots += 1
+        return bits, slots, errors
 
 
 def wire_bits(v, n, msb=False):
@@ -75,6 +118,7 @@ class Script:
         self.drives = {i: [] for i in self.idle}     # line -> (cycle, level)
         self.code = {i: Code(la, idle[la.data]) for i, la in lanes.items()}
         self.last = None                             # the last step's last action: (owner's, follower's) cycle
+        self.viol = 0
 
     def _drive(self, line, t, level):
         self.drives[line].append((t, level))
@@ -99,18 +143,37 @@ class Script:
         for i, la in self.lanes.items():
             self.code[i].reset(self.idle[la.data])
 
-    def xfer(self, lane, v, n=8, msb=False):
-        """Sends v's low n bits from r1; every engine's dst is the next register from r2."""
+    def xfer(self, lane, v, n=8, msb=False, flags=0, **kw):
+        """Sends v's low n bits from r1. Returns the slots' levels."""
+        self.prog.append(li(1, v))
+        levels = self.code[lane].encode(wire_bits(v, n, msb))
+        self._xfer(lane, v & (1 << n) - 1, n, levels, flags | (F_MSB if msb else 0), **kw)
+        return levels
+
+    def listen(self, lane, levels, n):
+        """n bits from an owner that may break the code: these are its slots' levels."""
+        bits, slots, errors = self.code[lane].decode(levels, n)
+        assert slots == len(levels)
+        self.viol |= (1 << EDGE if errors else 0)
+        self._xfer(lane, sum(b << k for k, b in enumerate(bits)), n, levels)
+        return errors
+
+    def _xfer(self, lane, value, n, levels, flags=0, slot=P, prof=BIT):
+        """Every engine's dst is the next register from r2. An owner whose slots are not P long needs
+        F_RESYNC: tb then counts from the last edge."""
         rd = 2 + len(self.regs)
-        self.prog += [li(1, v), xfer(n, lane, Owner.P0, Src.R1, Dst(8 + rd), BIT, F_MSB if msb else 0)]
-        self.regs[rd] = v & (1 << n) - 1
-        la = self.lanes[lane]
-        for level in self.code[lane].encode(wire_bits(v, n, msb)):
-            self._drive(la.data, self.tb, level)
+        self.prog.append(xfer(n, lane, Owner.P0, Src.R1, Dst(8 + rd), prof, flags))
+        self.regs[rd] = value
+        la, a = self.lanes[lane], self.tb
+        for k, level in enumerate(levels):
+            t = self.tb + k * slot
+            if level != wire_from(self.drives[la.data], t, self.idle[la.data]):
+                a = t - k * P                        # the edge's time, less its boundary's P
+            self._drive(la.data, t, level)
             if la.data2 is not None:
-                self._drive(la.data2, self.tb, 1 - level)
-            self.last = self.tb, self.tb + P // 2 + EDGE_LAT
-            self.tb += P
+                self._drive(la.data2, t, 1 - level)
+        self.last = t, a + (len(levels) - 1) * P + MID
+        self.tb = a + len(levels) * P
 
 
 # ---------------------------------------------------------------- running a script
@@ -158,7 +221,7 @@ async def play(dut, s, role):
 
 
 async def check_end(host, s, role):
-    assert await eng_read(host, E_VIOL, 2) == 0
+    assert await eng_read(host, E_VIOL, 2) == s.viol
     got = {r: await get_reg(host, r) for r in s.regs}
     assert got == s.regs, f"registers {got}, want {s.regs}"
     assert await eng_read(host, E_TB, 3) == s.tb
@@ -176,17 +239,148 @@ ROLES = [Role.P0, Role.P1, Role.MON]
 
 # ---------------------------------------------------------------- the line code
 
+def runs(rng, n):
+    """n bits in runs of 1 to 12, which meet every stuff_n."""
+    bits, b = [], rng.getrandbits(1)
+    while len(bits) < n:
+        bits += [b] * rng.randint(1, 12)
+        b = 1 - b
+    return sum(b << k for k, b in enumerate(bits[:n]))
+
+
 @cocotb.test(skip=not ON)
-@cocotb.parametrize(nrzi=[False, True], d2=[False, True], role=ROLES)
-async def test_options(dut, nrzi, d2, role):
-    """Each option alone and together, from both idle levels, in both bit orders, 1 to 16 bits."""
-    for idle in (0, 1):
-        rng = random.Random(f"{nrzi} {d2} {idle}")
-        s = Script({2: Lane(D, D2 if d2 else None, nrzi)}, {D: idle, D2: 1 - idle})
-        s.hold(D, idle)
-        for n in (8, 1, 16, 5, 1, 11):
-            s.xfer(2, rng.getrandbits(16), n, msb=rng.random() < 0.5)
-        await play(dut, s, role)
+@cocotb.parametrize(nrzi=[False, True], stuff_n=[0, 2, 5, 7], d2=[False, True], role=ROLES)
+async def test_options(dut, nrzi, stuff_n, d2, role):
+    """Each option alone and together, in both bit orders, 1 to 16 bits a step, back to back, so the
+    level and the run carry over from step to step. Both idle levels come up."""
+    rng = random.Random(f"{nrzi} {stuff_n} {d2}")
+    idle = (stuff_n + d2) & 1
+    s = Script({2: Lane(D, D2 if d2 else None, nrzi, stuff_n)}, {D: idle, D2: 1 - idle})
+    s.hold(D, idle)
+    stuffed = 0
+    for n in (8, 1, 16, 5, 1, 16):
+        stuffed += len(s.xfer(2, runs(rng, n), n, msb=rng.random() < 0.5)) - n
+    assert (stuffed > 0) == (stuff_n > 0)
+    await play(dut, s, role)
+
+
+# Known frames, slot by slot, worked out by hand from the standards. USB low speed, J idle: a 0
+# toggles, and after six 1s a 0 is stuffed. The ACK packet is SYNC and PID 0xD2, the pattern USB texts
+# print. In the DATA0 packet, 0xC3's last two 1s and 0xFF's first four make six, so 0xFF's fifth slot is
+# stuffed; its last four and 0x3F's first two make the next six
+USB_ACK = [(0x80, "KJKJKJKK"), (0xD2, "JJKJJKKK")]
+USB_DATA = [(0x80, "KJKJKJKK"), (0xC3, "KKJKJKKK"), (0xFF, "KKKKJJJJJ"), (0x3F, "JJKKKKKJK")]
+# CAN: SOF, ID 0x014, RTR, IDE, r0, DLC 1, data 0x01 and CRC-15 (0x7753), MSB first, in steps of 16, 16 and
+# 10 bits. I is a 1 stuffed after five 0s
+CAN_FRAME = [(0x0140, "00000I0010100000I0"), (0x203D, "00100000I00111101"), (0x353, "1101010011")]
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(frame=["USB_ACK", "USB_DATA", "CAN_FRAME"], role=ROLES)
+async def test_known_frames(dut, frame, role):
+    usb = frame != "CAN_FRAME"
+    s = Script({0: Lane(D, D2, **USB) if usb else Lane(D, **CAN)}, {D: int(not usb), D2: int(usb)})
+    s.hold(D, s.idle[D])
+    for v, wire in globals()[frame]:
+        n = 8 if usb else {18: 16, 17: 16, 10: 10}[len(wire)]
+        assert s.xfer(0, v, n, msb=not usb) == [int(c in "KI1") for c in wire]
+    await play(dut, s, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=ROLES)
+async def test_stuff_after_the_last_bit(dut, role):
+    """A stuff due after a step's last data bit is that step's last slot, at n = 1, 8 and 16, and the
+    next step's first bit is counted from it. A bit that repeats a stuff counts it too."""
+    s = Script({1: Lane(D, D2, **CAN)}, {D: 1, D2: 0})
+    s.hold(D, 1)
+    assert len(s.xfer(1, 0b1111, 4)) == 4
+    assert len(s.xfer(1, 0b1, 1)) == 2             # the fifth 1, then a stuffed 0
+    assert len(s.xfer(1, 0b0000, 4)) == 5          # four 0s after it: another
+    assert len(s.xfer(1, 0x07, 8)) == 9
+    assert len(s.xfer(1, 0xF955, 16)) == 17
+    assert len(s.xfer(1, 0x01, 8)) == 9            # 1, 0s to the fifth, a stuffed 1, two more 0s
+    await play(dut, s, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=ROLES)
+async def test_most_stuffs(dut, role):
+    """The most slots a step can take (isa §4.10): stuff_n 2, 16 bits, each one with a stuff after it."""
+    s = Script({3: Lane(D, D2, stuff_n=2)}, {D: 1, D2: 0})
+    s.hold(D, 1)
+    s.xfer(3, 0b0, 1)
+    assert len(s.xfer(3, 0xAAAA, 16)) == 32
+    s.xfer(3, 0b0110, 4)
+    await play(dut, s, role)
+
+
+# ---------------------------------------------------------------- the follower's checks
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=[Role.P1, Role.MON])
+async def test_stuff_errors(dut, role):
+    """A due stuff that keeps the level logs EDGE and is a data bit, and the run starts again at 1.
+    With and without NRZI, inside a step, twice in one, and in the slot after its last bit."""
+    s = Script({0: Lane(D, **CAN), 1: Lane(E, **USB)}, {D: 1, D2: 1, X: 1, E: 0})
+    s.hold(D, 1)
+    s.xfer(0, 0b10, 2)
+    # 1, then ten 0s: the 6th is an error and a data bit, and it starts the five before the stuffed 1
+    assert s.listen(0, [1] + [0] * 10 + [1, 0], 12) == [6]
+    assert s.listen(1, [1] * 15 + [0], 16) == [7, 14]
+    assert s.listen(0, [1, 1, 1, 1, 1, 1], 5) == [5]     # after the last bit: it ends the step
+    assert s.listen(0, [1, 1, 1, 1, 0], 4) == []         # and it was the first of the next run
+    await play(dut, s, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(trailing=[False, True], role=[Role.P1, Role.MON])
+async def test_stuff_error_aborts(dut, trailing, role):
+    """With ABORT a stuff error is a fatal abort at its sample, and puts the lane back to idle."""
+    lane, n = Lane(D, **CAN), 5 if trailing else 8
+    t_abort = LEAD + 5 * P + MID                         # the sixth 0
+    t0 = t_abort + NOM[GAP]                              # abort_pc's HOLD starts from tb = the abort
+    after = [1, 1, 1, 1, 0]                              # idle 1, no run: no stuff before the 0
+    d = [(LEAD, 0), (t_abort + 1, 1)] + [(t0 + k * P, v) for k, v in enumerate(after)]
+    prog = [hold(D, 1, Owner.P0, IDLE_T), xfer(n, 0, Owner.P0, Src.R1, Dst.R2, BIT, F_ABORT), HALT,
+            hold(X, 1, Owner.P0, GAP), xfer(5, 0, Owner.P0, Src.R1, Dst.R3, BIT), HALT]
+    idle = {D: 1, D2: 1, X: 1}
+    host, bench = await start(dut, prog, role, table(idle), {0: lane}, pins(idle), abort_pc=3)
+    bench.at.update({t + 1: pins({D: v}) for t, v in d})
+    await wait_halted(host)
+    assert await eng_read(host, E_VIOL, 2) == 1 << EDGE | 1 << ABORT
+    assert (await get_reg(host, 2), await get_reg(host, 3)) == (0, 0b01111)
+    assert await eng_read(host, E_TB, 3) == t0 + 5 * P
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(slot=[P - 2, P, P + 2], role=[Role.P1, Role.MON])
+async def test_resync_counts_slots(dut, slot, role):
+    """CHK and RESYNC take an edge's boundary from the slots, stuffed ones too: an owner 10 % off
+    either way is read right, with every edge in its window and tb from the last one. No slot is more
+    than 4 from an edge, where the drift is still under half a slot."""
+    rng = random.Random(slot)
+    s = Script({0: Lane(D, D2, True, 4), 1: Lane(E, stuff_n=3)}, {D: 0, D2: 1, X: 1, E: 1})
+    s.hold(D, 0)
+    for lane, n in ((0, 16), (1, 16), (0, 11), (1, 7), (0, 16)):
+        s.xfer(lane, runs(rng, n), n, flags=F_CHK | F_RESYNC, slot=slot)
+    await play(dut, s, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(late=[0, 1, 2], role=[Role.P1, Role.MON])
+async def test_window_counts_slots(dut, late, role):
+    """CHK's window at a boundary after two stuffed slots, with min = nom = max: an edge 1 cycle (the
+    quantum) late is in it, one 2 late logs EDGE."""
+    s = Script({0: Lane(D, stuff_n=3)}, {D: 1, D2: 1})
+    s.hold(D, 1)
+    s.cond(D, 0)                                         # the edge the window counts from
+    s.hold(D, 0, EXACT)
+    assert s.xfer(0, 0b11100011, 8, flags=F_CHK, prof=EXACT) == [1, 1, 0, 0, 0, 1, 1, 1, 0, 1]
+    t, v = s.drives[D][-1]
+    s.drives[D][-1] = (t + late, v)
+    s.viol = 1 << EDGE if late > 1 else 0
+    await play(dut, s, role)
 
 
 # ---------------------------------------------------------------- the lane's state
@@ -194,61 +388,63 @@ async def test_options(dut, nrzi, d2, role):
 @cocotb.test(skip=not ON)
 @cocotb.parametrize(role=ROLES)
 async def test_state_across_steps(dut, role):
-    """The level carries over between XFERs, whatever runs on the other lanes in between, and each
+    """The level and the run carry over between XFERs, whatever runs on the other lanes in between, and each
     lane keeps its own: two NRZI lanes and a plain one, on two data lines."""
-    s = Script({0: Lane(D, D2, True), 1: Lane(E, None, True), 3: Lane(E2)}, {D: 0, D2: 1, E: 1, E2: 0})
+    s = Script({0: Lane(D, D2, **USB), 1: Lane(E, None, True, 3), 3: Lane(E2)}, {D: 0, D2: 1, E: 1, E2: 0})
     s.hold(D, 0)
-    s.xfer(0, 0b0, 1)          # D at 1
+    s.xfer(0, 0b1110, 4)       # D at 1, four in a row
     s.xfer(1, 0b010, 3)        # E at 1 still
     s.xfer(3, 0b1, 1)
-    s.xfer(0, 0b1, 1)          # D keeps 1
-    s.xfer(1, 0b11110, 5)      # E at 0
-    s.xfer(0, 0b1, 1)
+    s.xfer(0, 0b1, 1)          # D keeps 1: five
+    s.xfer(1, 0b11110, 5)      # E at 0, and stuffs
+    s.hold(X, 0)               # no lane's data line
+    assert s.xfer(0, 0b11, 2) == [1, 1, 0]
     await play(dut, s, role)
 
 
 @cocotb.test(skip=not ON)
 @cocotb.parametrize(role=ROLES)
 async def test_hold_sets_the_level(dut, role):
-    """A HOLD on the data line sets the level, on every lane with that data line and no other, and
-    drives data2 as its complement."""
-    s = Script({0: Lane(D, D2, True), 1: Lane(E, E2, True), 2: Lane(D, D2, True)}, {D: 0, D2: 1, E: 0, E2: 1})
+    """A HOLD on the data line sets the level and ends the run, on every lane with that data line and
+    no other, and drives data2 as the complement. With stuff_n 3, a run of 2 left behind would stuff."""
+    s = Script({0: Lane(D, D2, True, 3), 1: Lane(E, E2, True, 3), 2: Lane(D, D2, True, 3)},
+               {D: 0, D2: 1, E: 0, E2: 1})
     s.hold(D, 0)
-    s.xfer(1, 0b0, 1)          # E at 1
+    s.xfer(1, 0b10, 2)         # E at 1, twice
+    s.xfer(0, 0b10, 2)         # so is D
     s.hold(D, 1)
-    s.xfer(0, 0b11, 2)         # D stays at 1
-    s.xfer(2, 0b01, 2)         # so does lane 2's first slot; then 0
+    assert s.xfer(0, 0b11, 2) == [1, 1]
+    assert s.xfer(2, 0b011, 3) == [1, 1, 0]
+    assert s.xfer(1, 0b1, 1) == [1, 0]      # E's run went on, to 3
     s.hold(E, 1)
-    s.xfer(1, 0b1, 1)          # E stays at 1
-    s.hold(D, 1)
-    s.xfer(0, 0b0, 1)
+    assert s.xfer(1, 0b11, 2) == [1, 1]
     await play(dut, s, role)
 
 
 @cocotb.test(skip=not ON)
 @cocotb.parametrize(role=ROLES)
 async def test_cond_resets_every_lane(dut, role):
-    """A COND on any line puts every lane's level back to its data line's idle level, whatever the
-    line is at: idle 0 and idle 1 lanes, both left at the other level."""
-    s = Script({0: Lane(D, D2, True), 3: Lane(E, None, True)}, {D: 0, D2: 1, E: 1, E2: 0})
+    """A COND on any line puts every lane back to its data line's idle level with no run, whatever the
+    line is at: idle 0 and idle 1 lanes, both left at the other level for two slots."""
+    s = Script({0: Lane(D, D2, True, 3), 3: Lane(E, None, True, 3)}, {D: 0, D2: 1, E: 1, E2: 0})
     s.hold(D, 0)
-    s.xfer(0, 0b0, 1)          # D at 1
-    s.xfer(3, 0b0, 1)          # E at 0
+    s.xfer(0, 0b10, 2)         # D at 1
+    s.xfer(3, 0b10, 2)         # E at 0
     s.cond(X, 0)
     s.hold(X, 0, GAP)          # time to fetch the next words; no lane's data line
-    s.xfer(0, 0b11, 2)         # D drops to 0, its idle level: the level the 1s keep
-    s.xfer(3, 0b01, 2)         # E rises to 1, then 0
+    assert s.xfer(0, 0b11, 2) == [0, 0]      # D drops to 0, its idle level: the level the 1s keep
+    assert s.xfer(3, 0b011, 3) == [1, 1, 0]
     await play(dut, s, role)
 
 
 @cocotb.test(skip=not ON)
 @cocotb.parametrize(role=ROLES)
 async def test_run_resets_every_lane(dut, role):
-    """A second RUN starts from the idle level: the first left D at the other one, on a run that
-    ends in its XFER, with no HOLD or COND after it."""
-    s = Script({0: Lane(D, None, True)}, {D: 0, D2: 1})
-    s.hold(D2, 1)              # not D's: the lane's level comes from RUN alone
-    s.xfer(0, 0b110, 3)
+    """A second RUN starts from the idle level with no run: the first left D at the other one, twice,
+    with no HOLD or COND after it."""
+    s = Script({0: Lane(D, None, True, 3)}, {D: 0, D2: 1})
+    s.hold(D2, 1)              # not D's: the lane's state comes from RUN alone
+    assert s.xfer(0, 0b101, 3) == [0, 1, 1]
     host, bench = await play(dut, s, role)
     await host.write(RUN, [0])
     if role != Role.P0:
@@ -265,23 +461,24 @@ async def test_run_resets_every_lane(dut, role):
 @cocotb.parametrize(why=["abort", "bus"], role=ROLES)
 async def test_exits_reset_every_lane(dut, why, role):
     """A fatal abort (a followed HOLD on X reads the wrong level) and a bus exit (X, a SELECT bus,
-    rises during an XFER with ABORT) put the level back to idle: D, idle 0, was left at 1. Both
-    leave tb at the cycle they happen in (§4.1), so abort_pc's XFER is one GAP after it."""
+    rises during an XFER with ABORT) put the lane back to idle, with no run: D, idle 0, was at 1 for
+    four slots or more. Both leave tb at the cycle they happen in (§4.1), so abort_pc's XFER is one
+    GAP after it."""
     xo = Owner.P1 if role == Role.P0 else Owner.P0      # the engine follows X
-    lanes, idle = {0: Lane(D, D2, True)}, {D: 0, D2: 1, X: 0}
-    first, last = 0b0, 0b1011                           # the bits sent before and after the exit
-    prog = [hold(D, 0, Owner.P0, IDLE_T), xfer(1, 0, Owner.P0, Src.R1, Dst.R2, BIT)]
-    if why == "abort":                                  # from LEAD + P; it samples X at the midpoint
+    lanes, idle = {0: Lane(D, D2, **USB)}, {D: 0, D2: 1, X: 0}
+    first, last = 0b1110, 0b0111                        # the bits sent before and after the exit
+    prog = [hold(D, 0, Owner.P0, IDLE_T), li(1, first), xfer(4, 0, Owner.P0, Src.R1, Dst.R2, BIT)]
+    if why == "abort":                                  # from LEAD + 4P; it samples X at the midpoint
         prog.append(hold(X, 1, xo, GAP, F_ABORT))
-        t_exit = LEAD + P + NOM[GAP] // 2 + EDGE_LAT
+        t_exit = LEAD + 4 * P + NOM[GAP] // 2 + EDGE_LAT
     else:                                               # X rises on the wire in x_up: seen 2 later, confirmed
         prog.append(xfer(16, 0, Owner.P0, Src.ONES, Dst.R4, BIT, F_ABORT))   # 1 after that, the exit a cycle on
-        x_up = LEAD + 3 * P
+        x_up = LEAD + 5 * P + P // 2                    # after the fifth and sixth slot at 1
         t_exit = x_up + 4
     prog += [HALT]
     pc = len(prog)
     prog += [hold(X, int(why == "bus"), xo, GAP), li(1, last), xfer(4, 0, Owner.P0, Src.R1, Dst.R3, BIT), HALT]
-    d = [(LEAD, 1)]                                     # the 0: J to K. The ones after it keep K
+    d = [(LEAD, 1)]                                     # the 0: J to K. The 1s after it keep K
     t0 = t_exit + NOM[GAP]
     d += [(t0 + k * P, v) for k, v in enumerate(Code(lanes[0], idle[D]).encode(wire_bits(last, 4)))]
 
@@ -297,6 +494,68 @@ async def test_exits_reset_every_lane(dut, why, role):
     if role == Role.P0:
         for t in range(3, t0 + 4 * P):
             assert bench.pin(t, PIN[D]) == (wire_from(d, t, 0), 1), f"D at now {t}"
+
+
+# ---------------------------------------------------------------- against the model
+
+def random_image(rng):
+    """Steps of every kind on two CODEC lines and their complements, not always sensible ones: the
+    model says what each engine makes of them. Lanes 0 and 2 share a data line. It leaves out what
+    isa doesn't settle: two data2 lines for one data line, and stuff_n 1."""
+    owner = {D: Owner(rng.randrange(2)), E: Owner(rng.randrange(2)), X: Owner(rng.randrange(2))}
+    owner |= {D2: owner[D], E2: owner[E]}
+    lines = [LineCfg(f"l{i}", "pp", owner.get(i, Owner.P0), rng.randrange(2), pin=pin)
+             for i, pin in enumerate([PIN[i] for i in range(5)] + [2, 4, 7])]
+    comp = {D: rng.random() < 0.6, E: rng.random() < 0.6}
+    lanes = [LaneCfg(d, data2=c if comp[d] and rng.random() < 0.8 else None, nrzi=rng.randrange(2),
+                     stuff_n=rng.choice([0, 2, 3, 3, 5, 7])) for d, c in ((D, D2), (E, E2), (D, D2))]
+    lanes = [replace(la, d2_comp=int(la.data2 is not None)) for la in lanes] + [LaneCfg(E)]
+    p = rng.randrange(14, 34)
+    tol = rng.randrange(1, 4)
+    profs = [Profile(name, nom - t, nom, nom + t) for name, nom, t in (
+        ("prof0", 0, 0), ("bit", p, tol), ("idle", 4 * p, 2), ("gap", 2 * p, tol), ("tight", p, 0))]
+    prof = {"bit": 1, "idle": 2, "gap": 3, "tight": 4}
+
+    def step():
+        flag = F_ABORT if rng.random() < 0.15 else 0
+        k = rng.random()
+        if k < 0.15:
+            ln = rng.choice([D, E, X])
+            return [hold(ln, rng.randrange(2), owner[ln], prof[rng.choice(["gap", "idle", "bit"])], flag)]
+        if k < 0.25:
+            ln = rng.choice([X, X, D, E])
+            return [cond(rng.choice([CondKind.RISE, CondKind.FALL]), ln, owner[ln], prof["idle"], flags=flag)]
+        i, n = rng.randrange(4), rng.choice([1, 2, 5, 8, 8, 11, 16, 16])
+        src = rng.choice([Src.R1, Src.R1, Src.R1, Src.ZERO, Src.ONES])
+        flag |= rng.choice([0, F_CHK, F_RESYNC, F_CHK | F_RESYNC]) | (F_MSB if rng.random() < 0.3 else 0)
+        pr = prof[rng.choice(["bit"] * 4 + ["tight"])]
+        send = xfer(n, i, owner[lanes[i].data], src, Dst(8 + rng.randrange(2, 8)), pr, flag)
+        return [li(1, runs(rng, n)), send] if src == Src.R1 else [send]
+
+    first = [hold(D, lines[D].idle, owner[D], prof["idle"])]
+    prog = first + [i for _ in range(rng.randrange(5, 10)) for i in step()] + [HALT]
+    pc = len(prog)
+    prog += [hold(X, 1, owner[X], prof["gap"])] + [i for _ in range(3) for i in step() if not i.flags & F_ABORT] + [HALT]
+    return Image("codec", ("a", "b"), words(prog), profs, lines, lanes, abort_pc=pc)
+
+
+def random_replay(seed):
+    """A random image in a random role. The peers' clocks may be up to 2 % slow, and glitches hit the
+    lines the RTL doesn't drive, so slots are misread, late and in error."""
+    rng = random.Random(seed)
+    img, role = random_image(rng), rng.choice(ROLES)
+    slow = rng.choice([(1, 1), (99, 100), (197, 200)])
+    specs = [EngineSpec(img, role)] + [EngineSpec(img, r, clock=slow, phase=rng.randrange(2)) for r in Role if r != role]
+    glitches = [Glitch(ln, rng.randrange(20, 1500), rng.choice([1, 2, 8, 20, 60]), rng.randrange(2))
+                for ln in range(5) if int(img.lines[ln].owner) != int(role) for _ in range(rng.randrange(3))]
+    return replay(specs, 0, glitches=glitches), role
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(seed=range(int(os.environ.get("CODEC_SEEDS", 24))))
+async def test_against_the_model(dut, seed):
+    rep, role = random_replay(seed)
+    await cosim(dut, rep, role)
 
 
 # ---------------------------------------------------------------- without the lanes

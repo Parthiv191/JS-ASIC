@@ -538,23 +538,31 @@ module engine #(
 
   // ---- CODEC lanes (isa §4.10), with CODEC = 1 ----
   // The step block runs an unclocked XFER a slot at a time; this block says what a slot carries. Each
-  // lane keeps its last slot's level. A step reads its lane's fields and state by lane index: pf's
-  // until it starts, then the one it latched.
+  // lane keeps its last slot's level and the run, the slots in a row at that level. A step reads its
+  // lane's fields and state by lane index: pf's until it starts, then the one it latched. A stuff
+  // falls due only inside a step, which ends once it is sent or read, so one flop for the engine
+  // says that the next slot is due to be one.
   wire        cd_b = c_v[pos_k];   // the owner's next data bit
   wire        cd_lvl;              // the level the owner drives in this slot
   wire        cd_bit;              // the data bit a follower reads in this slot
+  wire        cd_due;              // a stuff is due in this slot
+  wire        cd_err;              // ... and a follower reads the old level again: a stuff error
+  wire        cd_drop;             // this slot carries no data bit
+  wire        cd_more;             // this slot makes a stuff due in the next one
+  wire        cd_tail;             // a stuff is due after the last data bit: this slot ends the step
   wire        cd_d2;               // the step drives data2 as data's complement (an XFER or a HOLD)
   wire [2:0]  cd_l2;               // data2's line, in the start cycle
   reg         cd_slot;             // the step drives or samples a slot this cycle
   generate if (CODEC != 0) begin : g_codec
-    reg  [3:0] lv;                 // per lane: the last slot's level
+    reg  [3:0] lv;                 // per lane: the last slot's level, and the run
+    reg  [2:0] rn [0:3];
     reg  [1:0] s_li;
-    reg        s_d2, st_q;
+    reg        s_d2, st_q, due, tail;
     wire [1:0] li = sel ? pf_li : s_li;
     // per lane: d2_comp (a CODEC lane has no clock), the data line's idle level, and whether the
     // HOLD starting now (h_st) or last cycle (h_q) is on the data line
     reg  [3:0] d2c, idle, h_st, h_q;
-    integer    i;
+    integer    i, j;
     always @*
       for (i = 0; i < 4; i = i + 1) begin
         d2c[i]  = lane_cfg[24*i + 23] & ~lane_cfg[24*i + 6];
@@ -562,20 +570,30 @@ module engine #(
         h_st[i] = d2c[i] & (lane_cfg[24*i +: 3] == t_line[2:0]);
         h_q[i]  = (lane_cfg[24*i +: 3] == s_line);
       end
-    reg nrzi;
+    reg        nrzi;
+    reg  [2:0] stuff_n;
     always @*
       case (li)
-        2'd0: nrzi = lane_cfg[14];
-        2'd1: nrzi = lane_cfg[38];
-        2'd2: nrzi = lane_cfg[62];
-        default: nrzi = lane_cfg[86];
+        2'd0: {stuff_n, nrzi} = {lane_cfg[22:20], lane_cfg[14]};
+        2'd1: {stuff_n, nrzi} = {lane_cfg[46:44], lane_cfg[38]};
+        2'd2: {stuff_n, nrzi} = {lane_cfg[70:68], lane_cfg[62]};
+        default: {stuff_n, nrzi} = {lane_cfg[94:92], lane_cfg[86]};
       endcase
-    wire l = lv[li];
-    // NRZI: a 1 keeps the level, a 0 changes it, so level and bit map to each other alike
-    wire x = c_do ? cd_b : inp;
-    wire y = x ~^ (l | ~nrzi);
-    assign cd_lvl = y;
-    assign cd_bit = y;
+    wire       l    = lv[li];
+    wire [2:0] rn_1 = rn[li] + 3'd1;
+    // NRZI: a 1 keeps the level, a 0 changes it, so level and bit map to each other alike. In a
+    // slot where a stuff error is a data bit, the level is l: a 1 with NRZI, else the level
+    wire       x    = c_do ? cd_b : inp;
+    wire       y    = x ~^ (l | ~nrzi);
+    wire       same = x ~^ (l | (c_do & nrzi));   // the slot keeps the level (a data slot, or a follower's)
+    assign cd_lvl  = due ? ~l : y;
+    assign cd_bit  = y;
+    assign cd_due  = due;
+    assign cd_tail = tail;
+    assign cd_err  = due & ~c_do & same;
+    assign cd_drop = due & (tail | ~cd_err);
+    assign cd_more = ~due & same & (rn_1 == stuff_n) & (stuff_n[2] | stuff_n[1]);   // stuff_n is 0 (off) or >= 2
+    wire       last = c_do ? (c_k == c_n1) : (c_j[3:0] == c_n1);
     // a HOLD on the data line of a d2_comp lane drives that lane's data2 too (the lowest lane's, if
     // several match)
     wire hold = (op == OP_HOLD);
@@ -584,21 +602,29 @@ module engine #(
                    h_st[2] ? lane_cfg[59:57] : lane_cfg[83:81];
     always @(posedge clk or negedge rst_n) begin
       if (!rst_n) begin
-        lv <= 4'h0; s_li <= 2'd0; s_d2 <= 1'b0; st_q <= 1'b0;
+        lv <= 4'h0; s_li <= 2'd0; s_d2 <= 1'b0; st_q <= 1'b0; due <= 1'b0; tail <= 1'b0;
+        for (j = 0; j < 4; j = j + 1) rn[j] <= 3'd0;
       end else begin
         st_q <= st;
         if (st) begin s_li <= pf_li; s_d2 <= cd_d2; end
+        // clear before any step starts: a step that ends early (an abort, a RUN stop) may leave them
+        if (cd_slot)    begin due <= cd_more; tail <= cd_more & last; end
+        else if (!busy) begin due <= 1'b0; tail <= 1'b0; end
         // RUN, a COND, an abort and a bus exit reset every lane, the last three a cycle late: no
         // step starts within 2 cycles of a start or an abort
-        for (i = 0; i < 4; i = i + 1)
-          if (s0 || abort_pend || (st_q && s_kind == K_COND)) lv[i] <= idle[i];
-          else if (st_q && s_kind == K_HOLD && h_q[i])        lv[i] <= s_level;
-          else if (cd_slot && li == i)                        lv[i] <= c_do ? cd_lvl : inp;
+        for (j = 0; j < 4; j = j + 1)
+          if (s0 || abort_pend || (st_q && s_kind == K_COND)) begin lv[j] <= idle[j]; rn[j] <= 3'd0; end
+          else if (st_q && s_kind == K_HOLD && h_q[j])        begin lv[j] <= s_level; rn[j] <= 3'd0; end
+          else if (cd_slot && li == j) begin
+            lv[j] <= c_do ? cd_lvl : inp;
+            rn[j] <= (due | ~same) ? 3'd1 : rn_1;
+          end
       end
     end
   end else begin : g_nocodec
     assign cd_lvl = cd_b;
     assign cd_bit = inp;
+    assign cd_due = 1'b0; assign cd_err = 1'b0; assign cd_drop = 1'b0; assign cd_more = 1'b0; assign cd_tail = 1'b0;
     assign cd_d2  = 1'b0;
     assign cd_l2  = lane_d2;
   end endgenerate
@@ -927,13 +953,14 @@ module engine #(
             end
           end else if (c_do) begin
             if (!fwait) begin   // an owner waiting for its src = FIFO word does nothing yet
-              // owner: bit k at tb + k*P; the issue slot covers bit 0
-              if (c_k <= c_n1 && c_slot >= 24'sd0) begin
-                if (c_slot > ((c_k == 4'd0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
+              // owner: slot s at tb + s*P, bit k's on a plain lane; the issue slot covers slot 0
+              if ((c_k <= c_n1 || cd_due) && c_slot >= 24'sd0) begin
+                if (c_slot > ((c_k == 4'd0 && !cd_due) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
                 drv_en = 1'b1; drv_v = cd_lvl; drv2_en = cd_d2;
                 cd_slot = 1'b1;
-                k_inc = 1'b1; slot_nx = c_slot_p1 - nom; acc_add = 1'b1;
-                if (!c_od && c_k == c_n1) begin   // a PP owner completes on its last bit
+                k_inc = !cd_drop; slot_nx = c_slot_p1 - nom; acc_add = 1'b1;
+                // a PP owner completes on its last slot
+                if (!c_od && (cd_tail || (c_k == c_n1 && !cd_drop && !cd_more))) begin
                   tb_upd = 1'b1; tb_nx = c_slot_p1 - nom;
                   value  = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
                   done   = 1'b1;
@@ -969,9 +996,13 @@ module engine #(
               if (s_cur > 24'sd0) ev[OVERRUN] = 1'b1;
               sample_tr = 1'b1;
               cd_slot = 1'b1;
-              wa = 1'b1; ba = cd_bit;
-              j_inc = 1'b1; acc_add = 1'b1;
-              if (c_j[3:0] == c_n1) begin
+              if (cd_err) begin
+                ev[EDGE] = 1'b1;
+                if (c_abort) abort_now = 1'b1;
+              end
+              wa = !cd_drop; ba = cd_bit;
+              j_inc = !cd_drop; acc_add = 1'b1;
+              if (cd_tail || (c_j[3:0] == c_n1 && !cd_drop && !cd_more)) begin
                 tb_upd = 1'b1; tb_nx = s_cur_p1 - nom + h3;   // a + (n - ak)P
                 val_rx = 1'b1;
                 done   = 1'b1;
