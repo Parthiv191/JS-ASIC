@@ -13,13 +13,20 @@ depth 260
 reach: expect fail
 
 [engines]
-smtbmc yices
+abc bmc3
 
 [script]
 bmc: read_verilog -sv -DFORMAL engine.v uart_txn_formal.sv
 bmc_e1: read_verilog -sv -DFORMAL -DRX_ON_E1 engine.v uart_txn_formal.sv
 reach: read_verilog -sv -DFORMAL -DREACH engine.v uart_txn_formal.sv
 prep -top uart_txn_formal
+# abc reads an AIG (as fetch.sby): registers with no initial value take any, x bits are free
+async2sync
+formalff -ff2anyinit
+setundef -undriven -anyseq
+techmap
+setundef -anyseq
+opt_clean
 
 [files]
 ../../src/engine.v
