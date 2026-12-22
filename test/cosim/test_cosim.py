@@ -1109,6 +1109,7 @@ DALI_CTL = [0xFF05, 0x01A0, 0xA3C4]     # three queries (address << 8 | data)
 DALI_LEVEL = 0x5A                      # the gear's compiled-in answer
 DALI_RX = {Role.P0: [DALI_LEVEL] * 3, Role.P1: DALI_CTL,
            Role.MON: [w for c in DALI_CTL for w in (c, DALI_LEVEL)]}
+I2S_WORDS = [0x8001, 0x7FFE, 0x1234, 0xA5C3]   # two stereo frames (left, right), 16 bits
 
 
 @cocotb.test()
@@ -1202,6 +1203,18 @@ async def test_dali_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: DALI_CTL}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == DALI_RX[role] and et.tx_left == 0 and not et.events
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_i2s_protocol(dut, role):
+    """The library I2S (emu/protocols/i2s.py) at 16 bits and an SCK half period of 13 cycles (the
+    compiler's shortest at 2%), as tx (the clock master), rx and mon, against peers 2% slow: two
+    stereo frames, each sample a clocked XFER of 15 bits, a HOLD on WS (its change one bit before
+    the next MSB, checked by level) and a 1-bit XFER for the LSB; receivers sync on a WS rise
+    then fall."""
+    img = compile_desc(get("i2s").build(bits=16, half_cycles=13))
+    rep = model(img, role, (49, 50), host={Role.P0: I2S_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else I2S_WORDS) and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 

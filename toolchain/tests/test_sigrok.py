@@ -274,3 +274,15 @@ def test_dali():
                        else [f"Short address: {a >> 1}"])
     assert decode(t, ["dali:dali=dali"], "dali=address:reply") == [
         x for w, r in zip(ctl, gear) for x in field(w >> 8) + [f"Reply: {r}"]]
+# ---------------------------------------------------------------- I2S
+@pytest.mark.parametrize("bits", [8, 16, 24, 32])
+def test_i2s(bits):
+    """Stereo frames at 13 cycles a half (1.54 MHz SCK), left then right: sigrok takes a word's
+    end from WS changing, so the stream's start (WS high for one bit, then low for one) makes the
+    first left sample whole, and every word must be `bits` long to come out as sent."""
+    top = (1 << bits) - 1
+    samples = [0x44CB2A1F & top, 0x204F9C3E & top, top, 0, 1 << (bits - 1), 1]
+    tx = [w for s in samples for w in ([s >> 16, s & 0xFFFF] if bits > 16 else [s])]
+    t = run("i2s", {"tx": tx}, bits=bits, half_cycles=13)
+    got = decode(t, ["i2s:sck=sck:ws=ws:sd=sd"], "i2s=left:right:warnings")
+    assert got == [f"{('Left', 'Right')[i % 2]} channel: {s:08x}" for i, s in enumerate(samples)]
