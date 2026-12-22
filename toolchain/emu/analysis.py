@@ -1434,18 +1434,19 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
             a_edge = 0 if prev is None else max(
                 (u[0] for t in states.get(prev.pc, set()) for u in _advances(prev, t)), default=0)
             if s.owner_role is None:
-                # a SHARED step: both parties do it. Each drives a HOLD when it starts, so each
-                # starts by ISSUE (T5-overrun); the rest of a SHARED step's checks wait for ARB (open)
-                if s.op == Op.HOLD:
+                # a SHARED step: both parties do it. Each drives a HOLD or an unclocked XFER when it
+                # starts, so each starts by ISSUE (T5-overrun); the rest of a SHARED step's checks
+                # wait for ARB (open)
+                if s.op == Op.HOLD or (s.op == Op.XFER and not s.clocked):
                     sample, dr = s.prof.nom // 2 + E, drift(ppm, a_edge + s.prof.nom)
                     for r in ROLES:
                         if nxt_pc not in per_role[r]:
                             continue
                         hi = _start(prev, r, *per_role[r][nxt_pc])[1]
                         if r != Role.MON and hi > ISSUE:
-                            diags.add("T5-overrun", nxt_pc, f"{r.name}, an owner of this SHARED HOLD, starts "
+                            diags.add("T5-overrun", nxt_pc, f"{r.name}, an owner of this SHARED {s.op.name}, starts "
                                                             f"at {hi}, more than ISSUE after the step start")
-                        elif r == Role.MON and hi + dr > sample:   # MON follows it, as any HOLD's follower
+                        elif r == Role.MON and hi + dr > sample:   # MON follows it, as any HOLD's or XFER's follower
                             diags.add("T5-watch", nxt_pc, f"{r.name} starts at {hi}, after its first sample at {sample}")
                 continue
             st = {r: _start(prev, r, *per_role[r][nxt_pc]) for r in ROLES if nxt_pc in per_role[r]}
