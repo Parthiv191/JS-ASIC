@@ -18,6 +18,7 @@ from emu.protocols import get, run_roles
 from emu.protocols.nec import ERR, REPEAT, lead_margin
 
 from descs import BASE, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 IR = 0
 FAST = 64                                   # a short unit keeps the runs fast
@@ -179,14 +180,14 @@ TIMINGS = {                                 # (scale, skew µs)
 CLOCKS = [((1, TPC), 0), ((49, 50 * TPC), TPC // 2), ((51, 50 * TPC), 1)]   # nominal, 2% slow, 2% fast
 
 
-@pytest.mark.parametrize("name", list(TIMINGS))
+@pytest.mark.parametrize("name", sweep(TIMINGS, 2))
 @pytest.mark.parametrize("role", [Role.P1, Role.MON])
 def test_the_receivers_decode_a_waveform_built_apart(name, role):
     """Frames and repeat codes from NEC's timings, nominal, uniformly 5% off either way, and
     with every burst 100 µs long or short (spaces as much the other way): the receiver and a
     monitor push every code, nothing logged, with their clock nominal or 2% off either way."""
     seg = segments(CODES, *TIMINGS[name])
-    for clock, phase in CLOCKS:
+    for clock, phase in sweep(CLOCKS, 2):
         et = receive(seg, role, clock, phase)
         assert not et.events, (clock, et.events)
         assert et.rx == WANT, clock

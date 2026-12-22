@@ -20,6 +20,7 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 
 from descs import BASE, diags, perm_id, PERMS, SLOW
+from simutil import sweep
 
 VPW = 0
 U = 4                                        # a short unit (1 µs) keeps the runs fast
@@ -118,7 +119,7 @@ def drift_clocks(perm, who, x):
     return {i: ((round(2500 * (1 + x)), 10000) if r == who else BASE) for i, r in enumerate(perm)}
 
 
-@pytest.mark.parametrize("phase", range(4))
+@pytest.mark.parametrize("phase", sweep(range(4), 2))
 @pytest.mark.parametrize("fast", [True, False], ids=["tester-fast", "tester-slow"])
 def test_j1850_drift_2pct(fast, phase):
     """The tester 2% faster or slower than the ECU and the monitor, at sub-cycle phases: every
@@ -155,7 +156,7 @@ def test_shortest_unit_runs_clean_at_2pct():
     drift at every sub-cycle phase, either way."""
     sent, heard = SENT[:8], HEARD[:10]
     for perm in PERMS:
-        for (f, s), phase in itertools.product(((BASE, SLOW), (SLOW, BASE)), range(4)):
+        for (f, s), phase in itertools.product(((BASE, SLOW), (SLOW, BASE)), sweep(range(4), 4)):
             clocks = {i: (f if r == Role.P0 else s) for i, r in enumerate(perm)}
             phases = {i: phase for i, r in enumerate(perm) if r != Role.P0}
             t = run_roles(build(), perm, {"tester": sent}, clocks=clocks, phases=phases)
@@ -445,7 +446,7 @@ SHAPES = {"nominal": {}, "fast": dict(short=60, long=124, sof=192), "slow": dict
 
 
 @pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("cut_us", [5, 150, 300, 700, 1500, 2900, 3600, 4300])
+@pytest.mark.parametrize("cut_us", sweep([5, 150, 300, 700, 1500, 2900, 3600, 4300], 2))
 def test_a_receiver_started_mid_frame_never_pushes_a_fake_word(cut_us, shape):
     """Started anywhere in the first frame (in its SOF, its bytes, the CRC, the IFR), a monitor
     aborts on every edge until a real SOF (still active at 160 µs, which no data symbol is) and

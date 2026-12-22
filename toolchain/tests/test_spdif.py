@@ -17,6 +17,7 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 
 from descs import BASE, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 LINE = 0
 FAST = 40                                   # a short half-cell keeps the runs fast
@@ -258,7 +259,7 @@ def test_the_receivers_decode_a_stream_built_apart(role):
     """Five frames over a block's end from IEC 60958's encoding: every frame and its status, nothing
     logged, with the receiver's clock nominal or 2% off either way."""
     sub, want = stream(FRAMES)
-    for clock, phase in CLOCKS:
+    for clock, phase in sweep(CLOCKS, 2):
         et = receive(bmc(sub), role, clock, phase)
         assert not et.events, (clock, et.events)
         assert et.rx == want, clock
@@ -391,7 +392,7 @@ def test_no_fake_frame_from_a_receiver_started_at_any_edge():
         gl, end = to_glitches(bmc(sub), half=h, lead=200, tail=500)
         edges = sorted({g.start for g in gl} | {g.start + g.length for g in gl})
         rise = gl[0].length                              # the first preamble's rise
-        for x in [x for x in edges if rise < x < rise + 128 * h * TPC]:
+        for x in sweep([x for x in edges if rise < x < rise + 128 * h * TPC], 4):
             cut = x - 8
             g2 = [Glitch(LINE, max(0, g.start - cut), g.length - max(0, cut - g.start), 0)
                   for g in gl if g.start + g.length > cut]

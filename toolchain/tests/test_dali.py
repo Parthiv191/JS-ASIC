@@ -19,6 +19,7 @@ from emu.protocols import get, run_roles
 from emu.protocols.dali import ERR, expect
 
 from descs import BASE, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 DALI = 0
 TE = 200                                    # a short half bit keeps the runs fast
@@ -80,7 +81,7 @@ def drift_clocks(sender, x):
     return {i: ((round(2500 * (1 + x)), 10000) if i == sender else BASE) for i in range(3)}
 
 
-@pytest.mark.parametrize("phase", range(4))
+@pytest.mark.parametrize("phase", sweep(range(4), 2))
 @pytest.mark.parametrize("fast", [True, False], ids=["ctl-fast", "ctl-slow"])
 @pytest.mark.parametrize("query", [False, True], ids=["forward", "query"])
 def test_dali_drift_2pct(query, fast, phase):
@@ -267,7 +268,7 @@ def test_forward_frames_built_apart(role, scale):
     gear and a monitor push every word, nothing logged, with their clock nominal or 2% off either
     way (as long as the two together are within 2%)."""
     items = [(4, bits_of(w, 16)) for w in FWD[:1]] + [(26, bits_of(w, 16)) for w in FWD[1:]]
-    for clock, phase in CLOCKS:
+    for clock, phase in sweep(CLOCKS, 2):
         off = scale * clock[0] * TPC / clock[1]          # the waveform's half bit in receiver half bits
         if abs(off - 1) > 0.021:
             continue
@@ -358,7 +359,7 @@ def test_a_glitch_anywhere_never_makes_a_wrong_word(word):
     docstring); a sweep every 0.15 Te of 0.1 and 0.3 Te pulses over 0x0000, 0xFFFF and 0xA5A5
     found none at slack(te)."""
     items = [(4, bits_of(word, 16)), (26, bits_of(0x1234, 16)), (26, bits_of(0x0F0F, 16))]
-    for k in range(int(34 / 0.6)):
+    for k in sweep(range(int(34 / 0.6)), 5):
         pulse = Glitch(DALI, round((4 + 0.6 * k) * WTE * TPC), round(0.2 * WTE * TPC), 0)
         et = receive(items, extra=[pulse])
         assert et.rx in ([word, 0x1234, 0x0F0F], [0x1234, 0x0F0F], [0x0F0F]), (k, [hex(w) for w in et.rx])
@@ -383,7 +384,7 @@ def test_a_receiver_started_mid_frame_never_pushes_a_fake_word(word):
     are still Manchester. A fake frame from late in the first one runs into the second (22 Te
     after), which is then lost too; the third always comes whole."""
     items = [(4, bits_of(word, 16)), (26, bits_of(0x6789, 16)), (26, bits_of(0x0F0F, 16))]
-    for q in range(0, 34 * 4, 3):
+    for q in sweep(range(0, 34 * 4, 3), 5):
         cut = 4 * WTE * TPC + q * WTE * TPC // 4 + 1
         et = receive(items, cut=cut)
         assert et.rx in ([0x6789, 0x0F0F], [0x0F0F]), (q, [hex(w) for w in et.rx])

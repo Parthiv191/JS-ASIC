@@ -18,6 +18,7 @@ from emu.protocols import get, run_roles
 from emu.protocols.swd import ACK_NONE, ACK_OK, DEFAULT_IDCODE, SWITCH, build, parity, request
 
 from descs import BASE, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 SWCLK, SWDIO = 0, 1                        # line indices
 H = 15                                     # the shortest half period the compiler accepts at 2%
@@ -243,7 +244,7 @@ def test_swd_at_tolerance_edge_min_half_period(perm, op):
     in every role assignment, with a malformed request among them."""
     assert shortest_half(op, 20000) == H
     host = perm.index(Role.P0)
-    for host_fast, phase in itertools.product((True, False), range(4)):
+    for host_fast, phase in itertools.product((True, False), sweep(range(4), 2)):
         fast, slow = (BASE, SLOW) if host_fast else (SLOW, BASE)
         clocks = {i: fast if i == host else slow for i in range(3)}
         acc = accesses(op, n=2, seed=phase)

@@ -18,6 +18,7 @@ from emu.protocols import get, run_roles
 from emu.protocols.rc5 import ERR, NOM_HALF, fields, gap_cycles, word
 
 from descs import BASE, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 IR = 0
 FAST = 64                                   # a short half-bit keeps the runs fast
@@ -252,7 +253,7 @@ def test_the_receivers_decode_a_waveform_built_apart(name, role):
     long or short (spaces as much the other way): the receiver and a monitor push every frame,
     nothing logged, with their clock nominal or 2% off either way."""
     seg = segments(FRAMES, *TIMINGS[name])
-    for clock, phase in CLOCKS:
+    for clock, phase in sweep(CLOCKS, 2):
         et = receive(seg, role, clock, phase)
         assert not et.events, (clock, et.events)
         assert et.rx == FRAMES, clock

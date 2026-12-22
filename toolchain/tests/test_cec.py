@@ -18,6 +18,7 @@ from emu.model.system import EngineSpec, Glitch, System
 from emu.protocols import get, run_roles
 
 from descs import BASE, diags, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 CEC = 0
 U = 20                                       # a short unit (50 µs) keeps the runs fast
@@ -90,7 +91,7 @@ def drift_clocks(perm, who, x):
     return {i: ((round(2500 * (1 + x)), 10000) if r == who else BASE) for i, r in enumerate(perm)}
 
 
-@pytest.mark.parametrize("phase", range(4))
+@pytest.mark.parametrize("phase", sweep(range(4), 2))
 @pytest.mark.parametrize("fast", [True, False], ids=["init-fast", "init-slow"])
 def test_cec_drift_2pct(fast, phase):
     """The initiator 2% faster or slower than the follower and the monitor, at sub-cycle phases:
@@ -126,7 +127,7 @@ def test_shortest_unit_runs_clean_at_2pct():
     assert u == 7
     sent, heard = [0x04, 0x44, 0x4F, 0x82, 0x03, 0xFF], [0x04, 0x44, 0x4F, 0x82, 0x203, 0x2FF]
     for perm in PERMS:
-        for (f, s), phase in itertools.product(((BASE, SLOW), (SLOW, BASE)), range(4)):
+        for (f, s), phase in itertools.product(((BASE, SLOW), (SLOW, BASE)), sweep(range(4), 4)):
             clocks = {i: (f if r == Role.P0 else s) for i, r in enumerate(perm)}
             phases = {i: phase for i, r in enumerate(perm) if r != Role.P0}
             t = run_roles(get("cec").build(unit=u, blocks=1, gap_bits=1), perm, {"init": sent},
@@ -383,7 +384,7 @@ SHAPES = {"nominal": {}, "fast": dict(one=(8, 33), zero=(34, 7)), "slow": dict(o
 
 
 @pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("cut_units", [5, 40, 80, 100, 300, 700, 1300])
+@pytest.mark.parametrize("cut_units", sweep([5, 40, 80, 100, 300, 700, 1300], 3))
 def test_a_receiver_started_mid_message_never_pushes_a_fake_word(cut_units, shape):
     """Started anywhere in the first message (in its start bit, its bits, its ACKs), a monitor
     finds the next start bit (checked low at 1.95 ms, where no data bit in CEC's limits is) and

@@ -737,11 +737,14 @@ NEC_CODES = [{"address": 0x04, "command": 0x08}, "REPEAT"]
 NEC_WORDS = [0x04, 0x08, 0, NEC_REPEAT]
 
 
-@pytest.mark.parametrize("profile", ["nec_nominal", "tsop_shortened", "spec_slow"])
+NEC_LONG = os.environ.get("HELDOUT_LONG") == "1"
+
+
+@pytest.mark.parametrize("profile", ["nec_nominal"] + (["tsop_shortened", "spec_slow"] if NEC_LONG else []))
 def test_nec_their_remotes_into_our_receivers(profile):
-    """Their remotes (NEC's timings, a receiver module's bursts 120 µs short, NEC 10 % slow) into
-    the library's rx and monitor at the real unit. IRremote's 560 µs sender and bursts 120 µs long
-    pass too (12-21, left out for time: about 50 s each)."""
+    """Their remotes (NEC's timings; with HELDOUT_LONG=1 also a receiver module's bursts 120 µs
+    short and NEC 10 % slow) into the library's rx and monitor at the real unit. IRremote's 560 µs
+    sender and bursts 120 µs long pass too (12-21, left out for time: about 50 s each)."""
     img = compile_desc(nec_build())
     t = receive(img, [Role.P1, Role.MON], HN.waveform(NEC_CODES, profile, CLK, rng_seed=3), {"ir": "ir"},
                 tail=3_000_000)
@@ -758,6 +761,7 @@ def test_nec_a_repeat_code_10_percent_fast():
     clean(t, (0, 1), [0, NEC_REPEAT])
 
 
+@pytest.mark.skipif(not NEC_LONG, reason="75 s: HELDOUT_LONG=1 (test_nec.py's wire test checks every edge)")
 def test_nec_our_remote_into_their_receiver():
     """The library's remote at the real unit: a code and a repeat code, decoded with no violation
     (the repeat comes 2 + gap_units units after the code, inside their 1.25 × 108 ms)."""

@@ -17,6 +17,7 @@ from emu.protocols import get, run_roles
 from emu.protocols.i2s import WS_CYCLES, frame_cycles
 
 from descs import BASE, perm_id, PERMS, shortest, SLOW
+from simutil import sweep
 
 SCK, WS, SD = 0, 1, 2
 ALL = (Role.P0, Role.P1, Role.MON)
@@ -261,7 +262,7 @@ def receives_clean(sl, samples, bits, half, clocks=CLOCKS, ws_late=0):
             assert et.rx == host(samples, bits), (clock, phase)
 
 
-@pytest.mark.parametrize("bits,half", [(8, 14), (16, 14), (24, 18), (32, 18)])
+@pytest.mark.parametrize("bits,half", sweep([(8, 14), (16, 14), (24, 18), (32, 18)], 2))
 def test_the_receivers_decode_an_outside_transmitter(bits, half):
     """A transmitter with an even SCK (14 cycles a half, 1.43 MHz at 40 MHz; 18 above 16 bits,
     1.11 MHz), WS and SD changing at its falls, started mid-way through a left sample: the
