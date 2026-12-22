@@ -18,13 +18,14 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      # false also when this exact hardware tree already passed gds, precheck and the GL tests on any
-      # branch, main included (gds_pass below): a docs fix or a merge of main that changes no hardware skips the 2 h chain
+      # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
+      # branch or on main (gds_pass below; GitHub restores a cache from no other branch): a docs fix or
+      # a merge of main that changes no hardware skips the 2 h chain
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
       key: ${{ steps.key.outputs.key }}
     steps:
       - name: checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           fetch-depth: 0
 
@@ -56,7 +57,7 @@ jobs:
       - name: Look for a passed run of this hardware tree
         id: cache
         if: steps.diff.outputs.hw == 'true' && github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: .gds-pass
           key: ${{ steps.key.outputs.key }}
@@ -79,7 +80,7 @@ jobs:
       PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0rc1 resolves (see 'Fetch the PDK')
     steps:
       - name: checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - uses: ./.github/actions/apt-retry
 
@@ -109,17 +110,21 @@ jobs:
           n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v || true)
           [ "$n" = 6 ] || { echo "::error::$n of prog_mem's 6 fixed SRAM pin cells are in the routed netlist; the resizer removed or renamed the rest"; exit 1; }
 
-      # how close each sign-off check is to its limit (the flow's reports list violators only), the
-      # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
-      # warns), and gates on hold, setup and routing iterations that main passes with margin
-      # (headroom.py). A failed gate or a crash fails gds, so precheck, gl_test and cosim_gl skip
       # the prefetch above only helps while its hash is the one the flow resolves
       - name: Check the prefetched PDK was the one used
         if: success() || failure()
         run: |
-          grep -q "$PDK_HASH" runs/wokwi/resolved.json 2>/dev/null ||
+          if [ ! -f runs/wokwi/resolved.json ]; then
+            echo "::warning::the flow stopped before it wrote resolved.json, so the PDK it used is unknown"
+          elif ! grep -q "$PDK_HASH" runs/wokwi/resolved.json; then
             echo "::warning::the flow used a PDK other than the prefetched one; update PDK_HASH"
+          fi
 
+      # how close each sign-off check is to its limit (the flow's reports list violators only), the
+      # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
+      # warns), and gates: hold and setup, which main passes with margin, and LVS, the power grid, the
+      # SRAMs' supply pins, router DRC and antennas (headroom.py). A failed gate, a missing report or a
+      # crash fails gds, so precheck, gl_test and cosim_gl skip
       - name: Sign-off headroom
         if: success() || failure()
         run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
@@ -135,7 +140,7 @@ jobs:
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
-  # the TT gl_test action's steps (gl_test@df73a1e), in shards: the whole suite took 63 min on
+  # the TT gl_test action's steps (gl_test@715292c), in shards: the whole suite took 63 min on
   # main (run 49086998084). test/shard.py takes every Nth test; N and k come from the matrix, so
   # no slice is left out, and skipped tests still skip
   gl_shard:
@@ -148,10 +153,10 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - name: Download the netlist
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
         with:
           name: tt_submission
 
@@ -185,7 +190,7 @@ jobs:
 
       - name: Upload waveform and test results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: gatelevel_test_results-${{ matrix.shard }}
           path: |
@@ -195,7 +200,7 @@ jobs:
 
       - name: Test Summary
         if: always()
-        uses: test-summary/action@v2.4
+        uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
         with:
           paths: test/results.xml
 
@@ -223,10 +228,10 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - name: Download the netlist
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
         with:
           name: tt_submission
 
@@ -259,7 +264,7 @@ jobs:
 
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: cosim_gl_results-${{ matrix.shard }}
           path: test/cosim/results.xml
@@ -284,7 +289,7 @@ jobs:
     steps:
       - name: Record the passing run
         run: mkdir -p .gds-pass && echo "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.sha }})" > .gds-pass/run
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: .gds-pass
           key: ${{ needs.changes.outputs.key }}
