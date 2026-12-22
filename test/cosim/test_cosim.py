@@ -1296,6 +1296,7 @@ QUAD_WORDS = [m & 0xFFFF for m in QUAD_MOVES]
 QUAD_RX = [3, 0x7FFE, 0, 7]                      # the position after each move, 15 bits
 SERVO_WORDS = [1 << 12 | 150, 100, 200, 147]     # 150 µs in 2 frames, then 100, 200, 147 µs
 SERVO_RX = [153, 102, 204, 150]                 # measured against a controller 2% slow (50/49)
+EM4100_WORDS = [0xF7, 0x0000, 0xAAAA]   # one ID: version 0xF7 (1s on past the header), serial 0x0000AAAA
 
 
 @cocotb.test()
@@ -1366,6 +1367,17 @@ async def test_servo_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: SERVO_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else SERVO_RX) and et.tx_left == 0 and not et.events
+async def test_em4100_protocol(dut, role):
+    """The library EM4100 (emu/protocols/em4100.py) at a half-bit of 80 cycles (RF/64's is 10240 at
+    40 MHz), as tag, reader and mon, against peers 2% slow: one ID sent twice, back to back, as
+    64-bit Manchester frames; per bit a 1-bit XFER on the first half from a register, a COND whose
+    kind a branch on the sample picks, and a HOLD; the header found by a shift register of the
+    bits outside role blocks, rows, row and column parities and the stop bit counted and checked
+    in the same loop, the tag's ID rotating through its own readback."""
+    img = compile_desc(get("em4100").build(half=80, frames=2))
+    rep = model(img, role, (49, 50), host={Role.P0: EM4100_WORDS}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else EM4100_WORDS * 2) and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 
