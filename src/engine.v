@@ -28,7 +28,7 @@
 // The tr_* signals are the RTL trace port (architecture §5): simulation only,
 // nothing loads them, so synthesis removes them.
 module engine #(
-    parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC
+    parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP
     parameter E  = 0,                 // engine index: own cycles are ph == E
     parameter FZ = 0                  // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
 ) (
@@ -38,6 +38,7 @@ module engine #(
     input  wire         run,          // RUN, already aligned to a ph = 0 cycle
     input  wire         soft_reset,   // pulse: back to the reset state
     input  wire         dbg_halt,     // DBG_HALT: stop at the next instruction boundary
+    input  wire         dbg_step,     // pulse: DBG_STEP, run one instruction if stopped for the debugger
     input  wire [9:0]   brk,          // BREAK_PC, {enable, pc}
     output wire         brk_hit,      // pulse: a breakpoint has stopped the engine; the top sets DBG_HALT
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
@@ -180,17 +181,19 @@ module engine #(
   wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
   wire go, brk_q;                   // Plus debug, below; both 0 without it
   wire start = bound & (go | ~(dbg_halt | brk_q));
-  wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
+  wire dbg_rs = dbg_h & (~dbg_halt | go) & run & started & ~halt_r & own;   // resume: refetch fpc
 
   // ---- Plus debug (architecture §5) ----
   // `go` lets the instruction that a resume refetched start, whatever would stop the engine there: a
   // resume always runs at least one instruction, and a breakpoint on that one stops the engine the
-  // next time it comes round.
-  generate if (DEBUG[0]) begin : g_go
+  // next time it comes round. DBG_STEP is a resume with DBG_HALT still set: it sets `go` itself, so
+  // the engine refetches, starts one instruction and stops at the next boundary.
+  generate if (|DEBUG[1:0]) begin : g_go
     reg go_r;
+    wire step = DEBUG[1] & dbg_step & dbg_h;
     always @(posedge clk or negedge rst_n)
       if (!rst_n) go_r <= 1'b0;
-      else        go_r <= run & (dbg_rs | (go_r & ~start));
+      else        go_r <= run & (step | dbg_rs | (go_r & ~start));
     assign go = go_r;
   end else begin : g_nogo
     assign go = 1'b0;

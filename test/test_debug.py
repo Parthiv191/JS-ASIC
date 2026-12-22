@@ -1,7 +1,7 @@
-"""The Plus debug commands (architecture §4, §5): BREAK_PC (0x2010 + 0x100·e).
+"""The Plus debug commands (architecture §4, §5): BREAK_PC (0x2010 + 0x100·e) and DBG_STEP (0x0009).
 
 They are off by default (project.v's DEBUG). `make DBG=<bits>` builds the chip with them, a bit each:
-1 BREAK_PC. A command that isn't built must do nothing at all, which
+1 BREAK_PC, 2 DBG_STEP. A command that isn't built must do nothing at all, which
 test_unbuilt_is_inert checks in every build, the default one too.
 
 The model has no debug commands, so the expected values here come from the spec: isa §4.0's costs, and
@@ -13,19 +13,20 @@ import os
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from chip import (COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_ROLE, E_RUNNING, E_STATUS, E_TXDATA, E_VIOL,
-                  ENG0, HALT, LINE, RUN, SOFT_RESET, UNUSED, Host, eng_read, get_reg, host_err, line_byte, lines_with,
-                  reset, set_reg, wait_halted, words, write_tables)
+from chip import (COL1, E_EVT, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_ROLE, E_RUNNING, E_RXDATA,
+                  E_STATUS, E_TB, E_TXDATA, E_VIOL, ENG0, ERR_CLR, HALT, LINE, RUN, SOFT_RESET, Host, eng_read, get_reg,
+                  host_err, line_byte, lines_with, reset, set_reg, wait_halted, words, write_tables)
 
-from emu.isa import (F_ABORT, U, AluOp, BrCond, CondKind, Instr, Op, Owner, cond_operand, li, role_if_operand)
+from emu.isa import (F_ABORT, F_IRQ, F_REG, U, AluOp, BrCond, CondKind, Dst, Instr, Op, Owner, RawOp, Src, cond_operand,
+                     li, role_if_operand, xfer_operand)
 
 DBG = int(os.environ.get("DBG") or "0")
-BREAK = bool(DBG & 1)
+BREAK, STEP = bool(DBG & 1), bool(DBG & 2)
 DBG_HALT, DBG_STEP = 0x0008, 0x0009
 E_BREAK, E_EXEC = 0x10, 0x20
 ENABLE = 1 << 15
 RESUME = 2             # a resume's refetch, in the engine's time (architecture §5)
-K_ILLEGAL = 10         # isa §7
+K_OVERRUN, K_ILLEGAL = 0, 10   # isa §7
 ENGINES = [0, 1]
 NOP = Instr(Op.NOP)
 
@@ -40,6 +41,10 @@ def br(cond, target, ra=0):
 
 def pop(rd):
     return Instr(Op.POP, rd=rd)
+
+
+def raw(op, line=0, rd=0, operand=0):
+    return Instr(Op.RAW, rd=rd, ra=line, sub=int(op), operand=operand)
 
 
 def ladder(n):
@@ -104,7 +109,7 @@ async def test_unbuilt_is_inert(dut):
     """The addresses of the commands this build leaves out act as they always have: a write changes
     nothing and sets no host_err, on a running engine and on a halted one, and a read gives 0."""
     regs = [] if BREAK else [(base(e) + E_BREAK, [1, 0x80]) for e in ENGINES]
-    regs += [(DBG_STEP, [3])]
+    regs += [] if STEP else [(DBG_STEP, [3])]
     regs += [(base(e) + E_EXEC, words([add(1, 1)])[0].to_bytes(4, "little")) for e in ENGINES]
     host = await boot(dut, [add(2, 1), add(3, 1), br(BrCond.ALWAYS, 0)])
     await host.write(RUN, [3])
@@ -372,3 +377,265 @@ async def test_break_register(dut):
     host = await boot(dut, ladder(n))
     for e in ENGINES:
         assert await eng_read(host, E_BREAK, 2, e) == 0, "reset kept BREAK_PC"
+
+
+# ---------------------------------------------------------------- DBG_STEP
+
+async def step(host, engines=0b01):
+    await host.write(DBG_STEP, [engines])
+
+
+async def start_halted(host, engines=0b01):
+    """RUN with DBG_HALT already set: each engine halts before its first instruction."""
+    await host.write(DBG_HALT, [engines])
+    await host.write(RUN, [engines])
+
+
+@cocotb.test(skip=not STEP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_step_runs_one(dut, eng):
+    """Each DBG_STEP runs the next instruction and no more: PC names it and its effect is there. It costs
+    the engine its own U plus a resume's 2 cycles, and DBG_HALT stays set. The last step runs the HALT,
+    and a step after that finds nothing to run: nothing changes, and it is no error."""
+    n = 6
+    host = await boot(dut, ladder(n))
+    await start_halted(host, 1 << eng)
+    now, r1 = await stopped_at(host, 1, eng)
+    assert r1 == 0
+    for k in range(n):
+        await step(host, 1 << eng)
+        got = await stopped_at(host, 1, eng)
+        assert got == (now + (k + 1) * (U + RESUME), (1 << (k + 1)) - 1), f"step {k}: NOW, r1 {got}"
+        assert await eng_read(host, E_PC, 2, eng) == k
+    await step(host, 1 << eng)
+    end = await stopped_at(host, 1, eng)
+    assert await eng_read(host, E_PC, 2, eng) == n
+    await step(host, 1 << eng)
+    assert await stopped_at(host, 1, eng) == end, "a step moved an engine that ran its HALT"
+    await resume(host)
+    assert await stopped_at(host, 0, eng) == end, "the HALT didn't run"
+    assert await eng_read(host, E_VIOL, 2, eng) == 0
+    assert not await host_err(host)
+
+
+@cocotb.test(skip=not STEP)
+async def test_step_both_engines(dut):
+    """One write steps the engines it names: both, or either alone."""
+    host = await boot(dut, ladder(6))
+    await start_halted(host, 0b11)
+    done = [0, 0]
+    for engines in (0b11, 0b01, 0b10, 0b10, 0b11):
+        await step(host, engines)
+        for e in ENGINES:
+            done[e] += engines >> e & 1
+            assert (await stopped_at(host, 1, e))[1] == (1 << done[e]) - 1, f"DBG_STEP {engines:#04b}: engine {e}"
+    assert not await host_err(host)
+
+
+def everything():
+    """A program with every kind of instruction but FZ (which needs the fuzz unit) and CRC and PROF
+    (not built). Role 0; L0 is its push-pull line, L1 a shared open-drain line, L2 the other party's.
+    Returns the program and the pcs it runs, in order."""
+    p0, p1 = Owner.P0, Owner.P1
+    prog = [li(1, 0x12A5), li(2, 3),
+            Instr(Op.ALU, rd=3, ra=3, sub=int(AluOp.ADD), operand=1, flags=F_REG),    # 2: r3 += r1
+            Instr(Op.PUSH, ra=3),
+            Instr(Op.ALU, rd=2, ra=2, sub=int(AluOp.SUB), operand=1),
+            br(BrCond.NZ, 2, ra=2),
+            Instr(Op.ROLE_IF, operand=role_if_operand(0b010, 2)), li(3, 0xDEAD), HALT,   # role 0 skips 7, 8
+            pop(4), raw(RawOp.SET, 1, operand=0), raw(RawOp.DELAY, operand=5), raw(RawOp.REL, 1),
+            raw(RawOp.GET, 2, rd=5), raw(RawOp.EVT, rd=6), Instr(Op.MARK, operand=0x5A, flags=F_IRQ),
+            raw(RawOp.JPIN, 2, operand=1 << 11 | 18), HALT,                           # 16: L2 reads 1, skips 17
+            Instr(Op.COND, owner=p0, line=0, prof=0, operand=int(CondKind.FALL)),
+            Instr(Op.COND, owner=p0, line=0, prof=1, operand=int(CondKind.RISE)),
+            Instr(Op.HOLD, owner=p0, line=0, prof=1, operand=0),
+            Instr(Op.XFER, owner=p0, line=0, prof=1, operand=xfer_operand(8, Src.R1, Dst.DISCARD)),
+            Instr(Op.HOLD, owner=p1, line=2, prof=1, operand=1),
+            Instr(Op.XFER, owner=p1, line=1, prof=1, operand=xfer_operand(4, Src.ZERO, Dst.R7)),
+            Instr(Op.PUSH, ra=7), HALT]
+    ran = [0, 1] + [2, 3, 4, 5] * 3 + [6, 9, 10, 11, 12, 13, 14, 15, 16] + list(range(18, len(prog)))
+    return prog, ran
+
+
+@cocotb.test(skip=not STEP)
+async def test_step_matches_run(dut):
+    """Stepping a whole program ends as running it does: the same registers, pushes, EVT and IRQ id, the
+    same instructions in the same order, and the same levels on the pins in the same order.
+
+    What may differ is time. Between steps the engine's time stands still while the board's goes on, so
+    the levels last longer. In the engine's own time each step costs a resume's 2 cycles, so NOW and TB
+    differ, and a timed step planned for the moment its predecessor ends starts 2 cycles past the issue
+    slot (isa §4.1) and logs OVERRUN, which running it doesn't."""
+    prog, ran = everything()
+    host = await boot(dut, prog, profs={1: (30, 40, 50)}, lanes={0: 0, 1: 2},
+                      lines=lines_with(L0=line_byte(0, owner=0), L1=line_byte(1, od=True), L2=line_byte(2, owner=1)))
+    dut.uio_in.value = 0xFF
+    pins = []
+
+    async def watch():
+        while True:
+            now = int(dut.uio_oe.value), int(dut.uio_oe.value) & int(dut.uio_out.value)
+            if not pins or pins[-1] != now:
+                pins.append(now)
+            await ClockCycles(dut.clk, 1)
+    cocotb.start_soon(watch())
+
+    async def outcome():
+        got = {f"r{i}": await get_reg(host, i) for i in range(8)}
+        got["RX"] = [await eng_read(host, E_RXDATA, 2) for _ in range(5)]
+        got["EVT"], got["IRQ_ID"] = await eng_read(host, E_EVT), await eng_read(host, E_IRQ_ID, 2)
+        got["IRQ"] = int(dut.uo_out.value) >> 1 & 1
+        got["pins"] = list(pins)
+        return got, await eng_read(host, E_VIOL, 2)
+
+    async def begin(halted):
+        await host.write(DBG_HALT, [0])
+        await host.write(SOFT_RESET, [1])
+        await host.write(ENG0 + E_TXDATA, [0xAD, 0x0B], pair=True)
+        pins.clear()
+        if halted:
+            await start_halted(host)
+        else:
+            await host.write(RUN, [1])
+
+    await begin(halted=False)
+    await stopped_at(host, 0)
+    run, viol = await outcome()
+    assert viol == 0, f"the unstepped run logs VIOL {viol:#x}"
+    assert run["RX"] == [0x12A5, 0x254A, 0x37EF, 0xF, 0] and run["r4"] == 0x0BAD and len(run["pins"]) > 8, run
+
+    await begin(halted=True)
+    await stopped_at(host, 1)
+    pcs = []
+    for _ in ran:
+        await step(host)
+        await wait_halted(host)
+        pcs.append(await eng_read(host, E_PC, 2))
+    assert pcs == ran, f"stepped through {pcs}"
+    await resume(host)
+    await stopped_at(host, 0)
+    stepped, viol = await outcome()
+    assert stepped == run, "\n".join(f"{k}: run {run[k]}, stepped {stepped[k]}" for k in run if run[k] != stepped[k])
+    assert viol == 1 << K_OVERRUN, f"stepped: VIOL {viol:#x}"
+    assert not await host_err(host)
+
+
+@cocotb.test(skip=not STEP)
+async def test_step_keeps_the_timeline(dut):
+    """Steps with room before their planned time stay on the program's timeline, in the engine's time: a
+    chain of HOLDs 40 cycles apart reaches its HALT with the run's TB, and no OVERRUN but the first
+    HOLD's (planned for now = 0, it starts at 4)."""
+    chain = [Instr(Op.HOLD, owner=Owner.P0, line=0, prof=1, operand=k & 1) for k in range(5)] + [HALT]
+    host = await boot(dut, chain, lines=lines_with(L0=line_byte(0, owner=0)), profs={1: (30, 40, 50)})
+    await host.write(RUN, [1])
+    now, _ = await stopped_at(host, 0)
+    tb = await eng_read(host, E_TB, 3)
+    assert await eng_read(host, E_VIOL, 2) == 0
+    await host.write(RUN, [0])
+    await start_halted(host)
+    await stopped_at(host, 1)
+    for k in range(len(chain)):
+        await step(host)
+        await wait_halted(host)
+        if k == 0:
+            assert await eng_read(host, E_VIOL, 2) == 1 << K_OVERRUN
+            await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
+    assert await eng_read(host, E_NOW, 3) == now + RESUME
+    assert await eng_read(host, E_TB, 3) == tb == 5 * 40
+    assert await eng_read(host, E_VIOL, 2) == 0
+
+
+@cocotb.test(skip=not STEP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_step_blocking(dut, eng):
+    """A step of a blocking instruction doesn't return until the instruction ends: the engine reads
+    running, and another DBG_STEP is refused with host_err. It ends when its edge comes (COND) or its
+    word (POP), and the engine halts again. If it never does, SOFT_RESET or a RUN stop gets out, and the
+    DBG_HALT bit then holds the next RUN before its first instruction."""
+    prog = [Instr(Op.COND, owner=Owner.P1, line=0, prof=0, operand=int(CondKind.FALL)), pop(1), add(1, 1), HALT]
+    host = await boot(dut, prog, lines=lines_with(L0=line_byte(0, owner=1)))
+    me = 1 << eng
+
+    async def blocked():
+        await step(host, me)
+        assert await is_running(host, eng), "the step came back"
+        await step(host, me)
+        assert await host_err(host), "a DBG_STEP during a step set no host_err"
+        await host.write(ERR_CLR, [1])
+        await ClockCycles(dut.clk, 2000)
+        assert await is_running(host, eng), "the step came back"
+
+    dut.uio_in.value = 0xFF
+    for out in (SOFT_RESET, RUN, None):
+        await start_halted(host, me)
+        await stopped_at(host, 1, eng)
+        await blocked()
+        if out is None:
+            break
+        await host.write(out, [me if out == SOFT_RESET else 0])
+        assert not await eng_read(host, E_STATUS, 1, eng) & (E_RUNNING | E_HALTED), "still running, or halted"
+        assert await dbg_bits(host) == me
+    dut.uio_in.value = 0xFE
+    await stopped_at(host, 1, eng)
+    assert await eng_read(host, E_PC, 2, eng) == 0
+    await blocked()
+    await host.write(base(eng) + E_TXDATA, [0x40, 0], pair=True)
+    assert (await stopped_at(host, 1, eng))[1] == 0x40, "the step ran on past the POP"
+    await step(host, me)
+    assert (await stopped_at(host, 1, eng))[1] == 0x41
+    assert not await host_err(host)
+
+
+@cocotb.test(skip=not STEP)
+async def test_step_host_err(dut):
+    """A DBG_STEP of an engine that isn't halted sets host_err and does nothing to it: one that runs, one
+    never started, one stopped by RUN (even if it had halted first). On a write that names both engines
+    the halted one steps all the same. A step of a halted engine sets nothing, whatever halted it."""
+    spin = [Instr(Op.ROLE_IF, operand=role_if_operand(0b010, 1)), br(BrCond.ALWAYS, 1)] + ladder(4)
+    host = await boot(dut, spin, roles=(0, 1))   # engine 1 spins at 1
+
+    async def errs(engines):
+        await step(host, engines)
+        err = await host_err(host)
+        await host.write(ERR_CLR, [1])
+        return err
+
+    assert await errs(0b01) and await errs(0b10), "a DBG_STEP of an engine never started"
+    await host.write(DBG_HALT, [0b01])
+    await host.write(RUN, [0b11])
+    await wait_halted(host, 0)
+    assert not await errs(0b00)
+    assert await errs(0b10), "a DBG_STEP of a running engine"
+    assert await is_running(host, 1)
+    assert not await errs(0b01)
+    assert await errs(0b11), "a DBG_STEP of both, engine 1 running"
+    assert (await stopped_at(host, 1, 0))[1] == 0b1, "engine 0 should have run its ROLE_IF and one add"
+    await resume(host)
+    end = await stopped_at(host, 0, 0)
+    assert not await errs(0b01), "a DBG_STEP of an engine halted by HALT"
+    assert await stopped_at(host, 0, 0) == end
+    await host.write(RUN, [0b10])
+    assert await errs(0b01), "a DBG_STEP of an engine that HALTed and was then stopped"
+
+
+@cocotb.test(skip=not (STEP and BREAK))
+async def test_step_over_a_breakpoint(dut):
+    """A step runs the instruction it is stopped at, breakpoint or not, and a resume from there goes on
+    to the next breakpoint. A step onto a breakpoint stops there, as any step does."""
+    n = 8
+    host = await boot(dut, ladder(n))
+    await set_break(host, 2)
+    await host.write(RUN, [1])
+    assert (await stopped_at(host, 1))[1] == 0b11
+    await step(host)
+    assert (await stopped_at(host, 1))[1] == 0b111, "the breakpoint stopped a step of its own instruction"
+    await set_break(host, 4)
+    await step(host)
+    assert (await stopped_at(host, 1))[1] == 0b1111
+    await step(host)
+    assert (await stopped_at(host, 1))[1] == 0b11111
+    await set_break(host, 6)
+    await resume(host)
+    assert (await stopped_at(host, 1))[1] == 0b111111, "the resume missed the breakpoint"
+    await resume(host)
+    assert (await stopped_at(host, 0))[1] == (1 << n) - 1

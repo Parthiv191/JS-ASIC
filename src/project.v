@@ -31,7 +31,7 @@ module tt_um_prot_emu_SAP (
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
-  parameter [2:0] DEBUG = 0;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC
+  parameter [2:0] DEBUG = 0;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP
 
   // ---- Reset: async assert, sync release (2 flops) ----
   // Every other flop resets through its own RESET_B pin.
@@ -221,6 +221,11 @@ module tt_um_prot_emu_SAP (
     assign e0_brk = 10'd0;
     assign e1_brk = 10'd0;
   end endgenerate
+  // DBG_STEP acts on an engine that is halted with its RUN bit 1. A step of any other sets host_err;
+  // one halted by HALT or ILLEGAL stays where it is (the engine ignores it).
+  wire [1:0] dbg_ok     = run_eff & {e1_halted, e0_halted};
+  wire [1:0] dbg_step   = {2{DEBUG[1] & gwr & (off == 8'h09)}} & hwdata[1:0];
+  wire       dbg_refuse = |(dbg_step & ~dbg_ok);
 
   wire soft_reset0 = gwr & (off == 8'h05) & hwdata[0];
   wire soft_reset1 = gwr & (off == 8'h05) & hwdata[1];
@@ -295,7 +300,7 @@ module tt_um_prot_emu_SAP (
       if (ph) run_eff <= run;   // the next cycle has ph = 0
       if (soft_reset0) begin run[0] <= 1'b0; run_eff[0] <= 1'b0; end
       if (soft_reset1) begin run[1] <= 1'b0; run_eff[1] <= 1'b0; end
-      if (refuse) host_err <= 1'b1;
+      if (refuse | dbg_refuse) host_err <= 1'b1;
       if (gwr) begin
         case (off)
           8'h02: scratch <= hwdata;
@@ -386,7 +391,7 @@ module tt_um_prot_emu_SAP (
 
   engine #(.DEBUG(DEBUG), .E(0), .FZ(FUZZ)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
-      .brk(e0_brk), .brk_hit(e0_brk_hit),
+      .dbg_step(dbg_step[0]), .brk(e0_brk), .brk_hit(e0_brk_hit),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
@@ -408,7 +413,7 @@ module tt_um_prot_emu_SAP (
 
   engine #(.DEBUG(DEBUG), .E(1)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
-      .brk(e1_brk), .brk_hit(e1_brk_hit),
+      .dbg_step(dbg_step[1]), .brk(e1_brk), .brk_hit(e1_brk_hit),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
