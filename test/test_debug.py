@@ -848,6 +848,50 @@ async def test_exec_host_err(dut):
 
 
 @cocotb.test(skip=not EXEC)
+async def test_exec_refused_in_one_frame(dut):
+    """One write frame can run on from engine 0's DBG_EXEC to engine 1's. Engine 0 is halted and runs its
+    word; engine 1 runs, so it refuses the same word."""
+    host = await boot(dut, [br(BrCond.ALWAYS, 0)])
+    await host.write(DBG_HALT, [0b01])
+    await host.write(RUN, [0b11])
+    await wait_halted(host, 0)
+    word = list(words([li(1, 0x55)])[0].to_bytes(4, "little"))
+    await host.write(ENG0 + E_EXEC, word + [0] * 0xFC + word)
+    assert await get_reg(host, 1, 0) == 0x55
+    assert await host_err(host) and await is_running(host, 1)
+    assert await get_reg(host, 1, 1) == 0, "engine 1 ran a word it refused"
+
+
+@cocotb.test(skip=not EXEC)
+@cocotb.parametrize((("first", "eng", "refused"), [(ENG0 + E_EXEC, 1, 1), (ENG0 + E_EXEC, 1, 2),
+                                                   (ENG0 + E_EXEC, 1, 3), (COL1 + 0x7FC, 0, 1)]))
+async def test_exec_half_refused(dut, first, eng, refused):
+    """An engine that halts in the middle of its DBG_EXEC word has refused the bytes before, so the word
+    doesn't run, not even filled up from an earlier word of the same frame: one engine 0 ran, or one that
+    column 1 refused."""
+    host = await boot(dut, [Instr(Op.COND, owner=Owner.P1, line=0, prof=0, operand=int(CondKind.FALL)), HALT],
+                      lines=lines_with(L0=line_byte(0, owner=1)))
+    dut.uio_in.value = 0xFF
+    await host.write(DBG_HALT, [0b11 & ~(1 << eng)])
+    await host.write(RUN, [0b11])
+    assert await is_running(host, eng)
+    old, new = (list(w.to_bytes(4, "little")) for w in words([li(1, 0x1111), li(2, 0x2222)]))
+    gap = base(eng) + E_EXEC - first
+
+    async def halt_it():
+        await ClockCycles(dut.clk, 16 * host.half * (3 + gap + refused) + 12)   # 3 header bytes
+        dut.uio_in.value = 0xFE
+    cocotb.start_soon(halt_it())
+    await host.write(first, old + [0] * (gap - 4) + new)
+    await wait_halted(host, eng)
+    assert await host_err(host)
+    assert (await get_reg(host, 1, eng), await get_reg(host, 2, eng)) == (0, 0), "half a word ran"
+    await host.write(ERR_CLR, [1])
+    await execute(host, li(2, 0x2222), eng)
+    assert await get_reg(host, 2, eng) == 0x2222 and not await host_err(host)
+
+
+@cocotb.test(skip=not EXEC)
 async def test_exec_needs_a_whole_word(dut):
     """The 4 bytes come in one frame, as a program word's do (architecture §4): a frame cut short leaves
     nothing behind for the next one to complete, from DBG_EXEC or from column 1's writes, which share

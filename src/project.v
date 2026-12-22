@@ -233,7 +233,8 @@ module tt_um_prot_emu_SAP (
   wire [1:0] dbg_ok     = run_eff & {e1_halted, e0_halted};
   wire [1:0] dbg_step   = {2{DEBUG[1] & gwr & (off == 8'h09)}} & hwdata[1:0];
   wire [1:0] exec_wr    = {2{DEBUG[2] & (off[7:2] == 6'h08)}} & {ewr1, ewr};
-  wire       dbg_refuse = |((dbg_step | exec_wr) & ~dbg_ok);
+  wire       exec_no    = |(exec_wr & ~dbg_ok);
+  wire       dbg_refuse = exec_no | (|(dbg_step & ~dbg_ok));
   wire [1:0]  dbg_exec;
   wire [31:0] dbg_word;
 
@@ -536,7 +537,7 @@ module tt_um_prot_emu_SAP (
     if (!rst_n_sync) begin
       wbuf  <= 24'h0;
       wmask <= 3'b000;
-    end else if (hframe_end || commit) begin
+    end else if (hframe_end || commit || exec_no) begin
       wmask <= 3'b000;
     end else if (mem_wr | (|(exec_wr & dbg_ok))) begin
       case (lane)
@@ -550,9 +551,9 @@ module tt_um_prot_emu_SAP (
 
   wire [31:0] mem_wdata = {hwdata, wbuf};
   assign dbg_word = mem_wdata;
-  // wmask is full only if the first 3 bytes went to a halted engine in this frame, and no engine can
-  // start running in the middle of one
-  assign dbg_exec = exec_wr & {2{(lane == 2'd3) & (&wmask)}};
+  // a word runs only if its engine took all 4 bytes: a refused byte empties the buffer, which may still
+  // hold an earlier word of this frame
+  assign dbg_exec = exec_wr & dbg_ok & {2{(lane == 2'd3) & (&wmask)}};
   wire [31:0] col1_q, col2_q;
   wire        col2_lost;
 
