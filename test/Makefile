@@ -39,6 +39,14 @@ COMPILE_ARGS    += $(if $(findstring capture,$(CUT)),-DCUT_CAPTURE)
 export CUT
 endif
 
+# CODEC=1: a build with the CODEC lanes, which project.v leaves out (test_codec.py reads CODEC too)
+ifeq ($(CODEC),1)
+SIM_BUILD				:= $(SIM_BUILD)-codec
+VERILOG_SOURCES += $(PWD)/codec_on.v
+COMPILE_ARGS    += -s codec_on
+export CODEC
+endif
+
 else
 
 # Gate level simulation:
@@ -68,6 +76,7 @@ TOPLEVEL = tb
 COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl$(comma)test_host_path)
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_chaos$(comma)test_inv
 

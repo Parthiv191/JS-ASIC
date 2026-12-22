@@ -29,6 +29,7 @@ module tt_um_prot_emu_SAP (
   // parameters, not localparams, so a cut build's test can override them (test/cut.v)
   parameter CAPTURE = 1;    // the capture writer (capture.v); 0 cuts it
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
+  parameter CODEC = 0;      // the engines' CODEC lanes (isa §4.10); 0: their LANE bits do nothing
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
 
@@ -357,7 +358,7 @@ module tt_um_prot_emu_SAP (
     e1_prof_sh = prof_of(e1_prof_idx);
   end
 
-  engine #(.E(0), .FZ(FUZZ)) u_eng0 (
+  engine #(.CODEC(CODEC), .E(0), .FZ(FUZZ)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
@@ -378,7 +379,7 @@ module tt_um_prot_emu_SAP (
       .fz_armed(fz_armed), .fz_byte(fz_byte), .fz_res_v(fz_res_v), .fz_res(fz_res)
   );
 
-  engine #(.E(1)) u_eng1 (
+  engine #(.CODEC(CODEC), .E(1)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
