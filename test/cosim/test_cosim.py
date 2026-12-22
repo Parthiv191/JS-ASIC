@@ -1291,6 +1291,9 @@ async def test_spdif_protocol(dut, role):
 MIDI_WORDS = [0x90, 0x3C, 0xF8, 0x40]
 MIDI_LATE = [(4500, 0x90), (6500, 0x3E), (8500, 0xC1), (10500, 0x05)]
 MIDI_RX = [0xF8, 0x90, 0x3C, 0x40, 0x290, 0xC1, 0x05]   # 0x290: CUT | 0x90
+QUAD_MOVES = [3, -5, 2, 7]                       # signed step counts
+QUAD_WORDS = [m & 0xFFFF for m in QUAD_MOVES]
+QUAD_RX = [3, 0x7FFE, 0, 7]                      # the position after each move, 15 bits
 
 
 @cocotb.test()
@@ -1336,6 +1339,19 @@ async def test_spiflash_protocol(dut, op, role):
     assert et.rx == rx[role] and et.tx_left == 0
     assert [e.kind for e in et.events] == ([] if role == Role.P0 else ["BUS"] * exits)
     await cosim(dut, rep, role)
+async def test_quadrature_protocol(dut, role):
+    """The library quadrature encoder (emu/protocols/quadrature.py) at its shortest step, 12 cycles
+    (the default is 4000, 100 µs), pushed after 400 still, as enc, ctr and mon, against peers 2%
+    slow: four moves (3, -5, 2 and 7 steps: three forward, one back), A and B stepped through the
+    Gray sequence by RAW SETs from the encoder's role block, the counter and monitor polling both
+    lines with RAW JPIN, one block of code per phase. They poll forever, so the model never goes quiescent: the host stops the run
+    (RUN 0) after the last push, and the RTL is compared with the model cut there, RX included."""
+    img = compile_desc(get("quadrature").build(step_cycles=12, idle_cycles=400))
+    rep = model(img, role, (49, 50), host={Role.P0: QUAD_WORDS}, max_ticks=4_000, settle=False)
+    assert all(e.rx == QUAD_RX and not e.events for e in rep.trace.engines if e.role != Role.P0)
+    assert rep.trace.engines[0].tx_left == 0
+    assert cut(rep, 3_600).trace.engines[0].rx == ([] if role == Role.P0 else QUAD_RX)
+    await cosim(dut, rep, role, stop_at=3_600)
 
 
 def onewire(role, peers=True):

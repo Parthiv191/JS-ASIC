@@ -414,3 +414,47 @@ def test_spiflash():
         ["No write operation in progress."] * 2 + ["Write operation in progress."] * 2
         + ["No write operation in progress."] * 2)
     assert decode(t, dec, "spiflash=warnings") == ["Warning: WREN might be missing"]
+# ---------------------------------------------------------------- quadrature encoder
+@pytest.mark.parametrize("idle", [0, 1])
+def test_quadrature(idle):
+    """Three moves (5 forward, 3 back, 4 back, through 0) at a step every 100 µs: sigrok's Gray code
+    decoder (d0 = A, d1 = B) counts each step the way it went, phase by phase, 100 µs apart within a
+    move. At tick 0 the lines read 1 (phase 2: undriven, as pulled up before RUN): with `idle=0`
+    the encoder's start-up drive puts both low at tick 1, and the decoder reports that illegal
+    transition (an increment of ±π, no count); with `idle=1` they rest high and nothing comes
+    before the first step. The decoder ends each annotation at the next edge, so the last step has
+    none (the receivers' last push has it)."""
+    from emu.protocols.quadrature import resync_gap, to_word
+    moves = [5, -3, -4]
+    t = run("quadrature", {"enc": [to_word(m) for m in moves]}, settle=False,
+            max_ticks=12 * 4000 + 3 * resync_gap(40000) + 2000, idle=idle)
+    pos, counts = 0, []
+    for m in moves:
+        for _ in range(abs(m)):
+            pos += 1 if m > 0 else -1
+            counts.append(pos)
+    assert [e.rx for e in t.engines[1:]] == [[5, 2, (-2) % (1 << 15)]] * 2
+
+    def ann(a):
+        return sigrok.decode(sigrok.levels(t), t.ticks + TAIL, ["graycode:d0=a:d1=b"], f"graycode={a}", exe=EXE)
+    start = [(x, text) for x, text in ann("phase") if x <= 1]
+    inc = ann("increment")
+    if idle == 0:
+        assert start == [(0, "2"), (1, "0")]
+        assert inc[0][0] == 1 and inc[0][1] not in ("+1", "-1")     # ±π: two steps at once
+    else:
+        assert start == [(0, "2")]
+        assert inc[0] == (25, "+1")
+    assert [(x, text) for x, text in ann("count") if x <= 1] == [(0, "0")]
+
+    def steps(a):
+        return [text for x, text in ann(a) if x > 1]
+    counts = counts[:-1]
+    assert steps("count") == [str(c) for c in counts]
+    assert steps("phase") == [str((2 * idle + c) % 4) for c in counts]
+    lasts = {4, 7}                                      # an interval runs to the next step: a pause there
+    gaps = steps("interval")
+    assert len(gaps) == len(counts)
+    # "100 µs, 10.0 kHz": the frequency alone, as the µ's bytes depend on sigrok-cli's output code page
+    assert all(g.startswith("100 ") and g.endswith("s, 10.0 kHz") for i, g in enumerate(gaps) if i not in lasts), gaps
+    assert all(g.endswith(" Hz") and g.startswith("1.04 ms") for i, g in enumerate(gaps) if i in lasts), gaps
