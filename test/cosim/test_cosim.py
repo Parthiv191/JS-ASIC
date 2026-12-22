@@ -1117,6 +1117,7 @@ J1850_WORDS = [0x6C, 0x33, 0xF1, 0x59]  # two 1-byte frames (byte, CRC byte)
 J1850_RX = [0x6C, 0x33, 0x10, 0xF1, 0x59, 0x10]    # each frame, then the ECU's IFR (address 0x10)
 SPDIF_WORDS = [0x1234, 0xABCD, 0x8001, 0x7FFE]   # two frames (left, right)
 SPDIF_RX = [0x1234, 0xABCD, 0x188, 0x8001, 0x7FFE, 0x0000]   # each frame, then its status (BLOCK, C bits, parity)
+SENT_WORDS = [8, 0x748, 0x748]   # one message: status, signal 1, signal 2 (data 7 4 8 7 4 8, CRC 3)
 
 
 @cocotb.test()
