@@ -257,3 +257,20 @@ def test_swd(op):
         name = f"{rw} AP{a:x}" if ap else SWD_DP[rw, a]
         want += [name, "OK", f"0x{(value if op == 'read' else hi << 16 | lo):08x}"]
     assert decode(t, ["swd:swclk=swclk:swdio=swdio"], "swd=reset:enable:read:write:ack:data:parity") == want
+# ---------------------------------------------------------------- DALI
+def test_dali():
+    """At DALI's own Te, 416.67 µs (about 3.5 M ticks): three queries the gear answers, each
+    forward frame's address and data bytes and each answer as sigrok reads them, and the address
+    field (a short address, a group address; broadcast) built from the address byte."""
+    ctl, gear = [0xFFA0, 0x0391, 0x85A0], [0xFE, 0xFF, 0x42]
+    t = run("dali", {"ctl": ctl, "gear": gear}, max_ticks=5_000_000, query=True, gap_te=2)
+    raw = []
+    for w, r in zip(ctl, gear):
+        raw += ["Startbit: 1", f"Raw data: {w >> 8:02X}", f"Raw data: {w & 0xFF:02X}", "Startbit: 1", f"Reply: {r:02X}"]
+    assert decode(t, ["dali:dali=dali"], "dali=raw") == raw
+    # IEC 62386-102's address byte: 0AAAAAAS a short address, 100GGGGS a group, 1111111S broadcast
+    # (sigrok shows BROADCAST in its command field, so it has no address field)
+    field = lambda a: ([] if a >= 0xFE else [f"Group address: {a >> 1 & 0xF}"] if a & 0x80   # noqa: E731
+                       else [f"Short address: {a >> 1}"])
+    assert decode(t, ["dali:dali=dali"], "dali=address:reply") == [
+        x for w, r in zip(ctl, gear) for x in field(w >> 8) + [f"Reply: {r}"]]

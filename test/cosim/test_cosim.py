@@ -1105,6 +1105,10 @@ OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
 WIEGAND_QUICK = dict(pulse_cycles=40, interval_cycles=600, timeout_cycles=2000)
 WIEGAND_WORDS = [w for fc in (17 << 16 | 4242, 200 << 16 | 65535) for w in wiegand_frame_words(fc)]
 NEC_WORDS = [0x04, 0x08, 0, 0x200]     # a code (address, command), then a repeat code
+DALI_CTL = [0xFF05, 0x01A0, 0xA3C4]     # three queries (address << 8 | data)
+DALI_LEVEL = 0x5A                      # the gear's compiled-in answer
+DALI_RX = {Role.P0: [DALI_LEVEL] * 3, Role.P1: DALI_CTL,
+           Role.MON: [w for c in DALI_CTL for w in (c, DALI_LEVEL)]}
 
 
 @cocotb.test()
@@ -1185,6 +1189,20 @@ async def test_microwire_protocol(dut, role):
     et = rep.trace.engines[0]
     assert et.rx == MW_RX[role] and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role, sample2=True)   # A0's duplex step: MON samples DO on tr_sample2
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_dali_protocol(dut, role):
+    """The library DALI (emu/protocols/dali.py) at a half bit of 100 cycles (DALI's is 16667 at
+    40 MHz), as ctl, gear and mon, against peers 2% slow, with query=True: three forward frames,
+    each answered by a backward frame of the gear's compiled-in level. One open-drain line,
+    Manchester halves sampled by XFERs with CHK and RESYNC re-anchoring on every edge, the stop
+    bits and the backward frame's start checked by level, the pairs checked in role blocks; a
+    monitor pushes (forward, backward) pairs."""
+    img = compile_desc(get("dali").build(te=100, query=True, level=DALI_LEVEL))
+    rep = model(img, role, (49, 50), host={Role.P0: DALI_CTL}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == DALI_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
 
 
 def onewire(role, peers=True):
