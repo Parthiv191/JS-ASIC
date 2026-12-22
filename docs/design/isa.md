@@ -13,7 +13,7 @@ Tags: **[P]** Proposed, **[O]** Open. Everything else is Decided.
 (§4.1) and clocked XFER, duplex and OD data with the let-go included (§4.3, with CLK_PHASE,
 TIMEOUT and UNDERRUN) and clock stretching, the I2C and SELECT bus detector with COND START/STOP and
 bus exits (§4.7), COND MEAS, `gated` lines, lead blocks (`R3-lead`) and `CRC` (§4.4) are v1. A chip
-built without the CRC unit, as the RTL is until it lands, halts on `CRC` as ILLEGAL. `PROF` isn't
+built without the CRC unit halts on `CRC` as ILLEGAL. `PROF` isn't
 built: the model and the RTL halt on it as ILLEGAL (§3) until it is. The model keeps fractional clocks only to stand in for external devices.
 
 ## 1. Constants and per-engine state
@@ -370,13 +370,16 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
 - `RESET`: state := `init` (reflected if `lsb_first`).
 - `FEED ra, n`: shift in the low `n` bits of `ra`, MSB first (LSB first with `lsb_first`).
   - The hardware does 8 bits per clk cycle, which fits inside the instruction's cost.
-  - RTL note: keep the state and poly left-justified, and apply `lsb_first` as a bit reverse.
+  - RTL note: the state is right-justified in `width` bits, as the model keeps it, reflected when
+    `lsb_first`.
 - `GET rd`: `rd := state ^ xorout`.
 - Check values for "123456789": CCITT-FALSE `0x29B1`, MODBUS `0x4B37`, CRC-5/USB `0x19`.
 - The CRC unit is a build parameter. A chip built without it halts on every `CRC` op as ILLEGAL (§3).
 - A `FEED` that has started lands whole, even if RUN stops in its cycles.
 - The default above is the image header's (the compiler fills it in), not a reset value of the
-  chip's CRC registers (architecture §4).
+  chip's CRC registers (architecture §4), which reset to width 16 and zeros (poly, init, xorout,
+  `lsb_first`). The state is cut to `width` bits at RUN and at a resume from DBG_HALT, which uses
+  what the host wrote meanwhile (architecture §4).
 - A state kept across a change of `width` or `lsb_first` (by the host, between RUNs or under
   DBG_HALT) is read under the new configuration: its low `width` bits, in the new order.
 - Each op is untimed: U cycles (§4.0). `FEED` takes `n` = 1–16 (operand `n−1`).

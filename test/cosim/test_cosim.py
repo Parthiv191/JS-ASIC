@@ -1283,9 +1283,8 @@ async def test_j1850_protocol(dut, role):
     40 MHz), as tester, ECU and mon, against peers 2% slow: one shared open-drain line through an
     inverting transceiver, each symbol one COND with `meas` checked against J1850's receive
     windows, the sender's long symbols padded by RAW DELAYs in a role block, the ECU's in-frame
-    response (EOD, NB, its address). With crc=False: the RTL has no CRC unit yet (plan C1, as
-    test_crc), so the CRC byte goes through unchecked; turn it on with test_crc."""
-    img = compile_desc(get("j1850").build(unit=4, nbytes=1, crc=False))
+    response (EOD, NB, its address), and the CRC byte computed and checked with the CRC unit."""
+    img = compile_desc(get("j1850").build(unit=4, nbytes=1))
     rep = model(img, role, (49, 50), host={Role.P0: J1850_WORDS}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == J1850_RX and et.tx_left == 0 and not et.events
@@ -1894,8 +1893,7 @@ async def test_illegal(dut):
     await cosim(dut, rep, Role.P0)
 
 
-# Off until the RTL has the CRC unit (plan C1); then COSIM_CRC=1 runs it, and the gate goes
-@cocotb.test(skip=os.environ.get("COSIM_CRC") != "1")
+@cocotb.test()
 @cocotb.parametrize(cfg=[(16, 0x1021, 0xFFFF, 0, False), (16, 0x8005, 0x1234, 0x00F0, True), (5, 0x05, 0x1F, 0x1F, True)])
 async def test_crc(dut, cfg):
     """isa §4.4: RESET, FEED of 1 to 16 bits and GET, in both bit orders (the reflected 16-bit one

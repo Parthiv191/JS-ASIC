@@ -144,8 +144,7 @@ class Engine:
             raise ValueError(f"need {NUM_REGS} registers, got {len(self.regs)}")
         self.evt = evt & EVT_MASK  # sticky; survives RUN like r0-r7 (reset and SOFT_RESET clear it)
         # the CRC unit (isa §4.4): a build parameter; the state survives RUN like r0-r7. The model
-        # keeps it right-justified in `width` bits, reflected when lsb_first (the RTL's register is
-        # left-justified, isa §4.4's RTL note; only GET shows it, as state ^ xorout)
+        # keeps it right-justified in `width` bits, reflected when lsb_first, as the RTL does
         self.crc_unit = crc_unit
         self._crc_mask = (1 << image.crc.width) - 1
         self.crc = crc & self._crc_mask
