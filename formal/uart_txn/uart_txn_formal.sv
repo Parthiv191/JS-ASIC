@@ -53,7 +53,7 @@ module uart_txn_formal (input wire clk);
   engine #(.E(EI), .FZ(0)) u_e``N ( \
       .clk(clk), .rst_n(rst_n), .ph(ph), .run(run_eff), .soft_reset(1'b0), .dbg_halt(1'b0), \
       .role(ROLE), .line_cfg(LINE_CFG), .lane_cfg(LANE_CFG), \
-      .prof_idx(pidx``N), .prof_sh(PROF_ALL[48*pidx``N +: 48]), .abort_pc(ABORT_PC), .bus_cfg(BUS_CFG), \
+      .prof_idx(pidx``N), .prof_sh(PROF_ALL[48*pidx``N +: 48]), .abort_pc(ABORT_PC), .bus_cfg(BUS_CFG), .crc_cfg(69'h0), \
       .pin_in(PIN), .fetch(f``N), .fetch_addr(fa``N), .sram_dout(dout``N), \
       .drv_low(LOW), .drv_high(HIGH), \
       .reg_sel(3'd0), .reg_we(1'b0), .reg_wdata(16'h0), .reg_rdata(), .viol_clr(16'h0), .irq_clr(1'b0), \
