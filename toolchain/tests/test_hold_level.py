@@ -215,3 +215,35 @@ def test_a_halt_in_a_hold_0_s_slot_releases_the_od_line_before_the_followers_sam
     assert ("LEVEL", 1) in [(e.kind, e.pc) for e in t.engines[1].events]
     compile_desc(halt_after_hold(1))            # released already: no change
     compile_desc(halt_after_hold(0, "pp"))      # a PP line keeps its level at HALT
+
+
+# ---- a SHARED unclocked XFER: each owner drives its first bit when it starts, as in a SHARED HOLD
+def shared_xfer_after(n_alu):
+    """a's COND FALL, a's 1-bit XFER (a readback), `n_alu` untimed instructions, then a SHARED
+    1-bit XFER from ONES (as HDMI-CEC's ACK slot), at 0 ppm."""
+    d = Description("sx", parties=("a", "b"), tolerance_ppm=0)
+    ln = d.line("l", "od", owner="shared", idle=1)
+    p = d.profile("P", nom=20)
+    d.nop()
+    d.cond("fall", ln, owner="a", prof=d.profile("GO", nom=10, min=0, max=INF))
+    d.xfer(1, ln, owner="a", prof=p, src="zero", dst="r3")
+    for _ in range(n_alu):
+        d.alu("add", "r1", "r1", 1)
+    d.xfer(1, ln, owner="shared", prof=p, src="ones", dst="r3")
+    d.hold(ln, 1, owner="a", prof=p)
+    d.halt()
+    return d
+
+
+def test_a_shared_xfer_owner_that_starts_late_is_refused():
+    """Found writing HDMI-CEC: T5-overrun was checked for a SHARED HOLD only, so the compiler took
+    untimed work before a SHARED XFER that made its owners start late, and the model logged
+    OVERRUN (5 or more instructions here). Now refused from 4, as a party-owned XFER is (the same
+    one-cycle margin as a SHARED HOLD's); 3 runs clean."""
+    assert not diags(shared_xfer_after(3))
+    runs_clean(shared_xfer_after(3))
+    assert "T5-overrun" in [r for r, _ in diags(shared_xfer_after(4))]
+    d = shared_xfer_after(5)
+    assert [m for r, m in diags(d) if r == "T5-overrun"][0].startswith("pc ")
+    assert "an owner of this SHARED XFER" in [m for r, m in diags(d) if r == "T5-overrun"][0]
+    assert "OVERRUN" in events(d)
