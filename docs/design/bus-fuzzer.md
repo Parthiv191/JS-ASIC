@@ -368,7 +368,7 @@ win where one byte is enough or nothing shows progress. All fixtures count, whic
 
 | Item | Fixed value |
 |---|---|
-| Fixtures | 12 `TableDevice`s of 2 to 6 bytes, written by an author who had not seen the fuzzer. The harness's author had not seen the devices when this was committed. The file is used as delivered: `toolchain/emu/fuzz/heldout/devices.json`, SHA-256 `bc4cd9449a8d86ea0535a7c24e106e6af44066460d0433a5f8a7c6eeeb34805b` |
+| Fixtures | 12 `TableDevice`s of 2 to 6 bytes, written by an author who had not seen the fuzzer. The harness's author had not seen the devices when 27fe027 (#208) was committed. The file is used as delivered: `toolchain/emu/fuzz/heldout/devices.json`, SHA-256 `bc4cd9449a8d86ea0535a7c24e106e6af44066460d0433a5f8a7c6eeeb34805b` |
 | Arm 1, learning | the chip's configuration: 32 slots, a 4096-bit bitmap, the ring (§3.2), one all-zero start message |
 | Arm 2, feedback off | §6.1's baseline: the same mutator on the start message; nothing is saved |
 | Arm 3, blind random | every message is independent and uniform over all messages of the device's length. No corpus and no mutator. The bytes come from SHAKE-256, keyed by device and seed. The LFSR is not used: it is linear, so a flaw in it would affect both sides of the comparison |
@@ -414,19 +414,22 @@ cannot rescue the claim. "No difference" means that we did not show one, not tha
   during the runs, the command stops with no verdicts, and the fix is listed below.
 - **Reporting:** the whole printed table comes into this section, losses and nulls included, and the
   CSV of every run is committed.
-- **Changes after the first commit** (27fe027) to the rule, the arms or the fuzzer are listed here
-  with the reason, and whether results had been seen. Both so far are from 12-22, before any arm ran on
-  the new devices:
+- **Changes after the first commit** (27fe027, in #208) to the rule, the arms or the fuzzer are listed
+  here with the reason, and whether results had been seen. All so far are from 12-22, before any arm ran
+  on the new devices. The first came before the devices were seen, and the other two after:
   - After a try on the old four: the seeds came from the fixture file's hash, so any edit to that file
     would have drawn new ones. They are now the fixed list in §8.2. In the same change, a model failure
     during the runs stops the command instead of excluding the device.
   - An independent review found that `sensor_register_map_debug_bank` would be excluded for our own
     limit: the generated device program tested every reply in turn, so the compiler ran out of paths.
     A device without delays now stops at the reply it found. What the other devices answer is unchanged.
+  - The rule for scoring the author's predictions, below, was added. It has no part in the claim.
 - **The author's predictions** (`heldout/PREDICTIONS.md`) don't enter the claim, which §8.4 alone
   decides. We score them by their own rule, learning against blind random: "yes" is right if learning's
-  median is below half of random's. A censored median counts as the budget, which can only hide a win.
-  A device that neither arm ever finds is no evidence, and an excluded one isn't scored.
+  median is below half of random's, and "no" is right otherwise. Each censored run counts as the budget
+  before the median is taken, from the CSV and not the printed table. This can only hide a win, so it can
+  also make a "no" look right. A device that neither arm ever finds is no evidence, and an excluded one
+  isn't scored.
 - **Already seen:** the four devices of §6.1, on which the fuzzer was tuned. They may be used to try
   the command, and are not part of the test. We couldn't find the list of §7.3's 400 held-out seeds,
   so `USED` lacks them; the chance that any of our 20 is among them is about 11%.
