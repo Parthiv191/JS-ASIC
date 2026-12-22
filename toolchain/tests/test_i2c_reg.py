@@ -264,3 +264,229 @@ def test_an_mcu_reading_more_bytes_than_the_target_serves_gets_ff():
     t = s.run(600_000)
     assert t.engines[0].rx == [0x68, 0xFF] * 2 and t.engines[1].rx == [0x44] * 2
     assert [e.kind for e in t.engines[1].events if e.kind in VIOLATIONS] == []
+
+
+# ---- a register map (`regs`) and the device stand-in (plan B1): monitor a device, then serve
+# what the monitor saw
+from emu.protocols.i2c_reg import register_map, serves   # noqa: E402
+
+# a sensor-like map: an ID register, configuration, and data registers read in pairs
+SENSOR = {0x75: 0x68, 0x6B: 0x40, 0x19: 0x07, 0x1A: 0x00, 0x1B: 0x18, 0x1C: 0x10,
+          0x3B: 0x01, 0x3C: 0xF4, 0x3D: 0xFE, 0x3E: 0x0C, 0x41: 0x0D, 0x42: 0x80, 0xFF: 0x5C, 0x00: 0x99}
+# mapped; unmapped between keys and outside them; a read starting just below a key (auto-increment
+# into it); 0xFF, whose second byte wraps to 0x00
+ASKED = [0x75, 0x6B, 0x74, 0x01, 0xC0, 0x3A, 0x3B, 0x3D, 0x41, 0xFF, 0x00]
+
+
+def reads(asked, address=A):
+    return {"ctl": [w for r in asked for w in (address << 1, r, address << 1 | 1)], "tgt": []}
+
+
+def want_regs(role, asked, regs, data_bytes):
+    if role == Role.P0:
+        return [b for r in asked for b in serves(r, data_bytes, regs)]
+    if role == Role.P1:
+        return list(asked)
+    return [w for r in asked for w in [r] + serves(r, data_bytes, regs)]
+
+
+def test_serves_is_written_from_the_map_not_from_the_lookup():
+    """The test's expectation, spelled out: byte i of a read is the map's register reg + i."""
+    assert serves(0x3A, 2, SENSOR) == [0xFF, 0x01]
+    assert serves(0xFF, 2, SENSOR) == [0x5C, 0x99]
+    assert serves(0x75, 1, SENSOR) == [0x68]
+
+
+@pytest.mark.parametrize("data_bytes", [1, 2, 4])
+@pytest.mark.parametrize("perm", PERMS, ids=perm_id)
+def test_a_register_map_in_every_role_permutation(perm, data_bytes):
+    """The target serves regs[reg + i] (else `default`) and pushes the register; MON pushes the
+    register and the bytes, as without a map. 400 kHz (H = 50)."""
+    asked = ASKED if data_bytes < 4 else ASKED[:6]
+    t = run_roles(SPEC.build(half_cycles=50, data_bytes=data_bytes, regs=SENSOR), perm, reads(asked),
+                  max_ticks=3_000_000)
+    assert t.quiescent
+    for i, role in enumerate(perm):
+        assert not t.engines[i].events, f"engine {i} ({role.name}): {t.engines[i].events}"
+        assert t.engines[i].rx == want_regs(role, asked, SENSOR, data_bytes), f"engine {i} ({role.name})"
+
+
+def test_a_map_of_one_register_and_another_default():
+    regs = {0x10: 0xAB}
+    p = reads([0x10, 0x0F, 0x11])
+    t = run_roles(SPEC.build(half_cycles=50, regs=regs, default=0x00), (Role.P0, Role.P1), p)
+    assert t.engines[0].rx == [0xAB, 0x00, 0x00]
+
+
+def every_register_map(n, seed=5):
+    rng = random.Random(seed)
+    return {r: rng.randrange(256) for r in rng.sample(range(256), n)}
+
+
+# the largest maps that fit in 512 words, their registers `data_bytes` apart so that no two reads
+# share a leaf (the worst case; contiguous registers share them: 64 at 2 bytes, 46 at 4)
+LARGEST = {1: 77, 2: 32, 4: 12}
+
+
+@pytest.mark.parametrize("data_bytes", [1, 2, 4])
+def test_the_largest_maps_fit_and_run_at_400_khz(data_bytes):
+    """The lookup is a binary search: a map as large as the program holds still compiles at 400 kHz
+    and serves the registers in it; one more register is rejected (S-range)."""
+    n = LARGEST[data_bytes]
+    spread = {r: (r * 7 + 1) & 0xFF for r in range(0, n * data_bytes, data_bytes)}
+    build = lambda regs: SPEC.build(half_cycles=50, data_bytes=data_bytes, regs=regs)
+    compile_desc(build(spread))
+    with pytest.raises(Exception, match="S-range"):
+        compile_desc(build({**spread, n * data_bytes: 1}))
+    asked = sorted(spread)[::max(1, n // 6)] + [n * data_bytes + 7]
+    t = run_roles(build(spread), (Role.P0, Role.P1, Role.MON), reads(asked), max_ticks=4_000_000)
+    assert t.quiescent and t.engines[0].rx == want_regs(Role.P0, asked, spread, data_bytes)
+    assert t.engines[2].rx == want_regs(Role.MON, asked, spread, data_bytes)
+
+
+@pytest.mark.parametrize("n,data_bytes", [(1, 1), (16, 1), (77, 1), (8, 2), (12, 4)])
+def test_a_register_map_at_the_shortest_half_period_runs_clean_at_2pct(n, data_bytes):
+    """The rule cross-check with a map: the lookup sits in the target's role block while the
+    controller makes the repeated START, so the compiler raises the shortest H (T5-watch) by the
+    lookup's worst path, and at that H every role is on time at 2% drift."""
+    regs = every_register_map(n)
+    H = shortest(lambda H: SPEC.build(half_cycles=H, data_bytes=data_bytes, regs=regs), 2, 120, "half period")
+    assert H <= 50                                  # 400 kHz with any map that fits
+    asked = sorted(regs)[:3] + [r ^ 0x80 for r in sorted(regs)[:2]]
+    perm = (Role.P0, Role.P1, Role.MON)
+    for clocks in ({0: BASE, 1: SLOW, 2: SLOW}, {0: SLOW, 1: BASE, 2: BASE}):
+        t = run_roles(SPEC.build(half_cycles=H, data_bytes=data_bytes, regs=regs), perm, reads(asked), clocks=clocks)
+        assert t.quiescent
+        for i, role in enumerate(perm):
+            assert not t.engines[i].events, f"{clocks} engine {i}: {t.engines[i].events}"
+            assert t.engines[i].rx == want_regs(role, asked, regs, data_bytes)
+
+
+def test_register_map_reads_a_monitors_rx():
+    with pytest.raises(ValueError):
+        register_map([0x75, 0x68, 0x3B, 0x01], 2)       # not reads of 3 words
+    assert register_map([0x75, 0x68, 0x00, 0x3B, 0x01, 0xF4], 2) == {0x75: 0x68, 0x76: 0x00, 0x3B: 0x01, 0x3C: 0xF4}
+    assert register_map([0xFF, 0x01, 0x02], 2) == {0xFF: 0x01, 0x00: 0x02}
+    assert register_map([0x3B, 0x01, 0x3B, 0x02], 1) == {0x3B: 0x02}       # a live register: the last
+    with pytest.raises(ValueError, match="0x3b"):
+        register_map([0x3B, 0x01, 0x3B, 0x02], 1, strict=True)
+
+
+def test_values_or_regs_not_both_and_bytes_only():
+    with pytest.raises(ValueError):
+        SPEC.build(values=(1,), regs={1: 1})
+    for bad in ({}, {256: 1}, {1: 256}):
+        with pytest.raises(ValueError):
+            SPEC.build(regs=bad)
+    with pytest.raises(ValueError):
+        SPEC.build(regs={1: 1}, default=256)
+
+
+def test_the_device_stand_in_monitor_then_emulate():
+    """Plan B1. An MCU's driver (a controller written apart from the library) reads a device; a
+    monitor, built with no map and 2% slow, watches; `register_map` turns what it saw into a map,
+    and a target built from that map replaces the device. The same driver then reads the same
+    bytes, and both runs put the same bits on the wire. The stand-in knows only what was read:
+    a register the driver never asked for reads `default`."""
+    from emu.model.system import EngineSpec, System
+    H, n = 200, 2                                            # 100 kHz, 2 bytes a read
+    asked = [0x75, 0x6B, 0x19, 0x1B, 0x3B, 0x3D, 0x41]
+
+    def drive(tgt, mon=None):
+        specs = [EngineSpec(mcu_controller(H, n=n, H=H), Role.P0), EngineSpec(tgt, Role.P1)]
+        if mon is not None:
+            specs.append(EngineSpec(mon, Role.MON, clock=SLOW))
+        s = System(specs)
+        s.host_push(0, reads(asked)["ctl"])
+        t = s.run(5_000_000)
+        assert t.quiescent and not t.engines[1].events
+        return t
+
+    device = compile_desc(SPEC.build(half_cycles=H, data_bytes=n, regs=SENSOR))
+    seen = drive(device, mon=compile_desc(SPEC.build(half_cycles=H, data_bytes=n)))
+    assert not seen.engines[2].events
+    regs = register_map(seen.engines[2].rx, n, strict=True)
+    assert regs == {r + i: SENSOR.get(r + i, 0xFF) for r in asked for i in range(n)}
+    standin = compile_desc(SPEC.build(half_cycles=H, data_bytes=n, regs=regs))
+    again = drive(standin)
+    assert again.engines[0].rx == seen.engines[0].rx == [b for r in asked for b in serves(r, n, SENSOR)]
+    assert again.wire_edges == seen.wire_edges
+    s = System([EngineSpec(mcu_controller(H, n=n, H=H), Role.P0), EngineSpec(standin, Role.P1)])
+    s.host_push(0, reads([0xFF])["ctl"])
+    assert s.run(1_000_000).engines[0].rx == [0xFF, 0xFF]   # 0xFF (0x5C, 0x99 on the device) was never read
+
+
+def fast_mode_controller(high, low, n, H=50):
+    """An MCU-like controller (not the library's) at 400 kHz whose repeated START holds SCL high
+    `high` cycles after the register's ACK and then low `low` cycles: I2C fast mode allows a high
+    of 0.6 us (24 cycles at 40 MHz) and asks a low of 1.3 us (52 cycles)."""
+    from emu.desc import Description
+    from emu.isa import INF
+    d = Description("mcu", parties=("ctl", "tgt"), tolerance_ppm=20000)
+    sda = d.line("sda", "od", owner="shared", idle=1)
+    scl = d.line("scl", "od", owner="ctl", idle=1)
+    d.bus("i2c", sda, scl)
+    lane = d.lane("L", sda, clk=scl, cpol=1, cpha=1, ldelay=12, stretch=True)
+    half, wait = d.profile("HALF", nom=H, min=0, max=INF), d.profile("WAIT", nom=H, min=0, max=INF)
+    hi, lo = d.profile("HI", nom=high, min=0, max=INF), d.profile("LO", nom=low, min=0, max=INF)
+    d.label("frame")
+    with d.only("ctl"):
+        d.pop("r1")
+    d.cond("start", owner="ctl", prof=wait)
+    d.xfer(8, lane, owner="ctl", prof=half, src="r1", msb_first=True)
+    d.xfer(1, lane, owner="tgt", prof=half, src="zero")
+    d.xfer(8, lane, owner="ctl", prof=half, src="fifo", msb_first=True)
+    d.xfer(1, lane, owner="tgt", prof=half, src="zero")
+    d.cond("fall", scl, owner="ctl", prof=hi)
+    d.cond("rise", scl, owner="ctl", prof=lo)
+    d.cond("start", owner="ctl", prof=wait)
+    d.xfer(8, lane, owner="ctl", prof=half, src="fifo", msb_first=True)
+    d.xfer(1, lane, owner="tgt", prof=half, src="zero")
+    for i in range(n):
+        d.xfer(8, lane, owner="tgt", prof=half, src="r5", dst="fifo", msb_first=True)
+        d.xfer(1, lane, owner="ctl", prof=half, src="ones" if i == n - 1 else "zero")
+    d.cond("fall", scl, owner="ctl", prof=wait)
+    d.xfer(1, lane, owner="ctl", prof=half, src="zero")
+    d.cond("stop", owner="ctl", prof=wait)
+    d.br("frame")
+    return compile_desc(d, check_timing=False, check_levels=False)
+
+
+@pytest.mark.parametrize("data_bytes", [1, 2, 4])
+def test_a_map_target_keeps_up_with_a_fast_mode_controller(data_bytes):
+    """The review of 12-22: the lookup first ran with SCL high after the register's ACK, so a
+    controller whose SCL high there was shorter than the lookup (fast mode allows 24 cycles; a 70
+    register map needed 40) left the target behind, serving wrong bytes with no event. It runs
+    with SCL low now: the largest maps keep up with SCL high for 2 cycles and low for fast mode's
+    least, and one cycle under the lookup's need is too short (so the test can fail)."""
+    from emu.model.system import EngineSpec, System
+    n = LARGEST[data_bytes]
+    regs = {r: (r * 7 + 1) & 0xFF for r in range(0, n * data_bytes, data_bytes)}
+    tgt = compile_desc(SPEC.build(half_cycles=50, data_bytes=data_bytes, regs=regs))
+    asked = [sorted(regs)[0], sorted(regs)[-1], sorted(regs)[n // 2], 0xF0]
+
+    def run(high, low):
+        s = System([EngineSpec(fast_mode_controller(high, low, data_bytes), Role.P0), EngineSpec(tgt, Role.P1)])
+        s.host_push(0, reads(asked)["ctl"])
+        t = s.run(2_000_000)
+        return t.engines[0].rx == want_regs(Role.P0, asked, regs, data_bytes) and not t.engines[1].events
+
+    assert run(2, 52)
+    assert not run(2, 30)
+
+
+@pytest.mark.parametrize("case", HOSTS)
+def test_a_map_target_on_a_nack_and_the_next_transaction(case):
+    """As without a map: the NACKed transaction, then a good one, in every role."""
+    regs = {0x05: 0x11, 0x06: 0x22, 0x07: 0x33}
+    perm = (Role.P0, Role.P1, Role.MON)
+    t = run_roles(SPEC.build(half_cycles=50, data_bytes=2, regs=regs), perm, {"ctl": HOSTS[case], "tgt": []})
+    assert t.quiescent
+    want = {
+        "ack": ([0x11, 0x22, 0x22, 0x33], [0x05, 0x06], [0x05, 0x11, 0x22, 0x06, 0x22, 0x33], set()),
+        "nack_w": ([NACK, 0x22, 0x33], [0x06], [0x06, 0x22, 0x33], {"BUS"}),
+        "nack_r": ([NACK, 0x22, 0x33], [0x05, 0x06], [0x05, 0x06, 0x22, 0x33], {"BUS"}),
+    }[case]
+    assert [t.engines[i].rx for i in range(3)] == list(want[:3])
+    assert not t.engines[0].events and not t.engines[1].events
+    assert {e.kind for e in t.engines[2].events} == want[3]
