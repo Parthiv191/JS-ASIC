@@ -334,3 +334,31 @@ def test_spdif():
         assert i + len(got) >= len(want) - per, (ann, i, len(got))
     assert set(decode(t, dec, "spdif=validity")) == {"V"}
     assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")
+
+
+# ---------------------------------------------------------------- SPI NOR flash
+def test_spiflash():
+    """A W25Q80DV's commands at 1 MHz (mode 0), decoded by the spi decoder and the spiflash decoder
+    stacked on it (chip winbond_w25q80dv): RDID, WREN, a 2-byte RDSR, a page program and the
+    controller's status polls (busy twice, then ready), a READ, WRDI, then an SE the decoder warns
+    has no WREN and the flash ignores (one poll). The decoder names a device by its RES ID (0x13),
+    so it calls the RDID's 0x14 "Unknown"."""
+    from emu.protocols.spiflash import JEDEC_ID, command, served
+    page, data = [0xAA, 0x55, 0x01], [0x3C, 0xC3]
+    ctl = (command("rdid") + command("wren") + command("rdsr", n=2) + command("pp", 0x123456, page)
+           + command("read", 0x000010, n=2) + command("wrdi") + command("se", 0x010000))
+    t = run("spiflash", {"ctl": ctl, "flash": served(data)}, program_polls=2)
+    dec = ["spi:clk=sck:mosi=mosi:miso=miso:cs=cs:wordsize=8:cpol=0:cpha=0", "spiflash:chip=winbond_w25q80dv"]
+    rdsr = "Command: Read status register (RDSR)"
+    assert decode(t, dec, "spiflash=commands") == [
+        "Read identification (RDID): Device = Winbond Unknown", "Command: Write enable (WREN)", rdsr, rdsr,
+        f"Page program (addr 0x123456, {len(page)} bytes): " + " ".join(f"{b:02x}" for b in page), rdsr, rdsr, rdsr,
+        "Read data (addr 0x000010, 2 bytes): " + " ".join(f"{b:02x}" for b in data), "Command: Write disable (WRDI)",
+        "Erase sector 65536 (0x010000)", rdsr]
+    ident = [f"Manufacturer ID: 0x{JEDEC_ID[0]:02x}", f"Memory type: 0x{JEDEC_ID[1]:02x}", f"Device ID: 0x{JEDEC_ID[2]:02x}"]
+    assert decode(t, dec, "spiflash=fields")[1:4] == ident
+    # WEL after WREN (twice), then busy twice and ready after the PP, and ready after the SE
+    assert [x for x in decode(t, dec, "spiflash=bits") if "progress" in x] == (
+        ["No write operation in progress."] * 2 + ["Write operation in progress."] * 2
+        + ["No write operation in progress."] * 2)
+    assert decode(t, dec, "spiflash=warnings") == ["Warning: WREN might be missing"]
