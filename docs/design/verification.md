@@ -49,7 +49,7 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `R3-timed-in-role` | `test_compiler.py`, `test_lead.py` |
 | `S-bus` | `test_codec.py`, `test_engine_bus.py`, `test_engine_clocked.py` |
 | `S-end` | `test_analysis.py`, `test_raw_edge_in_block.py` |
-| `S-flags` | `test_compiler.py`, `test_crc.py`, `test_engine_bus.py` |
+| `S-flags` | `test_codec.py`, `test_compiler.py`, `test_crc.py`, `test_engine_bus.py` |
 | `S-label` | `test_compiler.py` |
 | `S-lane` | `test_codec.py`, `test_engine_clocked.py` |
 | `S-line` | `test_engine_bus.py` |

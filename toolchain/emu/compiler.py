@@ -411,6 +411,11 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
                                  f"line's owner")
             if not la.d2_comp and la.data2 is not None:
                 err("S-lane", s, f"data2 on CODEC lane {la.name!r} needs d2_comp")
+            if la.d2_comp and any(o.d2_comp and o.data.index == la.data.index
+                                  and (o.data2 is None or la.data2 is None or o.data2.index != la.data2.index)
+                                  for o in desc.lanes):
+                err("S-lane", s, f"d2_comp lanes on data line {ln.name!r} name different data2 lines: during a "
+                                 f"HOLD on it the chip drives only one (isa §4.10)")
             if s.lead:
                 err("S-lane", s, f"XFER on CODEC lane {la.name!r} in a lead block: nobody follows it there, "
                                  f"so the engines' line state would part (isa §4.10)")
@@ -425,7 +430,8 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
                                    f"the other party")
             if a["n"] > 8:
                 err("S-range", s, f"duplex XFER of {a['n']} bits: dst packs both lines, so n <= 8")
-        if s.kind == "xfer" and clk is None and a["abort"] and not a["check"] and desc.bus_cfg is None:
+        stuffs = codec and la.stuff_n >= 2   # a stuff error is fatal with ABORT too (isa §4.10)
+        if s.kind == "xfer" and clk is None and a["abort"] and not a["check"] and desc.bus_cfg is None and not stuffs:
             err("S-flags", s, "abort on an unclocked xfer needs check: an out-of-window edge is its "
                               "only fatal failure")
     if s.kind == "hold" and a["level"] == 1 and any(

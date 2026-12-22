@@ -1295,6 +1295,12 @@ def _slots(s: _Step) -> range:
     return range(s.n, max(s.n, s.smax) + 1)
 
 
+def _grow(k: int, mx: int) -> int:
+    """k·max (isa §4.3): with max = INF unbounded from slot 1 on, 0 at slot 0 (0·INF = 0, as the
+    RTL and, since 12-22, the model take it)."""
+    return 0 if k == 0 else BIG if mx == INF else k * mx
+
+
 def _advances(s: _Step | None, t: tuple[int, int, int]) -> set[tuple[int, int, int]]:
     """The anchor states after step s, one per slot count it can take."""
     if s is None:
@@ -1303,7 +1309,7 @@ def _advances(s: _Step | None, t: tuple[int, int, int]) -> set[tuple[int, int, i
         return {(0, 0, 0)}
     a, lo, hi = t
     p = s.prof
-    return {(a + k * p.nom, lo + k * p.min, min(BIG, hi + (BIG if p.max == INF else k * p.max)))
+    return {(a + k * p.nom, lo + k * p.min, min(BIG, hi + _grow(k, p.max)))
             for k in _slots(s)}
 
 
@@ -1363,7 +1369,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                 for j in range(max(_slots(s))):
                     nominal = a + j * p.nom
                     m = drift(ppm, nominal) + Q
-                    wlo, whi = lo + j * p.min, min(BIG, hi + (BIG if p.max == INF else j * p.max))
+                    wlo, whi = lo + j * p.min, min(BIG, hi + _grow(j, p.max))
                     if wlo > nominal - m or whi < nominal + m:
                         hint = ("; a CHK XFER that starts right at an anchor has no window for its first "
                                 "edge (isa-v0 §6, D2): drop check on this step, or put a timed step such "

@@ -292,7 +292,8 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - At most one sample per cycle: bit `k` is sampled at the later of its planned cycle and one
     cycle after bit `k − 1`. A late sample (after an OVERRUN) logs `OVERRUN(now − planned)`.
   - An edge seen before sample `k` belongs to boundary `k`. CHK checks it against the window
-    anchor plus the accumulated window plus `k·(min, max)` of this step. Owners and followers
+    anchor plus the accumulated window plus `k·(min, max)` of this step (at `k = 0` that term is
+    0, with `max = INF` too: INF leaves boundaries `k ≥ 1` unbounded). Owners and followers
     both accumulate; a COND or a clocked XFER re-anchors the window. Out of window: `EDGE(m)`,
     and with ABORT a fatal abort.
   - RESYNC: an in-window edge re-anchors `(a, ak) := (e, k)`.
@@ -373,6 +374,11 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
 - `GET rd`: `rd := state ^ xorout`.
 - Check values for "123456789": CCITT-FALSE `0x29B1`, MODBUS `0x4B37`, CRC-5/USB `0x19`.
 - The CRC unit is a build parameter. A chip built without it halts on every `CRC` op as ILLEGAL (§3).
+- A `FEED` that has started lands whole, even if RUN stops in its cycles.
+- The default above is the image header's (the compiler fills it in), not a reset value of the
+  chip's CRC registers (architecture §4).
+- A state kept across a change of `width` or `lsb_first` (by the host, between RUNs or under
+  DBG_HALT) is read under the new configuration: its low `width` bits, in the new order.
 - Each op is untimed: U cycles (§4.0). `FEED` takes `n` = 1–16 (operand `n−1`).
 - The state is `width` bits, held reflected when `lsb_first`. The compiler checks `width` 1–16 and
   that `poly`, `init` and `xorout` fit in `width` bits (`S-flags`).
@@ -439,7 +445,7 @@ program sees.
 |---|---|---|---|
 | I2C | `edge(bus_a)` while `bus_b` read 1 now and in the previous cycle | `bus_b` stays 1 | fall = START, rise = STOP |
 | SELECT | `edge(bus_a)` | `bus_a` keeps its new level | fall = START (CS active), rise = STOP |
-| SE0 [P] | `bus_a` and `bus_b` both 0 (first cycle) | both stay 0 (default 33 = 1 bit) | STOP (end of packet) |
+| SE0 [P] | `bus_a` and `bus_b` both 0 (first cycle) | both stay 0 (default 33 = 1 bit) | STOP (end of packet), once per SE0: one that outlasts its cleared flag doesn't STOP again |
 
   - On confirmation (the end of cycle `c + bus_confirm`): set the flag, and its own anchor
     (`start_e` or `stop_e`) `:= c − EDGE_LAT`. The flag is visible from the next cycle.
@@ -515,7 +521,21 @@ slot count `S`.
   encode.
 - **`d2_comp`.** `data2`'s line has the data line's owner. The owner drives `data2` as `¬data` in
   every slot and during a HOLD on the data line; both keep their last level after the step.
-  Followers ignore `data2`; only the SE0 detector reads it (§4.7).
+  Followers ignore `data2`; only the SE0 detector reads it (§4.7). Two `d2_comp` lanes on one
+  data line name the same `data2` (`S-lane`): during a HOLD on that line the chip drives only one
+  lane's `data2`. A COND or RAW SET on the data line leaves `data2` as it is.
+- **What a follower reports.** `dst`, `tr_value` and DATA capture records carry the decoded data
+  bits, not line levels. A stuff error is logged with or without CHK. In the stuff slot after the
+  last data bit it counts in `S`, and `dst` is written unless ABORT aborts. A cycle logs at most
+  one EDGE: a CHK edge and a stuff error in one cycle are one event, as the event register has one
+  bit for both.
+- **Level after other steps.** A followed HOLD on the data line sets `lv :=` the HOLD's level even
+  where it read the wrong one. An XFER of another lane on the data line leaves the CODEC lane's
+  `lv` and `r` as they were.
+- **`stuff_n = 1`** is rejected (`S-lane`). An image that has it anyway stuffs nothing, as with 0.
+- **A chip built without the CODEC** runs these lanes as plain unclocked lanes (no NRZI, stuffing
+  or `data2`), its SE0 detector never confirms, and nothing reports it. Unlike CRC (§4.4) there is
+  no ILLEGAL: the host must know which build it drives.
 - **T1 credit.** With stuffing, no `stuff_n + 1` slots in a row of one step share a level, so the
   line changes level at a slot boundary inside any such run. On an XFER with RESYNC, slot
   `k ≥ stuff_n` is checked with `min(A + (k+1)·P, (stuff_n+1)·P)` in place of `A + (k+1)·P`
@@ -549,7 +569,7 @@ slot count `S`.
 | `R3-raw-drive` | `RAW SET/REL` only in a role block without MON; on a PP line, also only if the block's mask ⊆ {line owner} |
 | `R3-escape` | No branch into a role block from outside. A branch out of a role block may go only to its exit, or from a lead block to `abort_pc` (the `abort_to` target, under `R3-lead`). `abort_pc` is not inside a block body. |
 | `R3-fz` | `FZ` only in a block for exactly one party, the same party everywhere; that party sends in every `XFER src = FZ` (its owner, or a duplex lane's data2 owner) |
-| `S-*` | Names resolve (`S-label`); fields in range and program ≤ 512 (`S-range`); no role's path runs past the last word, by falling through it or by skipping a role block at the end, and the program isn't empty (`S-end`: the chip has no program length and would run what the SRAM holds next; the model halts there); tables fit the chip's sizes (`S-table`); `data2` only on a clocked lane (or a CODEC lane with `d2_comp`); a CODEC lane is unclocked, on PP lines, with `stuff_n ≠ 1` (`stuff_n` 1 would stuff after every slot), with `d2_comp` its `data2` line has the data line's owner, and no XFER on it lies in a lead block (nobody follows it there, so the engines' line state would part, §4.10); duplex `n ≤ 8`; a clocked lane's clock line idles at `cpol` (an OD clock rests released, so at 1), and its `data`, `clk` and `data2` are distinct lines (`S-lane`); CRC config valid; unclocked ABORT only with CHK or an active bus (`S-flags`); immediate shift < 16; `PROF` p = 7; `RAW DELAY` 1 ≤ n ≤ 4095; `BR ROLE` mask ≠ 0; `gated` only on PP lines with idle 1, and not on a line the SELECT master owns (`S-line`) |
+| `S-*` | Names resolve (`S-label`); fields in range and program ≤ 512 (`S-range`); no role's path runs past the last word, by falling through it or by skipping a role block at the end, and the program isn't empty (`S-end`: the chip has no program length and would run what the SRAM holds next; the model halts there); tables fit the chip's sizes (`S-table`); `data2` only on a clocked lane (or a CODEC lane with `d2_comp`); a CODEC lane is unclocked, on PP lines, with `stuff_n ≠ 1` (`stuff_n` 1 would stuff after every slot), with `d2_comp` its `data2` line has the data line's owner, no XFER on it lies in a lead block (nobody follows it there, so the engines' line state would part, §4.10), and two `d2_comp` lanes on one data line name the same `data2`; duplex `n ≤ 8`; a clocked lane's clock line idles at `cpol` (an OD clock rests released, so at 1), and its `data`, `clk` and `data2` are distinct lines (`S-lane`); CRC config valid; unclocked ABORT only with CHK, an active bus, or stuffing (a stuff error is fatal with ABORT, §4.10) (`S-flags`); immediate shift < 16; `PROF` p = 7; `RAW DELAY` 1 ≤ n ≤ 4095; `BR ROLE` mask ≠ 0; `gated` only on PP lines with idle 1, and not on a line the SELECT master owns (`S-line`) |
 | `S-bus` | I2C: `bus_a` and `bus_b` are two OD lines, used with a cpol 1, cpha 1 lane on (`bus_a`, `bus_b`). The master line (I2C `bus_b`, SELECT `bus_a`) has a party owner: only its owner runs no detector. SELECT: `bus_a` is a PP line idling at 1 (CS is active low; an idle-0 CS would fall at start-up, a START no COND START made). COND START/STOP need `bus_kind ≠ NONE` and line field 0. `stretch` needs an OD `clk`, and its clock is released with COND RISE, not HOLD 1. |
 
 ## 6. Timing rules (compiler)

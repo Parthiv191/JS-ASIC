@@ -118,8 +118,8 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - a SLOT_META write while column 2 is busy (refused);
   - any write during boot;
   - a TXDATA write while that engine's TX FIFO is full (the word is dropped);
-  - DBG_STEP or DBG_EXEC writes to an engine that isn't halted, and REG_DATA writes to a
-    running engine.
+  - DBG_STEP or DBG_EXEC writes to an engine that isn't halted, a DBG_EXEC of an instruction it
+    doesn't run (§5), and REG_DATA writes to a running engine.
 - The read mux is a 2-cycle (multicycle) path. Large readable blocks use index windows, which
   keeps the mux small.
 
@@ -182,18 +182,27 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
   then. If it does, the pins' drives, and what is read from them (PINS, PIN_OE, the engines' samples
   and trace), are unspecified until each pin's next drive, a RUN stop or SOFT_RESET (decisions
   12-14). The resume's refetch takes one fetch slot, so the engine runs on exactly 2 cycles later
-  than without the pause (NOW at a later HALT shows it).
+  than without the pause (NOW at a later HALT shows it). A host that changes a CODEC lane's fields
+  (`isa.md` §4.10) while halted leaves its line state (`lv`, `r`) as it was: the program should run
+  a COND, or a HOLD on that data line, before the lane's next XFER (devOps, 12-22).
 - Always readable: PC, VIOL, EVT, the first violation's PC and kind, registers (through the
   REG window), `tb`, `now`.
 - SCRATCH, TESTMODE, LOOPBACK, GPIO override.
 - **SOFT_RESET** resets only that engine's state and FIFOs, never the host port or globals.
 
 **Plus:**
-- **DBG_STEP** runs one instruction. A blocking step may never return; SOFT_RESET recovers.
+- **DBG_STEP** runs one instruction. A blocking step may never return; SOFT_RESET recovers. A step
+  costs 2 engine cycles more than a free run, so a stepped timed step may log OVERRUN, and NOW,
+  `tb` and MEAS may differ from a free run.
 - **BREAK_PC** halts before running the instruction at that PC. It compares against the
-  registered fetched PC.
+  registered fetched PC. A break sets the engine's DBG_HALT bit, and clearing the bit resumes; a
+  resume runs at least one instruction, so it passes a breakpoint on the PC it resumes at. RUN
+  stop and SOFT_RESET keep BREAK_PC and the DBG_HALT bit (host settings, like ROLE), so a host
+  can halt a program before its first instruction.
 - **DBG_EXEC** runs one host-written **untimed, non-branch** instruction on a halted engine
   through its prefetch register. It changes neither the PC nor the prefetch, and needs no SRAM.
+  Any other instruction (a timed step, a branch, HALT, a reserved code, RAW DELAY, a POP of an
+  empty TX FIFO) does nothing and sets `host_err`, so the host can tell (decisions 12-22).
 
 **Bring-up order** (each layer checked on its own):
 1. TESTMODE: clock, reset, every pad.
