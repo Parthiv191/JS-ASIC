@@ -334,3 +334,17 @@ def test_spdif():
         assert i + len(got) >= len(want) - per, (ann, i, len(got))
     assert set(decode(t, dec, "spdif=validity")) == {"V"}
     assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")
+
+
+# ---------------------------------------------------------------- RC servo PWM
+def test_servo():
+    """At a servo's own timing (40 cycles a µs, the default 18.5 ms gap): pulses of 1000, 2000 and
+    1500 µs (about 2.4 M ticks). The decoder measures each frame from rise to rise, so the third
+    pulse closes the second frame: the duty cycle is the width over the width plus the gap, the
+    period that sum (19.5 and 20.5 ms, about 50 Hz); the servo and the monitor push the widths."""
+    widths = [1000, 2000, 1500]
+    t = run("servo", {"ctl": widths}, max_ticks=2_600_000)
+    assert t.engines[1].rx == t.engines[2].rx == widths
+    dec = ["pwm:data=pwm:polarity=active-high"]
+    assert decode(t, dec, "pwm=duty-cycle") == ["%f%%" % (100 * w / (w + 18500)) for w in widths[:2]]
+    assert decode(t, dec, "pwm=period") == ["%.1f ms" % ((w + 18500) / 1000) for w in widths[:2]]
