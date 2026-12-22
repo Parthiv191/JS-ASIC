@@ -286,3 +286,12 @@ def test_i2s(bits):
     t = run("i2s", {"tx": tx}, bits=bits, half_cycles=13)
     got = decode(t, ["i2s:sck=sck:ws=ws:sd=sd"], "i2s=left:right:warnings")
     assert got == [f"{('Left', 'Right')[i % 2]} channel: {s:08x}" for i, s in enumerate(samples)]
+# ---------------------------------------------------------------- HDMI-CEC
+def test_cec():
+    """At CEC's own 50 µs unit (about 6.4 M ticks): a message to playback device 1 the follower
+    acknowledges (User Control Pressed, volume up), then one to tuner 1 that nobody does, which
+    sigrok's decoder ends at the NACK, as a real initiator would stop there (the library's sends
+    its data blocks anyway: a documented limit, so sigrok then warns of bits with no start bit)."""
+    t = run("cec", {"init": [0x04, 0x44, 0x41, 0x03, 0x00, 0x00]}, max_ticks=8_000_000, blocks=2, gap_bits=1)
+    got = decode(t, ["cec:cec=cec"], "cec=frame:eom-0:eom-1:ack:nack")
+    assert got == ["EOM=N", "ACK", "EOM=N", "ACK", "EOM=Y", "ACK", "04:44:41", "EOM=N", "NACK", "03"]

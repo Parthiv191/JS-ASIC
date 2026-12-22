@@ -1110,6 +1110,8 @@ DALI_LEVEL = 0x5A                      # the gear's compiled-in answer
 DALI_RX = {Role.P0: [DALI_LEVEL] * 3, Role.P1: DALI_CTL,
            Role.MON: [w for c in DALI_CTL for w in (c, DALI_LEVEL)]}
 I2S_WORDS = [0x8001, 0x7FFE, 0x1234, 0xA5C3]   # two stereo frames (left, right), 16 bits
+CEC_WORDS = [0x04, 0x44, 0x03, 0x100]  # 0 to 4 (acked), then 0 to 3 (nobody acks) with a bad EOM
+CEC_RX = [0x04, 0x44, 0x203, 0x300]    # NAK 0x200, ERR 0x100
 
 
 @cocotb.test()
@@ -1215,6 +1217,18 @@ async def test_i2s_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: I2S_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else I2S_WORDS) and et.tx_left == 0 and not et.events
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_cec_protocol(dut, role):
+    """The library HDMI-CEC (emu/protocols/cec.py) at a unit of 20 cycles (CEC's 50 µs is 2000 at
+    40 MHz), as initiator, follower (address 4) and mon, against peers 2% slow: one shared
+    open-drain line, every bit timed from the initiator's fall, the follower taking over the
+    ACK slot's low and a SHARED XFER carrying the answer; an acked message, then one nobody acks
+    with its EOM sent wrong. Every role, the initiator too, pushes each block as heard."""
+    img = compile_desc(get("cec").build(unit=20, blocks=1, gap_bits=0))
+    rep = model(img, role, (49, 50), host={Role.P0: CEC_WORDS}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == CEC_RX and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 
