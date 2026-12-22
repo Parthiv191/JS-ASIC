@@ -24,7 +24,7 @@ from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Ins
                      Role, Src, cond_operand, encode, li, xfer_operand)
 
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, Bench, Host, eng_read, get_reg, line_byte, reset,
-                  run_program, wait_halted, write_tables, nxt, after_abort, lines_with)
+                  run_program, wait_halted, write_tables, nxt, after_abort, lines_with, check_wave)
 
 EDGE_LAT = 3
 OVERRUN, EARLY, TIMEOUT, LEVEL, EDGE, ABORT = 0, 1, 2, 3, 4, 6
@@ -55,22 +55,6 @@ async def setup(dut, prog, role=0, lines=None, profs=None, lanes=None, abort_pc=
 
 async def viol(host):
     return await eng_read(host, E_VIOL, 2)
-
-
-def wire_from(drives, t, idle):
-    """The level on the wire during cycle t for drives [(cycle, level)] (on the wire from cycle + 1)."""
-    v = idle
-    for c, lv in drives:
-        if c < t:
-            v = lv
-    return v
-
-
-def check_wave(bench, pin, drives, idle, t0, t1):
-    for t in range(t0, t1):
-        out, oe = bench.pin(t, pin)
-        want = wire_from(drives, t, idle)
-        assert oe == 1 and out == want, f"pin {pin} at now {t}: out {out} oe {oe}, want {want}"
 
 
 PP0 = line_byte(0, od=False, owner=0, idle=1)   # pin 0, PP, owned by P0, idle 1
