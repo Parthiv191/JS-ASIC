@@ -334,3 +334,57 @@ def test_spdif():
         assert i + len(got) >= len(want) - per, (ann, i, len(got))
     assert set(decode(t, dec, "spdif=validity")) == {"V"}
     assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")
+
+
+# ---------------------------------------------------------------- MIDI
+def _midi_text(msg: list[int]) -> str:
+    """A regex for what the midi decoder shows for one message (the parts it names from tables,
+    note and controller names, as `.*`)."""
+    st, data = msg[0], msg[1:]
+    ch = f"Channel {(st & 0xF) + 1}: "
+    kind = st >> 4
+    if kind == 0x9 and data[1] == 0:                  # note on with velocity 0 is a note off
+        kind = 0x8
+    if kind in (0x8, 0x9):
+        return ch + rf"note {'on' if kind == 0x9 else 'off'} \(note = {data[0]} '.*', velocity = {data[1]}\)"
+    if kind == 0xA:
+        return ch + f"polyphonic key pressure / aftertouch of {data[1]} for note = {data[0]} '.*'"
+    if kind == 0xB:
+        return ch + rf"control change '.*' \(param = 0x{data[1]:02x}\)"
+    if kind == 0xC:
+        return ch + rf"program change to instrument {data[0] + 1} \(.*\)"
+    if kind == 0xD:
+        return ch + f"channel pressure / aftertouch {data[0]}"
+    if kind == 0xE:
+        return ch + rf"pitch bend change 0x{data[0]:02x} 0x{data[1]:02x} \({data[1] << 7 | data[0]}\)"
+    if st == 0xF0:
+        return "system exclusive: for '.*' with payload " + " ".join(f"0x{b:02x}" for b in data[1:-1])
+    if st == 0xF2:
+        return rf"System Common: song position pointer 0x{data[0]:02x} 0x{data[1]:02x} \({data[1] << 7 | data[0]}\)"
+    if st == 0xF3:
+        return f"System Common: song select number {data[0]}"
+    if st == 0xF6:
+        return "System Common: tune request"
+    return "System Realtime: " + {0xF8: "timing clock", 0xFA: "start", 0xFC: "stop", 0xFE: "active sensing"}[st]
+
+
+def test_midi():
+    """MIDI at 31250 baud (1280 cycles a bit at 40 MHz), decoded by sigrok's uart and midi stacked:
+    every channel message kind, a note on sent by running status (left out on the wire: uart sees
+    the bytes sent, midi the messages), real time between a message's bytes and in SysEx, system
+    common messages and SysEx. Both the decoder and the receivers emit a message at its last
+    byte, so they agree on the order, real time first."""
+    msgs = [[0x93, 0x3C, 0xF8, 0x40], [0x93, 0x3E, 0x00], [0x83, 0x3C, 0x10], [0xAF, 0x7F, 0x55],
+            [0xB2, 0x40, 0x7F], [0xC5, 0x07], [0xDA, 0x2A], [0xE1, 0x00, 0x40], [0xF2, 0x10, 0x20],
+            [0xF3, 0x07], [0xF6], [0xFA], [0xFC], [0xFE], [0xF0, 0x7E, 0xF8, 0x7F, 0x09, 0x01, 0xF7]]
+    words = [w for m in msgs for w in m]
+    t = run("midi", {"out": words}, max_ticks=8_000_000)
+    wire = words[:4] + words[5:]                      # the second 0x93: running status
+    dec = ["uart:rx=line:baudrate=31250", "midi"]
+    assert decode(t, dec, "uart=rx-data") == [f"{b:02X}" for b in wire]
+    assert not decode(t, dec, "uart=rx-warnings")
+    order = [[0xF8], msgs[0][:2] + msgs[0][3:]] + msgs[1:-1] + [[0xF8], [0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]]
+    got = decode(t, dec, "midi=text-verbose:text-sysreal-verbose:text-error")
+    assert len(got) == len(order), got
+    for text, m in zip(got, order):
+        assert re.fullmatch(_midi_text(m), text), (text, [hex(b) for b in m])
