@@ -129,7 +129,7 @@ def test_random_arm_meets_its_exact_expectation_and_the_mutating_baseline_does_n
     """6 bytes and one planted byte value at any place: p is about 6/256."""
     d = TableDevice("r", 6, {0: {0x9C: 1}}, default={1: 1}, reply={1: 1}, planted=1)
     iters, p = 500, ev.hit_probability(d)
-    arms = ev.campaigns(Target(d), ev.seeds_for("x"), iters)
+    arms = ev.campaigns(Target(d), ev.paired_seeds(), iters)
     assert ev.binomial_p(sum(r.hits for r in arms[ev.RAND]), 20 * iters, float(p)) > 0.01
     mean = sum(r.found for r in arms[ev.RAND]) / 20
     assert abs(mean * p - 1) < 3 / math.sqrt(20)          # a geometric time: mean and deviation 1/p
@@ -156,7 +156,7 @@ def test_random_messages_depend_on_seed_and_device_and_nothing_is_learned():
 
 # ---- pairing, fixtures and seeds ---------------------------------------------------------
 def test_arms_share_seeds_in_order_and_do_not_affect_each_other():
-    seeds = ev.seeds_for("y")
+    seeds = ev.paired_seeds()
     arms = ev.campaigns(Target(LATE), seeds, 60)
     assert [[r.seed for r in arms[a]] for a in ev.ARMS] == [seeds] * 3
     alone = ev.campaigns(Target(LATE), seeds[::-1], 60)      # another order fills the cache otherwise
@@ -211,14 +211,14 @@ def test_a_fixture_that_cannot_test_anything_is_excluded_with_its_reason(dev, wh
         ev.prepare(dev)
 
 
-def test_seeds_follow_the_stated_rule():
-    """§8.2's rule: 20 distinct seeds from the fixture file's hash, none used before. The first three
-    are from sha256sum."""
-    s = ev.seeds_for("0" * 64)
-    assert s[:3] == [0xF0C5, 0xF167, 0xDCF2]
-    assert len(set(s)) == 20 and all(1 <= x <= 0xFFFF for x in s)
-    assert not {0xACE1, 0x5EED, 0x1D2C, 0xBEEF, 0x7A3B, 0xB7EC} & {x for d in range(200) for x in ev.seeds_for(str(d))}
-    assert s != ev.seeds_for("1" * 64)
+def test_the_seeds_are_the_20_that_8_2_lists():
+    """§8.2's list, which `printf 'JS-ASIC B3 seed:%s' $i | sha256sum` gives for i = 0, 1, 2, ..."""
+    s = ev.paired_seeds()
+    assert [f"{x:04x}" for x in s] == """
+        60ea 606c f9af ff4a 9c46 fb29 9a63 fc25 e97b b455
+        67d1 0e20 1280 e8e4 f746 2de9 0235 51ae 1a28 bd22
+        """.split()
+    assert len(set(s)) == 20 and not {0, 0xACE1, 0x5EED, 0x1D2C, 0xBEEF, 0x7A3B, 0xB7EC} & set(s)
 
 
 # ---- the decision rule -------------------------------------------------------------------

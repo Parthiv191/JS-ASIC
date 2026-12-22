@@ -40,9 +40,10 @@ T_975 = 2.093          # Student's t, 97.5%, PAIRS - 1 = 19 degrees of freedom
 CHECK_ALPHA = 0.001    # the random arm's harness check, over all devices
 LENGTHS = range(2, 7)
 
-# Every LFSR seed that fuzzer work has used and recorded: §7.3's five, 0xB7EC (it prompted the
-# 4-entry ring), the ones the RTL and co-sim tests were tuned on, and #139's 200 held-out ones.
-USED = {*SEEDS, 0xB7EC, 0x1234, 0x1246, 2311, 215, 2, *random.Random(0xC0FFEE139).sample(range(1, 65536), 220)}
+# LFSR seeds already used: §7.3's five, 0xB7EC (it prompted the 4-entry ring), the fuzz tests' (RTL,
+# co-sim and model), and the draw #139's 200 held-out ones came from.
+USED = {*SEEDS, 0xB7EC, 0x1234, 0x1246, 0x2468, 0x3C5A, 0x0DD5, 0x070C, 0x051D, 0x001D, 2311, 215, *range(1, 40),
+        *random.Random(0xC0FFEE139).sample(range(1, 65536), 220)}
 
 
 # ---- fixtures and seeds ------------------------------------------------------------------
@@ -70,13 +71,13 @@ def load_fixtures(path: Path) -> list[TableDevice]:
     return devs
 
 
-def seeds_for(digest: str) -> list[int]:
-    """The LFSR seeds: 16 bits of SHA-256 over the fixture file's own SHA-256 and a counter, minus
-    0, repeats and USED. They follow from a file the harness's author had not seen."""
+def paired_seeds() -> list[int]:
+    """The LFSR seeds §8.2 lists: 16 bits of SHA-256 over a fixed string and a counter, skipping 0,
+    repeats and USED. Nothing about the fixtures enters, so changing them can't redraw the seeds."""
     out: list[int] = []
     i = 0
     while len(out) < PAIRS:
-        s = int.from_bytes(hashlib.sha256(f"JS-ASIC B3 seed:{digest}:{i}".encode()).digest()[:2], "big")
+        s = int.from_bytes(hashlib.sha256(f"JS-ASIC B3 seed:{i}".encode()).digest()[:2], "big")
         if s and s not in USED and s not in out:
             out.append(s)
         i += 1
@@ -312,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     t0 = time.time()
     digest = hashlib.sha256(a.fixtures.read_bytes()).hexdigest()
-    seeds = seeds_for(digest)
+    seeds = paired_seeds()
     targets, results, excluded = {}, {}, {}
     for dev in load_fixtures(a.fixtures):
         try:
@@ -326,11 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         w.writerow(("device", "length", "arm", "seed", "budget", "found", "hits", "coverage"))
         for name, target in targets.items():
             t = time.time()
-            try:
-                results[name] = campaigns(target, seeds, BUDGET)
-            except RuntimeError as e:
-                excluded[name] = f"does not run on the model: {e}"
-                continue
+            results[name] = campaigns(target, seeds, BUDGET)
             for arm, rs in results[name].items():
                 w.writerows((name, target.dev.length, arm, f"{r.seed:#06x}", r.iters, r.found, r.hits, r.coverage)
                             for r in rs)

@@ -371,7 +371,7 @@ win where one byte is enough or nothing shows progress. All fixtures count, whic
 | Arm 1, learning | the chip's configuration: 32 slots, a 4096-bit bitmap, the ring (§3.2), one all-zero start message |
 | Arm 2, feedback off | §6.1's baseline: the same mutator on the start message; nothing is saved |
 | Arm 3, blind random | every message is independent and uniform over all messages of the device's length. No corpus and no mutator. The bytes come from SHAKE-256, keyed by device and seed. The LFSR is not used: it is linear, so a flaw in it would affect both sides of the comparison |
-| Seeds | 20 per arm, the same 20 for every device. Seed candidate `i` is the first 2 bytes of SHA-256(`JS-ASIC B3 seed:<the fixture file's SHA-256 in hex>:<i>`), big-endian. The first 20 are kept, skipping 0, repeats and every seed recorded in earlier fuzzer work (`USED` in the code). Nobody could know them before the fixture file existed |
+| Seeds | 20 per arm, the same 20 for every device: `60ea 606c f9af ff4a 9c46 fb29 9a63 fc25 e97b b455 67d1 0e20 1280 e8e4 f746 2de9 0235 51ae 1a28 bd22` (hex). Candidate `i` = 0, 1, 2, ... is the first 2 bytes of SHA-256(`JS-ASIC B3 seed:<i>`), big-endian. The first 20 are kept, skipping 0, repeats and the seeds in the code's `USED`: §7.3's, the fuzz tests' and #139's 200 held-out ones. They were fixed by an author who had not seen the devices, and nothing about the devices can change them |
 | Pairs | run `i` of each arm has seed `i`. Learning and feedback off share the LFSR's draws. The random arm shares only the index |
 | Budget | 30 000 iterations per run. No early stop, and no added seeds |
 
@@ -409,13 +409,17 @@ cannot rescue the claim. "No difference" means that we did not show one, not tha
   doesn't compile or settle on the model, no message reaches its planted state, or the all-zero start
   message already does. None of these depends on an arm's result. An excluded fixture is named with
   its reason, and counts as not won.
-- **No run is excluded.** The runs are deterministic, so anyone can repeat them.
+- **No run is excluded.** The runs are deterministic, so anyone can repeat them. If the model fails
+  during the runs, the command stops with no verdicts, and the fix is listed below.
 - **Reporting:** the whole printed table comes into this section, losses and nulls included, and the
   CSV of every run is committed.
 - **Changes after this commit** to the rule, the arms or the fuzzer are listed here with the reason,
-  and whether results had been seen.
+  and whether results had been seen. So far, one, on 12-22, before anyone had results on the new
+  devices and after a try on the old four: the seeds came from the fixture file's hash, so any edit
+  to that file would have drawn new ones. They are now the fixed list in §8.2. In the same change, a
+  model failure during the runs stops the command instead of excluding the device.
 - **Already seen:** the four devices of §6.1, on which the fuzzer was tuned. They may be used to try
-  the command, and are not part of the test. The list of §7.3's 400 held-out seeds was not kept, so
-  `USED` lacks them; the chance that any of our 20 is among them is about 11%.
+  the command, and are not part of the test. We couldn't find the list of §7.3's 400 held-out seeds,
+  so `USED` lacks them; the chance that any of our 20 is among them is about 11%.
 
 Run it with `cd toolchain && python -m emu.fuzz.evaluate <fixtures> --csv <runs.csv>`.
