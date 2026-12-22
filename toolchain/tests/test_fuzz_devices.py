@@ -58,7 +58,7 @@ def test_progress_is_visible_in_data_or_only_in_timing(targets):
 
 @pytest.mark.parametrize("name", DEVICES)
 def test_cached_observation_equals_a_fresh_run(name):
-    """The per-path cache is exact: a fresh model run gives the same observation."""
+    """The per-key cache is exact: a fresh model run gives the same observation."""
     t = Target(DEVICES[name]())
     for m in messages(random.Random(name), 25):
         cached = t.observe(m)

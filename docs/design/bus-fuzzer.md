@@ -9,6 +9,8 @@ program-visible, so changes to them need the verification role's OK.
   fixed the readings in §3.2.
 - 2026-12-11: round 4 of the seed pick keeps one of the last 4 new saves (the ring, §3.2), not its
   drawn slot: about 2× faster to every planted finding (§7.3).
+- 2026-12-22: §8 pre-registers a test of the learning claim on devices written by someone who had not
+  seen the fuzzer.
 
 ## 1. Idea
 
@@ -216,7 +218,7 @@ These ran the pick of the time, whose round 4 kept its drawn slot; §7.3 has the
 - **Iteration:** every iteration runs on a fresh `System`, which is the reset prefix. The model
   has no FZ ops yet, so the TX FIFO stands in for `src=FZ`. The tokens are derived from engine
   0's trace by the §3 auto-token rules (the host-driven loop of stage 2). The observation is
-  cached per device state path, and a test checks the cache against fresh runs. The tokens are
+  cached per device state path and matched rule bytes, and a test checks the cache against fresh runs. The tokens are
   identical with a 2% clock difference and phase offsets.
 - **Run:** messages are 4 bytes, and the corpus starts as one all-zero seed. A run is 30K
   iterations, ~0.8 s of chip time at ~1 300 cycles each. The bitmap was 8K bits then; the chip's
@@ -344,3 +346,92 @@ bootstrap 95% interval.
   falls from 93537 iterations to 50822.
 - Chip cycles are engine 0's, summed to the find, on `emu/fuzz/onchip.py`'s looping image.
   Leak gains less than in iterations: its newer messages wait longer for RDY.
+
+## 8. Does learning help on devices we did not design? (pre-registered 2026-12-22)
+
+This section was committed before any run on the new devices. It holds no results. The code is
+`toolchain/emu/fuzz/evaluate.py`, committed with it. The commit that puts this section on `main` is
+the timestamp: the plan merges first, and the results in a later PR.
+
+§6.1 and §7.3 compare learning with one baseline, on four devices that the fuzzer's author wrote and
+on five seeds. A reader can fairly say that the devices suit the fuzzer. This test answers that.
+
+### 8.1 Hypothesis
+On most devices of the kind below, learning reaches the planted state in fewer iterations than
+**both** baselines. The null hypothesis, per device and baseline, is that the iterations to the first
+find have the same distribution in both arms.
+
+We expect wins where a random message rarely hits and the device shows partial progress. We expect no
+win where one byte is enough or nothing shows progress. All fixtures count, whichever kind they are.
+
+### 8.2 Design
+
+| Item | Fixed value |
+|---|---|
+| Fixtures | 12 `TableDevice`s of 2 to 6 bytes, written by an author who had not seen the fuzzer. The harness's author had not seen the devices when 27fe027 (#208) was committed. The file is used as delivered: `toolchain/emu/fuzz/heldout/devices.json`, SHA-256 `bc4cd9449a8d86ea0535a7c24e106e6af44066460d0433a5f8a7c6eeeb34805b` |
+| Arm 1, learning | the chip's configuration: 32 slots, a 4096-bit bitmap, the ring (§3.2), one all-zero start message |
+| Arm 2, feedback off | §6.1's baseline: the same mutator on the start message; nothing is saved |
+| Arm 3, blind random | every message is independent and uniform over all messages of the device's length. No corpus and no mutator. The bytes come from SHAKE-256, keyed by device and seed. The LFSR is not used: it is linear, so a flaw in it would affect both sides of the comparison |
+| Seeds | 20 per arm, the same 20 for every device: `60ea 606c f9af ff4a 9c46 fb29 9a63 fc25 e97b b455 67d1 0e20 1280 e8e4 f746 2de9 0235 51ae 1a28 bd22` (hex). Candidate `i` = 0, 1, 2, ... is the first 2 bytes of SHA-256(`JS-ASIC B3 seed:<i>`), big-endian. The first 20 are kept, skipping 0, repeats and the seeds in the code's `USED`: §7.3's, the fuzz tests' and #139's 200 held-out ones. They were fixed by an author who had not seen the devices, and nothing about the devices can change them |
+| Pairs | run `i` of each arm has seed `i`. Learning and feedback off share the LFSR's draws. The random arm shares only the index |
+| Budget | 30 000 iterations per run. No early stop, and no added seeds |
+
+### 8.3 Outcome and statistics
+
+| Item | Choice |
+|---|---|
+| Primary outcome | the iteration at which a message first drives the device into its planted state, by the device's own state table, in every arm alike. A run with no find is right-censored at the budget |
+| Test | the exact paired Prentice-Wilcoxon test, two-sided: midranks over both arms' 40 times, a censored time above every find, and all 2²⁰ sign patterns of the 20 paired differences counted. No large-sample approximation |
+| Multiple tests | Holm at 5% over one family: every device that runs, against both baselines (24 tests for 12 devices). It needs no independence between devices, which share seeds |
+| Effect size | the speed-up: the baseline's mean iterations over learning's, each run counted up to its find or the budget. Its 95% interval is Student's t on the paired log ratio, not adjusted for multiple tests. The decision doesn't use the interval |
+| Also reported, not tested | runs that found it (of 20), median iterations, distinct fingerprints, and which arm was first in each pair |
+| Harness check | the chance `p` that one random message hits is computed exactly from the state table. The random arm's hits over its 600 000 messages must fit Binomial(600 000, `p`) (two-sided, 0.1% over all devices). If they don't, the run is void. The expected finds, `20·(1 − (1 − p)^30000)`, are printed beside the observed ones |
+
+Checked on synthetic geometric times only: with no effect, the test rejects in 4–5% of samples at the
+5% level. At Holm's strictest step it sees a true 4× speed-up about half of the time and a 10× one 97%
+of the time, so expect "no difference" on real but modest effects. The interval covers the truth in
+93–96% of samples, and in 91% when most runs in both arms are censored.
+
+### 8.4 Decision rule
+
+| Level | Learning wins | Learning loses | No difference |
+|---|---|---|---|
+| Device against one baseline | adjusted p ≤ 0.05, the ranks favour learning, and the speed-up is above 1 | adjusted p ≤ 0.05 and the ranks favour the baseline | anything else |
+| Device | wins against both baselines | loses to either | anything else |
+
+**The claim "learning beats both baselines" holds only if** learning wins on more than half of all
+fixtures in the file, and its wins outnumber its losses by an exact two-sided sign test at 5%. For 12
+fixtures: 7 wins with no loss, 8 or 9 with at most 1, or 10 with at most 2. Otherwise we write that
+it does not hold. The same rule against each baseline alone is reported as a secondary result, and
+cannot rescue the claim. "No difference" means that we did not show one, not that the arms are equal.
+
+### 8.5 Exclusions, and what happens afterwards
+- **A fixture is excluded only if** its length is outside 2 to 6, a rule's byte is outside 0 to 255, it
+  doesn't compile or settle on the model, no message reaches its planted state, or the all-zero start
+  message already does. None of these depends on an arm's result. An excluded fixture is named with
+  its reason, and counts as not won.
+- **No run is excluded.** The runs are deterministic, so anyone can repeat them. If the model fails
+  during the runs, the command stops with no verdicts, and the fix is listed below.
+- **Reporting:** the whole printed table comes into this section, losses and nulls included, and the
+  CSV of every run is committed.
+- **Changes after the first commit** (27fe027, in #208) to the rule, the arms or the fuzzer are listed
+  here with the reason, and whether results had been seen. All so far are from 12-22, before any arm ran
+  on the new devices. The first came before the devices were seen, and the other two after:
+  - After a try on the old four: the seeds came from the fixture file's hash, so any edit to that file
+    would have drawn new ones. They are now the fixed list in §8.2. In the same change, a model failure
+    during the runs stops the command instead of excluding the device.
+  - An independent review found that `sensor_register_map_debug_bank` would be excluded for our own
+    limit: the generated device program tested every reply in turn, so the compiler ran out of paths.
+    A device without delays now stops at the reply it found. What the other devices answer is unchanged.
+  - The rule for scoring the author's predictions, below, was added. It has no part in the claim.
+- **The author's predictions** (`heldout/PREDICTIONS.md`) don't enter the claim, which §8.4 alone
+  decides. We score them by their own rule, learning against blind random: "yes" is right if learning's
+  median is below half of random's, and "no" is right otherwise. Each censored run counts as the budget
+  before the median is taken, from the CSV and not the printed table. This can only hide a win, so it can
+  also make a "no" look right. A device that neither arm ever finds is no evidence, and an excluded one
+  isn't scored.
+- **Already seen:** the four devices of §6.1, on which the fuzzer was tuned. They may be used to try
+  the command, and are not part of the test. We couldn't find the list of §7.3's 400 held-out seeds,
+  so `USED` lacks them; the chance that any of our 20 is among them is about 11%.
+
+Run it with `cd toolchain && python -m emu.fuzz.evaluate <fixtures> --csv <runs.csv>`.
