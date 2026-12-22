@@ -190,7 +190,10 @@ module engine #(
   wire [1:0]  t_owner = pf[26:25];
   wire [3:0]  t_line  = pf[24:21];
   wire [3:0]  t_prof  = pf[20:17];
-  wire        t_does  = (role != 2'd2) && (t_owner == role || t_owner == 2'd2);
+  // nobody drives an SE0, so on that bus COND START/STOP only follow (isa §5 R1-bus)
+  wire        bus_se0 = (CODEC != 0) && (bus_cfg[1:0] == 2'd3);
+  wire        t_does  = (role != 2'd2) && (t_owner == role || t_owner == 2'd2) &&
+                        !(bus_se0 && op == OP_COND && operand[1]);
 
   // the lane (XFER)
   reg  [23:0] lane;
@@ -216,7 +219,7 @@ module engine #(
   wire timed   = (op == OP_COND) | (op == OP_HOLD) | (op == OP_XFER);
   // Reserved codes halt as ILLEGAL in the start cycle (isa §3): step owner 3, profile >= 8,
   // line >= 8, lane >= 4, src 4-7, dst 1 and 3-7, ALU sub 10-15, BR 5-15, RAW 6-15, FZ 3-15.
-  // The SE0 bus [P] runs no detector.
+  // The SE0 bus [P] runs a detector only with CODEC = 1.
   wire t_ok    = (t_prof[3] == 1'b0) && (t_owner != 2'd3) &&
                  (op == OP_COND ? (t_line[3] == 1'b0) :
                   op == OP_HOLD ? (t_line[3] == 1'b0) :
@@ -651,21 +654,23 @@ module engine #(
   // confirmed when, for the next bus_confirm cycles, bus_b stays 1 (I2C) or bus_a keeps its level
   // (SELECT). Confirmation (at the end of cycle c + confirm) sets the flag, visible from the next
   // cycle, and its anchor := c - E. A failed confirm drops the candidate; a new one replaces it,
-  // after the old one's confirm cycle is checked.
+  // after the old one's confirm cycle is checked. SE0 (every role runs it): the candidate is the
+  // first cycle with both lines 0, confirmed as a STOP when both stay 0.
   wire [2:0]  bus_ap  = line_cfg[{bus_a, 3'd0} +: 3];
   wire [2:0]  bus_bp  = line_cfg[{bus_b, 3'd0} +: 3];
   wire [1:0]  bus_mo  = bus_i2c ? line_cfg[{bus_b, 3'd4} +: 2] : line_cfg[{bus_a, 3'd4} +: 2];
-  wire        detects = running & (bus_i2c | bus_sel) & ((role == 2'd2) | (bus_mo != role));
+  wire        detects = running & (((bus_i2c | bus_sel) & ((role == 2'd2) | (bus_mo != role))) | bus_se0);
   reg         cand_v, cand_stop, cand_lvl;
   reg  [7:0]  cand_n;                  // cycles since the candidate (saturates)
   reg  signed [23:0] start_age, stop_age;   // now - start_e, now - stop_e
   wire        b_a = sync_s[bus_ap], b_ap = sync_p[bus_ap], b_b = sync_s[bus_bp], b_bp = sync_p[bus_bp];
-  wire        cand_new = detects & (b_a ^ b_ap) & (~bus_i2c | (b_b & b_bp));
-  wire        cand_ok  = bus_i2c ? b_b : (b_a == cand_lvl);
+  wire        both_0   = ~b_a & ~b_b;
+  wire        cand_new = detects & (bus_se0 ? both_0 & (b_ap | b_bp) : (b_a ^ b_ap) & (~bus_i2c | (b_b & b_bp)));
+  wire        cand_ok  = bus_se0 ? both_0 : bus_i2c ? b_b : (b_a == cand_lvl);
   wire        conf_old = detects & cand_v & cand_ok & (cand_n >= bus_cf);
   wire        conf_new = cand_new & (bus_cf == 8'd0);
   wire        conf     = conf_old | conf_new;
-  wire        conf_stp = conf_old ? cand_stop : b_a;              // rise = STOP
+  wire        conf_stp = bus_se0 | (conf_old ? cand_stop : b_a);  // rise = STOP
   wire signed [23:0] conf_age = conf_old ? $signed({16'h0, cand_n}) + EDGE_LAT : EDGE_LAT;   // now - (c - E)
   wire        sel_stop = conf & conf_stp & bus_sel;               // a SELECT STOP shuts the gate
 

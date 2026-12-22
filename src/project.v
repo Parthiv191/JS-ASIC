@@ -29,7 +29,8 @@ module tt_um_prot_emu_SAP (
   // parameters, not localparams, so a cut build's test can override them (test/cut.v)
   parameter CAPTURE = 1;    // the capture writer (capture.v); 0 cuts it
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
-  parameter CODEC = 0;      // the engines' CODEC lanes (isa §4.10); 0: their LANE bits do nothing
+  parameter CODEC = 0;      // the CODEC lanes (isa §4.10) and the SE0 detector (§4.7); 0: their LANE bits and
+                            // bus_kind 3 do nothing
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
 
@@ -413,6 +414,7 @@ module tt_um_prot_emu_SAP (
         .clk(clk), .rst_n(rst_n_sync),
         .start(gwr & (off == 8'h10) & hwdata[0]), .on(cap_ctrl[0] & mem2_mode), .shift(cap_ctrl[5:2]),
         .bus(e ? e1_cap_bus : e0_cap_bus), .stop(e ? e1_cap_stop : e0_cap_stop),
+        .se0((CODEC != 0) & (bus_cfg[1:0] == 2'd3)),
         .ev(e ? e1_cap_ev : e0_cap_ev), .pc(e ? e1_cap_pc : e0_cap_pc),
         .rec(e ? e1_cap_rec : e0_cap_rec), .rtype(e ? e1_cap_type : e0_cap_type),
         .rval(e ? e1_cap_val : e0_cap_val),
