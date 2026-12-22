@@ -1148,9 +1148,6 @@ async def test_nec_protocol(dut, role):
 
 
 RC5_WORDS = [rc5_word(31, 63, 1), rc5_word(0, 0, 0), rc5_word(5, 0x6A, 1)]   # the last is extended RC-5 (S2 = 0)
-MW_HOST = mw_words("read", 5) + mw_words("read", 3) + mw_words("write", 2, 0xBEEF)   # 4 words: TX_DEPTH
-MW_RX = {Role.P0: [MW_VALUES[1], MW_VALUES[3]], Role.P1: [MW_HOST[0], MW_HOST[1], MW_HOST[2], 0xBEEF],
-         Role.MON: [MW_HOST[0], MW_VALUES[1], MW_HOST[1], MW_VALUES[3], MW_HOST[2], 0xBEEF]}
 
 
 @cocotb.test()
@@ -1164,6 +1161,9 @@ async def test_rc5_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: RC5_WORDS}, max_ticks=200_000)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else RC5_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 SWD_BAD = swd_request(1, 1, 0x4) ^ 0x20     # parity flipped: the target doesn't answer
 SWD_HOST = {"read": [swd_request(0, 1, 0x0), SWD_BAD],   # 8 RX words: RX_DEPTH
             "write": [swd_request(0, 0, 0x8), 0xBEEF, 0x1234]}
@@ -1186,6 +1186,15 @@ async def test_swd_protocol(dut, op, role):
     et = rep.trace.engines[0]
     assert et.rx == want and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
+
+
+MW_HOST = mw_words("read", 5) + mw_words("read", 3) + mw_words("write", 2, 0xBEEF)   # 4 words: TX_DEPTH
+MW_RX = {Role.P0: [MW_VALUES[1], MW_VALUES[3]], Role.P1: [MW_HOST[0], MW_HOST[1], MW_HOST[2], 0xBEEF],
+         Role.MON: [MW_HOST[0], MW_VALUES[1], MW_HOST[1], MW_VALUES[3], MW_HOST[2], 0xBEEF]}
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_microwire_protocol(dut, role):
     """The library Microwire 93C46 EEPROM (emu/protocols/microwire.py) at a 1 MHz SK, as controller,
     EEPROM and mon, against peers 2% slow: two READs (the dummy 0, then 16 bits the EEPROM serves
@@ -1196,6 +1205,8 @@ async def test_microwire_protocol(dut, role):
     et = rep.trace.engines[0]
     assert et.rx == MW_RX[role] and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role, sample2=True)   # A0's duplex step: MON samples DO on tr_sample2
+
+
 @cocotb.test()
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_dali_protocol(dut, role):
@@ -1209,6 +1220,9 @@ async def test_dali_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: DALI_CTL}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == DALI_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_i2s_protocol(dut, role):
@@ -1221,6 +1235,9 @@ async def test_i2s_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: I2S_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else I2S_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_cec_protocol(dut, role):
@@ -1233,6 +1250,9 @@ async def test_cec_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: CEC_WORDS}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == CEC_RX and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_j1850_protocol(dut, role):
@@ -1246,6 +1266,9 @@ async def test_j1850_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: J1850_WORDS}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == J1850_RX and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 @cocotb.test()
 @cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_spdif_protocol(dut, role):
