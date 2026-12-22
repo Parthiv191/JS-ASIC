@@ -517,3 +517,14 @@ def test_em4100_active_high():
     assert decode(t, dec, "em4100=tag") == ["Tag: 123456789A"]
     want = em4100_fields(*ids[1]) + em4100_fields(*ids[2], trailer=False)
     assert decode(t, dec, EM4100_FIELDS)[-len(want):] == want
+# ---------------------------------------------------------------- Sony SIRC IR
+@pytest.mark.parametrize("bits", [12, 15, 20])
+def test_sirc(bits):
+    """At SIRC's own 600 µs unit, one frame of each width, with a period just long enough (the
+    run settles a frame later): command, address and (20 bits) the extended byte, from the words
+    sent (command | address << 7, then the extended byte)."""
+    ws = {12: [0x15 | 0x01 << 7], 15: [0x5A | 0xA5 << 7], 20: [0x3C | 0x1A << 7, 0xC3]}[bits]
+    t = run("sirc", {"tx": ws}, max_ticks=2_000_000, bits=bits, period=3 * bits + 8)
+    got = decode(t, ["ir_sirc:ir=ir"], "ir_sirc=command:address:extended:warning")
+    want = [f"Command: 0x{ws[0] & 0x7F:02X}", f"Address: 0x{ws[0] >> 7:02X}"]
+    assert got == want + ([f"Extended: 0x{ws[1]:02X}"] if bits == 20 else [])
