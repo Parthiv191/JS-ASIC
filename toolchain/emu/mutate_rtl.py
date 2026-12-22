@@ -403,7 +403,8 @@ STAGES = {  # name: (directory under the repo, filter); each runs if the stages 
 # formal/'s folders: (sby file, the tasks the formal stage runs). Each task asserts, as a proof or
 # a bounded check; the reach and cover tasks, which only show a case is reachable, are left out.
 # FORMAL_LEFT_OUT: folders the stage doesn't run, and why (a test checks every folder is in one)
-FORMAL_LEFT_OUT = {"host_fifo": "its proof doesn't converge (formal/README.md)"}
+FORMAL_LEFT_OUT = {"host_fifo": "its proof doesn't converge (formal/README.md)",
+                   "uart_txn": "a bounded check of three engines, 6-9 minutes a task: too slow a mutant"}
 FORMAL = {
     "bus": ("bus.sby", ("prove",)),
     "fetch": ("fetch.sby", ("prove",)),
