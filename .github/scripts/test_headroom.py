@@ -8,18 +8,22 @@ from pathlib import Path
 
 import pytest
 
-METRICS = """design__instance__utilization timing__hold__ws__corner:typ timing__setup__ws__corner:typ
-design__lvs_error__count design__lvs_unmatched_device__count design__lvs_unmatched_net__count
-design__lvs_unmatched_pin__count design__power_grid_violation__count
-design__critical_disconnected_pin__count route__drc_errors antenna__violating__nets
-antenna__violating__pins""".split()
+# every count that must be 0, and the name its error gives it
+ZERO = {"design__lvs_error__count": "LVS errors", "design__lvs_unmatched_device__count": "LVS unmatched devices",
+        "design__lvs_unmatched_net__count": "LVS unmatched nets", "design__lvs_unmatched_pin__count": "LVS unmatched pins",
+        "design__power_grid_violation__count": "power-grid violations",
+        "design__critical_disconnected_pin__count": "critical disconnected pins",
+        "route__drc_errors": "router DRC errors", "antenna__violating__nets": "nets with antenna violations",
+        "antenna__violating__pins": "pins with antenna violations"}
+SUPPLY = [(net, f"u_col{c}.u_pm.u_sram", pin) for c in (1, 2)
+          for net, pin in (("VPWR", "VDD!"), ("VPWR", "VDDARRAY!"), ("VGND", "VSS!"))]
 RESOLVED = {"PDK_ROOT": "/none", "PDK": "ihp-sg13cmos5l", "meta": {"librelane_version": "3.1.0rc1"},
             "STA_CORNERS": ["typ"], "DEFAULT_CORNER": "typ", "DRT_OPT_ITERS": 64, "CELL_LEFS": [],
             "MACROS": None, "RUN_LVS": True, "RUN_MAGIC_DRC": False}
 LVS, IR = "66-netgen-lvs/reports/lvs.netgen.rpt", "58-openroad-irdropreport"
 FILES = {
     "resolved.json": json.dumps(RESOLVED),
-    "final/metrics.json": json.dumps({k: 0 for k in METRICS} | {
+    "final/metrics.json": json.dumps(dict.fromkeys(ZERO, 0) | {
         "design__instance__utilization": 0.57, "timing__hold__ws__corner:typ": 0.095,
         "timing__setup__ws__corner:typ": 3.684, "design_powergrid__drop__worst__net:VPWR__corner:typ": 0.00973128}),
     LVS: "Cell pin lists are equivalent.\n\nFinal result: Circuits match uniquely.\n.\n",
@@ -61,27 +65,32 @@ def remove(path):
     return lambda run: (run / path).unlink()
 
 
+def second_lvs(run):
+    (run / "70-netgen-lvs-1/reports").mkdir(parents=True)
+    (run / "70-netgen-lvs-1/reports/lvs.netgen.rpt").write_text(FILES[LVS])
+
+
 # what is broken, and the start of every error it must give
 BROKEN = {
-    "LVS error": (metric("design__lvs_error__count", 1), ["LVS errors: 1"]),
-    "LVS unmatched net": (metric("design__lvs_unmatched_net__count", 2), ["LVS unmatched nets: 2"]),
     "LVS result": (lambda run: (run / LVS).write_text("Final result: Netlists do not match.\n"),
                    ["LVS result: Netlists do not match."]),
+    "LVS port errors": (lambda run: (run / LVS).write_text("Final result: Circuits match uniquely with port errors.\n"),
+                        ["LVS result: Circuits match uniquely with port errors."]),
+    "two LVS reports": (second_lvs, ["2 reports match *-netgen-lvs*/", "LVS result: not reported"]),
     "no LVS report": (remove(LVS), ["0 reports match *-netgen-lvs*/", "LVS result: not reported"]),
-    "no LVS count": (metric("design__lvs_error__count", None), ["LVS errors: not reported"]),
     "no VPWR line": (drop(f"{IR}/irdrop.rpt", "net VPWR"), ["all VPWR shapes connected: no"]),
     "no VGND line": (drop(f"{IR}/irdrop.rpt", "net VGND"), ["all VGND shapes connected: no"]),
-    "no VDDARRAY!": (drop(f"{IR}/net-VPWR.csv", "u_col2.u_pm.u_sram,VDDARRAY!,"),
-                     ["SRAM supply pins missing from VPWR: u_col2.u_pm.u_sram VDDARRAY!,"]),
     "no net file": (remove(f"{IR}/net-VGND.csv"),
                     ["0 reports match *-openroad-irdropreport*/net-VGND.csv", "SRAM supply pins missing from VGND: "]),
-    "grid violation": (metric("design__power_grid_violation__count", 1), ["power-grid violations: 1"]),
-    "disconnected pin": (metric("design__critical_disconnected_pin__count", 1), ["critical disconnected pins: 1"]),
-    "DRC": (metric("route__drc_errors", 1), ["router DRC errors: 1"]),
-    "antenna": (metric("antenna__violating__nets", 1), ["nets with antenna violations: 1"]),
     "no run": (lambda run: run.rename(run.with_name("gone")), ["{run}/resolved.json is missing"]),
     "partial run": (remove("final/metrics.json"), ["{run}/final/metrics.json is missing"]),
 }
+BROKEN |= {f"{name} is {value}": (metric(key, value), [f"{name}: {'not reported' if value is None else value},"])
+           for key, name in ZERO.items() for value in (1, None)}
+# the only check that sees an SRAM supply pin off its net: the flow still reports every shape connected
+BROKEN |= {f"{sram} {pin} off {net}": (drop(f"{IR}/net-{net}.csv", f"{sram},{pin},"),
+                                       [f"SRAM supply pins missing from {net}: {sram} {pin},"])
+           for net, sram, pin in SUPPLY}
 
 
 def headroom(run, tmp):
