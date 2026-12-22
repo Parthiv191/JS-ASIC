@@ -565,9 +565,10 @@ XFER add their duration. `A` unbounded around a loop fails `T1-unanchored`, as d
 `L` (used in T3) = the start cycle of a step relative to its `tb`. That is the predecessor's
 completion offset + `ISSUE` + `U` × (untimed instructions between them), worst case over paths,
 with `RAW DELAY n` counted as `n` rounded up to a multiple of `U` and FZ ops at their fixed
-costs. `POP` counts `U` (a stall is covered by `T5-stall`). A loop with no timed step, or more than
-4096 paths between the two steps (the checker's limit), makes the worst case unbounded: the checker
-doesn't track register values. `A` and `L` are computed per role.
+costs. `POP` counts `U` (a stall is covered by `T5-stall`). A loop with no timed step that leads to
+the step makes the worst case unbounded: the checker doesn't track register values. Otherwise the
+untimed instructions between the two steps form no loop, and the worst case is exact however many
+paths there are (a longest path, as the best case is a shortest one). `A` and `L` are computed per role.
 
 | Rule | Check |
 |---|---|
