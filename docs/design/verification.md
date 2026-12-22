@@ -77,48 +77,6 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `UNDERRUN` | `test_engine_clocked.py`, `test_mutation_gaps.py`, `test_spi.py`, `test_spiflash.py` |
 | `BUS` | `test_cosim.py`, `test_engine_bus.py`, `test_engine_core.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_gen.py`, `test_i2c.py`, `test_i2c_reg.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_spi.py`, `test_spiflash.py` |
 | `ILLEGAL` | `test_crc.py`, `test_engine_core.py`, `test_fz.py` |
-|---|---|
-| `R1-bus` | `test_engine_bus.py`, `test_gen.py`, `test_i2c_sda_rule.py`, `test_lead.py` |
-| `R1-od-lane` | `test_compiler.py`, `test_engine_clocked.py` |
-| `R1-owner` | `test_compiler.py`, `test_engine_clocked.py` |
-| `R1-shared` | `test_compiler.py` |
-| `R2-branch` | `test_analysis.py`, `test_crc.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_fz.py`, `test_mutation_analysis.py` |
-| `R2-edge` | `test_codec.py`, `test_edge_rule.py`, `test_gen.py`, `test_hold_level.py`, `test_i2c_sda_rule.py`, `test_lead.py`, `test_od_xfer_release.py`, `test_raw_edge_in_block.py` |
-| `R3-escape` | `test_compiler.py`, `test_lead.py` |
-| `R3-fz` | `test_fz.py` |
-| `R3-lead` | `test_lead.py` |
-| `R3-raw-drive` | `test_compiler.py` |
-| `R3-timed-in-role` | `test_compiler.py`, `test_lead.py` |
-| `S-bus` | `test_codec.py`, `test_engine_bus.py`, `test_engine_clocked.py` |
-| `S-end` | `test_analysis.py`, `test_raw_edge_in_block.py` |
-| `S-flags` | `test_compiler.py`, `test_crc.py`, `test_engine_bus.py` |
-| `S-label` | `test_compiler.py` |
-| `S-lane` | `test_codec.py`, `test_engine_clocked.py` |
-| `S-line` | `test_engine_bus.py` |
-| `S-range` | `test_compiler.py`, `test_crc.py`, `test_engine_clocked.py` |
-| `S-table` | `test_compiler.py` |
-| `T1-sample` | `test_analysis.py`, `test_codec.py`, `test_dali.py`, `test_j1850.py`, `test_mutation_analysis.py` |
-| `T1-unanchored` | `test_analysis.py`, `test_mutation_analysis.py` |
-| `T2-window` | `test_analysis.py`, `test_cec.py`, `test_engine_timed.py`, `test_gen.py`, `test_mutation_analysis.py` |
-| `T3-latency` | `test_analysis.py`, `test_gen.py`, `test_lead.py`, `test_mutation_analysis.py` |
-| `T4-profile` | `test_analysis.py`, `test_mutation_analysis.py` |
-| `T5-abort` | `test_analysis.py`, `test_engine_bus.py`, `test_fz.py`, `test_lead.py`, `test_mutation_analysis.py` |
-| `T5-overrun` | `test_analysis.py`, `test_hold_level.py`, `test_mutation_analysis.py` |
-| `T5-stall` | `test_analysis.py`, `test_engine_clocked.py`, `test_lead.py` |
-| `T5-startup` | `test_mutation_analysis.py`, `test_startup.py` |
-| `T5-timeout` | `test_analysis.py`, `test_mutation_analysis.py` |
-| `T5-watch` | `test_analysis.py`, `test_engine_bus.py`, `test_fz.py`, `test_hold_level.py`, `test_i2c_sda_rule.py`, `test_microwire.py`, `test_mutation_analysis.py` |
-| `OVERRUN` | `test_analysis.py`, `test_engine_timed.py`, `test_hold_level.py`, `test_mutation_gaps.py` |
-| `EARLY` | `test_cec.py`, `test_cosim.py`, `test_dali.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_timed.py`, `test_fuzz_unit.py`, `test_j1850.py`, `test_lead.py`, `test_lin.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py`, `test_rc5.py`, `test_spdif.py`, `test_startup.py` |
-| `TIMEOUT` | `test_cec.py`, `test_cosim.py`, `test_dali.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fuzz_unit.py`, `test_fz.py`, `test_j1850.py`, `test_lead.py`, `test_mutation_analysis.py`, `test_mutation_gaps.py`, `test_nec.py`, `test_ps2.py`, `test_rc5.py`, `test_spdif.py`, `test_ws2812.py` |
-| `LEVEL` | `test_cec.py`, `test_cosim.py`, `test_dali.py`, `test_dmx512.py`, `test_engine_timed.py`, `test_hold_level.py`, `test_i2s.py`, `test_j1850.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_nec.py`, `test_protocols.py`, `test_rc5.py`, `test_spdif.py`, `test_uart_variants.py` |
-| `EDGE` | `test_codec.py`, `test_dali.py`, `test_engine_timed.py`, `test_gen.py`, `test_mutation_gaps.py`, `test_raw_edge_in_block.py`, `test_trial.py` |
-| `CLK_PHASE` | `test_engine_clocked.py`, `test_mutation_gaps.py` |
-| `ABORT` | `test_cec.py`, `test_cosim.py`, `test_dali.py`, `test_dmx512.py`, `test_engine_bus.py`, `test_engine_clocked.py`, `test_engine_timed.py`, `test_fuzz_devices.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_i2s.py`, `test_j1850.py`, `test_mutation_gaps.py`, `test_nec.py`, `test_protocols.py`, `test_ps2.py`, `test_rc5.py`, `test_spdif.py`, `test_uart_variants.py`, `test_ws2812.py` |
-| `OVERFLOW` | `test_cosim.py`, `test_engine_core.py`, `test_mutation_gaps.py`, `test_system.py` |
-| `UNDERRUN` | `test_engine_clocked.py`, `test_mutation_gaps.py`, `test_spi.py` |
-| `BUS` | `test_cosim.py`, `test_engine_bus.py`, `test_engine_core.py`, `test_fuzz_onchip.py`, `test_fz.py`, `test_gen.py`, `test_i2c.py`, `test_i2c_reg.py`, `test_lead.py`, `test_mutation_gaps.py`, `test_spi.py` |
-| `ILLEGAL` | `test_crc.py`, `test_engine_core.py`, `test_fz.py` |
 
 ## 3. Rules
 
