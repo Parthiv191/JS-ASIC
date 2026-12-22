@@ -34,11 +34,21 @@ def lfsr_step(s: int) -> int:
     return (s >> 1) ^ (LFSR_POLY if s & 1 else 0)
 
 
-def lfsr_draw(s: int) -> int:
-    """One draw: DRAW_STEPS steps. The draw's value is the new state's low 16 bits."""
+def _steps(s: int) -> int:
     for _ in range(DRAW_STEPS):
         s = lfsr_step(s)
     return s
+
+
+# A draw is linear over XOR. Bits 31..16 alone only shift down in 16 steps, so it is the top half
+# shifted down, XORed with what each of the two low bytes gives.
+_DRAW_LO = [_steps(b) for b in range(256)]
+_DRAW_HI = [_steps(b << 8) for b in range(256)]
+
+
+def lfsr_draw(s: int) -> int:
+    """One draw: DRAW_STEPS steps. The draw's value is the new state's low 16 bits."""
+    return s >> 16 ^ _DRAW_LO[s & 0xFF] ^ _DRAW_HI[s >> 8 & 0xFF]
 
 
 def lfsr_seed(seed: int) -> int:
@@ -221,13 +231,17 @@ class FuzzUnit:
                 b = d & 0xFF
             self.staging[p] = b
             self.trace.append(f"{('flip', 'interesting', 'add', 'random')[kind]} {p}")
+        self._arm()
+        return self.msg_len
+
+    def _arm(self) -> None:
+        """The end of fz.next: rewind the staging read pointer, reset the fingerprint, arm capture."""
         self._rd = 0
-        self._header = cfg.length_mode == "wire"
+        self._header = self.cfg.length_mode == "wire"
         self.fingerprint = 0xFFFF
         self.events = 0
         self.tokens = []
         self.armed = True
-        return self.msg_len
 
     def _shift(self, op: int, p: int) -> None:
         n = self.msg_len

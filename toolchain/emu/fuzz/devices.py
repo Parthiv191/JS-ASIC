@@ -11,8 +11,9 @@ stateless across iterations. The controller's TX FIFO stands in for `XFER src=FZ
 has no FZ ops yet), and the fingerprint tokens are derived from engine 0's trace exactly as the
 auto-tokens of §3 define them. This is the host-driven loop of stage 2, run on the model.
 
-A device's observable behaviour depends only on its state path, so `Target` runs the model
-once per distinct path and caches the observation; `simulate` always runs it.
+A device's observable behaviour depends only on its `key` (the states it passes through and the
+rule bytes that matched), so `Target` runs the model once per distinct key and caches the
+observation; `simulate` always runs it.
 """
 from __future__ import annotations
 
@@ -172,6 +173,20 @@ class TableDevice:
             d.label(f"{p}fast{s}")
 
 
+def key(dev: TableDevice, msg: bytes) -> tuple:
+    """What the device's behaviour depends on, byte by byte: its state, and the rule byte that
+    matched (None for its default). The compare chain's length depends on that, which moves RDY
+    for a device that is late by design (`delay`). Ends at a halt state."""
+    s, out = 0, []
+    for b in msg[:dev.length]:
+        r = dev.rules.get(s, {})
+        out.append((s, b if b in r else None))
+        s = r.get(b, dev.default.get(s, 0))
+        if s in dev.halt:
+            break
+    return tuple(out)
+
+
 def tokens_of(image: Image, trace: Trace, engine: int = 0) -> Observation:
     """The auto-tokens of bus-fuzzer.md §3 from one engine's trace, from the arm MARK on: a
     followed XFER gives value[7:0] (and value[15:8] if n > 8 or the lane is duplex); a followed
@@ -199,7 +214,7 @@ def tokens_of(image: Image, trace: Trace, engine: int = 0) -> Observation:
 
 
 class Target:
-    """A device on the model, with the observation cached per state path."""
+    """A device on the model, with the observation cached per `key`."""
 
     def __init__(self, dev: TableDevice, ppm: int = 20000):
         self.dev = dev
@@ -221,10 +236,10 @@ class Target:
         return tokens_of(self.image, tr)
 
     def observe(self, msg: bytes) -> Observation:
-        key = self.dev.path(msg)
-        obs = self.cache.get(key)
+        k = key(self.dev, msg)
+        obs = self.cache.get(k)
         if obs is None:
-            obs = self.cache[key] = self.simulate(msg)
+            obs = self.cache[k] = self.simulate(msg)
         return obs
 
 
@@ -271,4 +286,4 @@ def magic() -> TableDevice:
 DEVICES = {f.__name__: f for f in (unlock, leak, hang, magic)}
 
 
-__all__ = ["TableDevice", "Target", "Observation", "tokens_of", "DEVICES", "unlock", "leak", "hang", "magic"]
+__all__ = ["TableDevice", "Target", "Observation", "key", "tokens_of", "DEVICES", "unlock", "leak", "hang", "magic"]

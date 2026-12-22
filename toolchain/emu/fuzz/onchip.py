@@ -36,7 +36,7 @@ from ..image import Image
 from ..isa import INF, Role
 from ..model.system import EngineSpec, System
 from ..protocols import slack
-from .devices import DEVICES, H, LEAK_RDY_MAX, RDY_MAX, TableDevice
+from .devices import DEVICES, H, LEAK_RDY_MAX, RDY_MAX, TableDevice, key
 from .unit import ENERGY_MAX, SLOTS, FuzzConfig, FuzzUnit
 
 ITER_REG = "r6"
@@ -223,21 +223,6 @@ class _Probe(FuzzUnit):
 
     def abort(self) -> None:
         self.hung, self.armed = self.hung or self.armed, False
-
-
-def key(dev: TableDevice, msg: bytes) -> tuple:
-    """What the device's behaviour depends on, byte by byte: its state, and the rule byte that
-    matched (None for its default). The compare chain's length depends on that, which moves RDY
-    for a device that is late by design (`delay`). Ends at a halt (stall) state, after which
-    ctrl has aborted."""
-    s, out = 0, []
-    for b in msg[:dev.length]:
-        r = dev.rules.get(s, {})
-        out.append((s, b if b in r else None))
-        s = r.get(b, dev.default.get(s, 0))
-        if s in dev.halt:
-            break
-    return tuple(out)
 
 
 class Oracle:
