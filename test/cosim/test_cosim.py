@@ -27,6 +27,9 @@ from emu.protocols.jtag import DEFAULT_IDCODE
 from emu.protocols.mdio import read_header, write_header
 from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
+from emu.protocols.rc5 import word as rc5_word
+from emu.protocols.swd import DEFAULT_IDCODE as SWD_IDCODE, request as swd_request
+from emu.protocols.microwire import DEFAULT_VALUES as MW_VALUES, host_words as mw_words
 from emu.protocols.lin import expect as lin_expect
 from emu.protocols.uart import wire_word
 from emu.protocols.wiegand import frame_words as wiegand_frame_words
@@ -1101,6 +1104,18 @@ OW_RX = {Role.P0: OW_ROM, Role.P1: [READ_ROM], Role.MON: [READ_ROM] + OW_ROM}
 
 WIEGAND_QUICK = dict(pulse_cycles=40, interval_cycles=600, timeout_cycles=2000)
 WIEGAND_WORDS = [w for fc in (17 << 16 | 4242, 200 << 16 | 65535) for w in wiegand_frame_words(fc)]
+NEC_WORDS = [0x04, 0x08, 0, 0x200]     # a code (address, command), then a repeat code
+DALI_CTL = [0xFF05, 0x01A0, 0xA3C4]     # three queries (address << 8 | data)
+DALI_LEVEL = 0x5A                      # the gear's compiled-in answer
+DALI_RX = {Role.P0: [DALI_LEVEL] * 3, Role.P1: DALI_CTL,
+           Role.MON: [w for c in DALI_CTL for w in (c, DALI_LEVEL)]}
+I2S_WORDS = [0x8001, 0x7FFE, 0x1234, 0xA5C3]   # two stereo frames (left, right), 16 bits
+CEC_WORDS = [0x04, 0x44, 0x03, 0x100]  # 0 to 4 (acked), then 0 to 3 (nobody acks) with a bad EOM
+CEC_RX = [0x04, 0x44, 0x203, 0x300]    # NAK 0x200, ERR 0x100
+J1850_WORDS = [0x6C, 0x33, 0xF1, 0x59]  # two 1-byte frames (byte, CRC byte)
+J1850_RX = [0x6C, 0x33, 0x10, 0xF1, 0x59, 0x10]    # each frame, then the ECU's IFR (address 0x10)
+SPDIF_WORDS = [0x1234, 0xABCD, 0x8001, 0x7FFE]   # two frames (left, right)
+SPDIF_RX = [0x1234, 0xABCD, 0x188, 0x8001, 0x7FFE, 0x0000]   # each frame, then its status (BLOCK, C bits, parity)
 
 
 @cocotb.test()
@@ -1116,6 +1131,157 @@ async def test_wiegand_protocol(dut, role):
     assert all(e.rx == WIEGAND_WORDS for e in rep.trace.engines if e.role != Role.P0) and not rep.trace.engines[0].events
     assert cut(rep, 38_000).trace.engines[0].rx == ([] if role == Role.P0 else WIEGAND_WORDS)
     await cosim(dut, rep, role, stop_at=38_000)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_nec_protocol(dut, role):
+    """The library NEC IR (emu/protocols/nec.py) at a unit of 200 cycles (the compiler takes 55 at
+    2%), as tx, rx and mon, against peers 2% slow: the leading burst as HOLD 0 steps and a bounded
+    COND RISE, each bit and frame-or-repeat decided by a 1-bit XFER the remote drives from a
+    register, and the receivers' inverse checks in role blocks; a code, then a repeat code."""
+    img = compile_desc(get("nec").build(unit=200, gap_units=4))
+    rep = model(img, role, (49, 50), host={Role.P0: NEC_WORDS}, max_ticks=200_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else NEC_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+RC5_WORDS = [rc5_word(31, 63, 1), rc5_word(0, 0, 0), rc5_word(5, 0x6A, 1)]   # the last is extended RC-5 (S2 = 0)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_rc5_protocol(dut, role):
+    """The library RC-5 IR (emu/protocols/rc5.py) at a half-bit of 200 cycles (RC-5's is 35556 at
+    40 MHz), as tx, rx and mon, against peers 2% slow: each bit's first half a 1-bit XFER from the
+    sender's register, sampled by every role, then a COND FALL or RISE for the mid-bit edge that
+    re-anchors; three frames, all-ones, all-zeros and an extended command."""
+    img = compile_desc(get("rc5").build(half=200, period=40))
+    rep = model(img, role, (49, 50), host={Role.P0: RC5_WORDS}, max_ticks=200_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else RC5_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+SWD_BAD = swd_request(1, 1, 0x4) ^ 0x20     # parity flipped: the target doesn't answer
+SWD_HOST = {"read": [swd_request(0, 1, 0x0), SWD_BAD],   # 8 RX words: RX_DEPTH
+            "write": [swd_request(0, 0, 0x8), 0xBEEF, 0x1234]}
+
+
+@cocotb.test()
+@cocotb.parametrize(op=["read", "write"], role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_swd_protocol(dut, op, role):
+    """The library SWD (emu/protocols/swd.py) at a 1 MHz SWCLK, as host, target and mon, against
+    peers 2% slow: the line reset and JTAG-to-SWD switch, then a read the target answers with
+    its IDCODE and a request with a bad parity it doesn't answer, or one write; each party checks
+    the request and data parity, the turnarounds release SWDIO (open drain), and every role
+    pushes request, data halves and ACK per packet."""
+    img = compile_desc(get("swd").build(op=op))
+    rep = model(img, role, (49, 50), host={Role.P0: SWD_HOST[op]}, max_ticks=100_000)
+    if op == "read":     # the bad request: ACK as read 7 (none), data all 1s, parity error (8)
+        want = [SWD_HOST[op][0], SWD_IDCODE & 0xFFFF, SWD_IDCODE >> 16, 1, SWD_BAD, 0xFFFF, 0xFFFF, 7 | 8]
+    else:
+        want = SWD_HOST[op] + [1]
+    et = rep.trace.engines[0]
+    assert et.rx == want and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+MW_HOST = mw_words("read", 5) + mw_words("read", 3) + mw_words("write", 2, 0xBEEF)   # 4 words: TX_DEPTH
+MW_RX = {Role.P0: [MW_VALUES[1], MW_VALUES[3]], Role.P1: [MW_HOST[0], MW_HOST[1], MW_HOST[2], 0xBEEF],
+         Role.MON: [MW_HOST[0], MW_VALUES[1], MW_HOST[1], MW_VALUES[3], MW_HOST[2], 0xBEEF]}
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_microwire_protocol(dut, role):
+    """The library Microwire 93C46 EEPROM (emu/protocols/microwire.py) at a 1 MHz SK, as controller,
+    EEPROM and mon, against peers 2% slow: two READs (the dummy 0, then 16 bits the EEPROM serves
+    from its contents) and a WRITE with its busy-then-ready status check on DO; every party
+    branches on the opcode it clocked in."""
+    img = compile_desc(get("microwire").build())
+    rep = model(img, role, (49, 50), host={Role.P0: MW_HOST}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == MW_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role, sample2=True)   # A0's duplex step: MON samples DO on tr_sample2
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_dali_protocol(dut, role):
+    """The library DALI (emu/protocols/dali.py) at a half bit of 100 cycles (DALI's is 16667 at
+    40 MHz), as ctl, gear and mon, against peers 2% slow, with query=True: three forward frames,
+    each answered by a backward frame of the gear's compiled-in level. One open-drain line,
+    Manchester halves sampled by XFERs with CHK and RESYNC re-anchoring on every edge, the stop
+    bits and the backward frame's start checked by level, the pairs checked in role blocks; a
+    monitor pushes (forward, backward) pairs."""
+    img = compile_desc(get("dali").build(te=100, query=True, level=DALI_LEVEL))
+    rep = model(img, role, (49, 50), host={Role.P0: DALI_CTL}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == DALI_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_i2s_protocol(dut, role):
+    """The library I2S (emu/protocols/i2s.py) at 16 bits and an SCK half period of 13 cycles (the
+    compiler's shortest at 2%), as tx (the clock master), rx and mon, against peers 2% slow: two
+    stereo frames, each sample a clocked XFER of 15 bits, a HOLD on WS (its change one bit before
+    the next MSB, checked by level) and a 1-bit XFER for the LSB; receivers sync on a WS rise
+    then fall."""
+    img = compile_desc(get("i2s").build(bits=16, half_cycles=13))
+    rep = model(img, role, (49, 50), host={Role.P0: I2S_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else I2S_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_cec_protocol(dut, role):
+    """The library HDMI-CEC (emu/protocols/cec.py) at a unit of 20 cycles (CEC's 50 µs is 2000 at
+    40 MHz), as initiator, follower (address 4) and mon, against peers 2% slow: one shared
+    open-drain line, every bit timed from the initiator's fall, the follower taking over the
+    ACK slot's low and a SHARED XFER carrying the answer; an acked message, then one nobody acks
+    with its EOM sent wrong. Every role, the initiator too, pushes each block as heard."""
+    img = compile_desc(get("cec").build(unit=20, blocks=1, gap_bits=0))
+    rep = model(img, role, (49, 50), host={Role.P0: CEC_WORDS}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == CEC_RX and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_j1850_protocol(dut, role):
+    """The library SAE J1850 VPW (emu/protocols/j1850.py) at 4 cycles a µs (J1850's is 40 at
+    40 MHz), as tester, ECU and mon, against peers 2% slow: one shared open-drain line through an
+    inverting transceiver, each symbol one COND with `meas` checked against J1850's receive
+    windows, the sender's long symbols padded by RAW DELAYs in a role block, the ECU's in-frame
+    response (EOD, NB, its address). With crc=False: the RTL has no CRC unit yet (plan C1, as
+    test_crc), so the CRC byte goes through unchecked; turn it on with test_crc."""
+    img = compile_desc(get("j1850").build(unit=4, nbytes=1, crc=False))
+    rep = model(img, role, (49, 50), host={Role.P0: J1850_WORDS}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == J1850_RX and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_spdif_protocol(dut, role):
+    """The library S/PDIF (emu/protocols/spdif.py) at a half-cell of 40 cycles (48 kHz's is 6.5 at
+    40 MHz), as tx, rx and mon, against peers 2% slow: biphase-mark cells, each boundary a COND
+    whose kind a branch on the last level picks, a HOLD on the first half and a 1-bit XFER on the
+    second; B/M/W preambles checked by HOLDs, a COND and samples; two frames in a 2-frame block,
+    channel status bit 0 set, so the first frame's status has BLOCK and both C bits."""
+    img = compile_desc(get("spdif").build(half=40, block=2, channel_status=1))
+    rep = model(img, role, (49, 50), host={Role.P0: SPDIF_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SPDIF_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
 
 
 def onewire(role, peers=True):

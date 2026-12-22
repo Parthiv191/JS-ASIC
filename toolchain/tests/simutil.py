@@ -12,6 +12,16 @@ from emu.model.system import EngineSpec, System
 reads_source = pytest.mark.skipif(os.environ.get("EMU_MUTANT") == "1",
                                   reason="reads the source, which is a mutant here")
 
+# Test tiers (verification.md): every push runs a sample of each long sweep, inside the toolchain
+# job's 20-minute limit; TOOLCHAIN_LONG=1 runs every point
+LONG = os.environ.get("TOOLCHAIN_LONG") == "1"
+
+
+def sweep(xs, every):
+    """All of `xs` with TOOLCHAIN_LONG=1, else every `every`-th, from the first."""
+    xs = list(xs)
+    return xs if LONG else xs[::every]
+
 
 def run_sys(image, roles=(Role.P0, Role.P1, Role.MON), tx=None, images=None, clocks=None,
             phases=None, glitches=(), max_ticks=50_000, push_at=0):
