@@ -17,7 +17,7 @@ from chip import (COL1, DBG, E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED,
                   Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg, wait_halted, words,
                   write_tables)
 
-from emu.isa import (F_ABORT, F_IRQ, F_REG, U, AluOp, BrCond, CondKind, Dst, FzOp, Instr, Op, Owner, RawOp, Src,
+from emu.isa import (F_ABORT, F_CHK, F_IRQ, F_REG, U, AluOp, BrCond, CondKind, Dst, FzOp, Instr, Op, Owner, RawOp, Src,
                      cond_operand, li, role_if_operand, xfer_operand)
 
 from test_capture import T_TIME_EXT, cap_read, cap_start
@@ -355,6 +355,44 @@ async def test_break_keeps_drives_and_schedule(dut):
 
 
 @cocotb.test(skip=not BREAK)
+async def test_break_keeps_the_window(dut):
+    """A stop keeps the edge window's anchor (isa §4.1): between a followed HOLD and the CHK'd XFER after
+    it, it logs nothing for an edge that comes on time in the engine's time."""
+    prog = [Instr(Op.COND, owner=Owner.P1, line=2, prof=0, operand=int(CondKind.FALL)),
+            Instr(Op.HOLD, owner=Owner.P1, line=2, prof=1, operand=0),
+            Instr(Op.XFER, owner=Owner.P1, line=0, prof=1, operand=xfer_operand(1, Src.ZERO, Dst.R1), flags=F_CHK),
+            HALT]
+    host = await boot(dut, prog, lines=lines_with(L2=line_byte(2, owner=1)), profs={1: (30, 40, 50)}, lanes={0: 2})
+    dut.uio_in.value = 0xFF
+    await set_break(host, 2)
+    await host.write(RUN, [1])
+    await ClockCycles(dut.clk, 50)
+    dut.uio_in.value = 0xFB
+    await stopped_at(host, 1)   # half a slot into the HOLD's 40 cycles
+    await resume(host)
+    await ClockCycles(dut.clk, 8)
+    dut.uio_in.value = 0xFF
+    await wait_halted(host)
+    assert await get_reg(host, 1) == 1
+    assert await eng_read(host, E_VIOL, 2) == 0
+
+
+@cocotb.test(skip=not BREAK)
+async def test_break_leaves_dbg_halt_alone(dut):
+    """Only a breakpoint raises a DBG_HALT bit. With none set, the host writes the bit 1 and then 0, the 0
+    landing in each cycle around the one the engine stops in: the engine goes on, and the bit stays 0."""
+    for d in range(24):
+        host = await boot(dut, [raw(RawOp.DELAY, operand=548), add(1, 1), HALT])
+        await host.write(RUN, [1])
+        await host.write(DBG_HALT, [1])
+        await ClockCycles(dut.clk, d)
+        await resume(host)
+        await ClockCycles(dut.clk, 300)
+        got = await get_reg(host, 1), await dbg_bits(host), await is_running(host)
+        assert got == (1, 0, False), f"{d} cycles later: r1, DBG_HALT, running {got}"
+
+
+@cocotb.test(skip=not BREAK)
 async def test_break_register(dut):
     """BREAK_PC reads back, bits 9-14 as 0, each engine its own. SOFT_RESET and a RUN stop keep it, as
     they keep ROLE, and they keep the DBG_HALT bit a breakpoint raised: the next RUN halts before its
@@ -439,8 +477,8 @@ async def test_step_both_engines(dut):
 
 
 def everything():
-    """A program with every kind of instruction but FZ (which needs the fuzz unit) and CRC and PROF
-    (not built). Role 0; L0 is its push-pull line, L1 a shared open-drain line, L2 the other party's.
+    """A program with every kind of instruction but FZ (which needs the fuzz unit) and PROF (not built).
+    Role 0; L0 is its push-pull line, L1 a shared open-drain line, L2 the other party's.
     Returns the program and the pcs it runs, in order."""
     p0, p1 = Owner.P0, Owner.P1
     prog = [li(1, 0x12A5), li(2, 3),
@@ -458,7 +496,7 @@ def everything():
             Instr(Op.XFER, owner=p0, line=0, prof=1, operand=xfer_operand(8, Src.R1, Dst.DISCARD)),
             Instr(Op.HOLD, owner=p1, line=2, prof=1, operand=1),
             Instr(Op.XFER, owner=p1, line=1, prof=1, operand=xfer_operand(4, Src.ZERO, Dst.R7)),
-            Instr(Op.PUSH, ra=7), HALT]
+            Instr(Op.PUSH, ra=7), *([] if NO_CRC else [CRC_RESET, feed(1, 16), get(3)]), HALT]
     ran = [0, 1] + [2, 3, 4, 5] * 3 + [6, 9, 10, 11, 12, 13, 14, 15, 16] + list(range(18, len(prog)))
     return prog, ran
 
@@ -475,6 +513,7 @@ async def test_step_matches_run(dut):
     prog, ran = everything()
     host = await boot(dut, prog, profs={1: (30, 40, 50)}, lanes={0: 0, 1: 2},
                       lines=lines_with(L0=line_byte(0, owner=0), L1=line_byte(1, od=True), L2=line_byte(2, owner=1)))
+    await host.write(CRC_CFG, CATALOGUE["MODBUS"][0].bytes())
     dut.uio_in.value = 0xFF
     pins = []
 
@@ -549,6 +588,31 @@ async def test_step_keeps_the_timeline(dut):
     assert await eng_read(host, E_NOW, 3) == now + RESUME
     assert await eng_read(host, E_TB, 3) == tb == 5 * 40
     assert await eng_read(host, E_VIOL, 2) == 0
+
+
+@cocotb.test(skip=not STEP)
+async def test_step_keeps_stall_and_timeout(dut):
+    """What one instruction leaves for the next survives the stop between them: a POP's stall re-bases the
+    owned HOLD after it, which then logs no OVERRUN, and BR TO sees the timeout of the COND before it."""
+    prog = [pop(1), Instr(Op.HOLD, owner=Owner.P0, line=0, prof=1, operand=0),
+            Instr(Op.COND, owner=Owner.P1, line=2, prof=1, operand=int(CondKind.FALL)),
+            br(BrCond.TO, 5), HALT, add(2, 1), HALT]
+    host = await boot(dut, prog, lines=lines_with(L0=line_byte(0, owner=0), L2=line_byte(2, owner=1)),
+                      profs={1: (5, 10, 15)})
+    dut.uio_in.value = 0xFF
+    await start_halted(host)
+    await stopped_at(host, 1)
+    await step(host)
+    await ClockCycles(dut.clk, 500)
+    await host.write(ENG0 + E_TXDATA, [7, 0], pair=True)
+    await stopped_at(host, 1)
+    await step(host)
+    await stopped_at(host, 1)
+    assert await eng_read(host, E_VIOL, 2) == 0, "the HOLD forgot the POP's stall"
+    for _ in range(4):
+        await step(host)
+        await wait_halted(host)
+    assert await get_reg(host, 2) == 1, "BR TO forgot the COND's timeout"
 
 
 @cocotb.test(skip=not STEP)
@@ -854,6 +918,31 @@ async def test_exec_crc(dut, name):
 
 
 @cocotb.test(skip=not EXEC)
+async def test_exec_gated(dut):
+    """A gated line (isa §2): with its gate shut, a RAW SET through DBG_EXEC drives nothing. A refused HALT
+    or reserved code doesn't shut an open gate."""
+    host = await boot(dut, [Instr(Op.HOLD, owner=Owner.P0, line=0, prof=1, operand=1), br(BrCond.ALWAYS, 1)],
+                      lines=lines_with(L0=line_byte(0, owner=0, gated=True)), profs={1: (5, 10, 15)})
+
+    def pin():
+        return int(dut.uio_oe.value) & 1, int(dut.uio_out.value) & 1
+
+    await start_halted(host)
+    await stopped_at(host, 1)
+    await execute(host, raw(RawOp.SET, 0, operand=0))
+    assert pin()[0] == 0, "a RAW SET got past the shut gate"
+    await resume(host)
+    await host.write(DBG_HALT, [1])
+    await stopped_at(host, 1)
+    assert pin() == (1, 1)
+    for w in (HALT, 20 << 27):
+        await execute(host, w)
+        assert pin() == (1, 1), f"{w} shut the gate"
+    await execute(host, raw(RawOp.SET, 0, operand=0))
+    assert pin() == (1, 0)
+
+
+@cocotb.test(skip=not EXEC)
 async def test_exec_after_halt(dut):
     """An engine halted by HALT or ILLEGAL takes DBG_EXEC too, and stays halted: its PC, NOW and VIOL
     keep saying where it ended."""
@@ -905,10 +994,33 @@ async def test_exec_host_err(dut):
 
 
 @cocotb.test(skip=not EXEC)
+async def test_exec_stopped_after_halt(dut):
+    """An engine that ran its HALT and was then stopped by RUN isn't halted: DBG_EXEC sets host_err and
+    does nothing."""
+    host = await boot(dut, [HALT])
+    await host.write(RUN, [1])
+    await wait_halted(host)
+    await host.write(RUN, [0])
+    await execute(host, li(1, 5))
+    assert await host_err(host) and await get_reg(host, 1) == 0
+
+
+@cocotb.test(skip=not EXEC)
+async def test_exec_is_four_bytes(dut):
+    """DBG_EXEC is 0x20 to 0x23: a second word in the same frame lands past it, and runs nothing."""
+    host = await boot(dut, [HALT])
+    await start_halted(host)
+    await wait_halted(host)
+    await host.write_words(ENG0 + E_EXEC, words([add(1, 1), add(1, 2)]))
+    assert await get_reg(host, 1) == 1 and not await host_err(host)
+
+
+@cocotb.test(skip=not EXEC)
 async def test_exec_refused_in_one_frame(dut):
     """One write frame can run on from engine 0's DBG_EXEC to engine 1's. Engine 0 is halted and runs its
-    word; engine 1 runs, so it refuses the same word."""
-    host = await boot(dut, [br(BrCond.ALWAYS, 0)])
+    word. Engine 1 runs, here waiting in a POP with its next instruction fetched, so it refuses the same
+    word and goes on with its program."""
+    host = await boot(dut, [pop(2), add(3, 1), HALT])
     await host.write(DBG_HALT, [0b01])
     await host.write(RUN, [0b11])
     await wait_halted(host, 0)
@@ -916,7 +1028,9 @@ async def test_exec_refused_in_one_frame(dut):
     await host.write(ENG0 + E_EXEC, word + [0] * 0xFC + word)
     assert await get_reg(host, 1, 0) == 0x55
     assert await host_err(host) and await is_running(host, 1)
-    assert await get_reg(host, 1, 1) == 0, "engine 1 ran a word it refused"
+    await host.write(base(1) + E_TXDATA, [7, 0], pair=True)
+    await wait_halted(host, 1)
+    assert [await get_reg(host, r, 1) for r in (1, 2, 3)] == [0, 7, 1], "engine 1 ran a word it refused"
 
 
 @cocotb.test(skip=not EXEC)
