@@ -1446,7 +1446,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                         if r != Role.MON and hi > ISSUE:
                             diags.add("T5-overrun", nxt_pc, f"{r.name}, an owner of this SHARED {s.op.name}, starts "
                                                             f"at {hi}, more than ISSUE after the step start")
-                        elif r == Role.MON and hi + dr > sample:   # MON follows it, as any HOLD's follower
+                        elif r == Role.MON and hi + dr > sample:   # MON follows it, as any HOLD's or XFER's follower
                             diags.add("T5-watch", nxt_pc, f"{r.name} starts at {hi}, after its first sample at {sample}")
                 continue
             st = {r: _start(prev, r, *per_role[r][nxt_pc]) for r in ROLES if nxt_pc in per_role[r]}
