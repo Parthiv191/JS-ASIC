@@ -1294,6 +1294,8 @@ MIDI_RX = [0xF8, 0x90, 0x3C, 0x40, 0x290, 0xC1, 0x05]   # 0x290: CUT | 0x90
 QUAD_MOVES = [3, -5, 2, 7]                       # signed step counts
 QUAD_WORDS = [m & 0xFFFF for m in QUAD_MOVES]
 QUAD_RX = [3, 0x7FFE, 0, 7]                      # the position after each move, 15 bits
+SERVO_WORDS = [1 << 12 | 150, 100, 200, 147]     # 150 µs in 2 frames, then 100, 200, 147 µs
+SERVO_RX = [153, 102, 204, 150]                 # measured against a controller 2% slow (50/49)
 
 
 @cocotb.test()
@@ -1352,6 +1354,19 @@ async def test_quadrature_protocol(dut, role):
     assert rep.trace.engines[0].tx_left == 0
     assert cut(rep, 3_600).trace.engines[0].rx == ([] if role == Role.P0 else QUAD_RX)
     await cosim(dut, rep, role, stop_at=3_600)
+async def test_servo_protocol(dut, role):
+    """The library RC servo PWM (emu/protocols/servo.py) at 4 cycles a µs (a servo's is 40 at
+    40 MHz), widths 100-200 µs and a 600 µs gap, as ctl, servo and mon, against peers 2% slow:
+    each pulse a COND RISE, a HOLD and a COND FALL the controller reaches after a counted loop of
+    RAW DELAYs in its role block, measured by the receivers with `meas`; the gap an unclocked
+    XFER of zeros and the next rise's COND, also measured; widths divided by the unit, rounded and
+    flagged in the receivers' block, each new one pushed. A receiver here is nominal and the
+    controller slow, so it reads each width 2% long."""
+    img = compile_desc(get("servo").build(unit=4, lo=100, hi=200, gap=600))
+    rep = model(img, role, (49, 50), host={Role.P0: SERVO_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SERVO_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
 
 
 def onewire(role, peers=True):
