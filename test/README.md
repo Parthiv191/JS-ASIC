@@ -15,6 +15,7 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test_capture.py` | the capture writer (isa §7) |
 | `test_fz.py` | FZ ops with no fuzz unit (isa §4.6) |
 | `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
+| `test_debug.py` | the Plus debug commands (architecture §5), in a build with them (`make DBG=1`); in every build, that the ones left out do nothing |
 | `test_chaos.py` | random host activity during a run |
 | `test_inv.py` | runs last: fails if any `tb.v` invariant fired |
 

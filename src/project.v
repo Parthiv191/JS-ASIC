@@ -31,6 +31,7 @@ module tt_um_prot_emu_SAP (
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
+  parameter [2:0] DEBUG = 0;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC
 
   // ---- Reset: async assert, sync release (2 flops) ----
   // Every other flop resets through its own RESET_B pin.
@@ -197,6 +198,30 @@ module tt_um_prot_emu_SAP (
   wire [3:0]  e1_rx_count;
   wire [15:0] e1_rx_head, e1_rx_next;
 
+  // Plus debug (architecture §4, §5). BREAK_PC takes each byte as it comes: the low byte clears the
+  // enable and the high byte sets it, so a running engine never compares with half a new address.
+  wire [9:0] e0_brk, e1_brk;           // {enable, pc}
+  wire       e0_brk_hit, e1_brk_hit;
+  generate if (DEBUG[0]) begin : g_brk
+    reg [9:0] b0, b1;
+    always @(posedge clk or negedge rst_n_sync) begin
+      if (!rst_n_sync) begin
+        b0 <= 10'd0;
+        b1 <= 10'd0;
+      end else begin
+        if (ewr  && off == 8'h10) {b0[9], b0[7:0]} <= {1'b0, hwdata};
+        if (ewr  && off == 8'h11) b0[9:8] <= {hwdata[7], hwdata[0]};
+        if (ewr1 && off == 8'h10) {b1[9], b1[7:0]} <= {1'b0, hwdata};
+        if (ewr1 && off == 8'h11) b1[9:8] <= {hwdata[7], hwdata[0]};
+      end
+    end
+    assign e0_brk = b0;
+    assign e1_brk = b1;
+  end else begin : g_nobrk
+    assign e0_brk = 10'd0;
+    assign e1_brk = 10'd0;
+  end endgenerate
+
   wire soft_reset0 = gwr & (off == 8'h05) & hwdata[0];
   wire soft_reset1 = gwr & (off == 8'h05) & hwdata[1];
   wire irq_clr0    = gwr & (off == 8'h06) & hwdata[0];
@@ -285,6 +310,8 @@ module tt_um_prot_emu_SAP (
           default: ;
         endcase
       end
+      if (e0_brk_hit) dbg_halt[0] <= 1'b1;   // a breakpoint wins over a DBG_HALT write in its cycle
+      if (e1_brk_hit) dbg_halt[1] <= 1'b1;
       // the shared tables (0x0400), written only while no engine runs
       if (hwr && in_table && !any_running) begin
         if (off < 8'h30) begin
@@ -357,8 +384,9 @@ module tt_um_prot_emu_SAP (
     e1_prof_sh = prof_of(e1_prof_idx);
   end
 
-  engine #(.E(0), .FZ(FUZZ)) u_eng0 (
+  engine #(.DEBUG(DEBUG), .E(0), .FZ(FUZZ)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
+      .brk(e0_brk), .brk_hit(e0_brk_hit),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
@@ -378,8 +406,9 @@ module tt_um_prot_emu_SAP (
       .fz_armed(fz_armed), .fz_byte(fz_byte), .fz_res_v(fz_res_v), .fz_res(fz_res)
   );
 
-  engine #(.E(1)) u_eng1 (
+  engine #(.DEBUG(DEBUG), .E(1)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
+      .brk(e1_brk), .brk_hit(e1_brk_hit),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
@@ -527,6 +556,7 @@ module tt_um_prot_emu_SAP (
   wire [23:0] x_tb = x_now - (es ? e1_tb_age : e0_tb_age);   // TB = NOW - tb's age
   wire [2:0] x_tx_count = es ? e1_tx_count : e0_tx_count;
   wire [15:0] x_viol = es ? e1_viol : e0_viol;
+  wire [9:0] x_brk = es ? e1_brk : e0_brk;
 
   always @* begin
     e_val = 24'h0; e_byte = 2'd0; e_multi = 1'b0;
@@ -561,6 +591,9 @@ module tt_um_prot_emu_SAP (
       8'h18, 8'h1C:                                    e_byte = 2'd2;
       default:                                         e_byte = 2'd0;
     endcase
+    if (DEBUG[0] && off[7:1] == 7'h08) begin   // BREAK_PC
+      e_val = {8'h0, x_brk[9], 6'h0, x_brk[8:0]}; e_byte = {1'b0, off[0]}; e_multi = 1'b1;
+    end
   end
 
   // The multi-byte registers outside the engines: CAP_COUNT, CAP_LOST; LFSR_SEED, FINDINGS_COUNT,

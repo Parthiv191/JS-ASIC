@@ -28,6 +28,7 @@
 // The tr_* signals are the RTL trace port (architecture §5): simulation only,
 // nothing loads them, so synthesis removes them.
 module engine #(
+    parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC
     parameter E  = 0,                 // engine index: own cycles are ph == E
     parameter FZ = 0                  // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
 ) (
@@ -37,6 +38,8 @@ module engine #(
     input  wire         run,          // RUN, already aligned to a ph = 0 cycle
     input  wire         soft_reset,   // pulse: back to the reset state
     input  wire         dbg_halt,     // DBG_HALT: stop at the next instruction boundary
+    input  wire [9:0]   brk,          // BREAK_PC, {enable, pc}
+    output wire         brk_hit,      // pulse: a breakpoint has stopped the engine; the top sets DBG_HALT
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
     input  wire [63:0]  line_cfg,     // LINE[0..7]: pin[2:0] od[3] owner[5:4] idle[6] gated[7]
     input  wire [95:0]  lane_cfg,     // LANE[0..3], bytes b0-b2 (architecture §4)
@@ -153,7 +156,7 @@ module engine #(
   // next instruction boundary and reads halted. When it clears, the engine refetches the word at
   // fpc (the host may have changed it) and goes on from there. Time freezes as at a HALT.
   reg  halt_r;                      // HALT or ILLEGAL
-  reg  dbg_h;                       // stopped by DBG_HALT
+  reg  dbg_h;                       // stopped by DBG_HALT or a breakpoint
   assign halted = halt_r | dbg_h;
 
   // ---- fetch and the prefetch register ----
@@ -175,8 +178,43 @@ module engine #(
   // still lands). busy implies started and not halted. c_on reads RUN alone, a flop: SOFT_RESET is
   // a host decode, too deep for the head of the step block, and its branch wins at every flop.
   wire bound = running & own & pf_valid & (skip == 11'd0) & ~busy & ~abort_pend & ~pop_wait;
-  wire start = bound & ~dbg_halt;
+  wire go, brk_q;                   // Plus debug, below; both 0 without it
+  wire start = bound & (go | ~(dbg_halt | brk_q));
   wire dbg_rs = dbg_h & ~dbg_halt & run & started & ~halt_r & own;   // resume: refetch fpc
+
+  // ---- Plus debug (architecture §5) ----
+  // `go` lets the instruction that a resume refetched start, whatever would stop the engine there: a
+  // resume always runs at least one instruction, and a breakpoint on that one stops the engine the
+  // next time it comes round.
+  generate if (DEBUG[0]) begin : g_go
+    reg go_r;
+    always @(posedge clk or negedge rst_n)
+      if (!rst_n) go_r <= 1'b0;
+      else        go_r <= run & (dbg_rs | (go_r & ~start));
+    assign go = go_r;
+  end else begin : g_nogo
+    assign go = 1'b0;
+  end endgenerate
+
+  // BREAK_PC stops the engine as DBG_HALT does, before the instruction at that pc starts, and sets the
+  // engine's DBG_HALT bit, so clearing that bit resumes it. The compare is registered: fpc holds a
+  // fetch's pc two cycles before its word can start.
+  generate if (DEBUG[0]) begin : g_brk
+    reg match, hit;
+    always @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        match <= 1'b0;
+        hit   <= 1'b0;
+      end else begin
+        match <= brk[9] & (fpc == brk[8:0]);
+        hit   <= bound & ~start & match;
+      end
+    assign brk_q   = match;
+    assign brk_hit = hit;
+  end else begin : g_nobrk
+    assign brk_q   = 1'b0;
+    assign brk_hit = 1'b0;
+  end endgenerate
 
   // ---- decode (from pf, in the start cycle) ----
   wire [4:0]  op      = pf[31:27];
@@ -344,7 +382,7 @@ module engine #(
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n)                        dbg_h <= 1'b0;
     else if (soft_reset || !run || s0) dbg_h <= 1'b0;
-    else if (bound && dbg_halt)        dbg_h <= 1'b1;
+    else if (bound && !start)          dbg_h <= 1'b1;
     else if (dbg_rs)                   dbg_h <= 1'b0;
   end
 

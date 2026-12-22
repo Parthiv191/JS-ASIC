@@ -39,6 +39,15 @@ COMPILE_ARGS    += $(if $(findstring capture,$(CUT)),-DCUT_CAPTURE)
 export CUT
 endif
 
+# DBG=1 to 7: a build with the Plus debug commands (project.v's DEBUG, a bit each: 1 BREAK_PC),
+# off by default (test_debug.py reads DBG too)
+ifneq ($(DBG),)
+SIM_BUILD				:= $(SIM_BUILD)-dbg$(DBG)
+VERILOG_SOURCES += $(PWD)/debug.v
+COMPILE_ARGS    += -s debug -DDBG=$(DBG)
+export DBG
+endif
+
 else
 
 # Gate level simulation:
@@ -69,7 +78,7 @@ COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bu
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl$(comma)test_host_path)
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
-COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_chaos$(comma)test_inv
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_debug$(comma)test_chaos$(comma)test_inv
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim
