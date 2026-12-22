@@ -1298,6 +1298,8 @@ SERVO_WORDS = [1 << 12 | 150, 100, 200, 147]     # 150 µs in 2 frames, then 100
 SERVO_RX = [153, 102, 204, 150]                 # measured against a controller 2% slow (50/49)
 EM4100_WORDS = [0xF7, 0x0000, 0xAAAA]   # one ID: version 0xF7 (1s on past the header), serial 0x0000AAAA
 SIRC_WORDS = [0xFFF, 0xFF, 0x555, 0x00]     # two 20-bit frames: all ones; alternating, then zeros
+SBUS_WORDS = [0x7FF, 0x0F, 0x2AA, 0x0C]          # two frames: channel 1, then the flags
+SBUS_RX = [0x7FF, 0x8000 | 0x0F, 0x2AA, 0x8000 | 0x0C]   # channel 1, then STATUS with the flags
 
 
 @cocotb.test()
@@ -1389,6 +1391,18 @@ async def test_sirc_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: SIRC_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else SIRC_WORDS) and et.tx_left == 0 and not et.events
+async def test_sbus_protocol(dut, role):
+    """The library Futaba S.BUS (emu/protocols/sbus.py) at a bit of 120 cycles (S.BUS's 100000 baud
+    is 400 at 40 MHz), as tx, rx and mon, against peers 2% slow: two 25-byte frames on an inverted
+    8E2 line, channel 1 from the host and 15 sent as the compiled-in 1024, each byte a COND RISE
+    with `meas`, start and stop bits checked by HOLDs and a 9-bit XFER with CHK; the tx packs the
+    11-bit channels into bytes and computes the parity with ALU steps between bytes, the receivers
+    unpack, check parity, header and footer, and every role follows 12 bits of quiet between
+    frames."""
+    img = compile_desc(get("sbus").build(bit_cycles=120, channels=1, period=None))
+    rep = model(img, role, (49, 50), host={Role.P0: SBUS_WORDS}, max_ticks=200_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SBUS_RX) and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 

@@ -388,6 +388,7 @@ _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_p
 _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|servo_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
 _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|em4100_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
 _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|sirc_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
+_PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|sbus_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
               r"random_lead_program|random_spi_program|random_spi_lead_program|random_program_captured|random_stop|random_late_host|"
               r"no_invariant_fired)\b")
 _LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"

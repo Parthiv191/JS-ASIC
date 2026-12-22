@@ -528,3 +528,22 @@ def test_sirc(bits):
     got = decode(t, ["ir_sirc:ir=ir"], "ir_sirc=command:address:extended:warning")
     want = [f"Command: 0x{ws[0] & 0x7F:02X}", f"Address: 0x{ws[0] >> 7:02X}"]
     assert got == want + ([f"Extended: 0x{ws[1]:02X}"] if bits == 20 else [])
+# ---------------------------------------------------------------- Futaba S.BUS
+def test_sbus():
+    """At S.BUS's 100000 baud (400 cycles a bit), inverted 8E2, two frames of all 16 channels from
+    the host, 3.2 ms apart (the 7 ms and 14 ms gaps only add delay; at the shortest period, 312
+    bits, the frames are 12 idle bits apart, and sigrok's UART decoder ends an S.BUS frame only
+    after a UART frame's time of idle, so it runs them together): its UART decoder with invert_rx
+    under its S.BUS decoder shows the header, every channel, the two digital channels, frame lost
+    and failsafe as sent, the footer, and no warnings (a bad header, footer, flag bits 4-7 or
+    parity would add one)."""
+    frames = [([0, 2047, 0x555, 0x2AA, 1, 1024, 7, 2000, 3, 0x7FF, 0x123, 0x456, 0x789, 0x2BC, 0x3FF, 0x401], 0x0F),
+              ([100 * i for i in range(16)], 0x0C)]
+    t = run("sbus", {"tx": [w for chans, flags in frames for w in chans + [flags]]}, period=320 * 400)
+    dec = ["uart:rx=sbus:baudrate=100000:parity=even:stop_bits=2.0:invert_rx=yes", "sbus_futaba"]
+    want = []
+    for chans, flags in frames:
+        want += ["0x0f"] + [str(c) for c in chans] + [str(flags >> k & 1) for k in range(4)] + ["0x00"]
+    assert decode(t, dec, "sbus_futaba=header:proportional:digital:framelost:failsafe:footer") == want
+    assert not decode(t, dec, "sbus_futaba=warning")
+    assert not decode(t, dec, "uart=rx-warnings:rx-parity-err")
