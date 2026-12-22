@@ -86,6 +86,25 @@ def test_i2c_write():
                                              "Stop")]
 
 
+
+def test_i2c_register_map():
+    """The register read with a register map (plan B1's stand-in): a repeated START, then the map's
+    bytes for the register asked, the register auto-incrementing, the last byte NACKed."""
+    from emu.protocols.i2c_reg import serves
+    regs = {0x75: 0x68, 0x3B: 0x01, 0x3C: 0xF4, 0xFF: 0x5C, 0x00: 0x99}
+    asked = [0x75, 0x3B, 0x3A, 0xFF]
+    t = run("i2c_reg", {"ctl": [w for r in asked for w in (0x5A << 1, r, 0x5A << 1 | 1)]},
+            half_cycles=50, data_bytes=2, regs=regs)
+    got = decode(t, ["i2c:scl=scl:sda=sda"],
+                 "i2c=start:repeat-start:address-read:address-write:data-read:data-write:ack:nack:stop")
+    want = []
+    for r in asked:
+        b = serves(r, 2, regs)
+        want += ["Start", "Write", "Address write: 5A", "ACK", f"Data write: {r:02X}", "ACK",
+                 "Start repeat", "Read", "Address read: 5A", "ACK",
+                 f"Data read: {b[0]:02X}", "ACK", f"Data read: {b[1]:02X}", "NACK", "Stop"]
+    assert got == want
+
 # ---------------------------------------------------------------- MDIO
 @pytest.mark.parametrize("op", ["read", "write"])
 def test_mdio(op):

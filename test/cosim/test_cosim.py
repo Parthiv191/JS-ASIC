@@ -1047,6 +1047,30 @@ async def test_i2c_reg_protocol(dut, case, role, peer_clock):
     await cosim(dut, rep, role)
 
 
+# plan B1's device stand-in: the target serves a register map, looked up by a binary search in its
+# role block while the controller makes the repeated START
+I2C_REG_MAP = {0x75: 0x68, 0x3B: 0x01, 0x3C: 0xF4, 0x41: 0x0D, 0xFF: 0x5C, 0x00: 0x99}
+I2C_REG_MAP_READS = [0x3A, 0xFF]   # below a key (0xFF, then 0x3B's 0x01); 0xFF, then 0x00 (wraps)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON], peer_clock=[(1, 1), (49, 50)])
+async def test_i2c_reg_map_protocol(dut, role, peer_clock):
+    """The register read with a register map (`regs`, plan B1's stand-in) at 400 kHz, two bytes a
+    read, as ctl, tgt and mon: byte i is the map's register reg + i, a register not in it reads
+    0xFF; the lookup runs while SCL is low in the repeated START. The second read's words reach the controller's TX FIFO during the run."""
+    from emu.protocols.i2c_reg import serves
+    img = compile_desc(get("i2c_reg").build(half_cycles=50, data_bytes=2, regs=I2C_REG_MAP))
+    first, second = ([0x5A << 1, r, 0x5A << 1 | 1] for r in I2C_REG_MAP_READS)
+    rep = model(img, role, peer_clock, host={Role.P0: first}, late={Role.P0: [(4000 + 400 * k, w) for k, w in enumerate(second)]})
+    et = rep.trace.engines[0]
+    served = {r: serves(r, 2, I2C_REG_MAP) for r in I2C_REG_MAP_READS}
+    assert served == {0x3A: [0xFF, 0x01], 0xFF: [0x5C, 0x99]}
+    rx = {Role.P0: [b for r in I2C_REG_MAP_READS for b in served[r]], Role.P1: I2C_REG_MAP_READS,
+          Role.MON: [w for r in I2C_REG_MAP_READS for w in [r, *served[r]]]}[role]
+    assert et.rx == rx and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
 PS2_DEV = [0x00, 0xFF, 0x1C, 0xF0]  # 4: the TX FIFO's depth. No ones, all ones, 'A' pressed and released
 
 
