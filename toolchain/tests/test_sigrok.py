@@ -309,3 +309,28 @@ def test_j1850():
     got = [text for _, text in sigrok.decode(bus, t.ticks + TAIL, ["sae_j1850_vpw:data=vpw"],
                                              "sae_j1850_vpw=sof:byte:ifs:warn", exe=EXE)]
     assert got == ["1x SOF"] + ["%02x" % b for b in req] + ["EOF", "1x SOF"] + ["%02x" % b for b in other] + ["EOF"]
+# ---------------------------------------------------------------- S/PDIF
+def test_spdif():
+    """Twelve frames at a 50-cycle half-cell (6.25 kHz at 40 MHz), blocks of 4 frames: the decoder
+    needs a few pulses to find the three widths, so it starts a frame or so in; from there every
+    preamble, sample (24 bits, the 16-bit sample in the top), C and P bit as sent, and the sample
+    rate it measures over ten frames."""
+    frames = [(0x1234, 0xABCD), (0x0001, 0x8000), (0xFFFF, 0x0000), (0x5555, 0xAAAA)] * 3
+    cs = 0b1011                         # C = 1, 1, 0, 1 in frames 0-3 of each block
+    t = run("spdif", {"tx": [w for f in frames for w in f]}, half=50, block=4, channel_status=cs)
+    dec = ["spdif:data=spdif"]
+    pre, smp, cp = [], [], []
+    for i, (left, right) in enumerate(frames):
+        c = cs >> (i % 4) & 1
+        pre += ["Preamble B" if i % 4 == 0 else "Preamble M", "Preamble W"]
+        smp += [f"Audio 0x{left << 8:x}", f"Audio 0x{right << 8:x}"]
+        for s in (left, right):
+            cp += [f"C: {c}", f"P: {(bin(s).count('1') + c) & 1}"]
+    for want, ann, per in ((pre, "preamble", 1), (smp, "sample", 1), (cp, "chan_stat:parity", 2)):
+        got = decode(t, dec, f"spdif={ann}")
+        # a run from where the decoder found the widths (within a frame) to the last subframe but
+        # one: the last subframe's last bit ends only at an edge that never comes
+        i = next(k for k in range(0, 4 * per, per) if want[k:k + len(got)] == got)
+        assert i + len(got) >= len(want) - per, (ann, i, len(got))
+    assert set(decode(t, dec, "spdif=validity")) == {"V"}
+    assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")

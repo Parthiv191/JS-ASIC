@@ -1114,6 +1114,8 @@ CEC_WORDS = [0x04, 0x44, 0x03, 0x100]  # 0 to 4 (acked), then 0 to 3 (nobody ack
 CEC_RX = [0x04, 0x44, 0x203, 0x300]    # NAK 0x200, ERR 0x100
 J1850_WORDS = [0x6C, 0x33, 0xF1, 0x59]  # two 1-byte frames (byte, CRC byte)
 J1850_RX = [0x6C, 0x33, 0x10, 0xF1, 0x59, 0x10]    # each frame, then the ECU's IFR (address 0x10)
+SPDIF_WORDS = [0x1234, 0xABCD, 0x8001, 0x7FFE]   # two frames (left, right)
+SPDIF_RX = [0x1234, 0xABCD, 0x188, 0x8001, 0x7FFE, 0x0000]   # each frame, then its status (BLOCK, C bits, parity)
 
 
 @cocotb.test()
@@ -1244,6 +1246,18 @@ async def test_j1850_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: J1850_WORDS}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == J1850_RX and et.tx_left == 0 and not et.events
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_spdif_protocol(dut, role):
+    """The library S/PDIF (emu/protocols/spdif.py) at a half-cell of 40 cycles (48 kHz's is 6.5 at
+    40 MHz), as tx, rx and mon, against peers 2% slow: biphase-mark cells, each boundary a COND
+    whose kind a branch on the last level picks, a HOLD on the first half and a 1-bit XFER on the
+    second; B/M/W preambles checked by HOLDs, a COND and samples; two frames in a 2-frame block,
+    channel status bit 0 set, so the first frame's status has BLOCK and both C bits."""
+    img = compile_desc(get("spdif").build(half=40, block=2, channel_status=1))
+    rep = model(img, role, (49, 50), host={Role.P0: SPDIF_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SPDIF_RX) and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 
