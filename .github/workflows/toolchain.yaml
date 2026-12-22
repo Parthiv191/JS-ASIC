@@ -14,10 +14,10 @@ jobs:
         python-version: ['3.11', '3.12']
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - name: Setup python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -31,10 +31,10 @@ jobs:
         run: python -m pytest -p no:cacheprovider -rfEs
 
       # verification's host driver, bringup.py layers and Arduino peer (host/) against fake serial
-      # ports: no chip or board needed
+      # ports: no chip or board needed. With them, the gds sign-off gates on a small broken run each
       - name: Host tests
         working-directory: host
-        run: python -m pytest -p no:cacheprovider -rfEs
+        run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
   # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
   # 4 devices), bus-fuzzer.md 7.3's table on the chip's loop (half of the Dec 15 gate), and the error
@@ -45,10 +45,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - name: Setup python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: '3.12'
 
