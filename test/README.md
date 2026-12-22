@@ -14,6 +14,7 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test_host_regs.py`, `test_host_path.py` | register map and reset rules; the host read path and column 2's clients |
 | `test_capture.py` | the capture writer (isa §7) |
 | `test_fz.py` | FZ ops with no fuzz unit (isa §4.6) |
+| `test_crc.py` | the CRC unit (isa §4.4), and CRC as ILLEGAL without it (`make CUT=crc`) |
 | `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
 | `test_chaos.py` | random host activity during a run |
 | `test_inv.py` | runs last: fails if any `tb.v` invariant fired |

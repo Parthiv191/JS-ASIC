@@ -176,8 +176,16 @@ jobs:
           make CUT=fuzz COCOTB_RESULTS_FILE=results-cut.xml
           python -m cocotb_tools.check_results results-cut.xml
 
+      # the chip without the CRC unit (project.v's CRC = 0), another cut chip-spec §4 allows
+      - name: Without the CRC unit
+        if: always()
+        run: |
+          cd test
+          make CUT=crc COCOTB_TEST_MODULES=test_crc,test_host_regs,test_inv COCOTB_RESULTS_FILE=results-cut-crc.xml
+          python -m cocotb_tools.check_results results-cut-crc.xml
+
       - name: Test Summary
         uses: test-summary/action@v2.4
         with:
-          paths: test/results-cut.xml
+          paths: test/results-cut*.xml
         if: always()
