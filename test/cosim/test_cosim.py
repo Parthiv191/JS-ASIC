@@ -1284,6 +1284,27 @@ async def test_spdif_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+SBUS_WORDS = [0x7FF, 0x0F, 0x2AA, 0x0C]          # two frames: channel 1, then the flags
+SBUS_RX = [0x7FF, 0x8000 | 0x0F, 0x2AA, 0x8000 | 0x0C]   # channel 1, then STATUS with the flags
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_sbus_protocol(dut, role):
+    """The library Futaba S.BUS (emu/protocols/sbus.py) at a bit of 120 cycles (S.BUS's 100000 baud
+    is 400 at 40 MHz), as tx, rx and mon, against peers 2% slow: two 25-byte frames on an inverted
+    8E2 line, channel 1 from the host and 15 sent as the compiled-in 1024, each byte a COND RISE
+    with `meas`, start and stop bits checked by HOLDs and a 9-bit XFER with CHK; the tx packs the
+    11-bit channels into bytes and computes the parity with ALU steps between bytes, the receivers
+    unpack, check parity, header and footer, and every role follows 12 bits of quiet between
+    frames."""
+    img = compile_desc(get("sbus").build(bit_cycles=120, channels=1, period=None))
+    rep = model(img, role, (49, 50), host={Role.P0: SBUS_WORDS}, max_ticks=200_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SBUS_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 def onewire(role, peers=True):
     img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
