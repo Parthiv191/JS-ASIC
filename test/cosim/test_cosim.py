@@ -1112,6 +1112,8 @@ DALI_RX = {Role.P0: [DALI_LEVEL] * 3, Role.P1: DALI_CTL,
 I2S_WORDS = [0x8001, 0x7FFE, 0x1234, 0xA5C3]   # two stereo frames (left, right), 16 bits
 CEC_WORDS = [0x04, 0x44, 0x03, 0x100]  # 0 to 4 (acked), then 0 to 3 (nobody acks) with a bad EOM
 CEC_RX = [0x04, 0x44, 0x203, 0x300]    # NAK 0x200, ERR 0x100
+J1850_WORDS = [0x6C, 0x33, 0xF1, 0x59]  # two 1-byte frames (byte, CRC byte)
+J1850_RX = [0x6C, 0x33, 0x10, 0xF1, 0x59, 0x10]    # each frame, then the ECU's IFR (address 0x10)
 
 
 @cocotb.test()
@@ -1229,6 +1231,19 @@ async def test_cec_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: CEC_WORDS}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == CEC_RX and et.tx_left == 0 and not et.events
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_j1850_protocol(dut, role):
+    """The library SAE J1850 VPW (emu/protocols/j1850.py) at 4 cycles a µs (J1850's is 40 at
+    40 MHz), as tester, ECU and mon, against peers 2% slow: one shared open-drain line through an
+    inverting transceiver, each symbol one COND with `meas` checked against J1850's receive
+    windows, the sender's long symbols padded by RAW DELAYs in a role block, the ECU's in-frame
+    response (EOD, NB, its address). With crc=False: the RTL has no CRC unit yet (plan C1, as
+    test_crc), so the CRC byte goes through unchecked; turn it on with test_crc."""
+    img = compile_desc(get("j1850").build(unit=4, nbytes=1, crc=False))
+    rep = model(img, role, (49, 50), host={Role.P0: J1850_WORDS}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == J1850_RX and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 

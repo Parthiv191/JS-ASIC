@@ -295,3 +295,17 @@ def test_cec():
     t = run("cec", {"init": [0x04, 0x44, 0x41, 0x03, 0x00, 0x00]}, max_ticks=8_000_000, blocks=2, gap_bits=1)
     got = decode(t, ["cec:cec=cec"], "cec=frame:eom-0:eom-1:ack:nack")
     assert got == ["EOM=N", "ACK", "EOM=N", "ACK", "EOM=Y", "ACK", "04:44:41", "EOM=N", "NACK", "03"]
+# ---------------------------------------------------------------- SAE J1850 VPW
+def test_j1850():
+    """At J1850's own µs (unit 40, about 400k ticks): a GM mode 0x22 request (read data by ID) and
+    a mode 0x41 answer, without IFRs (sigrok's decoder has no IFR: it would take the EOD for an
+    unknown symbol). Not mode 1: sigrok's decoder fails on a mode 1 frame (it formats a data
+    byte's tuple as a byte). The chip sees the bus through an inverting transceiver, so the wire
+    is inverted back to the bus's levels (active high) first: the decoder has no polarity option."""
+    req = [0x6C, 0x10, 0xF1, 0x22, 0x11, 0x93]
+    other = [0x48, 0x6B, 0x10, 0x41, 0x00, 0xBE]
+    t = run("j1850", {"tester": req + other}, unit=40, nbytes=5, ifr=False)
+    bus = {"vpw": [(tick, 1 - lv) for tick, lv in sigrok.levels(t)["vpw"]]}
+    got = [text for _, text in sigrok.decode(bus, t.ticks + TAIL, ["sae_j1850_vpw:data=vpw"],
+                                             "sae_j1850_vpw=sof:byte:ifs:warn", exe=EXE)]
+    assert got == ["1x SOF"] + ["%02x" % b for b in req] + ["EOF", "1x SOF"] + ["%02x" % b for b in other] + ["EOF"]
