@@ -7,6 +7,10 @@ missing. The flow fails only at 0 slack. The gates keep part of the margin main 
 48702042590: fast hold +0.104 ns, slow setup +3.866 ns), so a margin
 that thins goes red before it flips, as the hold and slew rows in .github/ci-failures.md did.
 
+It also fails unless LVS matches, both supply nets are connected through to the SRAMs' pins, and
+routing left no violation. LibreLane only warns when a check's number is missing; here a missing
+report or number fails.
+
 It also lists nets whose final route runs over DETOUR µm beyond their pins' half-perimeter, without
 failing the job: LibreLane's last global route runs after its last slew and cap repair, so a detour
 there reaches sign-off unrepaired (the 12-14 #148 gds row in .github/ci-failures.md).
@@ -27,6 +31,19 @@ SETUP_MIN = 1.0  # ns, every corner
 DRT_ITERS_WARN = 40
 UTIL_WARN = 0.60  # architecture §9's target: reported, not gated
 WARN = 0.85  # of an SRAM pin's slew or cap limit: reported, not gated
+# metrics that must be reported and 0
+ZERO = {"LVS errors": "design__lvs_error__count",
+        "LVS unmatched devices": "design__lvs_unmatched_device__count",
+        "LVS unmatched nets": "design__lvs_unmatched_net__count",
+        "LVS unmatched pins": "design__lvs_unmatched_pin__count",
+        "power-grid violations": "design__power_grid_violation__count",
+        "critical disconnected pins": "design__critical_disconnected_pin__count",
+        "router DRC errors": "route__drc_errors",
+        "nets with antenna violations": "antenna__violating__nets",
+        "pins with antenna violations": "antenna__violating__pins"}
+# named here, not read from the run's config: a connection dropped from PDN_MACRO_CONNECTIONS must fail
+SRAMS = ("u_col1.u_pm.u_sram", "u_col2.u_pm.u_sram")
+SRAM_SUPPLY = {"VPWR": ("VDD!", "VDDARRAY!"), "VGND": ("VSS!",)}
 DETOUR = 500  # µm of routed wire beyond a net's pin half-perimeter: reported, not gated
 
 
@@ -149,6 +166,12 @@ def metal3_usage(run):
 
 def main():
     run = sys.argv[1]
+    for name, why in (("resolved.json", "the flow failed before it started"),
+                      ("final/metrics.json", "the flow stopped before its end")):
+        if not os.path.exists(f"{run}/{name}"):
+            if len(sys.argv) > 2:
+                open(sys.argv[2], "a").write(f"## Sign-off headroom\n\nn/a: no {name}, {why}; see the steps above\n")
+            sys.exit(f"::error title=Sign-off headroom::{run}/{name} is missing: {why}")
     resolved = json.load(open(f"{run}/resolved.json"))
     pdk_from = resolved["PDK_ROOT"]
     resolved["PDK_ROOT"] = os.environ.get("HEADROOM_PDK_ROOT", pdk_from)  # a local run
@@ -166,6 +189,14 @@ def main():
         if bad:
             failed.append(f"{name}: {shown}, gate {limit}")
         row(name, shown, limit, "**FAIL**" if bad else "")
+
+    def report(pattern):
+        """The text of the one report that matches; none, or more than one, fails."""
+        found = glob.glob(f"{run}/{pattern}")
+        if len(found) != 1:
+            failed.append(f"{len(found)} reports match {pattern}, expected 1")
+            return ""
+        return open(found[0], errors="replace").read()
 
     util = m["design__instance__utilization"]
     row("utilisation", f"{util:.1%}", "", "**thin**" if util > UTIL_WARN else "")
@@ -187,6 +218,30 @@ def main():
                     ("design__max_fanout_violation__count", "fanout violations (not gated)")):
         if k in m:
             row(name, m[k])
+
+    lvs = re.search(r"^Final result: (.*)", report("*-netgen-lvs*/reports/lvs.netgen.rpt"), re.M)
+    gate("LVS result", lvs and lvs.group(1).strip(), lambda v: v == "Circuits match uniquely.", str,
+         "Circuits match uniquely.")
+    for name, key in ZERO.items():
+        gate(name, m.get(key), lambda v: v == 0, str, "0")
+    psm = report("*-openroad-irdropreport*/irdrop.rpt")
+    for net, pins in SRAM_SUPPLY.items():
+        gate(f"all {net} shapes connected", f"All shapes on net {net} are connected." in psm, bool,
+             lambda v: "yes" if v else "no", "yes")
+        grid = report(f"*-openroad-irdropreport*/net-{net}.csv")
+        gate(f"SRAM supply pins missing from {net}",
+             [f"{s} {p}" for s in SRAMS for p in pins if f"\n{s},{p}," not in grid],
+             lambda v: not v, lambda v: ", ".join(v) or "none", "none")
+        drop = m.get(f"design_powergrid__drop__worst__net:{net}__corner:{resolved['DEFAULT_CORNER']}")
+        row(f"worst IR drop, {net}, {resolved['DEFAULT_CORNER']}",
+            "not reported" if drop is None else f"{drop * 1000:.2f} mV")
+    off = [f"`{k}`" for k, v in sorted(resolved.items()) if k.startswith(("RUN_", "ERROR_ON_")) and v is False]
+    md += ["", "- LVS treats the SRAMs and the standard cells as black boxes: it compares their pins and the "
+           "wiring between them, not what is inside.",
+           "- The IR drop is static and at the typical corner only: the fast and slow corners and switching "
+           "peaks are not covered.",
+           f"- Steps and checks this flow has switched off: {', '.join(off) or 'none'}. "
+           "The precheck job runs the KLayout DRC."]
 
     md += ["", "### Nets on SRAM pins, slow corner (nearest their limit first)", "",
            "| Used | Check | Pin | Value | Limit | Net |", "|---|---|---|---|---|---|"]

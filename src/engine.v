@@ -8,8 +8,8 @@
 // clocked lanes (clock owner and follower, CPOL/CPHA, ldelay, CLK_PHASE,
 // TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc;
 // PUSH/POP and src/dst FIFO; the bus detector (I2C, SELECT), COND START/STOP,
-// bus exits and gated lines; FZ with no fuzz unit (isa §4.6). Not built yet, and halting
-// as ILLEGAL until they are: CRC and PROF; the SE0 bus [P] runs no detector.
+// bus exits and gated lines; FZ with no fuzz unit (isa §4.6); CRC (crc_unit below, if CRC = 1).
+// PROF isn't built and halts as ILLEGAL; the SE0 bus [P] runs no detector.
 //
 // Fetch and issue (isa §4.0): own cycles are those with ph == E. An
 // instruction starts only on an own cycle, presents its successor's address in
@@ -28,9 +28,11 @@
 // The tr_* signals are the RTL trace port (architecture §5): simulation only,
 // nothing loads them, so synthesis removes them.
 module engine #(
+    parameter CODEC = 0,              // 1: built with the CODEC lanes (isa §4.10) and the SE0 detector (§4.7)
     parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
     parameter E  = 0,                 // engine index: own cycles are ph == E
-    parameter FZ = 0                  // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
+    parameter FZ = 0,                 // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
+    parameter CRC = 0                 // 1: built with the CRC unit (isa §4.4); 0: CRC is ILLEGAL
 ) (
     input  wire         clk,
     input  wire         rst_n,
@@ -52,6 +54,7 @@ module engine #(
     input  wire [47:0]  prof_sh,      // PROF[prof_idx], for prof_idx 1..7
     input  wire [8:0]   abort_pc,
     input  wire [15:0]  bus_cfg,      // {BUS_CONFIRM, b[2:0], a[2:0], BUS_KIND} (architecture §4)
+    input  wire [68:0]  crc_cfg,      // the CRC configuration, as crc_unit takes it (project.v)
     input  wire [7:0]   pin_in,       // every pin as it is now (drives merged, before sync)
 
     // program SRAM (column 1)
@@ -119,11 +122,12 @@ module engine #(
   localparam [4:0] OP_NOP = 5'd0, OP_COND = 5'd1, OP_HOLD = 5'd2, OP_XFER = 5'd3, OP_LI = 5'd4,
                    OP_ALU = 5'd5, OP_BR = 5'd6, OP_ROLE_IF = 5'd7, OP_PUSH = 5'd8, OP_POP = 5'd9,
                    OP_MARK = 5'd10,
-                   OP_RAW = 5'd11, OP_HALT = 5'd12, OP_FZ = 5'd14;
+                   OP_RAW = 5'd11, OP_HALT = 5'd12, OP_CRC = 5'd13, OP_FZ = 5'd14;
   localparam [3:0] RAW_SET = 4'd0, RAW_REL = 4'd1, RAW_GET = 4'd2, RAW_DELAY = 4'd3,
                    RAW_JPIN = 4'd4, RAW_EVT = 4'd5;
   localparam [3:0] BR_ALWAYS = 4'd0, BR_Z = 4'd1, BR_NZ = 4'd2, BR_TO = 4'd3, BR_ROLE = 4'd4;
   localparam [3:0] FZ_NEXT = 4'd0, FZ_TOK = 4'd1, FZ_END = 4'd2;
+  localparam [3:0] CRC_GET = 4'd2;   // RESET 0, FEED 1 (decoded in crc_unit)
   // FZ totals (isa §4.6) as skip counts: U x (1 + skip) cycles
   localparam [10:0] FZ_NEXT_SKIP = 11'd23, FZ_END_SKIP = 11'd19;   // 48, 40
   localparam [1:0] K_COND = 2'd1, K_HOLD = 2'd2, K_XFER = 2'd3;  // tr_op codes
@@ -249,7 +253,10 @@ module engine #(
   wire [1:0]  t_owner = pf[26:25];
   wire [3:0]  t_line  = pf[24:21];
   wire [3:0]  t_prof  = pf[20:17];
-  wire        t_does  = (role != 2'd2) && (t_owner == role || t_owner == 2'd2);
+  // nobody drives an SE0, so on that bus COND START/STOP only follow (isa §5 R1-bus)
+  wire        bus_se0 = (CODEC != 0) && (bus_cfg[1:0] == 2'd3);
+  wire        t_does  = (role != 2'd2) && (t_owner == role || t_owner == 2'd2) &&
+                        !(bus_se0 && op == OP_COND && operand[1]);
 
   // the lane (XFER)
   reg  [23:0] lane;
@@ -274,8 +281,9 @@ module engine #(
 
   wire timed   = (op == OP_COND) | (op == OP_HOLD) | (op == OP_XFER);
   // Reserved codes halt as ILLEGAL in the start cycle (isa §3): step owner 3, profile >= 8,
-  // line >= 8, lane >= 4, src 4-7, dst 1 and 3-7, ALU sub 10-15, BR 5-15, RAW 6-15, FZ 3-15.
-  // The SE0 bus [P] runs no detector.
+  // line >= 8, lane >= 4, src 4-7, dst 1 and 3-7, ALU sub 10-15, BR 5-15, RAW 6-15,
+  // CRC 3-15 (every CRC op without the unit), FZ 3-15.
+  // The SE0 bus [P] runs a detector only with CODEC = 1.
   wire t_ok    = (t_prof[3] == 1'b0) && (t_owner != 2'd3) &&
                  (op == OP_COND ? (t_line[3] == 1'b0) :
                   op == OP_HOLD ? (t_line[3] == 1'b0) :
@@ -284,9 +292,10 @@ module engine #(
   // FZ with no fuzz unit (isa §4.6): on engine 0 each op only takes its cycles and sets rd := 0
   // (fz.next, fz.end); on engine 1 FZ is ILLEGAL
   wire fz      = (op == OP_FZ) && (E == 0) && (sub <= FZ_END);
+  wire crc     = (CRC != 0) && (op == OP_CRC) && (sub <= CRC_GET);
   wire untimed = (op == OP_NOP || op == OP_LI || (op == OP_ALU && sub <= 4'd9) ||
                   (op == OP_BR && sub <= BR_ROLE) || op == OP_ROLE_IF || op == OP_MARK ||
-                  (op == OP_RAW && sub <= RAW_EVT) || op == OP_HALT || op == OP_PUSH || op == OP_POP || fz);
+                  (op == OP_RAW && sub <= RAW_EVT) || op == OP_HALT || op == OP_PUSH || op == OP_POP || fz || crc);
   wire illegal = ~(untimed | (timed & t_ok));
   wire stop_op = (op == OP_HALT) | illegal;
 
@@ -526,9 +535,9 @@ module engine #(
   wire [2:0]  c_sr    = sel ? 3'd0 : s_sr;
   wire [5:0]  c_e     = sel ? 6'd0 : s_e;
   wire        c_dx    = sel ? (op == OP_XFER && lane_dx) : s_dx;
-  wire [2:0]  c_pin2  = sel ? line_cfg[{lane_d2, 3'd0} +: 3] : s_pin2;
+  wire [2:0]  c_pin2  = sel ? line_cfg[{cd_l2, 3'd0} +: 3] : s_pin2;
   wire [2:0]  c_line2 = sel ? lane_d2 : s_line2;
-  wire        c_od2   = sel ? line_cfg[{lane_d2, 3'd3}] : s_od2;
+  wire        c_od2   = sel ? line_cfg[{cd_l2, 3'd3}] : s_od2;
   // data2's own owner (isa §4.3 duplex: each data line has its own owner, from the line config)
   wire        c_mine2 = sel ? ((role != 2'd2) && (line_cfg[{lane_d2, 3'd4} +: 2] == role)) : s_mine2;
   wire        c_str   = sel ? lane[13] : s_str;
@@ -595,6 +604,99 @@ module engine #(
   wire [3:0] pos_j = c_msb ? c_n1 - c_j[3:0] : c_j[3:0];
   wire [5:0] e_last = {c_n1, 1'b1} + 6'd1;   // 2n: a clocked XFER's last edge
 
+  // ---- CODEC lanes (isa §4.10), with CODEC = 1 ----
+  // The step block runs an unclocked XFER a slot at a time; this block says what a slot carries. Each
+  // lane keeps its last slot's level and the run, the slots in a row at that level. A step reads its
+  // lane's fields and state by lane index: pf's until it starts, then the one it latched. A stuff
+  // falls due only inside a step, which ends once it is sent or read, so one flop for the engine
+  // says that the next slot is due to be one.
+  wire        cd_b = c_v[pos_k];   // the owner's next data bit
+  wire        cd_lvl;              // the level the owner drives in this slot
+  wire        cd_bit;              // the data bit a follower reads in this slot
+  wire        cd_due;              // a stuff is due in this slot
+  wire        cd_err;              // ... and a follower reads the old level again: a stuff error
+  wire        cd_drop;             // this slot carries no data bit
+  wire        cd_more;             // this slot makes a stuff due in the next one
+  wire        cd_tail;             // a stuff is due after the last data bit: this slot ends the step
+  wire        cd_d2;               // the step drives data2 as data's complement (an XFER or a HOLD)
+  wire [2:0]  cd_l2;               // data2's line, in the start cycle
+  reg         cd_slot;             // the step drives or samples a slot this cycle
+  generate if (CODEC != 0) begin : g_codec
+    reg  [3:0] lv;                 // per lane: the last slot's level, and the run
+    reg  [2:0] rn [0:3];
+    reg  [1:0] s_li;
+    reg        s_d2, st_q, due, tail;
+    wire [1:0] lane_i = sel ? pf_li : s_li;
+    // per lane: d2_comp (a CODEC lane has no clock), the data line's idle level, and whether the
+    // HOLD starting now (h_st) or last cycle (h_q) is on the data line
+    reg  [3:0] d2c, idle, h_st, h_q;
+    integer    i, j;
+    always @*
+      for (i = 0; i < 4; i = i + 1) begin
+        d2c[i]  = lane_cfg[24*i + 23] & ~lane_cfg[24*i + 6];
+        idle[i] = line_cfg[{lane_cfg[24*i +: 3], 3'd6}];
+        h_st[i] = d2c[i] & (lane_cfg[24*i +: 3] == t_line[2:0]);
+        h_q[i]  = (lane_cfg[24*i +: 3] == s_line);
+      end
+    reg        nrzi;
+    reg  [2:0] stuff_n;
+    always @*
+      case (lane_i)
+        2'd0: {stuff_n, nrzi} = {lane_cfg[22:20], lane_cfg[14]};
+        2'd1: {stuff_n, nrzi} = {lane_cfg[46:44], lane_cfg[38]};
+        2'd2: {stuff_n, nrzi} = {lane_cfg[70:68], lane_cfg[62]};
+        default: {stuff_n, nrzi} = {lane_cfg[94:92], lane_cfg[86]};
+      endcase
+    wire       l    = lv[lane_i];
+    wire [2:0] rn_1 = rn[lane_i] + {2'd0, ~&rn[lane_i]};   // stays at 7: the host may lower stuff_n under DBG_HALT
+    // NRZI: a 1 keeps the level, a 0 changes it, so level and bit map to each other alike. In a
+    // slot where a stuff error is a data bit, the level is l: a 1 with NRZI, else the level
+    wire       x    = c_do ? cd_b : inp;
+    wire       y    = x ~^ (l | ~nrzi);
+    wire       same = x ~^ (l | (c_do & nrzi));   // the slot keeps the level (a data slot, or a follower's)
+    assign cd_lvl  = due ? ~l : y;
+    assign cd_bit  = y;
+    assign cd_due  = due;
+    assign cd_tail = tail;
+    assign cd_err  = due & ~c_do & same;
+    assign cd_drop = due & (tail | ~cd_err);
+    assign cd_more = ~due & same & (rn_1 >= stuff_n) & (stuff_n[2] | stuff_n[1]);   // stuff_n is 0 (off) or >= 2
+    wire       last = c_do ? (c_k == c_n1) : (c_j[3:0] == c_n1);
+    // a HOLD on the data line of a d2_comp lane drives that lane's data2 too (the lowest lane's, if
+    // several match)
+    wire hold = (op == OP_HOLD);
+    assign cd_d2 = sel ? (hold ? |h_st : (op == OP_XFER) & d2c[pf_li]) : s_d2;
+    assign cd_l2 = !hold ? lane_d2 : h_st[0] ? lane_cfg[11:9] : h_st[1] ? lane_cfg[35:33] :
+                   h_st[2] ? lane_cfg[59:57] : lane_cfg[83:81];
+    always @(posedge clk or negedge rst_n) begin
+      if (!rst_n) begin
+        lv <= 4'h0; s_li <= 2'd0; s_d2 <= 1'b0; st_q <= 1'b0; due <= 1'b0; tail <= 1'b0;
+        for (j = 0; j < 4; j = j + 1) rn[j] <= 3'd0;
+      end else begin
+        st_q <= st;
+        if (st) begin s_li <= pf_li; s_d2 <= cd_d2; end
+        // clear before any step starts: a step that ends early (an abort, a RUN stop) may leave them
+        if (cd_slot)    begin due <= cd_more; tail <= cd_more & last; end
+        else if (!busy) begin due <= 1'b0; tail <= 1'b0; end
+        // RUN, a COND, an abort and a bus exit reset every lane, the last three a cycle late: no
+        // step starts within 2 cycles of a start or an abort
+        for (j = 0; j < 4; j = j + 1)
+          if (s0 || abort_pend || (st_q && s_kind == K_COND)) begin lv[j] <= idle[j]; rn[j] <= 3'd0; end
+          else if (st_q && s_kind == K_HOLD && h_q[j])        begin lv[j] <= s_level; rn[j] <= 3'd0; end
+          else if (cd_slot && lane_i == j[1:0]) begin
+            lv[j] <= c_do ? cd_lvl : inp;
+            rn[j] <= (due | ~same) ? 3'd1 : rn_1;
+          end
+      end
+    end
+  end else begin : g_nocodec
+    assign cd_lvl = cd_b;
+    assign cd_bit = inp;
+    assign cd_due = 1'b0; assign cd_err = 1'b0; assign cd_drop = 1'b0; assign cd_more = 1'b0; assign cd_tail = 1'b0;
+    assign cd_d2  = 1'b0;
+    assign cd_l2  = lane_d2;
+  end endgenerate
+
   // Start-cycle results that nothing reads before the next own cycle (>= start + 2) land one
   // cycle late, off the decode -> profile -> arithmetic path: the window add (acc_pend), the
   // register write (wq_*) and the event registers (ev_q). The window check reads acc
@@ -617,21 +719,23 @@ module engine #(
   // confirmed when, for the next bus_confirm cycles, bus_b stays 1 (I2C) or bus_a keeps its level
   // (SELECT). Confirmation (at the end of cycle c + confirm) sets the flag, visible from the next
   // cycle, and its anchor := c - E. A failed confirm drops the candidate; a new one replaces it,
-  // after the old one's confirm cycle is checked.
+  // after the old one's confirm cycle is checked. SE0 (every role runs it): the candidate is the
+  // first cycle with both lines 0, confirmed as a STOP when both stay 0.
   wire [2:0]  bus_ap  = line_cfg[{bus_a, 3'd0} +: 3];
   wire [2:0]  bus_bp  = line_cfg[{bus_b, 3'd0} +: 3];
   wire [1:0]  bus_mo  = bus_i2c ? line_cfg[{bus_b, 3'd4} +: 2] : line_cfg[{bus_a, 3'd4} +: 2];
-  wire        detects = running & (bus_i2c | bus_sel) & ((role == 2'd2) | (bus_mo != role));
+  wire        detects = running & (((bus_i2c | bus_sel) & ((role == 2'd2) | (bus_mo != role))) | bus_se0);
   reg         cand_v, cand_stop, cand_lvl;
   reg  [7:0]  cand_n;                  // cycles since the candidate (saturates)
   reg  signed [23:0] start_age, stop_age;   // now - start_e, now - stop_e
   wire        b_a = sync_s[bus_ap], b_ap = sync_p[bus_ap], b_b = sync_s[bus_bp], b_bp = sync_p[bus_bp];
-  wire        cand_new = detects & (b_a ^ b_ap) & (~bus_i2c | (b_b & b_bp));
-  wire        cand_ok  = bus_i2c ? b_b : (b_a == cand_lvl);
+  wire        both_0   = ~b_a & ~b_b;
+  wire        cand_new = detects & (bus_se0 ? both_0 & (b_ap | b_bp) : (b_a ^ b_ap) & (~bus_i2c | (b_b & b_bp)));
+  wire        cand_ok  = bus_se0 ? both_0 : bus_i2c ? b_b : (b_a == cand_lvl);
   wire        conf_old = detects & cand_v & cand_ok & (cand_n >= bus_cf);
   wire        conf_new = cand_new & (bus_cf == 8'd0);
   wire        conf     = conf_old | conf_new;
-  wire        conf_stp = conf_old ? cand_stop : b_a;              // rise = STOP
+  wire        conf_stp = bus_se0 | (conf_old ? cand_stop : b_a);  // rise = STOP
   wire signed [23:0] conf_age = conf_old ? $signed({16'h0, cand_n}) + EDGE_LAT : EDGE_LAT;   // now - (c - E)
   wire        sel_stop = conf & conf_stp & bus_sel;               // a SELECT STOP shuts the gate
 
@@ -712,6 +816,7 @@ module engine #(
     lp_nx = c_lp; lcnt_nx = c_lcnt; e_nx = c_e; sr_nx = {c_sr[1:0], 1'b0}; ldly = 4'd0; et = 24'sd0;
     drv2_en = 1'b0; sample_tr2 = 1'b0; wt_nx = c_wt; wt_end = 1'b0; dv_nx = c_dv;
     lg_reg = 1'b0; lg_now = 1'b0; bus_clr = 1'b0;
+    cd_slot = 1'b0;
     n4 = c_n1 + 4'd1;
     wa = 1'b0; wb = 1'b0; wa_s = 1'b0; wb_l = 1'b0; ia = pos_j; kb = pos_j; ba = inp; bb = inp2; val_rx = 1'b0;
 
@@ -773,6 +878,7 @@ module engine #(
             if (tbx >= 24'sd0) begin         // at max(now, tb), in_win the issue slot
               if (!c_profz && tbx > ISSUE) ev[OVERRUN] = 1'b1;
               drv_en = 1'b1; drv_v = c_level;
+              drv2_en = cd_d2;
               value  = {15'h0, c_level};
               tb_upd = 1'b1; tb_nx = tbx_p1 - nom; acc_add = 1'b1;
               done = 1'b1;
@@ -917,12 +1023,14 @@ module engine #(
             end
           end else if (c_do) begin
             if (!fwait) begin   // an owner waiting for its src = FIFO word does nothing yet
-              // owner: bit k at tb + k*P; the issue slot covers bit 0
-              if (c_k <= c_n1 && c_slot >= 24'sd0) begin
-                if (c_slot > ((c_k == 4'd0) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
-                drv_en = 1'b1; drv_v = c_v[pos_k];
-                k_inc = 1'b1; slot_nx = c_slot_p1 - nom; acc_add = 1'b1;
-                if (!c_od && c_k == c_n1) begin   // a PP owner completes on its last bit
+              // owner: slot s at tb + s*P, bit k's on a plain lane; the issue slot covers slot 0
+              if ((c_k <= c_n1 || cd_due) && c_slot >= 24'sd0) begin
+                if (c_slot > ((c_k == 4'd0 && !cd_due) ? ISSUE : 24'sd0)) ev[OVERRUN] = 1'b1;
+                drv_en = 1'b1; drv_v = cd_lvl; drv2_en = cd_d2;
+                cd_slot = 1'b1;
+                k_inc = !cd_drop; slot_nx = c_slot_p1 - nom; acc_add = 1'b1;
+                // a PP owner completes on its last slot
+                if (!c_od && (cd_tail || (c_k == c_n1 && !cd_drop && !cd_more))) begin
                   tb_upd = 1'b1; tb_nx = c_slot_p1 - nom;
                   value  = c_v & ~(16'hFFFF << {1'b0, c_n1} << 1);
                   done   = 1'b1;
@@ -957,9 +1065,14 @@ module engine #(
             if (!abort_now && s_cur >= 24'sd0) begin
               if (s_cur > 24'sd0) ev[OVERRUN] = 1'b1;
               sample_tr = 1'b1;
-              wa = 1'b1;
-              j_inc = 1'b1; acc_add = 1'b1;
-              if (c_j[3:0] == c_n1) begin
+              cd_slot = 1'b1;
+              if (cd_err) begin
+                ev[EDGE] = 1'b1;
+                if (c_abort) abort_now = 1'b1;
+              end
+              wa = !cd_drop; ba = cd_bit;
+              j_inc = !cd_drop; acc_add = 1'b1;
+              if (cd_tail || (c_j[3:0] == c_n1 && !cd_drop && !cd_more)) begin
                 tb_upd = 1'b1; tb_nx = s_cur_p1 - nom + h3;   // a + (n - ak)P
                 val_rx = 1'b1;
                 done   = 1'b1;
@@ -1001,12 +1114,22 @@ module engine #(
   // every own cycle, and completes on the first one with data
   wire        pop_st   = act & (op == OP_POP);
   wire        pop_done = pop_wait & own & running & tx_ne;
-  // untimed register writes (LI, ALU, RAW GET/EVT, POP, FZ NEXT/END) also land one cycle after the start
+  wire [15:0] crc_get;
+  generate if (CRC != 0) begin : g_crc
+    crc_unit u_crc (
+        .clk(clk), .rst_n(rst_n), .clr(soft_reset), .trunc(s0 | dbg_rs), .start(act & crc), .sub(sub[1:0]),
+        .a(a), .n1(operand[3:0]), .cfg(crc_cfg), .get(crc_get)
+    );
+  end else begin : g_nocrc
+    assign crc_get = 16'h0;
+  end endgenerate
+  // untimed register writes (LI, ALU, RAW GET/EVT, POP, FZ NEXT/END, CRC GET) also land one cycle
+  // after the start
   wire        u_wr = act & ((op == OP_LI) | (op == OP_ALU && sub <= 4'd9) |
                               (op == OP_RAW && (sub == RAW_GET || sub == RAW_EVT)) |
-                              (op == OP_POP && tx_ne) | (fz && sub != FZ_TOK));
+                              (op == OP_POP && tx_ne) | (fz && sub != FZ_TOK) | (crc && sub == CRC_GET));
   wire [15:0] u_val = (op == OP_LI) ? pf[20:5] : (op == OP_ALU) ? alu : (op == OP_POP) ? tx_head :
-                      fz ? 16'h0 : (sub == RAW_GET) ? {15'h0, l_in} : {10'h0, evt};
+                      crc ? crc_get : fz ? 16'h0 : (sub == RAW_GET) ? {15'h0, l_in} : {10'h0, evt};
   // pushes into RX: PUSH ra, or a followed XFER with dst = FIFO; full drops it with OVERFLOW
   wire        u_push   = act & (op == OP_PUSH);
   wire        rx_push  = u_push | fpush;
@@ -1060,13 +1183,14 @@ module engine #(
   wire        pd_v  = (raw_set | raw_rel) ? (raw_rel | operand[0]) : drv_v;
   wire        pd_od = raw_rel | c_od;
   wire        pd_ok = gok_c | raw_rel;
+  wire        drv2_v = drv_v ^ cd_d2;
   reg         lg_lvl, lg_evt, lg_rel, lg_wait_n;
   reg  [3:0]  lg_cnt_n, lg_d;
   always @* begin
     // the clock's drive level after this cycle (released reads 1), and its level now
     lg_lvl = ~drv_low[t_cp];
     if (pd_en && c_pin == t_cp)                lg_lvl = pd_v;
-    if (drv2_en && c_pin2 == t_cp)             lg_lvl = drv_v;
+    if (drv2_en && c_pin2 == t_cp)             lg_lvl = drv2_v;
     if (ck_en && c_cpin == t_cp)               lg_lvl = ck_v;
     lg_evt = t_own ? (lg_lvl == t_L && drv_low[t_cp] == t_L)    // ~drv_low = level now != t_L
                    : ((sync_s[t_cp] ^ sync_p[t_cp]) && sync_s[t_cp] == t_L);
@@ -1363,8 +1487,8 @@ module engine #(
           end
         end
         if (drv2_en && gok_c2) begin
-          drv_low[c_pin2]  <= ~drv_v;
-          drv_high[c_pin2] <= drv_v & ~c_od2;
+          drv_low[c_pin2]  <= ~drv2_v;
+          drv_high[c_pin2] <= drv2_v & ~c_od2;
         end
         if (pd_en && pd_ok) begin
           drv_low[c_pin]  <= ~pd_v;
@@ -1597,4 +1721,107 @@ module engine #(
     cover (dbg_h && (lg_v1 || lg_v2));
   end
 `endif
+endmodule
+
+// One engine's CRC state and its FEED datapath (isa §4.4), 8 bits per clk.
+//
+// The state is kept as the model keeps it: right-justified in `width` bits, reflected when
+// lsb_first. It survives RUN, so a run under another configuration can read it, and a left-justified
+// one would read differently. FEED shifts right with the next bit out at bit 0, for every
+// configuration: on the state itself when lsb_first, else on its `width` bits reversed.
+//
+// An op that starts in cycle t: FEED registers ra, then shifts in its first 1-8 bits in t+1 and, for
+// n > 8, the rest in t+2, the earliest start of the next op: a GET there reads `next`, that pass's
+// result. RUN falling doesn't stop a FEED that has started.
+module crc_unit (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        clr,      // SOFT_RESET
+    input  wire        trunc,    // a run starts or resumes: drop the state's bits above the new width
+    input  wire        start,    // a CRC op starts: sub 0 RESET, 1 FEED, 2 GET
+    input  wire [1:0]  sub,
+    input  wire [15:0] a,        // FEED: ra and n - 1. Both hold through t+1: pf loads the next word
+    input  wire [3:0]  n1,       // at the end of t+1, and no register write is left to land then
+    input  wire [68:0] cfg,      // {lsb_first, 16 - width, mask, xorout, init, poly}, see project.v
+    output wire [15:0] get       // GET's value
+);
+
+  wire [15:0] poly  = cfg[15:0];    // reversed in `width` bits, for the right shift
+  wire [15:0] init  = cfg[31:16];   // as the state holds it
+  wire [15:0] xout  = cfg[47:32];
+  wire [15:0] mask  = cfg[63:48];   // the low `width` bits
+  wire [3:0]  sh    = cfg[67:64];
+  wire        lsb   = cfg[68];
+
+  function [15:0] rev16;
+    input [15:0] x;
+    integer i;
+    for (i = 0; i < 16; i = i + 1) rev16[i] = x[15 - i];
+  endfunction
+  function [7:0] rev8;
+    input [7:0] x;
+    integer i;
+    for (i = 0; i < 8; i = i + 1) rev8[i] = x[7 - i];
+  endfunction
+
+  function [15:0] step;    // shift in one bit
+    input [15:0] q, p;
+    input        b;
+    step = {1'b0, q[15:1]} ^ (p & {16{q[0] ^ b}});
+  endfunction
+  function [15:0] steps;   // shift in m1 + 1 bits, d[0] first: 4, 2 and 1 as m1's bits say, then 1
+    input [15:0] q0, p;
+    input [7:0]  d0;
+    input [2:0]  m1;
+    reg [15:0]   q;
+    reg [7:0]    b;
+    begin
+      q = q0;
+      b = d0;
+      if (m1[2]) begin q = step(step(step(step(q, p, b[0]), p, b[1]), p, b[2]), p, b[3]); b = b >> 4; end
+      if (m1[1]) begin q = step(step(q, p, b[0]), p, b[1]); b = b >> 2; end
+      if (m1[0]) begin q = step(q, p, b[0]); b = b >> 1; end
+      steps = step(q, p, b[0]);
+    end
+  endfunction
+
+  reg [15:0] state;
+  reg        rst_q;        // a RESET started last cycle
+  reg        pass, more;   // a pass runs this cycle; another follows
+  reg [7:0]  d;            // the pass's bits, right-justified as in ra
+  reg [2:0]  m1;           // their number - 1
+
+  // n > 8 takes two passes. MSB first: the top n - 8 bits, then ra[7:0]; LSB first: ra[7:0], then the rest
+  wire feed = start & (sub == 2'd1);
+  wire hi   = more ? lsb : ~lsb & n1[3];     // the pass to register takes ra[15:8]
+  wire full = n1[3] & (lsb ^ more);          // ... and has 8 bits
+
+  wire [7:0]  din  = lsb ? d : rev8(d << ~m1);   // the next bit at bit 0
+  wire [15:0] q    = lsb ? state : rev16(state << sh);
+  wire [15:0] qn   = steps(q, poly, din, m1);
+  wire [15:0] next = !pass ? state : lsb ? qn : rev16(qn << sh);
+  assign get = next ^ xout;
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      state <= 16'h0;
+      rst_q <= 1'b0;
+      pass  <= 1'b0;
+      more  <= 1'b0;
+      d     <= 8'h0;
+      m1    <= 3'd0;
+    end else if (clr) begin
+      state <= 16'h0;
+      rst_q <= 1'b0;
+      pass  <= 1'b0;
+      more  <= 1'b0;
+    end else begin
+      state <= rst_q ? init : next & (mask | {16{~trunc}});
+      rst_q <= start & (sub == 2'd0);
+      pass  <= feed | more;
+      more  <= feed & n1[3];
+      d     <= hi ? a[15:8] : a[7:0];
+      m1    <= full ? 3'd7 : n1[2:0];
+    end
+  end
 endmodule

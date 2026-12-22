@@ -18,6 +18,7 @@ module capture (
     input  wire [3:0]  shift,     // Δt = (t - p) >> shift
     input  wire        bus,       // a confirmed bus event
     input  wire        stop,      // ... a STOP
+    input  wire        se0,       // ... which on an SE0 bus is an end of packet
     input  wire [10:0] ev,        // event kinds
     input  wire [8:0]  pc,
     input  wire        rec,       // a DATA, MEAS or MARK record
@@ -53,7 +54,7 @@ module capture (
     input [13:0] p;
     input [11:0] d;
     input [15:0] ext;
-    input        stop;
+    input  [1:0] kind;
     input [8:0]  pc;
     input [3:0]  rtype;
     input [15:0] rval;
@@ -64,15 +65,16 @@ module capture (
       for (i = 0; i < 11; i = i + 1)
         if (p[2 + i]) k = k | i[3:0];
       record = ({32{p[0]}}     & {4'hF, 12'h0, ext}) |
-               ({32{p[1]}}     & {4'h1, d, 15'h0, stop}) |
+               ({32{p[1]}}     & {4'h1, d, 14'h0, kind}) |
                ({32{|p[12:2]}} & {4'h2, d, 3'h0, pc, k}) |
                ({32{p[13]}}    & {rtype, d, rval});
     end
   endfunction
 
   // the first queued record carries Δt; a TIME_EXT's own is 0, so its record carries the low bits
-  wire [31:0] rec1 = record(p1, p1[0] ? 12'h0 : dt[11:0], dt[27:12], stop, pc, rtype, rval);
-  wire [31:0] rec2 = record(p2, p1[0] ? dt[11:0] : 12'h0, dt[27:12], stop, pc, rtype, rval);
+  wire [1:0]  kind = {stop & se0, stop & ~se0};   // BUS: 0 START, 1 STOP, 2 an end of packet
+  wire [31:0] rec1 = record(p1, p1[0] ? 12'h0 : dt[11:0], dt[27:12], kind, pc, rtype, rval);
+  wire [31:0] rec2 = record(p2, p1[0] ? dt[11:0] : 12'h0, dt[27:12], kind, pc, rtype, rval);
 
   reg [3:0] n;        // candidates this cycle
   integer   j;

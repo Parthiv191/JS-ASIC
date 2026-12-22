@@ -7,7 +7,7 @@
 //      PIN_OUT and PIN_OE_SET, and reads them back through PINS and PIN_OE.
 //   4. Host access to both SRAM columns (0x1000, 0x3000).
 //   5. Engine 0 running a program from column 1 (engine.v), with the shared
-//      PROF, LINE, LANE, ABORT_PC and BUS tables.
+//      PROF, LINE, LANE, ABORT_PC, CRC and BUS tables.
 //   6. Engine 1 (own cycles ph = 1), and LOOPBACK between the two engines.
 //   7. The fuzz unit on engine 0 (fuzz.v, bus-fuzzer.md), on column 2 in MEM2_MODE 0.
 // Pins as in architecture §8.
@@ -29,6 +29,9 @@ module tt_um_prot_emu_SAP (
   // parameters, not localparams, so a cut build's test can override them (test/cut.v)
   parameter CAPTURE = 1;    // the capture writer (capture.v); 0 cuts it
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
+  parameter CODEC = 0;      // the CODEC lanes (isa §4.10) and the SE0 detector (§4.7); 0: their LANE bits and
+                            // bus_kind 3 do nothing
+  parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
   parameter [2:0] DEBUG = 0;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
@@ -183,6 +186,9 @@ module tt_um_prot_emu_SAP (
   reg  [127:0] lane_all;      // LANE[0..3], 4 bytes each
   reg  [8:0]   abort_pc;
   reg  [15:0]  bus_cfg;       // {BUS_CONFIRM, BUS_AB (b[5:3], a[2:0]), BUS_KIND[1:0]} (0x54-0x56)
+  reg  [3:0]   crc_width;     // the CRC configuration (0x4C-0x53); width 16 is held as 0
+  reg          crc_lsb;
+  reg  [15:0]  crc_poly, crc_init, crc_xorout;
   reg  [1:0]  e0_role;
   reg  [2:0]  e0_reg_sel;
   reg  [7:0]  e0_reg_lo;      // REG_DATA low byte, written with the high byte
@@ -300,6 +306,11 @@ module tt_um_prot_emu_SAP (
       lane_all      <= 128'h0;
       abort_pc      <= 9'd0;
       bus_cfg       <= 16'h0;
+      crc_width     <= 4'd0;
+      crc_lsb       <= 1'b0;
+      crc_poly      <= 16'h0;
+      crc_init      <= 16'h0;
+      crc_xorout    <= 16'h0;
     end else begin
       if (ph) run_eff <= run;   // the next cycle has ph = 0
       if (soft_reset0) begin run[0] <= 1'b0; run_eff[0] <= 1'b0; end
@@ -337,6 +348,14 @@ module tt_um_prot_emu_SAP (
         end
         else if (off == 8'h4A)              abort_pc[7:0] <= hwdata;
         else if (off == 8'h4B)              abort_pc[8]   <= hwdata[0];
+        else if (off == 8'h4C)              crc_width        <= hwdata[3:0];
+        else if (off == 8'h4D)              crc_lsb          <= hwdata[0];
+        else if (off == 8'h4E)              crc_poly[7:0]    <= hwdata;
+        else if (off == 8'h4F)              crc_poly[15:8]   <= hwdata;
+        else if (off == 8'h50)              crc_init[7:0]    <= hwdata;
+        else if (off == 8'h51)              crc_init[15:8]   <= hwdata;
+        else if (off == 8'h52)              crc_xorout[7:0]  <= hwdata;
+        else if (off == 8'h53)              crc_xorout[15:8] <= hwdata;
         else if (off == 8'h54)              bus_cfg[1:0]  <= hwdata[1:0];
         else if (off == 8'h55)              bus_cfg[7:2]  <= hwdata[5:0];
         else if (off == 8'h56)              bus_cfg[15:8] <= hwdata;
@@ -388,17 +407,34 @@ module tt_um_prot_emu_SAP (
       default: prof_of = prof_all[383:336];
     endcase
   endfunction
-  always @* begin
+  always @(prof_all or e0_prof_idx or e1_prof_idx) begin   // @* misses what a function reads: prof_all
     e0_prof_sh = prof_of(e0_prof_idx);
     e1_prof_sh = prof_of(e1_prof_idx);
   end
 
-  engine #(.DEBUG(DEBUG), .E(0), .FZ(FUZZ)) u_eng0 (
+  // the CRC configuration as the engines' crc_unit takes it, worked out once here: it only changes
+  // while no engine runs
+  function [15:0] crc_rev;   // x's low 16 - sh bits, reversed
+    input [15:0] x;
+    input [3:0]  sh;
+    reg   [15:0] y;
+    integer i;
+    begin
+      y = x << sh;
+      for (i = 0; i < 16; i = i + 1) crc_rev[i] = y[15 - i];
+    end
+  endfunction
+  wire [3:0]  crc_sh   = 4'd0 - crc_width;   // 16 - width
+  wire [15:0] crc_mask = 16'hFFFF >> crc_sh;
+  wire [68:0] crc_cfg  = {crc_lsb, crc_sh, crc_mask, crc_xorout & crc_mask,
+                          crc_lsb ? crc_rev(crc_init, crc_sh) : crc_init & crc_mask, crc_rev(crc_poly, crc_sh)};
+
+  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
       .dbg_step(dbg_step[0]), .dbg_exec(dbg_exec[0]), .dbg_word(dbg_word), .brk(e0_brk), .brk_hit(e0_brk_hit),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
+      .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
       .fetch(e0_fetch), .fetch_addr(e0_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e0_low), .drv_high(e0_high),
       .reg_sel(e0_reg_sel), .reg_we(e0_reg_we), .reg_wdata({hwdata, e0_reg_lo}),
@@ -415,12 +451,12 @@ module tt_um_prot_emu_SAP (
       .fz_armed(fz_armed), .fz_byte(fz_byte), .fz_res_v(fz_res_v), .fz_res(fz_res)
   );
 
-  engine #(.DEBUG(DEBUG), .E(1)) u_eng1 (
+  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(1), .CRC(CRC)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
       .dbg_step(dbg_step[1]), .dbg_exec(dbg_exec[1]), .dbg_word(dbg_word), .brk(e1_brk), .brk_hit(e1_brk_hit),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg),
+      .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
       .fetch(e1_fetch), .fetch_addr(e1_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e1_low), .drv_high(e1_high),
       .reg_sel(e1_reg_sel), .reg_we(e1_reg_we), .reg_wdata({hwdata, e1_reg_lo}),
@@ -450,6 +486,7 @@ module tt_um_prot_emu_SAP (
         .clk(clk), .rst_n(rst_n_sync),
         .start(gwr & (off == 8'h10) & hwdata[0]), .on(cap_ctrl[0] & mem2_mode), .shift(cap_ctrl[5:2]),
         .bus(e ? e1_cap_bus : e0_cap_bus), .stop(e ? e1_cap_stop : e0_cap_stop),
+        .se0((CODEC != 0) & (bus_cfg[1:0] == 2'd3)),
         .ev(e ? e1_cap_ev : e0_cap_ev), .pc(e ? e1_cap_pc : e0_cap_pc),
         .rec(e ? e1_cap_rec : e0_cap_rec), .rtype(e ? e1_cap_type : e0_cap_type),
         .rval(e ? e1_cap_val : e0_cap_val),

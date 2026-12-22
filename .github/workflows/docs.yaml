@@ -14,12 +14,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - uses: ./.github/actions/apt-retry
 
       - name: Build docs
-        uses: TinyTapeout/tt-gds-action/docs@df73a1e7b52e940423ff55f9354b2b8140d38cb7  # main 11-24, 4 behind the ttihp27a tag (715292c3)
+        uses: TinyTapeout/tt-gds-action/docs@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
           pdk: ihp-sg13cmos5l  # the action defaults to sky130A, so info.yaml was checked against sky130's tile list

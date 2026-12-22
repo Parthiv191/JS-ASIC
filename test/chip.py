@@ -136,6 +136,24 @@ def after_abort(t):
     return even_up(t + 1) + 2
 
 
+def wire_from(drives, t, idle):
+    """The level on the wire during cycle t for drives [(cycle, level)] (on the wire from cycle + 1)."""
+    v = idle
+    for c, lv in sorted(drives):
+        if c < t:
+            v = lv
+    return v
+
+
+def check_wave(bench, pin, drives, idle, t0, t1, what=None):
+    """Every cycle in [t0, t1): `pin` driven (oe 1) at wire_from(drives)."""
+    for t in range(t0, t1):
+        out, oe = bench.pin(t, pin)
+        want = wire_from(drives, t, idle)
+        assert oe == 1 and out == want, \
+            f"{what + ': ' if what else ''}pin {pin} at now {t}: out {out} oe {oe}, want {want}"
+
+
 def model(img, role, glitches=()):
     """The model's run of `img` for a co-sim: the RTL's engine 0 in `role`, the others in every other role."""
     from emu.cosim import replay

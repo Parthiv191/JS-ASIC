@@ -10,10 +10,14 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test_engine.py`, `test_engine1.py` | layers 5 and 6: engine 0 running a program from column 1; engine 1 and LOOPBACK between the engines |
 | `test_timed.py`, `test_clocked.py` | timed steps (isa §4.1-4.3) and clocked XFER, with their violations |
 | `test_bus.py` | the bus (isa §4.7): the detector, COND START/STOP, bus exits, gated lines |
+| `test_codec.py` | the CODEC lanes (isa §4.10) and the SE0 bus (§4.7) in a build that has them (`make CODEC=1`), directed and against the model; without them, that their bits do nothing |
+| `test_accept_codec.py` | the CODEC lanes and the SE0 bus again, written from the spec before its author saw the hardware or the model (`accept_ref.py`: the programs, their references, and which statement each asks; `python accept_model.py` runs them on the Python model). The Makefile's `CODEC` says whether the chip has the lanes, and the test fails if it disagrees |
 | `test_fifo.py` | the FIFOs (isa §1, §4.9): PUSH, POP, XFER to and from a FIFO, TXDATA and RXDATA |
 | `test_host_regs.py`, `test_host_path.py` | register map and reset rules; the host read path and column 2's clients |
 | `test_capture.py` | the capture writer (isa §7) |
 | `test_fz.py` | FZ ops with no fuzz unit (isa §4.6) |
+| `test_crc.py` | the CRC unit (isa §4.4), and CRC as ILLEGAL without it (`make CUT=crc`) |
+| `test_accept_crc.py` | the CRC unit again, written from the spec before its author saw the hardware or the model (`accept_ref.py`: the references, and which statement each test asks) |
 | `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
 | `test_debug.py` | the Plus debug commands (architecture §5), in a build with them (`make DBG=7`); in every build, that the ones left out do nothing |
 | `test_chaos.py` | random host activity during a run |

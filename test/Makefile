@@ -8,6 +8,10 @@ FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
 PROJECT_SOURCES = project.v host_spi.v engine.v prog_mem.v capture.v fuzz.v
+# Whether the chip under test has the CODEC lanes: 0 is project.v's default. test_codec.py and
+# test_accept_codec.py read it, and fail if the chip disagrees
+CODEC ?= 0
+export CODEC
 
 # PDK behavioural models of the SRAM macro (simulation only, see sram/README.md)
 SRAM_MODELS = $(PWD)/sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
@@ -28,15 +32,23 @@ COMPILE_ARGS    += -s slots16
 export FZ_SLOTS
 endif
 
-# CUT=fuzz, CUT=capture or CUT=fuzz,capture: a build without those units (project.v's CAPTURE and
-# FUZZ), running the suites that don't need them (test_engine1.py reads CUT too)
+# CUT=fuzz, capture or crc, or a comma list of them: a build without those units (project.v's FUZZ,
+# CAPTURE and CRC), running the suites that don't need them (test_engine1.py, test_crc.py and test_accept_crc.py read CUT too)
 ifneq ($(CUT),)
 SIM_BUILD				= sim_build/rtlcut-$(subst $(comma),-,$(CUT))
 VERILOG_SOURCES += $(PWD)/cut.v
 COMPILE_ARGS    += -s cut
 COMPILE_ARGS    += $(if $(findstring fuzz,$(CUT)),-DCUT_FUZZ)
 COMPILE_ARGS    += $(if $(findstring capture,$(CUT)),-DCUT_CAPTURE)
+COMPILE_ARGS    += $(if $(findstring crc,$(CUT)),-DCUT_CRC)
 export CUT
+endif
+
+# CODEC=1: a build with the CODEC lanes
+ifeq ($(CODEC),1)
+SIM_BUILD				:= $(SIM_BUILD)-codec
+VERILOG_SOURCES += $(PWD)/codec_on.v
+COMPILE_ARGS    += -s codec_on
 endif
 
 # DBG=1 to 7: a build with the Plus debug commands (project.v's DEBUG, a bit each: 1 BREAK_PC, 2
@@ -74,9 +86,10 @@ TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
 # (a cut build leaves out the suites of the units it cuts)
-COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs
+COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs,test_crc,test_accept_crc
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl$(comma)test_host_path)
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec$(comma)test_accept_codec
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_debug$(comma)test_chaos$(comma)test_inv
 
