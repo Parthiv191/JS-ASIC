@@ -229,13 +229,14 @@ module tt_um_prot_emu_SAP (
   end endgenerate
   // DBG_STEP and DBG_EXEC act on an engine that is halted with its RUN bit 1; a write for any other sets
   // host_err. A step of one halted by HALT or ILLEGAL leaves it where it is (the engine ignores it).
-  // DBG_EXEC's bytes collect in the SRAM port's word buffer (below), and the 4th runs the word.
+  // DBG_EXEC's bytes collect in the SRAM port's word buffer (below), and the 4th runs the word, or sets
+  // host_err if it is one the engine doesn't take (exec_no).
   wire [1:0] dbg_ok     = run_eff & {e1_halted, e0_halted};
   wire [1:0] dbg_step   = {2{DEBUG[1] & gwr & (off == 8'h09)}} & hwdata[1:0];
   wire [1:0] exec_wr    = {2{DEBUG[2] & (off[7:2] == 6'h08)}} & {ewr1, ewr};
-  wire       exec_no    = |(exec_wr & ~dbg_ok);
-  wire       dbg_refuse = exec_no | (|(dbg_step & ~dbg_ok));
-  wire [1:0]  dbg_exec;
+  wire       exec_lost  = |(exec_wr & ~dbg_ok);
+  wire [1:0]  dbg_exec, exec_no;
+  wire       dbg_refuse = exec_lost | (|(dbg_step & ~dbg_ok)) | (|exec_no);
   wire [31:0] dbg_word;
 
   wire soft_reset0 = gwr & (off == 8'h05) & hwdata[0];
@@ -432,7 +433,8 @@ module tt_um_prot_emu_SAP (
 
   engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
-      .dbg_step(dbg_step[0]), .dbg_exec(dbg_exec[0]), .dbg_word(dbg_word), .brk(e0_brk), .brk_hit(e0_brk_hit),
+      .dbg_step(dbg_step[0]), .dbg_exec(dbg_exec[0]), .dbg_word(dbg_word), .exec_no(exec_no[0]),
+      .brk(e0_brk), .brk_hit(e0_brk_hit),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
@@ -454,7 +456,8 @@ module tt_um_prot_emu_SAP (
 
   engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(1), .CRC(CRC)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
-      .dbg_step(dbg_step[1]), .dbg_exec(dbg_exec[1]), .dbg_word(dbg_word), .brk(e1_brk), .brk_hit(e1_brk_hit),
+      .dbg_step(dbg_step[1]), .dbg_exec(dbg_exec[1]), .dbg_word(dbg_word), .exec_no(exec_no[1]),
+      .brk(e1_brk), .brk_hit(e1_brk_hit),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
@@ -537,7 +540,7 @@ module tt_um_prot_emu_SAP (
     if (!rst_n_sync) begin
       wbuf  <= 24'h0;
       wmask <= 3'b000;
-    end else if (hframe_end || commit || exec_no) begin
+    end else if (hframe_end || commit || exec_lost) begin
       wmask <= 3'b000;
     end else if (mem_wr | (|(exec_wr & dbg_ok))) begin
       case (lane)

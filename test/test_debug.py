@@ -742,9 +742,9 @@ async def test_exec_runs_one(dut, eng):
 @cocotb.test(skip=not EXEC)
 @cocotb.parametrize(eng=ENGINES)
 async def test_exec_ignores_the_rest(dut, eng):
-    """A word DBG_EXEC doesn't take changes nothing at all, now or after the resume: a timed step, a
-    branch, HALT, a reserved code, a RAW DELAY (time stands still) and a POP with no word to take. No
-    host_err either: it says only that the engine wasn't halted."""
+    """A word DBG_EXEC doesn't take sets host_err and changes nothing else, now or after the resume: a
+    timed step, a branch, HALT, a reserved code, a RAW DELAY and a POP of an empty TX FIFO. With a word
+    in the FIFO the POP runs, and sets nothing."""
     n = 8
     lines = lines_with(L0=line_byte(0, owner=0), L2=line_byte(2, owner=1))
     host = await boot(dut, ladder(n), lines=lines, profs={1: (5, 10, 15)}, lanes={0: 0}, abort_pc=n)
@@ -769,20 +769,43 @@ async def test_exec_ignores_the_rest(dut, eng):
     before = await state()
     for w in timed + branches + illegal + [HALT, raw(RawOp.DELAY, operand=4095), pop(1)]:
         await execute(host, w, eng)
+        assert await host_err(host), f"{w} set no host_err"
+        await host.write(ERR_CLR, [1])
         assert await state() == before, f"{w} did something"
-    await host.write(base(eng) + E_TXDATA, [0x55, 0], pair=True)   # the POP must not be waiting for it
+    await host.write(base(eng) + E_TXDATA, [0x54, 0, 0x55, 0], pair=True)   # the POP must not be waiting for them
+    assert await eng_read(host, E_FIFO_COUNTS, 1, eng) == 2, "a POP was left waiting"
+    await execute(host, pop(2), eng)
+    assert await get_reg(host, 2, eng) == 0x54 and not await host_err(host)
     await resume(host)
     now, r1 = await stopped_at(host, 0, eng)
     assert r1 == (1 << n) - 1 and now == 2 + n * U + RESUME, f"after the resume: r1 {r1:#x}, HALT at NOW {now}"
     assert await eng_read(host, E_VIOL, 2, eng) == 0
-    assert await eng_read(host, E_FIFO_COUNTS, 1, eng) == 1, "a POP was left waiting"
+    assert await eng_read(host, E_FIFO_COUNTS, 1, eng) == 1, "the program took a word"
     assert not await host_err(host)
+
+
+@cocotb.test(skip=not EXEC)
+@cocotb.parametrize(eng=ENGINES)
+async def test_exec_every_code(dut, eng):
+    """Every opcode, with every sub where the opcode has them: DBG_EXEC sets host_err for all but the
+    untimed instructions that aren't a branch, HALT, a RAW DELAY or a POP of an empty TX FIFO."""
+    subs = {Op.ALU: range(10), Op.RAW: (RawOp.SET, RawOp.REL, RawOp.GET, RawOp.EVT), Op.BR: (),
+            Op.CRC: () if NO_CRC else range(3), Op.FZ: () if eng else range(3)}
+    host = await boot(dut, ladder(2))
+    await start_halted(host, 1 << eng)
+    await wait_halted(host, eng)
+    for op in range(32):
+        for sub in range(16) if op in subs else (0,):
+            await execute(host, op << 27 | sub << 17, eng)
+            runs = sub in subs[op] if op in subs else op in (Op.NOP, Op.LI, Op.PUSH, Op.MARK)
+            assert await host_err(host) != runs, f"op {op} sub {sub}: host_err {runs}"
+            await host.write(ERR_CLR, [1])
 
 
 @cocotb.test(skip=not EXEC)
 async def test_exec_fz(dut):
     """An FZ op through DBG_EXEC acts as with no fuzz unit (isa §4.6): fz.next writes rd := 0 and doesn't
-    arm the unit, though it is ready. On engine 1 it is a reserved code, so it does nothing."""
+    arm the unit, though it is ready. On engine 1 it is a reserved code, so it is refused."""
     host = await boot(dut, ladder(2))
     await host.write(FZ_CTRL, [1])
     await ClockCycles(dut.clk, 200)
@@ -792,6 +815,7 @@ async def test_exec_fz(dut):
         await set_reg(host, 5, 0x55, e)
         await execute(host, Instr(Op.FZ, rd=5, sub=int(FzOp.NEXT)), e)
         assert await get_reg(host, 5, e) == (0 if e == 0 else 0x55)
+        assert await host_err(host) == (e == 1)
     assert not (await host.read(FZ_STATUS, 1))[0] & FZ_ARMED
     await resume(host)
     for e in ENGINES:

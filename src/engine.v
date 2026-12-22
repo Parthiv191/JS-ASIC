@@ -43,6 +43,7 @@ module engine #(
     input  wire         dbg_step,     // pulse: DBG_STEP, run one instruction if stopped for the debugger
     input  wire         dbg_exec,     // pulse: DBG_EXEC, run dbg_word (only while halted with RUN 1)
     input  wire [31:0]  dbg_word,
+    output wire         exec_no,      // pulse: the engine doesn't run that word; the top sets host_err
     input  wire [9:0]   brk,          // BREAK_PC, {enable, pc}
     output wire         brk_hit,      // pulse: a breakpoint has stopped the engine; the top sets DBG_HALT
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
@@ -223,23 +224,6 @@ module engine #(
   end else begin : g_nobrk
     assign brk_q   = 1'b0;
     assign brk_hit = 1'b0;
-  end endgenerate
-
-  // DBG_EXEC loads its word into pf, which a halted engine doesn't need (a resume fetches fpc again),
-  // and runs it in the next cycle (ex). Only what an untimed instruction does in its start cycle hangs
-  // on `act`: a register write, a drive, a push or a pop, MARK, RAW EVT's clear. The rest hangs on
-  // `start`, so PC, the prefetch and time stay put, and a word that needs them (a timed step, a branch,
-  // HALT, a reserved code, a delay, a POP's wait) does nothing.
-  wire ex;
-  wire act = start | ex;
-  generate if (DEBUG[2]) begin : g_exec
-    reg ex_r;
-    always @(posedge clk or negedge rst_n)
-      if (!rst_n) ex_r <= 1'b0;
-      else        ex_r <= dbg_exec;
-    assign ex = ex_r;
-  end else begin : g_noexec
-    assign ex = 1'b0;
   end endgenerate
 
   // ---- decode (from pf, in the start cycle) ----
@@ -1107,6 +1091,34 @@ module engine #(
     end
   end
 
+  // ---- DBG_EXEC (Plus debug) ----
+  // It loads its word into pf, which a halted engine doesn't need (a resume fetches fpc again).
+  // The next cycle decides whether to run it (ex_go) or refuse it (exec_no, host_err), and the cycle
+  // after that runs it (ex). Everything an untimed instruction does in its start cycle hangs on `act`;
+  // PC, the prefetch and time hang on `start`, so they stay put.
+  wire ex_go, ex;
+  wire act = start | ex;
+  generate if (DEBUG[2]) begin : g_exec
+    reg  ex_q, ex_r;
+    wire takes = untimed & (op != OP_BR) & (op != OP_ROLE_IF) & (op != OP_HALT) &
+                 ~(op == OP_RAW && (sub == RAW_DELAY || sub == RAW_JPIN)) & ~(op == OP_POP && !tx_ne);
+    always @(posedge clk or negedge rst_n)
+      if (!rst_n) begin
+        ex_q <= 1'b0;
+        ex_r <= 1'b0;
+      end else begin
+        ex_q <= dbg_exec;
+        ex_r <= ex_go;
+      end
+    assign ex_go   = ex_q & takes;
+    assign exec_no = ex_q & ~takes;
+    assign ex      = ex_r;
+  end else begin : g_noexec
+    assign ex_go   = 1'b0;
+    assign exec_no = 1'b0;
+    assign ex      = 1'b0;
+  end endgenerate
+
   // DELAY: n rounded up to a multiple of U = 2; skip that many own cycles minus one
   wire [11:0] dly  = (operand == 12'd0) ? 12'd0 : operand - 12'd1;
   wire        mark = act & (op == OP_MARK);
@@ -1117,7 +1129,7 @@ module engine #(
   wire [15:0] crc_get;
   generate if (CRC != 0) begin : g_crc
     crc_unit u_crc (
-        .clk(clk), .rst_n(rst_n), .clr(soft_reset), .trunc(s0 | dbg_rs | (DEBUG[2] & dbg_exec)),
+        .clk(clk), .rst_n(rst_n), .clr(soft_reset), .trunc(s0 | dbg_rs | (ex_go & crc)),
         .start(act & crc), .sub(sub[1:0]),
         .a(a), .n1(operand[3:0]), .cfg(crc_cfg), .get(crc_get)
     );
@@ -1127,8 +1139,8 @@ module engine #(
   // untimed register writes (LI, ALU, RAW GET/EVT, POP, FZ NEXT/END, CRC GET) also land one cycle
   // after the start
   wire        u_wr = act & ((op == OP_LI) | (op == OP_ALU && sub <= 4'd9) |
-                              (op == OP_RAW && (sub == RAW_GET || sub == RAW_EVT)) |
-                              (op == OP_POP && tx_ne) | (fz && sub != FZ_TOK) | (crc && sub == CRC_GET));
+                            (op == OP_RAW && (sub == RAW_GET || sub == RAW_EVT)) |
+                            (op == OP_POP && tx_ne) | (fz && sub != FZ_TOK) | (crc && sub == CRC_GET));
   wire [15:0] u_val = (op == OP_LI) ? pf[20:5] : (op == OP_ALU) ? alu : (op == OP_POP) ? tx_head :
                       crc ? crc_get : fz ? 16'h0 : (sub == RAW_GET) ? {15'h0, l_in} : {10'h0, evt};
   // pushes into RX: PUSH ra, or a followed XFER with dst = FIFO; full drops it with OVERFLOW
@@ -1444,7 +1456,7 @@ module engine #(
         if (running && own && skip != 11'd0) skip <= skip - 11'd1;
 
         // POP stall, the stall flag, and the waiting src = FIFO owner
-        if (pop_st && !tx_ne && !ex) begin pop_wait <= 1'b1; pop_rd <= rd; stalled <= 1'b1; end
+        if (pop_st && !tx_ne) begin pop_wait <= 1'b1; pop_rd <= rd; stalled <= 1'b1; end
         if (pop_done) pop_wait <= 1'b0;
         if (take_late) begin s_fwait <= 1'b0; s_v <= tx_head; end
 
@@ -1738,7 +1750,7 @@ module crc_unit (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        clr,      // SOFT_RESET
-    input  wire        trunc,    // a run starts or resumes, or DBG_EXEC: drop the state's bits above the new width
+    input  wire        trunc,    // a run starts or resumes, or DBG_EXEC runs a CRC op next: cut the state to the new width
     input  wire        start,    // a CRC op starts: sub 0 RESET, 1 FEED, 2 GET
     input  wire [1:0]  sub,
     input  wire [15:0] a,        // FEED: ra and n - 1. Both hold through t+1: pf loads the next word
