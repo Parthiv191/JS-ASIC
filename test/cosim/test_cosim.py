@@ -1443,6 +1443,23 @@ async def test_sbus_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_sent_protocol(dut, role):
+    """The library SAE J2716 SENT (emu/protocols/sent.py) at a tick of 44 cycles (3 µs is 120 at
+    40 MHz), as sensor, ECU and mon, against peers 2% slow: one message, every edge a COND with
+    `meas`; the sync checked by 13 HOLDs with ABORT and a bounded COND; each nibble decoded
+    against the sync by successive approximation in ALU steps, the CRC by rotations and
+    reductions (no CRC unit); the sensor's pulse lengths padded by RAW DELAYs that branches on
+    the nibble's bits pick. The sensor ends with the next sync's fall, held low, waiting for its
+    host."""
+    img = compile_desc(get("sent").build(tick=44))
+    rep = model(img, role, (49, 50), host={Role.P0: SENT_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SENT_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 def onewire(role, peers=True):
     img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
