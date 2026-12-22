@@ -7,7 +7,8 @@ concurrency:
 jobs:
   pytest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # the same tree takes 7 to 19 min here, by the runner GitHub hands out, on 3.11 and 3.12 alike (12-22)
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
