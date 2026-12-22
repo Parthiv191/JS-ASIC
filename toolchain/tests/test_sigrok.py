@@ -43,10 +43,11 @@ def needs_newer(why: str):
     return pytest.mark.skipif(v <= (0, 5, 3), reason=f"libsigrokdecode {v}: {why}")
 
 
-def run(name: str, words: dict[str, list[int]], max_ticks: int = 3_000_000, **params):
+def run(name: str, words: dict[str, list[int]], max_ticks: int = 3_000_000, settle: bool = True, **params):
+    """`settle=False` for receivers that poll for ever (Wiegand): the run goes to `max_ticks`."""
     desc = get(name).build(**params)
     t = run_roles(desc, ALL, words, max_ticks=max_ticks)
-    assert t.quiescent, f"{name}: the run didn't finish in {max_ticks} ticks"
+    assert t.quiescent or not settle, f"{name}: the run didn't finish in {max_ticks} ticks"
     return t
 
 
@@ -94,6 +95,28 @@ def test_mdio(op):
     t = run("mdio", {"sta": sta}, op=op, phy=1, value=0x1622)
     want = [f"{op.upper() + ':':7}{(0x1622 if op == 'read' else 0xBEEF ^ r):04X} PHYAD: 01 REGAD: {r:02d}" for r in regs]
     assert decode(t, ["mdio:mdc=mdc:mdio=mdio"], "mdio=decode") == want
+
+
+# ---------------------------------------------------------------- Microwire (93Cxx EEPROM)
+def test_microwire():
+    """Every 93C46 instruction, decoded by the microwire decoder and the 93xx EEPROM decoder
+    stacked on it; the status checks after WRITE, ERASE, ERAL and WRAL show busy, then ready."""
+    from emu.protocols.microwire import host_words
+    values = (0xA5C3, 0x0F01)
+    ins = [("ewen", 0, None), ("read", 5, None), ("read", 0, None), ("write", 3, 0x8001), ("erase", 63, None),
+           ("eral", 0, None), ("wral", 0, 0x1234), ("ewds", 0, None)]
+    t = run("microwire", {"ctl": [w for op, a, v in ins for w in host_words(op, a, v)]}, values=values)
+    mw = "microwire:cs=cs:sk=sk:si=di:so=do"
+    want = []
+    for op, a, v in ins:
+        want += {"ewen": ["Write enable"], "ewds": ["Write disable"], "eral": ["Erase all memory"],
+                 "wral": ["Write all memory", f"Data: 0x{v or 0:04x}"],
+                 "read": ["Read word", f"Address: 0x{a:04x}", f"Data: 0x{values[a % 2]:04x}"],
+                 "write": ["Write word", f"Address: 0x{a:04x}", f"Data: 0x{v or 0:04x}"],
+                 "erase": ["Erase word", f"Address: 0x{a:04x}"]}[op]
+    got = decode(t, [mw, "eeprom93xx:addresssize=6:wordsize=16"], "eeprom93xx=si-data:so-data:warning")
+    assert got == want
+    assert decode(t, [mw], "microwire=status-check-ready:status-check-busy:warning") == ["Busy", "Ready"] * 4
 
 
 # ---------------------------------------------------------------- JTAG
@@ -164,3 +187,150 @@ def test_ws2812():
     t = run("ws2812", {"ctl": grb}, leds=2)
     got = decode(t, ["rgb_led_ws281x:din=din:wireorder=GRB:textorder=RGB"], "rgb_led_ws281x=rgb")
     assert got == [f"#{grb[i + 1]:02x}{grb[i]:02x}{grb[i + 2]:02x}" for i in range(0, len(grb), 3)]
+
+
+# ---------------------------------------------------------------- Wiegand
+def test_wiegand():
+    """Two H10301 frames at 50 µs pulses every 200 µs, a resync gap apart: 26 bits each, even
+    parity over the first 12, the facility code, the card number, odd parity over the last 12."""
+    from emu.protocols.wiegand import frame_words
+    cards = [(17, 4242), (200, 65535)]
+    t = run("wiegand", {"reader": [w for f, c in cards for w in frame_words(f << 16 | c)]}, max_ticks=2_700_000,
+            settle=False, pulse_cycles=2000, interval_cycles=8000)
+    want = []
+    for f, c in cards:
+        body = f"{f:08b}{c:016b}"
+        want.append(f"26 bits {body[:12].count('1') % 2}{body}{1 - body[12:].count('1') % 2}")
+    assert decode(t, ["wiegand:d0=d0:d1=d1:bitwidth_ms=1"], "wiegand=state") == want
+
+
+# ---------------------------------------------------------------- NEC IR
+def test_nec():
+    """At NEC's own 562.5 µs unit (about 6.4 M ticks, the slowest test here): a code, its inverted
+    bytes, then a repeat code."""
+    from emu.protocols.nec import REPEAT
+    t = run("nec", {"tx": [0x04, 0x08, 0, REPEAT]}, max_ticks=8_000_000)
+    got = decode(t, ["ir_nec:ir=ir"], "ir_nec=addr:addr-inv:cmd:cmd-inv:repeat-code:warning")
+    assert got == ["Address: 0x04", "Address#: 0xFB", "Command: 0x08", "Command#: 0xF7", "Repeat code"]
+
+
+# ---------------------------------------------------------------- RC-5 IR
+@pytest.mark.parametrize("protocol", ["standard", "extended"])
+def test_rc5(protocol):
+    """At RC-5's own 889 µs half-bit, two frames with each toggle, all-ones and all-zero fields, and
+    for extended RC-5 commands past 63 (bit 6 goes out as S2 inverted, ERR in the word). Fields
+    from the words sent (rc5.fields); sigrok names each address and command after a dash."""
+    from emu.protocols.rc5 import fields, word
+    cmds = [(31, 127, 1), (0, 64, 0)] if protocol == "extended" else [(31, 63, 1), (0, 0, 0)]
+    words = [word(*c) for c in cmds]
+    t = run("rc5", {"tx": words}, max_ticks=3_000_000, period=32)
+    got = decode(t, [f"ir_rc5:ir=ir:protocol={protocol}"], "ir_rc5=address:command:togglebit-0:togglebit-1")
+    want = []
+    for w in words:
+        a, c, tg = fields(w)
+        want += ([f"CMD[6]#: {1 - (c >> 6)}"] if protocol == "extended" else []) + [
+            f"Togglebit: {tg}", f"Address: {a}", f"Command: {c}"]
+    assert [g.split(" (")[0] for g in got] == want
+# ---------------------------------------------------------------- SWD
+SWD_DP = {("R", 0x0): "IDCODE", ("R", 0x4): "R CTRL/STAT", ("R", 0x8): "RESEND", ("R", 0xC): "RDBUFF",
+          ("W", 0x0): "W ABORT", ("W", 0x4): "W CTRL/STAT", ("W", 0x8): "W SELECT", ("W", 0xC): "W RESERVED"}
+
+
+@pytest.mark.parametrize("op", ["read", "write"])
+def test_swd(op):
+    """At 1 MHz: the line reset, the JTAG-to-SWD switch and a second line reset, then DP and AP
+    accesses, each named from the request the host sent (ADIv5's DP registers), ACK OK and the
+    data: the target's value for a read, the host's words for a write. A bad parity would come out
+    as an extra annotation. The SELECT write keeps CTRLSEL 0, so the names stay the bank 0 ones.
+    8 idle cycles: after a read sigrok takes the turnaround's 1 as a request bit and finds the
+    request by its pattern, so with some idle counts a request can match a few bits early (with
+    2, one to 0x8 after a read: the turnaround, the two 0s and its first five bits look like a
+    request); with 7 or more none can."""
+    from emu.protocols.swd import request
+    rw = "R" if op == "read" else "W"
+    value = 0x2BA01477
+    acc = [(0, 0x0, 0x1234, 0xABCD), (1, 0xC, 0x0000, 0x0000), (1, 0x4, 0xFFFF, 0xFFFF), (0, 0x8, 0x00F0, 0x0F00)]
+    host = [w for ap, a, lo, hi in acc for w in [request(ap, int(op == "read"), a)] + ([lo, hi] if op == "write" else [])]
+    t = run("swd", {"host": host}, op=op, value=value, idle=8)
+    want = ["LINERESET", "JTAG->SWD", "LINERESET"]
+    for ap, a, lo, hi in acc:
+        name = f"{rw} AP{a:x}" if ap else SWD_DP[rw, a]
+        want += [name, "OK", f"0x{(value if op == 'read' else hi << 16 | lo):08x}"]
+    assert decode(t, ["swd:swclk=swclk:swdio=swdio"], "swd=reset:enable:read:write:ack:data:parity") == want
+# ---------------------------------------------------------------- DALI
+def test_dali():
+    """At DALI's own Te, 416.67 µs (about 3.5 M ticks): three queries the gear answers, each
+    forward frame's address and data bytes and each answer as sigrok reads them, and the address
+    field (a short address, a group address; broadcast) built from the address byte."""
+    ctl, gear = [0xFFA0, 0x0391, 0x85A0], [0xFE, 0xFF, 0x42]
+    t = run("dali", {"ctl": ctl, "gear": gear}, max_ticks=5_000_000, query=True, gap_te=2)
+    raw = []
+    for w, r in zip(ctl, gear):
+        raw += ["Startbit: 1", f"Raw data: {w >> 8:02X}", f"Raw data: {w & 0xFF:02X}", "Startbit: 1", f"Reply: {r:02X}"]
+    assert decode(t, ["dali:dali=dali"], "dali=raw") == raw
+    # IEC 62386-102's address byte: 0AAAAAAS a short address, 100GGGGS a group, 1111111S broadcast
+    # (sigrok shows BROADCAST in its command field, so it has no address field)
+    field = lambda a: ([] if a >= 0xFE else [f"Group address: {a >> 1 & 0xF}"] if a & 0x80   # noqa: E731
+                       else [f"Short address: {a >> 1}"])
+    assert decode(t, ["dali:dali=dali"], "dali=address:reply") == [
+        x for w, r in zip(ctl, gear) for x in field(w >> 8) + [f"Reply: {r}"]]
+# ---------------------------------------------------------------- I2S
+@pytest.mark.parametrize("bits", [8, 16, 24, 32])
+def test_i2s(bits):
+    """Stereo frames at 13 cycles a half (1.54 MHz SCK), left then right: sigrok takes a word's
+    end from WS changing, so the stream's start (WS high for one bit, then low for one) makes the
+    first left sample whole, and every word must be `bits` long to come out as sent."""
+    top = (1 << bits) - 1
+    samples = [0x44CB2A1F & top, 0x204F9C3E & top, top, 0, 1 << (bits - 1), 1]
+    tx = [w for s in samples for w in ([s >> 16, s & 0xFFFF] if bits > 16 else [s])]
+    t = run("i2s", {"tx": tx}, bits=bits, half_cycles=13)
+    got = decode(t, ["i2s:sck=sck:ws=ws:sd=sd"], "i2s=left:right:warnings")
+    assert got == [f"{('Left', 'Right')[i % 2]} channel: {s:08x}" for i, s in enumerate(samples)]
+# ---------------------------------------------------------------- HDMI-CEC
+def test_cec():
+    """At CEC's own 50 µs unit (about 6.4 M ticks): a message to playback device 1 the follower
+    acknowledges (User Control Pressed, volume up), then one to tuner 1 that nobody does, which
+    sigrok's decoder ends at the NACK, as a real initiator would stop there (the library's sends
+    its data blocks anyway: a documented limit, so sigrok then warns of bits with no start bit)."""
+    t = run("cec", {"init": [0x04, 0x44, 0x41, 0x03, 0x00, 0x00]}, max_ticks=8_000_000, blocks=2, gap_bits=1)
+    got = decode(t, ["cec:cec=cec"], "cec=frame:eom-0:eom-1:ack:nack")
+    assert got == ["EOM=N", "ACK", "EOM=N", "ACK", "EOM=Y", "ACK", "04:44:41", "EOM=N", "NACK", "03"]
+# ---------------------------------------------------------------- SAE J1850 VPW
+def test_j1850():
+    """At J1850's own µs (unit 40, about 400k ticks): a GM mode 0x22 request (read data by ID) and
+    a mode 0x41 answer, without IFRs (sigrok's decoder has no IFR: it would take the EOD for an
+    unknown symbol). Not mode 1: sigrok's decoder fails on a mode 1 frame (it formats a data
+    byte's tuple as a byte). The chip sees the bus through an inverting transceiver, so the wire
+    is inverted back to the bus's levels (active high) first: the decoder has no polarity option."""
+    req = [0x6C, 0x10, 0xF1, 0x22, 0x11, 0x93]
+    other = [0x48, 0x6B, 0x10, 0x41, 0x00, 0xBE]
+    t = run("j1850", {"tester": req + other}, unit=40, nbytes=5, ifr=False)
+    bus = {"vpw": [(tick, 1 - lv) for tick, lv in sigrok.levels(t)["vpw"]]}
+    got = [text for _, text in sigrok.decode(bus, t.ticks + TAIL, ["sae_j1850_vpw:data=vpw"],
+                                             "sae_j1850_vpw=sof:byte:ifs:warn", exe=EXE)]
+    assert got == ["1x SOF"] + ["%02x" % b for b in req] + ["EOF", "1x SOF"] + ["%02x" % b for b in other] + ["EOF"]
+# ---------------------------------------------------------------- S/PDIF
+def test_spdif():
+    """Twelve frames at a 50-cycle half-cell (6.25 kHz at 40 MHz), blocks of 4 frames: the decoder
+    needs a few pulses to find the three widths, so it starts a frame or so in; from there every
+    preamble, sample (24 bits, the 16-bit sample in the top), C and P bit as sent, and the sample
+    rate it measures over ten frames."""
+    frames = [(0x1234, 0xABCD), (0x0001, 0x8000), (0xFFFF, 0x0000), (0x5555, 0xAAAA)] * 3
+    cs = 0b1011                         # C = 1, 1, 0, 1 in frames 0-3 of each block
+    t = run("spdif", {"tx": [w for f in frames for w in f]}, half=50, block=4, channel_status=cs)
+    dec = ["spdif:data=spdif"]
+    pre, smp, cp = [], [], []
+    for i, (left, right) in enumerate(frames):
+        c = cs >> (i % 4) & 1
+        pre += ["Preamble B" if i % 4 == 0 else "Preamble M", "Preamble W"]
+        smp += [f"Audio 0x{left << 8:x}", f"Audio 0x{right << 8:x}"]
+        for s in (left, right):
+            cp += [f"C: {c}", f"P: {(bin(s).count('1') + c) & 1}"]
+    for want, ann, per in ((pre, "preamble", 1), (smp, "sample", 1), (cp, "chan_stat:parity", 2)):
+        got = decode(t, dec, f"spdif={ann}")
+        # a run from where the decoder found the widths (within a frame) to the last subframe but
+        # one: the last subframe's last bit ends only at an edge that never comes
+        i = next(k for k in range(0, 4 * per, per) if want[k:k + len(got)] == got)
+        assert i + len(got) >= len(want) - per, (ann, i, len(got))
+    assert set(decode(t, dec, "spdif=validity")) == {"V"}
+    assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")
