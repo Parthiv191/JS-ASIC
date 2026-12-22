@@ -237,6 +237,8 @@ removes them because nothing loads them. All are valid in the clk cycle of their
    - Each MISO bit is sampled from the synchronizer **5 clk after the SCK fall that launched
      it**. That covers the output flop, the TT pad delay, the flash's output time and 2 sync
      flops.
+   - Margin at 40 MHz (flash SCK 5 MHz), with TT's ~10 ns pad round-trip estimate: ~2 clk
+     setup and ~5 clk hold, and setup still holds with pads 4x slower (challenge §5).
 2. **Wake the flash.**
    - Wait 2^16 clk (~1.3 ms).
    - `0xAB` (release power-down), wait 256 clk.
@@ -293,7 +295,8 @@ removes them because nothing loads them. All are valid in the clk cycle of their
   on `ui_in`; `uo_out` drives a 7-segment display;
 - whether the MCU sets the straps before releasing `rst_n` and leaves `uio` tristated;
 - the QSPI Pmod sits on `uio`;
-- 3.3 V pads, any pad pull-ups, and 40 MHz through the IHP mux.
+- 3.3 V pads and 40 MHz through the IHP mux. The pads have no pull-ups or pull-downs (TT,
+  11-21, challenge Q3): every pull-up is on the board (`docs/info.md`).
 
 The MCU can host (PIO SPI, which the RP2040 and RP2350 both have) and act as the protocol peer
 on `uio`, which makes a self-contained bring-up rig.
