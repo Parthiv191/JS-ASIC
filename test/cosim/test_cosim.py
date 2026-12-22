@@ -1284,6 +1284,31 @@ async def test_spdif_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+# A note on with a clock byte between its data bytes; a second note on by running status, cut short
+# by a program change: the wire is 90 3C F8 40 3E C1 05. The last four words are written during the
+# run, each once the sender has popped room for it (TX FIFO 4)
+MIDI_WORDS = [0x90, 0x3C, 0xF8, 0x40]
+MIDI_LATE = [(4500, 0x90), (6500, 0x3E), (8500, 0xC1), (10500, 0x05)]
+MIDI_RX = [0xF8, 0x90, 0x3C, 0x40, 0x290, 0xC1, 0x05]   # 0x290: CUT | 0x90
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_midi_protocol(dut, role):
+    """The library MIDI (emu/protocols/midi.py) at a bit of 200 cycles (31250 baud's is 1280 at
+    40 MHz), as out, in and mon, against peers 2% slow: UART 8N1 bytes with ABORT on each step;
+    the sender's pops, data-byte count and running-status compare in a role block, which drops
+    the second 0x90 and sends the 0xC1 after a short note in full; the receivers' parse in
+    another, branching on each byte: the clock byte pushed before the note it came in, the
+    running-status note rebuilt and then cut short by a channel status (CUT), the program
+    change's one data byte."""
+    img = compile_desc(get("midi").build(bit_cycles=200))
+    rep = model(img, role, (49, 50), host={Role.P0: MIDI_WORDS}, late={Role.P0: MIDI_LATE}, max_ticks=40_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else MIDI_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 def onewire(role, peers=True):
     img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
