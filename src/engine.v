@@ -588,7 +588,7 @@ module engine #(
         default: {stuff_n, nrzi} = {lane_cfg[94:92], lane_cfg[86]};
       endcase
     wire       l    = lv[lane_i];
-    wire [2:0] rn_1 = rn[lane_i] + 3'd1;
+    wire [2:0] rn_1 = rn[lane_i] + {2'd0, ~&rn[lane_i]};   // stays at 7: the host may lower stuff_n under DBG_HALT
     // NRZI: a 1 keeps the level, a 0 changes it, so level and bit map to each other alike. In a
     // slot where a stuff error is a data bit, the level is l: a 1 with NRZI, else the level
     wire       x    = c_do ? cd_b : inp;
@@ -600,7 +600,7 @@ module engine #(
     assign cd_tail = tail;
     assign cd_err  = due & ~c_do & same;
     assign cd_drop = due & (tail | ~cd_err);
-    assign cd_more = ~due & same & (rn_1 == stuff_n) & (stuff_n[2] | stuff_n[1]);   // stuff_n is 0 (off) or >= 2
+    assign cd_more = ~due & same & (rn_1 >= stuff_n) & (stuff_n[2] | stuff_n[1]);   // stuff_n is 0 (off) or >= 2
     wire       last = c_do ? (c_k == c_n1) : (c_j[3:0] == c_n1);
     // a HOLD on the data line of a d2_comp lane drives that lane's data2 too (the lowest lane's, if
     // several match)

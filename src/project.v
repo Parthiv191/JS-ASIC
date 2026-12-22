@@ -371,7 +371,7 @@ module tt_um_prot_emu_SAP (
       default: prof_of = prof_all[383:336];
     endcase
   endfunction
-  always @* begin
+  always @(prof_all or e0_prof_idx or e1_prof_idx) begin   // @* misses what a function reads: prof_all
     e0_prof_sh = prof_of(e0_prof_idx);
     e1_prof_sh = prof_of(e1_prof_idx);
   end

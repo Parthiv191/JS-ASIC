@@ -14,13 +14,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cocotb
+from cocotb.triggers import ClockCycles
 
-from chip import (E_NOW, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, even_up, get_reg, line_byte,
+from chip import (E_NOW, E_PC, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, even_up, get_reg, line_byte,
                   lines_with, reset, run_program, wait_halted, wire_from, words, write_tables)
-from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Owner, Role, Src, li
+from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Instr, Op, Owner, RawOp, Role, Src, li
 from test_bus import BUS_AB, BUS_CONFIRM, BUS_KIND
 from test_capture import T_BUS, cap_read, cap_start
-from test_timed import ABORT, EDGE, LEVEL, OVERRUN, cond, hold, xfer
+from test_timed import ABORT, EDGE, LEVEL, OVERRUN, TIMEOUT, cond, hold, xfer
 
 BUILT = os.environ.get("CODEC") == "1"
 ON = BUILT and not GL                           # gate level: test_accept_codec.py covers the lanes there
@@ -32,6 +33,7 @@ if ON:
     from emu.isa import TX_DEPTH
     from emu.model.system import EngineSpec, Glitch
 
+DBG_HALT = 0x0008
 D, D2, X, E, E2 = range(5)                      # lines: two data lines with a complement each, and X
 PIN = {D: 3, D2: 5, X: 0, E: 6, E2: 1}
 P, LEAD = 20, 100                               # cycles: a slot; the HOLD before the first XFER
@@ -501,6 +503,43 @@ async def test_exits_reset_every_lane(dut, why, role):
             assert bench.pin(t, PIN[D]) == (wire_from(d, t, 0), 1), f"D at now {t}"
 
 
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=[Role.P1, Role.MON])
+async def test_cond_stop_resets_the_lanes(dut, role):
+    """A COND STOP is a COND: D+ was at K, and the bit after the end of packet is read against J."""
+    prog = [hold(D, 0, Owner.P0, IDLE_T), xfer(1, 0, Owner.P0, Src.ZERO, Dst.R2, BIT), stop(),
+            xfer(1, 0, Owner.P0, Src.ONES, Dst.R3, BIT), HALT]
+    host, bench = await start(dut, prog, role, se0_table(role), {0: Lane(D, D2, **USB)}, pins(SE0_IDLE), bus=se0_bus(3))
+    put(bench, (LEAD, {D: 1, D2: 0}), (LEAD + 2 * P, {D: 0, D2: 0}), (LEAD + 2 * P + 6, {D2: 1}))
+    await wait_halted(host)
+    assert (await get_reg(host, 2), await get_reg(host, 3)) == (0, 1)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(case=[(4, 5, 3, "10111011101110"), (6, 7, 4, "1011110111101")])
+async def test_stuff_n_lowered_under_dbg_halt(dut, case):
+    """A resume uses the LANE table the host wrote (architecture §4). `ones` 1s are sent, then stuff_n goes from
+    `old` to `new`, at or below the run so far: the next 1 is stuffed at once, and then every `new` levels.
+    The second XFER starts late, so its slots go out one a cycle (isa §4.3)."""
+    ones, old, new, want = case
+    prog = [hold(D, 0, Owner.P0, IDLE_T), xfer(ones, 0, Owner.P0, Src.ONES, Dst.R2, BIT),
+            Instr(Op.RAW, sub=int(RawOp.DELAY), operand=2000), xfer(10, 0, Owner.P0, Src.ONES, Dst.R3, BIT), HALT]
+    host, bench = await start(dut, prog, Role.P0, table({D: 0}), {0: Lane(D, stuff_n=old)}, 0xFF)
+    await ClockCycles(dut.clk, 300)
+    await host.write(DBG_HALT, [1])
+    await wait_halted(host)
+    assert await eng_read(host, E_PC, 2) == 2        # stopped after the DELAY (PC: the last instruction run)
+    k = len(bench.samples)
+    await write_tables(host, lanes={0: Lane(D, stuff_n=new).bytes()})
+    await host.write(DBG_HALT, [0])
+    await ClockCycles(dut.clk, 60)
+    await wait_halted(host)
+    wire = "".join(str(o >> PIN[D] & 1) for _, o, _ in bench.samples[k:])
+    slots = wire[wire.index("0") - 1:]
+    assert slots.startswith(want), f"sent {slots[:len(want) + 4]}, want {want}"
+    assert await eng_read(host, E_TB, 3) == LEAD + (ones + len(want)) * P
+
+
 # ---------------------------------------------------------------- against the model
 
 def random_image(rng):
@@ -601,6 +640,31 @@ async def test_both_engines(dut, seed):
     await cosim(dut, replay(specs, 0, engine1=1, tx=host_words(rng, 2)), Role.P0, loopback=True)
 
 
+def plain_image(lines, lane, prog, bus=None):
+    """A program for one lane, with an 8-cycle bit, for `cosim`."""
+    return Image("one lane", ("a", "b"), words(prog + [HALT]), [Profile("prof0", 0, 0, 0xFFFF), Profile("bit", 8, 8, 8)],
+                 lines, [lane], **({"bus": bus} if bus else {}))
+
+
+@cocotb.test(skip=not ON)
+async def test_data2_gate_is_its_own(dut):
+    """data2 gated and data not: a SELECT STOP in an XFER without ABORT releases data2 alone, for the rest of the
+    step (isa §2)."""
+    lines = [LineCfg(f"l{i}", "pp", Owner.P1 if i == X else Owner.P0, 1, gated=i == D2, pin=i) for i in range(8)]
+    img = plain_image(lines, LaneCfg(D, data2=D2, nrzi=1, d2_comp=1),
+                      [hold(D, 1, Owner.P0, 1), xfer(16, 0, Owner.P0, Src.ZERO, Dst.R2, 1)], BusCfg(BusKind.SELECT, X, X, 1))
+    await cosim(dut, replay([EngineSpec(img, Role.P0)], 0, glitches=[Glitch(X, 4, 50, 0)]), Role.P0)
+
+
+@cocotb.test(skip=not ON)
+async def test_od_data2_is_never_driven_high(dut):
+    """The compiler bars an open-drain data2 (S-lane), but the host can load one: the chip only pulls it low."""
+    lines = [LineCfg(f"l{i}", "od" if i == D2 else "pp", Owner.P0, 1, pin=i) for i in range(8)]
+    img = plain_image(lines, LaneCfg(D, data2=D2, nrzi=1, d2_comp=1),
+                      [hold(D, 0, Owner.P0, 1), xfer(4, 0, Owner.P0, Src.ZERO, Dst.R2, 1)])
+    await cosim(dut, replay([EngineSpec(img, Role.P0)], 0), Role.P0)
+
+
 # ---------------------------------------------------------------- SE0 (isa §4.7)
 
 SE0_IDLE = {D: 0, D2: 1, X: 1}                 # J
@@ -664,6 +728,17 @@ async def test_se0_confirm(dut, confirm, role):
         else:
             assert bench.pin(t, PIN[D])[1] == 0
         assert bench.pin(t, PIN[D2])[1] == 0
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=ROLES)
+async def test_se0_start_is_followed(dut, role):
+    """COND START on an SE0 bus is follow-only for D+'s owner too (R1-bus), and an SE0 is no START: bounded, it
+    times out in every role."""
+    host, _ = await start(dut, [cond(CondKind.START, 0, Owner.P0, GAP), HALT], role, se0_table(role), {}, pins(SE0_IDLE),
+                          bus=se0_bus(3))
+    await wait_halted(host)
+    assert await eng_read(host, E_VIOL, 2) == 1 << TIMEOUT
 
 
 @cocotb.test(skip=not ON)
