@@ -40,7 +40,7 @@ export CUT
 endif
 
 # DBG=1 to 7: a build with the Plus debug commands (project.v's DEBUG, a bit each: 1 BREAK_PC, 2
-# DBG_STEP), off by default (test_debug.py reads DBG too)
+# DBG_STEP, 4 DBG_EXEC), off by default (test_debug.py reads DBG too)
 ifneq ($(DBG),)
 SIM_BUILD				:= $(SIM_BUILD)-dbg$(DBG)
 VERILOG_SOURCES += $(PWD)/debug.v

@@ -28,7 +28,7 @@
 // The tr_* signals are the RTL trace port (architecture §5): simulation only,
 // nothing loads them, so synthesis removes them.
 module engine #(
-    parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP
+    parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
     parameter E  = 0,                 // engine index: own cycles are ph == E
     parameter FZ = 0                  // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
 ) (
@@ -39,6 +39,8 @@ module engine #(
     input  wire         soft_reset,   // pulse: back to the reset state
     input  wire         dbg_halt,     // DBG_HALT: stop at the next instruction boundary
     input  wire         dbg_step,     // pulse: DBG_STEP, run one instruction if stopped for the debugger
+    input  wire         dbg_exec,     // pulse: DBG_EXEC, run dbg_word (only while halted with RUN 1)
+    input  wire [31:0]  dbg_word,
     input  wire [9:0]   brk,          // BREAK_PC, {enable, pc}
     output wire         brk_hit,      // pulse: a breakpoint has stopped the engine; the top sets DBG_HALT
     input  wire [1:0]   role,         // P0 0, P1 1, MON 2
@@ -217,6 +219,23 @@ module engine #(
   end else begin : g_nobrk
     assign brk_q   = 1'b0;
     assign brk_hit = 1'b0;
+  end endgenerate
+
+  // DBG_EXEC loads its word into pf, which a halted engine doesn't need (a resume fetches fpc again),
+  // and runs it in the next cycle (ex). Only what an untimed instruction does in its start cycle hangs
+  // on `act`: a register write, a drive, a push or a pop, MARK, RAW EVT's clear. The rest hangs on
+  // `start`, so PC, the prefetch and time stay put, and a word that needs them (a timed step, a branch,
+  // HALT, a reserved code, a delay, a POP's wait) does nothing.
+  wire ex;
+  wire act = start | ex;
+  generate if (DEBUG[2]) begin : g_exec
+    reg ex_r;
+    always @(posedge clk or negedge rst_n)
+      if (!rst_n) ex_r <= 1'b0;
+      else        ex_r <= dbg_exec;
+    assign ex = ex_r;
+  end else begin : g_noexec
+    assign ex = 1'b0;
   end endgenerate
 
   // ---- decode (from pf, in the start cycle) ----
@@ -977,19 +996,19 @@ module engine #(
 
   // DELAY: n rounded up to a multiple of U = 2; skip that many own cycles minus one
   wire [11:0] dly  = (operand == 12'd0) ? 12'd0 : operand - 12'd1;
-  wire        mark = start & (op == OP_MARK);
+  wire        mark = act & (op == OP_MARK);
   // POP (isa §4.0): pops at its start if the TX FIFO has a word; otherwise it stalls, retrying on
   // every own cycle, and completes on the first one with data
-  wire        pop_st   = start & (op == OP_POP);
+  wire        pop_st   = act & (op == OP_POP);
   wire        pop_done = pop_wait & own & running & tx_ne;
   // untimed register writes (LI, ALU, RAW GET/EVT, POP, FZ NEXT/END) also land one cycle after the start
-  wire        u_wr = start & ((op == OP_LI) | (op == OP_ALU && sub <= 4'd9) |
+  wire        u_wr = act & ((op == OP_LI) | (op == OP_ALU && sub <= 4'd9) |
                               (op == OP_RAW && (sub == RAW_GET || sub == RAW_EVT)) |
                               (op == OP_POP && tx_ne) | (fz && sub != FZ_TOK));
   wire [15:0] u_val = (op == OP_LI) ? pf[20:5] : (op == OP_ALU) ? alu : (op == OP_POP) ? tx_head :
                       fz ? 16'h0 : (sub == RAW_GET) ? {15'h0, l_in} : {10'h0, evt};
   // pushes into RX: PUSH ra, or a followed XFER with dst = FIFO; full drops it with OVERFLOW
-  wire        u_push   = start & (op == OP_PUSH);
+  wire        u_push   = act & (op == OP_PUSH);
   wire        rx_push  = u_push | fpush;
   wire [15:0] rx_wval  = u_push ? a : value;
   wire        tx_pop   = (pop_st & tx_ne) | pop_done | (take & ~bus_x);
@@ -1006,7 +1025,7 @@ module engine #(
   wire        gok_c  = ~gated_pins[c_pin]  | gate_on | st;
   wire        gok_c2 = ~gated_pins[c_pin2] | gate_on | st;
   wire        gok_ck = ~gated_pins[c_cpin] | gate_on | st;
-  wire [5:0]  evt_clr = ((start && op == OP_RAW && sub == RAW_EVT) ? operand[5:0] : 6'h0) |
+  wire [5:0]  evt_clr = ((act && op == OP_RAW && sub == RAW_EVT) ? operand[5:0] : 6'h0) |
                         {4'h0, {2{c_on & bus_clr}}};
 
   // ---- OD let-go tracker (isa §4.3): one per engine, for the lane of its last clocked XFER ----
@@ -1033,8 +1052,8 @@ module engine #(
   wire        t_L   = lg_rq ? (s_cpha ? ~s_cpol : s_cpol) : lg_L;
   wire        t_own = lg_rq ? s_own : lg_own;
   wire [3:0]  t_ld  = lg_rq ? s_ld : lg_ld;
-  wire        raw_set = start & (op == OP_RAW) & (sub == RAW_SET);
-  wire        raw_rel = start & (op == OP_RAW) & (sub == RAW_REL);
+  wire        raw_set = act & (op == OP_RAW) & (sub == RAW_SET);
+  wire        raw_rel = act & (op == OP_RAW) & (sub == RAW_REL);
   // The data-line drive port also serves RAW SET/REL: a RAW starts with no step running, and then
   // c_pin is its line's pin (st_line is the ra field). REL drives 1 as OD, and skips the gate check.
   wire        pd_en = drv_en | raw_set | raw_rel;
@@ -1213,6 +1232,10 @@ module engine #(
         pf       <= sram_dout;
         pf_pi    <= sram_dout[19:17];
         pf_li    <= sram_dout[22:21];
+      end else if (DEBUG[2] && dbg_exec) begin   // the copies too, or they stop being copies: 10 flops
+        pf       <= dbg_word;
+        pf_pi    <= dbg_word[19:17];
+        pf_li    <= dbg_word[22:21];
       end
       if (fetch_d && !drop_d && !abort_now) pf_valid <= 1'b1;
 
@@ -1296,7 +1319,7 @@ module engine #(
         if (running && own && skip != 11'd0) skip <= skip - 11'd1;
 
         // POP stall, the stall flag, and the waiting src = FIFO owner
-        if (pop_st && !tx_ne) begin pop_wait <= 1'b1; pop_rd <= rd; stalled <= 1'b1; end
+        if (pop_st && !tx_ne && !ex) begin pop_wait <= 1'b1; pop_rd <= rd; stalled <= 1'b1; end
         if (pop_done) pop_wait <= 1'b0;
         if (take_late) begin s_fwait <= 1'b0; s_v <= tx_head; end
 
@@ -1375,6 +1398,10 @@ module engine #(
         else if (abort_pend && own && running && hang_w) hang_n <= hang_n - 3'd1;
         if (dbg_rs) pf_valid <= 1'b0;
 
+        if (mark && flags[4]) begin
+          irq    <= 1'b1;
+          irq_id <= operand;
+        end
         if (start) begin
           pf_valid <= 1'b0;
           xpc      <= fpc;
@@ -1387,11 +1414,6 @@ module engine #(
             OP_FZ:   // TOK takes U: skip stays 0
               if (fz && sub == FZ_NEXT)     skip <= FZ_NEXT_SKIP;
               else if (fz && sub == FZ_END) skip <= FZ_END_SKIP;
-            OP_MARK:
-              if (flags[4]) begin
-                irq    <= 1'b1;
-                irq_id <= operand;
-              end
             default: ;
           endcase
           if (stop_op) begin

@@ -2,7 +2,8 @@
 
 Each case loads a random program (emu/gen) on both engines with LOOPBACK, starts them, and then
 sends random host frames at random times: RUN stops and starts, DBG_HALT, SOFT_RESET, FIFO pushes
-and pops, VIOL clears, register writes, mode switches and reads. There is no model for this, so the
+and pops, VIOL clears, register writes, mode switches and reads, and in a build with the Plus debug
+commands (make DBG=7) those too. There is no model for this, so the
 oracle is the invariant checker in tb.v: a case fails if any invariant fired during it. The case
 number is the seed; CHAOS=<n> sets how many run, CHAOS_FROM=<k> where they start."""
 
@@ -16,13 +17,14 @@ from cocotb.triggers import ClockCycles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
-from chip import (E_REG_DATA, E_REG_SEL, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0, GL, LOOPBACK, PIN_CTRL, RUN,
+from chip import (DBG, E_REG_DATA, E_REG_SEL, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0, GL, LOOPBACK, PIN_CTRL, RUN,
                   SOFT_RESET, Host, reset)
 
 CASES = int(os.environ.get("CHAOS", "12"))
 FIRST = int(os.environ.get("CHAOS_FROM", "0"))
 ACTIONS = 48
-DBG_HALT, MEM2_MODE, CAP_CTRL = 0x08, 0x0A, 0x10
+DBG_HALT, DBG_STEP, MEM2_MODE, CAP_CTRL = 0x08, 0x09, 0x0A, 0x10
+E_BREAK, E_EXEC = 0x10, 0x20
 
 
 def image(k):
@@ -45,7 +47,7 @@ async def act(host, rng):
     """One random host frame. Returns its name for the failure message."""
     e = ENG0 + 0x100 * rng.randrange(2)
     kind = rng.choice(["run", "run", "halt", "halt", "reset", "push", "push", "pop", "pop", "viol", "reg",
-                       "mem2", "cap", "read", "read"])
+                       "mem2", "cap", "read", "read"] + (["step", "step", "exec", "exec", "break"] if DBG else []))
     if kind == "run":
         v = rng.randrange(4)
         await host.write(RUN, [v])
@@ -81,6 +83,18 @@ async def act(host, rng):
         v = rng.randrange(4)
         await host.write(CAP_CTRL, [v])
         return f"CAP_CTRL={v}"
+    if kind == "step":
+        v = rng.randrange(1, 4)
+        await host.write(DBG_STEP, [v])
+        return f"DBG_STEP={v}"
+    if kind == "exec":
+        w = rng.randrange(16) << 27 | rng.getrandbits(27)   # any built or reserved opcode
+        await host.write_words(e + E_EXEC, [w])
+        return f"DBG_EXEC {w:#010x}"
+    if kind == "break":
+        pc = rng.randrange(48)
+        await host.write(e + E_BREAK, [pc, rng.choice([0, 0x80, 0x80])])
+        return f"BREAK_PC={pc}"
     a, n = rng.randrange(0x40), rng.randrange(1, 9)
     await host.read(e + a, n)
     return f"read {a:#x}+{n}"
