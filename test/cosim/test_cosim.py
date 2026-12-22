@@ -29,6 +29,7 @@ from emu.protocols.onewire import NOPRES, READ_ROM, default_rom
 from emu.protocols.ps2 import ERR
 from emu.protocols.rc5 import word as rc5_word
 from emu.protocols.swd import DEFAULT_IDCODE as SWD_IDCODE, request as swd_request
+from emu.protocols.microwire import DEFAULT_VALUES as MW_VALUES, host_words as mw_words
 from emu.protocols.lin import expect as lin_expect
 from emu.protocols.uart import wire_word
 from emu.protocols.wiegand import frame_words as wiegand_frame_words
@@ -1136,6 +1137,9 @@ async def test_nec_protocol(dut, role):
 
 
 RC5_WORDS = [rc5_word(31, 63, 1), rc5_word(0, 0, 0), rc5_word(5, 0x6A, 1)]   # the last is extended RC-5 (S2 = 0)
+MW_HOST = mw_words("read", 5) + mw_words("read", 3) + mw_words("write", 2, 0xBEEF)   # 4 words: TX_DEPTH
+MW_RX = {Role.P0: [MW_VALUES[1], MW_VALUES[3]], Role.P1: [MW_HOST[0], MW_HOST[1], MW_HOST[2], 0xBEEF],
+         Role.MON: [MW_HOST[0], MW_VALUES[1], MW_HOST[1], MW_VALUES[3], MW_HOST[2], 0xBEEF]}
 
 
 @cocotb.test()
@@ -1171,6 +1175,16 @@ async def test_swd_protocol(dut, op, role):
     et = rep.trace.engines[0]
     assert et.rx == want and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
+async def test_microwire_protocol(dut, role):
+    """The library Microwire 93C46 EEPROM (emu/protocols/microwire.py) at a 1 MHz SK, as controller,
+    EEPROM and mon, against peers 2% slow: two READs (the dummy 0, then 16 bits the EEPROM serves
+    from its contents) and a WRITE with its busy-then-ready status check on DO; every party
+    branches on the opcode it clocked in."""
+    img = compile_desc(get("microwire").build())
+    rep = model(img, role, (49, 50), host={Role.P0: MW_HOST}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == MW_RX[role] and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role, sample2=True)   # A0's duplex step: MON samples DO on tr_sample2
 
 
 def onewire(role, peers=True):

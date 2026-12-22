@@ -97,6 +97,28 @@ def test_mdio(op):
     assert decode(t, ["mdio:mdc=mdc:mdio=mdio"], "mdio=decode") == want
 
 
+# ---------------------------------------------------------------- Microwire (93Cxx EEPROM)
+def test_microwire():
+    """Every 93C46 instruction, decoded by the microwire decoder and the 93xx EEPROM decoder
+    stacked on it; the status checks after WRITE, ERASE, ERAL and WRAL show busy, then ready."""
+    from emu.protocols.microwire import host_words
+    values = (0xA5C3, 0x0F01)
+    ins = [("ewen", 0, None), ("read", 5, None), ("read", 0, None), ("write", 3, 0x8001), ("erase", 63, None),
+           ("eral", 0, None), ("wral", 0, 0x1234), ("ewds", 0, None)]
+    t = run("microwire", {"ctl": [w for op, a, v in ins for w in host_words(op, a, v)]}, values=values)
+    mw = "microwire:cs=cs:sk=sk:si=di:so=do"
+    want = []
+    for op, a, v in ins:
+        want += {"ewen": ["Write enable"], "ewds": ["Write disable"], "eral": ["Erase all memory"],
+                 "wral": ["Write all memory", f"Data: 0x{v or 0:04x}"],
+                 "read": ["Read word", f"Address: 0x{a:04x}", f"Data: 0x{values[a % 2]:04x}"],
+                 "write": ["Write word", f"Address: 0x{a:04x}", f"Data: 0x{v or 0:04x}"],
+                 "erase": ["Erase word", f"Address: 0x{a:04x}"]}[op]
+    got = decode(t, [mw, "eeprom93xx:addresssize=6:wordsize=16"], "eeprom93xx=si-data:so-data:warning")
+    assert got == want
+    assert decode(t, [mw], "microwire=status-check-ready:status-check-busy:warning") == ["Busy", "Ready"] * 4
+
+
 # ---------------------------------------------------------------- JTAG
 def test_jtag_idcode():
     tdi = [0x44CB, 0x204F, 0x8298, 0x3C5F]
