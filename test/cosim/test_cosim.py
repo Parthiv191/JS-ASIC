@@ -1284,6 +1284,24 @@ async def test_spdif_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+SIRC_WORDS = [0xFFF, 0xFF, 0x555, 0x00]     # two 20-bit frames: all ones; alternating, then zeros
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_sirc_protocol(dut, role):
+    """The library Sony SIRC IR (emu/protocols/sirc.py), 20-bit frames at a unit of 100 cycles
+    (SIRC's is 24000 at 40 MHz), as tx, rx and mon, against peers 2% slow: the start burst checked
+    by HOLDs and its rise by a COND, each bit's burst width read by a 1-bit XFER at 1.5 units from
+    its fall, then a COND for the burst's end or the next fall; the end checked by HOLDs, and two
+    words pushed a frame. The remote keeps the 70-unit period with a delay loop a unit a 0 bit."""
+    img = compile_desc(get("sirc").build(unit=100, bits=20, period=70))
+    rep = model(img, role, (49, 50), host={Role.P0: SIRC_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SIRC_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 def onewire(role, peers=True):
     img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
