@@ -86,6 +86,25 @@ def test_i2c_write():
                                              "Stop")]
 
 
+
+def test_i2c_register_map():
+    """The register read with a register map (plan B1's stand-in): a repeated START, then the map's
+    bytes for the register asked, the register auto-incrementing, the last byte NACKed."""
+    from emu.protocols.i2c_reg import serves
+    regs = {0x75: 0x68, 0x3B: 0x01, 0x3C: 0xF4, 0xFF: 0x5C, 0x00: 0x99}
+    asked = [0x75, 0x3B, 0x3A, 0xFF]
+    t = run("i2c_reg", {"ctl": [w for r in asked for w in (0x5A << 1, r, 0x5A << 1 | 1)]},
+            half_cycles=50, data_bytes=2, regs=regs)
+    got = decode(t, ["i2c:scl=scl:sda=sda"],
+                 "i2c=start:repeat-start:address-read:address-write:data-read:data-write:ack:nack:stop")
+    want = []
+    for r in asked:
+        b = serves(r, 2, regs)
+        want += ["Start", "Write", "Address write: 5A", "ACK", f"Data write: {r:02X}", "ACK",
+                 "Start repeat", "Read", "Address read: 5A", "ACK",
+                 f"Data read: {b[0]:02X}", "ACK", f"Data read: {b[1]:02X}", "NACK", "Stop"]
+    assert got == want
+
 # ---------------------------------------------------------------- MDIO
 @pytest.mark.parametrize("op", ["read", "write"])
 def test_mdio(op):
@@ -334,3 +353,226 @@ def test_spdif():
         assert i + len(got) >= len(want) - per, (ann, i, len(got))
     assert set(decode(t, dec, "spdif=validity")) == {"V"}
     assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")
+
+
+# ---------------------------------------------------------------- MIDI
+def _midi_text(msg: list[int]) -> str:
+    """A regex for what the midi decoder shows for one message (the parts it names from tables,
+    note and controller names, as `.*`)."""
+    st, data = msg[0], msg[1:]
+    ch = f"Channel {(st & 0xF) + 1}: "
+    kind = st >> 4
+    if kind == 0x9 and data[1] == 0:                  # note on with velocity 0 is a note off
+        kind = 0x8
+    if kind in (0x8, 0x9):
+        return ch + rf"note {'on' if kind == 0x9 else 'off'} \(note = {data[0]} '.*', velocity = {data[1]}\)"
+    if kind == 0xA:
+        return ch + f"polyphonic key pressure / aftertouch of {data[1]} for note = {data[0]} '.*'"
+    if kind == 0xB:
+        return ch + rf"control change '.*' \(param = 0x{data[1]:02x}\)"
+    if kind == 0xC:
+        return ch + rf"program change to instrument {data[0] + 1} \(.*\)"
+    if kind == 0xD:
+        return ch + f"channel pressure / aftertouch {data[0]}"
+    if kind == 0xE:
+        return ch + rf"pitch bend change 0x{data[0]:02x} 0x{data[1]:02x} \({data[1] << 7 | data[0]}\)"
+    if st == 0xF0:
+        return "system exclusive: for '.*' with payload " + " ".join(f"0x{b:02x}" for b in data[1:-1])
+    if st == 0xF2:
+        return rf"System Common: song position pointer 0x{data[0]:02x} 0x{data[1]:02x} \({data[1] << 7 | data[0]}\)"
+    if st == 0xF3:
+        return f"System Common: song select number {data[0]}"
+    if st == 0xF6:
+        return "System Common: tune request"
+    return "System Realtime: " + {0xF8: "timing clock", 0xFA: "start", 0xFC: "stop", 0xFE: "active sensing"}[st]
+
+
+def test_midi():
+    """MIDI at 31250 baud (1280 cycles a bit at 40 MHz), decoded by sigrok's uart and midi stacked:
+    every channel message kind, a note on sent by running status (left out on the wire: uart sees
+    the bytes sent, midi the messages), real time between a message's bytes and in SysEx, system
+    common messages and SysEx. Both the decoder and the receivers emit a message at its last
+    byte, so they agree on the order, real time first."""
+    msgs = [[0x93, 0x3C, 0xF8, 0x40], [0x93, 0x3E, 0x00], [0x83, 0x3C, 0x10], [0xAF, 0x7F, 0x55],
+            [0xB2, 0x40, 0x7F], [0xC5, 0x07], [0xDA, 0x2A], [0xE1, 0x00, 0x40], [0xF2, 0x10, 0x20],
+            [0xF3, 0x07], [0xF6], [0xFA], [0xFC], [0xFE], [0xF0, 0x7E, 0xF8, 0x7F, 0x09, 0x01, 0xF7]]
+    words = [w for m in msgs for w in m]
+    t = run("midi", {"out": words}, max_ticks=8_000_000)
+    wire = words[:4] + words[5:]                      # the second 0x93: running status
+    dec = ["uart:rx=line:baudrate=31250", "midi"]
+    assert decode(t, dec, "uart=rx-data") == [f"{b:02X}" for b in wire]
+    assert not decode(t, dec, "uart=rx-warnings")
+    order = [[0xF8], msgs[0][:2] + msgs[0][3:]] + msgs[1:-1] + [[0xF8], [0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]]
+    got = decode(t, dec, "midi=text-verbose:text-sysreal-verbose:text-error")
+    assert len(got) == len(order), got
+    for text, m in zip(got, order):
+        assert re.fullmatch(_midi_text(m), text), (text, [hex(b) for b in m])
+
+
+# ---------------------------------------------------------------- SPI NOR flash
+def test_spiflash():
+    """A W25Q80DV's commands at 1 MHz (mode 0), decoded by the spi decoder and the spiflash decoder
+    stacked on it (chip winbond_w25q80dv): RDID, WREN, a 2-byte RDSR, a page program and the
+    controller's status polls (busy twice, then ready), a READ, WRDI, then an SE the decoder warns
+    has no WREN and the flash ignores (one poll). The decoder names a device by its RES ID (0x13),
+    so it calls the RDID's 0x14 "Unknown"."""
+    from emu.protocols.spiflash import JEDEC_ID, command, served
+    page, data = [0xAA, 0x55, 0x01], [0x3C, 0xC3]
+    ctl = (command("rdid") + command("wren") + command("rdsr", n=2) + command("pp", 0x123456, page)
+           + command("read", 0x000010, n=2) + command("wrdi") + command("se", 0x010000))
+    t = run("spiflash", {"ctl": ctl, "flash": served(data)}, program_polls=2)
+    dec = ["spi:clk=sck:mosi=mosi:miso=miso:cs=cs:wordsize=8:cpol=0:cpha=0", "spiflash:chip=winbond_w25q80dv"]
+    rdsr = "Command: Read status register (RDSR)"
+    assert decode(t, dec, "spiflash=commands") == [
+        "Read identification (RDID): Device = Winbond Unknown", "Command: Write enable (WREN)", rdsr, rdsr,
+        f"Page program (addr 0x123456, {len(page)} bytes): " + " ".join(f"{b:02x}" for b in page), rdsr, rdsr, rdsr,
+        "Read data (addr 0x000010, 2 bytes): " + " ".join(f"{b:02x}" for b in data), "Command: Write disable (WRDI)",
+        "Erase sector 65536 (0x010000)", rdsr]
+    ident = [f"Manufacturer ID: 0x{JEDEC_ID[0]:02x}", f"Memory type: 0x{JEDEC_ID[1]:02x}", f"Device ID: 0x{JEDEC_ID[2]:02x}"]
+    assert decode(t, dec, "spiflash=fields")[1:4] == ident
+    # WEL after WREN (twice), then busy twice and ready after the PP, and ready after the SE
+    assert [x for x in decode(t, dec, "spiflash=bits") if "progress" in x] == (
+        ["No write operation in progress."] * 2 + ["Write operation in progress."] * 2
+        + ["No write operation in progress."] * 2)
+    assert decode(t, dec, "spiflash=warnings") == ["Warning: WREN might be missing"]
+
+
+# ---------------------------------------------------------------- quadrature encoder
+@pytest.mark.parametrize("idle", [0, 1])
+def test_quadrature(idle):
+    """Three moves (5 forward, 3 back, 4 back, through 0) at a step every 100 µs: sigrok's Gray code
+    decoder (d0 = A, d1 = B) counts each step the way it went, phase by phase, 100 µs apart within a
+    move. At tick 0 the lines read 1 (phase 2: undriven, as pulled up before RUN): with `idle=0`
+    the encoder's start-up drive puts both low at tick 1, and the decoder reports that illegal
+    transition (an increment of ±π, no count); with `idle=1` they rest high and nothing comes
+    before the first step. The decoder ends each annotation at the next edge, so the last step has
+    none (the receivers' last push has it)."""
+    from emu.protocols.quadrature import resync_gap, to_word
+    moves = [5, -3, -4]
+    t = run("quadrature", {"enc": [to_word(m) for m in moves]}, settle=False,
+            max_ticks=12 * 4000 + 3 * resync_gap(40000) + 2000, idle=idle)
+    pos, counts = 0, []
+    for m in moves:
+        for _ in range(abs(m)):
+            pos += 1 if m > 0 else -1
+            counts.append(pos)
+    assert [e.rx for e in t.engines[1:]] == [[5, 2, (-2) % (1 << 15)]] * 2
+
+    def ann(a):
+        return sigrok.decode(sigrok.levels(t), t.ticks + TAIL, ["graycode:d0=a:d1=b"], f"graycode={a}", exe=EXE)
+    start = [(x, text) for x, text in ann("phase") if x <= 1]
+    inc = ann("increment")
+    if idle == 0:
+        assert start == [(0, "2"), (1, "0")]
+        assert inc[0][0] == 1 and inc[0][1] not in ("+1", "-1")     # ±π: two steps at once
+    else:
+        assert start == [(0, "2")]
+        assert inc[0] == (25, "+1")
+    assert [(x, text) for x, text in ann("count") if x <= 1] == [(0, "0")]
+
+    def steps(a):
+        return [text for x, text in ann(a) if x > 1]
+    counts = counts[:-1]
+    assert steps("count") == [str(c) for c in counts]
+    assert steps("phase") == [str((2 * idle + c) % 4) for c in counts]
+    lasts = {4, 7}                                      # an interval runs to the next step: a pause there
+    gaps = steps("interval")
+    assert len(gaps) == len(counts)
+    # "100 µs, 10.0 kHz": the frequency alone, as the µ's bytes depend on sigrok-cli's output code page
+    assert all(g.startswith("100 ") and g.endswith("s, 10.0 kHz") for i, g in enumerate(gaps) if i not in lasts), gaps
+    assert all(g.endswith(" Hz") and g.startswith("1.04 ms") for i, g in enumerate(gaps) if i in lasts), gaps
+
+
+# ---------------------------------------------------------------- RC servo PWM
+def test_servo():
+    """At a servo's own timing (40 cycles a µs, the default 18.5 ms gap): pulses of 1000, 2000 and
+    1500 µs (about 2.4 M ticks). The decoder measures each frame from rise to rise, so the third
+    pulse closes the second frame: the duty cycle is the width over the width plus the gap, the
+    period that sum (19.5 and 20.5 ms, about 50 Hz); the servo and the monitor push the widths."""
+    widths = [1000, 2000, 1500]
+    t = run("servo", {"ctl": widths}, max_ticks=2_600_000)
+    assert t.engines[1].rx == t.engines[2].rx == widths
+    dec = ["pwm:data=pwm:polarity=active-high"]
+    assert decode(t, dec, "pwm=duty-cycle") == ["%f%%" % (100 * w / (w + 18500)) for w in widths[:2]]
+    assert decode(t, dec, "pwm=period") == ["%.1f ms" % ((w + 18500) / 1000) for w in widths[:2]]
+# ---------------------------------------------------------------- EM4100
+def em4100_fields(version, serial, trailer=True):
+    """sigrok's field annotations for a frame of this ID, from the ID alone: the header, each row's
+    nibble and its parity (version or customer ID rows 0-1, data rows 2-9), then the stop bit and
+    the four column parities."""
+    nibs = [version >> 4 & 15, version & 15] + [serial >> 28 - 4 * k & 15 for k in range(8)]
+    out = ["Header"]
+    for k, n in enumerate(nibs):
+        out += [f"{'Version/customer' if k < 2 else 'Data'}: {n:X}", "Row parity: OK"]
+    return out + (["Stop bit"] + [f"Column parity {c}: OK" for c in range(1, 5)] if trailer else [])
+
+
+EM4100_FIELDS = "em4100=header:version-customer:data:rowparity-ok:rowparity-err:colparity-ok:colparity-err:stopbit"
+
+
+def test_em4100():
+    """At RF/64 (512 µs a bit, at 125 kHz), three IDs, one frame each, back to back, the datasheet's
+    code (sigrok's polarity=active-low). sigrok's decoder starts its Manchester phase at the first
+    edge and corrects it at the first run of two half-bits, which comes after the first header, so
+    frame 0 is lost (a false header and wrong nibbles). It reads a frame's stop bit at the next edge,
+    which never comes after the last frame. So: frame 1 whole, as a tag annotation and field by field,
+    and frame 2's header and rows. The datasheet's code is what sigrok calls active-low."""
+    from emu.protocols.em4100 import id_words
+    ids = [(0xA5, 0x0000_FFFF), (0x12, 0x3456_789A), (0x00, 0xFFFF_FFFF)]
+    t = run("em4100", {"tag": [w for i in ids for w in id_words(*i)]}, max_ticks=4_500_000)
+    for et in t.engines[1:]:            # the reader and the monitor at RF/64 too
+        assert et.rx == [w for i in ids for w in id_words(*i)] and not et.events
+    dec = ["em4100:data=data:polarity=active-low:datarate=64:coilfreq=125000"]
+    assert decode(t, dec, "em4100=tag") == ["Tag: 123456789A"]
+    want = em4100_fields(*ids[1]) + em4100_fields(*ids[2], trailer=False)
+    got = decode(t, dec, EM4100_FIELDS)
+    assert got[-len(want):] == want
+    # sigrok's default, active-high, is the other code: it reads every bit inverted, so no tag
+    assert decode(t, ["em4100:data=data:datarate=64"], "em4100=tag") == []
+
+
+def test_em4100_active_high():
+    """The complement code (polarity=active-high, the line idle high) at a short half-bit, sigrok
+    told the carrier that makes it RF/64 (200 cycles a bit at 40 MHz: 12.8 MHz). As above: frame 1
+    whole, and frame 2's header and rows."""
+    from emu.protocols.em4100 import id_words
+    ids = [(0xA5, 0x0000_FFFF), (0x12, 0x3456_789A), (0x00, 0xFFFF_FFFF)]
+    t = run("em4100", {"tag": [w for i in ids for w in id_words(*i)]}, half=100, polarity="active-high")
+    dec = ["em4100:data=data:polarity=active-high:datarate=64:coilfreq=12800000"]
+    assert decode(t, dec, "em4100=tag") == ["Tag: 123456789A"]
+    want = em4100_fields(*ids[1]) + em4100_fields(*ids[2], trailer=False)
+    assert decode(t, dec, EM4100_FIELDS)[-len(want):] == want
+
+
+# ---------------------------------------------------------------- Sony SIRC IR
+@pytest.mark.parametrize("bits", [12, 15, 20])
+def test_sirc(bits):
+    """At SIRC's own 600 µs unit, one frame of each width, with a period just long enough (the
+    run settles a frame later): command, address and (20 bits) the extended byte, from the words
+    sent (command | address << 7, then the extended byte)."""
+    ws = {12: [0x15 | 0x01 << 7], 15: [0x5A | 0xA5 << 7], 20: [0x3C | 0x1A << 7, 0xC3]}[bits]
+    t = run("sirc", {"tx": ws}, max_ticks=2_000_000, bits=bits, period=3 * bits + 8)
+    got = decode(t, ["ir_sirc:ir=ir"], "ir_sirc=command:address:extended:warning")
+    want = [f"Command: 0x{ws[0] & 0x7F:02X}", f"Address: 0x{ws[0] >> 7:02X}"]
+    assert got == want + ([f"Extended: 0x{ws[1]:02X}"] if bits == 20 else [])
+
+
+# ---------------------------------------------------------------- Futaba S.BUS
+def test_sbus():
+    """At S.BUS's 100000 baud (400 cycles a bit), inverted 8E2, two frames of all 16 channels from
+    the host, 3.2 ms apart (the 7 ms and 14 ms gaps only add delay; at the shortest period, 312
+    bits, the frames are 12 idle bits apart, and sigrok's UART decoder ends an S.BUS frame only
+    after a UART frame's time of idle, so it runs them together): its UART decoder with invert_rx
+    under its S.BUS decoder shows the header, every channel, the two digital channels, frame lost
+    and failsafe as sent, the footer, and no warnings (a bad header, footer, flag bits 4-7 or
+    parity would add one)."""
+    frames = [([0, 2047, 0x555, 0x2AA, 1, 1024, 7, 2000, 3, 0x7FF, 0x123, 0x456, 0x789, 0x2BC, 0x3FF, 0x401], 0x0F),
+              ([100 * i for i in range(16)], 0x0C)]
+    t = run("sbus", {"tx": [w for chans, flags in frames for w in chans + [flags]]}, period=320 * 400)
+    dec = ["uart:rx=sbus:baudrate=100000:parity=even:stop_bits=2.0:invert_rx=yes", "sbus_futaba"]
+    want = []
+    for chans, flags in frames:
+        want += ["0x0f"] + [str(c) for c in chans] + [str(flags >> k & 1) for k in range(4)] + ["0x00"]
+    assert decode(t, dec, "sbus_futaba=header:proportional:digital:framelost:failsafe:footer") == want
+    assert not decode(t, dec, "sbus_futaba=warning")
+    assert not decode(t, dec, "uart=rx-warnings:rx-parity-err")
