@@ -21,6 +21,8 @@ from emu.isa import (F_ABORT, F_IRQ, F_REG, U, AluOp, BrCond, CondKind, Dst, FzO
                      cond_operand, li, role_if_operand, xfer_operand)
 
 from test_capture import T_TIME_EXT, cap_read, cap_start
+from test_crc import CATALOGUE, CRC_CFG, Cfg, Ref, feed, get
+from test_crc import CUT as NO_CRC, RESET as CRC_RESET
 
 BREAK, STEP, EXEC = bool(DBG & 1), bool(DBG & 2), bool(DBG & 4)
 DBG_HALT, DBG_STEP = 0x0008, 0x0009
@@ -794,6 +796,37 @@ async def test_exec_fz(dut):
     await resume(host)
     for e in ENGINES:
         assert await stopped_at(host, 0, e) == (2 + 2 * U + RESUME, 0b11)
+
+
+@cocotb.test(skip=not EXEC or NO_CRC)
+@cocotb.parametrize(name=["CRC-5/USB", "CRC-8/SMBUS"])   # LSB first, MSB first
+async def test_exec_crc(dut, name):
+    """CRC ops through DBG_EXEC, after the host narrowed the CRC's width under DBG_HALT: they read the
+    state as its low `width` bits (isa §4.4), whether a GET or a FEED comes first. A message fed a byte
+    at a time then gives its check value."""
+    cfg, check = CATALOGUE[name]
+    host = await boot(dut, [CRC_RESET, br(BrCond.ALWAYS, 1)])
+    message = [CRC_RESET] + [i for b in b"123456789" for i in (li(3, b), feed(3, 8))] + [get(4)]
+    for ops in ([get(1), li(3, 0xA5C3), feed(3, 16), get(2)], [li(3, 1), feed(3, 1), get(2)], message):
+        await host.write(DBG_HALT, [0])
+        await host.write(RUN, [0])
+        await host.write(CRC_CFG, Cfg(16, 0x8005, 0xFFFF, 0, cfg.lsb_first).bytes())
+        await host.write(RUN, [3])
+        await host.write(DBG_HALT, [3])
+        for e in ENGINES:
+            await wait_halted(host, e)
+        await host.write(CRC_CFG, cfg.bytes())
+        ref = Ref()
+        ref.held = 0xFFFF   # the program's RESET, 16 bits wide
+        ref.run(ops, cfg)
+        for e in ENGINES:
+            for r in range(1, 5):
+                await set_reg(host, r, 0, e)
+            for i in ops:
+                await execute(host, i, e)
+            assert [await get_reg(host, r, e) for r in range(1, 5)] == ref.r[1:5], f"engine {e}: {ops[:3]}"
+    assert ref.r[4] == check
+    assert not await host_err(host)
 
 
 @cocotb.test(skip=not EXEC)

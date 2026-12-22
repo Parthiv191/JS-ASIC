@@ -1117,7 +1117,8 @@ module engine #(
   wire [15:0] crc_get;
   generate if (CRC != 0) begin : g_crc
     crc_unit u_crc (
-        .clk(clk), .rst_n(rst_n), .clr(soft_reset), .trunc(s0 | dbg_rs), .start(act & crc), .sub(sub[1:0]),
+        .clk(clk), .rst_n(rst_n), .clr(soft_reset), .trunc(s0 | dbg_rs | (DEBUG[2] & dbg_exec)),
+        .start(act & crc), .sub(sub[1:0]),
         .a(a), .n1(operand[3:0]), .cfg(crc_cfg), .get(crc_get)
     );
   end else begin : g_nocrc
@@ -1737,7 +1738,7 @@ module crc_unit (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        clr,      // SOFT_RESET
-    input  wire        trunc,    // a run starts or resumes: drop the state's bits above the new width
+    input  wire        trunc,    // a run starts or resumes, or DBG_EXEC: drop the state's bits above the new width
     input  wire        start,    // a CRC op starts: sub 0 RESET, 1 FEED, 2 GET
     input  wire [1:0]  sub,
     input  wire [15:0] a,        // FEED: ra and n - 1. Both hold through t+1: pf loads the next word
