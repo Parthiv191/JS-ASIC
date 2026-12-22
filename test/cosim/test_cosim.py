@@ -1284,6 +1284,25 @@ async def test_spdif_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+EM4100_WORDS = [0xF7, 0x0000, 0xAAAA]   # one ID: version 0xF7 (1s on past the header), serial 0x0000AAAA
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_em4100_protocol(dut, role):
+    """The library EM4100 (emu/protocols/em4100.py) at a half-bit of 80 cycles (RF/64's is 10240 at
+    40 MHz), as tag, reader and mon, against peers 2% slow: one ID sent twice, back to back, as
+    64-bit Manchester frames; per bit a 1-bit XFER on the first half from a register, a COND whose
+    kind a branch on the sample picks, and a HOLD; the header found by a shift register of the
+    bits outside role blocks, rows, row and column parities and the stop bit counted and checked
+    in the same loop, the tag's ID rotating through its own readback."""
+    img = compile_desc(get("em4100").build(half=80, frames=2))
+    rep = model(img, role, (49, 50), host={Role.P0: EM4100_WORDS}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else EM4100_WORDS * 2) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 def onewire(role, peers=True):
     img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})

@@ -334,3 +334,50 @@ def test_spdif():
         assert i + len(got) >= len(want) - per, (ann, i, len(got))
     assert set(decode(t, dec, "spdif=validity")) == {"V"}
     assert "Audio samplingrate:   6.25 kHz; Bit rate:  0.400 MBit/s" in decode(t, dec, "spdif=bitrate")
+# ---------------------------------------------------------------- EM4100
+def em4100_fields(version, serial, trailer=True):
+    """sigrok's field annotations for a frame of this ID, from the ID alone: the header, each row's
+    nibble and its parity (version or customer ID rows 0-1, data rows 2-9), then the stop bit and
+    the four column parities."""
+    nibs = [version >> 4 & 15, version & 15] + [serial >> 28 - 4 * k & 15 for k in range(8)]
+    out = ["Header"]
+    for k, n in enumerate(nibs):
+        out += [f"{'Version/customer' if k < 2 else 'Data'}: {n:X}", "Row parity: OK"]
+    return out + (["Stop bit"] + [f"Column parity {c}: OK" for c in range(1, 5)] if trailer else [])
+
+
+EM4100_FIELDS = "em4100=header:version-customer:data:rowparity-ok:rowparity-err:colparity-ok:colparity-err:stopbit"
+
+
+def test_em4100():
+    """At RF/64 (512 µs a bit, at 125 kHz), three IDs, one frame each, back to back, the datasheet's
+    code (sigrok's polarity=active-low). sigrok's decoder starts its Manchester phase at the first
+    edge and corrects it at the first run of two half-bits, which comes after the first header, so
+    frame 0 is lost (a false header and wrong nibbles). It reads a frame's stop bit at the next edge,
+    which never comes after the last frame. So: frame 1 whole, as a tag annotation and field by field,
+    and frame 2's header and rows. The datasheet's code is what sigrok calls active-low."""
+    from emu.protocols.em4100 import id_words
+    ids = [(0xA5, 0x0000_FFFF), (0x12, 0x3456_789A), (0x00, 0xFFFF_FFFF)]
+    t = run("em4100", {"tag": [w for i in ids for w in id_words(*i)]}, max_ticks=4_500_000)
+    for et in t.engines[1:]:            # the reader and the monitor at RF/64 too
+        assert et.rx == [w for i in ids for w in id_words(*i)] and not et.events
+    dec = ["em4100:data=data:polarity=active-low:datarate=64:coilfreq=125000"]
+    assert decode(t, dec, "em4100=tag") == ["Tag: 123456789A"]
+    want = em4100_fields(*ids[1]) + em4100_fields(*ids[2], trailer=False)
+    got = decode(t, dec, EM4100_FIELDS)
+    assert got[-len(want):] == want
+    # sigrok's default, active-high, is the other code: it reads every bit inverted, so no tag
+    assert decode(t, ["em4100:data=data:datarate=64"], "em4100=tag") == []
+
+
+def test_em4100_active_high():
+    """The complement code (polarity=active-high, the line idle high) at a short half-bit, sigrok
+    told the carrier that makes it RF/64 (200 cycles a bit at 40 MHz: 12.8 MHz). As above: frame 1
+    whole, and frame 2's header and rows."""
+    from emu.protocols.em4100 import id_words
+    ids = [(0xA5, 0x0000_FFFF), (0x12, 0x3456_789A), (0x00, 0xFFFF_FFFF)]
+    t = run("em4100", {"tag": [w for i in ids for w in id_words(*i)]}, half=100, polarity="active-high")
+    dec = ["em4100:data=data:polarity=active-high:datarate=64:coilfreq=12800000"]
+    assert decode(t, dec, "em4100=tag") == ["Tag: 123456789A"]
+    want = em4100_fields(*ids[1]) + em4100_fields(*ids[2], trailer=False)
+    assert decode(t, dec, EM4100_FIELDS)[-len(want):] == want
