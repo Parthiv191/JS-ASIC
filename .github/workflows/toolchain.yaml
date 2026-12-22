@@ -31,10 +31,10 @@ jobs:
         run: python -m pytest -p no:cacheprovider -rfEs
 
       # verification's host driver, bringup.py layers and Arduino peer (host/) against fake serial
-      # ports: no chip or board needed
+      # ports: no chip or board needed. With them, the gds sign-off gates on a small broken run each
       - name: Host tests
         working-directory: host
-        run: python -m pytest -p no:cacheprovider -rfEs
+        run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
   # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
   # 4 devices) and bus-fuzzer.md 7.3's table on the chip's loop, half of the Dec 15 gate. 3 min in
