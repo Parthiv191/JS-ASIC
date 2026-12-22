@@ -6,6 +6,7 @@ or `abort` if engine 0 aborted (a hang).
 
 Measures, per run:
 - `found`: the iteration (1-based) at which the device's planted state was first reached, or None;
+- `hits`: the iterations that reached it;
 - `coverage`: distinct fingerprints (bitmap bits set) after the budget, and at checkpoints.
 """
 from __future__ import annotations
@@ -32,16 +33,19 @@ class Report:
     corpus: int = 0
     hangs: int = 0
     first_hang: int | None = None
+    hits: int = 0
 
 
 def run(dev: TableDevice | str, iters: int, seed: int, feedback: bool = True,
-        target: Target | None = None, every: int = 0) -> Report:
-    """One campaign. The corpus starts as one all-zero seed in slot 0 (energy 15)."""
+        target: Target | None = None, every: int = 0, unit: FuzzUnit | None = None) -> Report:
+    """One campaign. The corpus starts as one all-zero seed in slot 0 (energy 15). `unit` replaces
+    the default unit (evaluate.py's random arm)."""
     dev = DEVICES[dev]() if isinstance(dev, str) else dev
     target = target or Target(dev)
-    unit = FuzzUnit(FuzzConfig(seed=seed, length=dev.length, feedback=feedback))
+    unit = unit or FuzzUnit(FuzzConfig(seed=seed, length=dev.length, feedback=feedback))
     unit.load(0, bytes(dev.length))
     found = first_hang = None
+    hits = 0
     curve = []
     for it in range(1, iters + 1):
         n = unit.next()
@@ -57,12 +61,13 @@ def run(dev: TableDevice | str, iters: int, seed: int, feedback: bool = True,
                 first_hang = it
         else:
             unit.end()
-        if found is None and dev.reached(msg):
-            found = it
+        if dev.reached(msg):
+            hits += 1
+            found = found or it
         if every and it % every == 0:
             curve.append((it, unit.coverage))
     return Report(dev.name, seed, feedback, iters, found, unit.coverage, curve,
-                  corpus=len(unit.corpus()), hangs=unit.stats.hangs, first_hang=first_hang)
+                  corpus=len(unit.corpus()), hangs=unit.stats.hangs, first_hang=first_hang, hits=hits)
 
 
 def experiment(devices=tuple(DEVICES), seeds=SEEDS, iters: int = ITERS, every: int = 0) -> list[Report]:

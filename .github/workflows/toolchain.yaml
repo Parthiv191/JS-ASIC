@@ -37,8 +37,8 @@ jobs:
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
   # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
-  # 4 devices) and bus-fuzzer.md 7.3's table on the chip's loop, half of the Dec 15 gate. 3 min in
-  # one process locally, so main and manual runs only
+  # 4 devices), bus-fuzzer.md 7.3's table on the chip's loop (half of the Dec 15 gate), and the error
+  # rate of 8's evaluation. 3 min in one process locally, so main and manual runs only
   fuzz_long:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -62,5 +62,5 @@ jobs:
         env:
           FUZZ_LONG: 1
         run: |
-          python -m pytest -p no:cacheprovider -rfEs tests/test_fuzz_campaign.py tests/test_fuzz_onchip.py | tee pytest.log
+          python -m pytest -p no:cacheprovider -rfEs tests/test_fuzz_campaign.py tests/test_fuzz_onchip.py tests/test_fuzz_evaluate.py | tee pytest.log
           if grep -q '^SKIPPED' pytest.log; then echo "::error::a fuzz experiment was skipped (above)"; exit 1; fi

@@ -7,6 +7,7 @@ made in tick t is therefore on the wire from tick t+1.
 """
 from __future__ import annotations
 
+from bisect import insort
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -154,6 +155,12 @@ class System:
         reg_log = [[(0, tuple(e.regs))] for e in self.engines]
         evt_log = [[(0, e.evt)] for e in self.engines]
         level = [0] * len(self.engines)   # each TX FIFO's count after the host's writes, last tick
+        # The glitches in force each tick, kept in list order (a later one wins where two overlap):
+        # each enters at its start and leaves at start + length, so a tick touches only those
+        glitches = self.glitches
+        order = sorted(range(len(glitches)), key=lambda k: glitches[k].start)
+        nxt = 0
+        active: list[int] = []
         while tick < max_ticks:
             if self._pushes:
                 due = [p for p in self._pushes if p[0] <= tick]
@@ -174,9 +181,13 @@ class System:
             for log, e in zip(drives, self.engines):
                 log.append(tuple(e.drv))
             wire, cont = resolve(self.lines, [e.drv for e in self.engines])
-            for g in self.glitches:
-                if g.start <= tick < g.start + g.length:
-                    wire[g.wire] = g.value
+            while nxt < len(order) and glitches[order[nxt]].start <= tick:
+                insort(active, order[nxt])
+                nxt += 1
+            if active:
+                active = [k for k in active if tick < glitches[k].start + glitches[k].length]
+                for k in active:
+                    wire[glitches[k].wire] = glitches[k].value
             for w in cont:
                 contention.append((tick, w))
             if prev is not None:

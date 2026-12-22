@@ -1,4 +1,6 @@
 """The fuzz unit model (bus-fuzzer.md §2-§3): LFSR, draw sequence, mutator, bitmap, corpus, findings."""
+import random
+
 import pytest
 
 from emu.fuzz.unit import (
@@ -53,11 +55,14 @@ def test_seed_register_loads_seed_and_complement():
 
 
 def test_a_draw_is_16_steps():
-    s = lfsr_seed(0xACE1)
-    t = s
-    for _ in range(16):
-        t = lfsr_step(t)
-    assert lfsr_draw(s) == t
+    """On every single-bit state (a draw is linear over XOR, so they decide it) and random ones."""
+    rng = random.Random(32)
+    for s in [lfsr_seed(0xACE1)] + [1 << i for i in range(32)] + [rng.getrandbits(32) for _ in range(500)]:
+        t = s
+        for _ in range(16):
+            t = lfsr_step(t)
+        assert lfsr_draw(s) == t
+    t = lfsr_draw(lfsr_seed(0xACE1))
     assert FuzzUnit(FuzzConfig(seed=0xACE1)).draw() == t & 0xFFFF
 
 
