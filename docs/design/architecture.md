@@ -182,7 +182,9 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
   then. If it does, the pins' drives, and what is read from them (PINS, PIN_OE, the engines' samples
   and trace), are unspecified until each pin's next drive, a RUN stop or SOFT_RESET (decisions
   12-14). The resume's refetch takes one fetch slot, so the engine runs on exactly 2 cycles later
-  than without the pause (NOW at a later HALT shows it).
+  than without the pause (NOW at a later HALT shows it). DBG_HALT is one register for both engines, so a host's
+  write to it can release a breakpoint stop that landed since the host last read it. While halted,
+  PC reads the last instruction that started, not the one the engine stopped before.
 - Always readable: PC, VIOL, EVT, the first violation's PC and kind, registers (through the
   REG window), `tb`, `now`.
 - SCRATCH, TESTMODE, LOOPBACK, GPIO override.
