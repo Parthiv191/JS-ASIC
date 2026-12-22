@@ -1284,6 +1284,28 @@ async def test_spdif_protocol(dut, role):
     await cosim(dut, rep, role)
 
 
+QUAD_MOVES = [3, -5, 2, 7]                       # signed step counts
+QUAD_WORDS = [m & 0xFFFF for m in QUAD_MOVES]
+QUAD_RX = [3, 0x7FFE, 0, 7]                      # the position after each move, 15 bits
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_quadrature_protocol(dut, role):
+    """The library quadrature encoder (emu/protocols/quadrature.py) at its shortest step, 12 cycles
+    (the default is 4000, 100 µs), pushed after 400 still, as enc, ctr and mon, against peers 2%
+    slow: four moves (3, -5, 2 and 7 steps: three forward, one back), A and B stepped through the
+    Gray sequence by RAW SETs from the encoder's role block, the counter and monitor polling both
+    lines with RAW JPIN, one block of code per phase. They poll forever, so the model never goes quiescent: the host stops the run
+    (RUN 0) after the last push, and the RTL is compared with the model cut there, RX included."""
+    img = compile_desc(get("quadrature").build(step_cycles=12, idle_cycles=400))
+    rep = model(img, role, (49, 50), host={Role.P0: QUAD_WORDS}, max_ticks=4_000, settle=False)
+    assert all(e.rx == QUAD_RX and not e.events for e in rep.trace.engines if e.role != Role.P0)
+    assert rep.trace.engines[0].tx_left == 0
+    assert cut(rep, 3_600).trace.engines[0].rx == ([] if role == Role.P0 else QUAD_RX)
+    await cosim(dut, rep, role, stop_at=3_600)
+
+
 def onewire(role, peers=True):
     img = compile_desc(get("onewire").build(us=OW_US, rbytes=7, rom=tuple(OW_ROM)))
     return model(img, role, (49, 50), peers=peers, host={Role.P0: [READ_ROM]})
