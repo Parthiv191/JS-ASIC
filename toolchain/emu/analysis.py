@@ -5,6 +5,7 @@ boundary cases don't depend on floating point.
 """
 from __future__ import annotations
 
+import heapq
 from dataclasses import dataclass
 
 from .compiler import Diagnostic, Lowered, Span
@@ -20,7 +21,6 @@ ROLES = (Role.P0, Role.P1, Role.MON)
 BIG = 1 << 40            # "unbounded" accumulated window / gap
 A_CAP = 1 << 22          # anchor distance beyond which a loop counts as unanchored
 SET_CAP = 64             # distinct (A, LO, HI) tuples tracked per pc
-PATH_CAP = 4096          # simple paths explored between two timed steps
 
 
 def drift(ppm: int, x: int) -> int:
@@ -1183,39 +1183,42 @@ def _cost(ins: Instr) -> int:
 
 
 def gaps(instrs: list[Instr], timed: set[int], start: int, role: Role) -> dict[int, tuple[int, int]]:
-    """Untimed cycles role spends from `start` until each reachable timed pc: {pc: (min, max)}."""
-    found: dict[int, tuple[int, int]] = {}
-    cyclic = looped = False
-    paths = 0
-    stack = [(start, 0, frozenset())]
-    while stack:
-        pc, g, seen = stack.pop()
-        if pc >= len(instrs):
+    """Untimed cycles role spends from `start` until each reachable timed pc: {pc: (min, max)}.
+
+    Exact, without walking paths one by one: the min is a shortest path (costs are never negative);
+    the max is unbounded for a timed pc a loop of untimed instructions leads to (isa §6, L), and
+    for any other the untimed instructions on its paths form no loop, so it is a longest path in
+    that acyclic part."""
+    n = len(instrs)
+    if start >= n:
+        return {}
+    if start in timed:
+        return {start: (0, 0)}
+
+    def nxt(pc: int) -> list[int]:
+        return [s for s in successors(instrs, pc, role) if s < n]
+
+    dist = {start: 0}                               # min: Dijkstra, timed pcs are sinks
+    heap = [(0, start)]
+    while heap:
+        g, pc = heapq.heappop(heap)
+        if g > dist[pc] or pc in timed:
             continue
-        if pc in timed:
-            lo, hi = found.get(pc, (g, g))
-            found[pc] = (min(lo, g), max(hi, g))
-            paths += 1
-            if paths > PATH_CAP:
-                cyclic = True
-                break
-            continue
-        if pc in seen:
-            looped = True
-            continue
-        for s in successors(instrs, pc, role):
-            stack.append((s, g + _cost(instrs[pc]), seen | {pc}))
-    if cyclic:
-        return {pc: (lo, BIG) for pc, (lo, _) in found.items()}
-    if looped:
-        after = _after_loops(instrs, timed, start, role)
-        found = {pc: (lo, BIG if pc in after else hi) for pc, (lo, hi) in found.items()}
-    return found
+        for s in nxt(pc):
+            if g + _cost(instrs[pc]) < dist.get(s, BIG):
+                dist[s] = g + _cost(instrs[pc])
+                heapq.heappush(heap, (dist[s], s))
+    past = _past_loops(instrs, timed, start, role)
+    longest = {start: 0}                            # max: longest paths over the acyclic part
+    for pc in _topo([pc for pc in dist if pc not in timed and pc not in past], nxt):
+        for s in nxt(pc):
+            longest[s] = max(longest.get(s, 0), longest[pc] + _cost(instrs[pc]))
+    return {pc: (g, BIG if pc in past else longest[pc]) for pc, g in dist.items() if pc in timed}
 
 
-def _after_loops(instrs: list[Instr], timed: set[int], start: int, role: Role) -> set[int]:
-    """The timed pcs that a loop of untimed instructions reachable from `start` can lead to: only
-    those are reached after unbounded cycles (isa §6, L: a loop between the two steps)."""
+def _past_loops(instrs: list[Instr], timed: set[int], start: int, role: Role) -> set[int]:
+    """The pcs a loop of untimed instructions reachable from `start` can lead to, the loop's own
+    included: only the timed ones among them are reached after unbounded cycles (isa §6, L)."""
     def nxt(pc: int) -> list[int]:
         return [s for s in successors(instrs, pc, role) if s < len(instrs)]
 
@@ -1232,7 +1235,27 @@ def _after_loops(instrs: list[Instr], timed: set[int], start: int, role: Role) -
 
     untimed = {pc for pc in reach([start]) if pc not in timed}
     on_loop = {pc for pc in untimed if pc in reach(nxt(pc))}
-    return {pc for pc in reach(on_loop) if pc in timed}
+    return reach(on_loop)
+
+
+def _topo(nodes: list[int], nxt) -> list[int]:
+    """`nodes` (no loop among them) ordered so that each comes before its successors in `nodes`."""
+    inside, order, done = set(nodes), [], set()
+    for root in nodes:
+        stack = [(root, iter(nxt(root)))]
+        if root in done:
+            continue
+        done.add(root)
+        while stack:
+            pc, it = stack[-1]
+            s = next(it, None)
+            if s is None:
+                stack.pop()
+                order.append(pc)
+            elif s in inside and s not in done:
+                done.add(s)
+                stack.append((s, iter(nxt(s))))
+    return order[::-1]
 
 
 def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict[int, set[tuple[int, int, int]]]:

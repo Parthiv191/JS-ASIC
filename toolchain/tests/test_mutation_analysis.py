@@ -3,7 +3,7 @@
 are isa §5-6."""
 import pytest
 
-from emu.analysis import BIG, PATH_CAP, drift
+from emu.analysis import BIG, drift
 from emu.compiler import CompileError, compile_desc
 from emu.desc import Description
 from emu.isa import INF
@@ -551,7 +551,7 @@ def test_the_others_skip_a_role_block_that_halts():
     assert m.startswith(f"pc 2: {AT_ANCHOR}")
 
 
-# ---------------------------------------------------------------- gaps: when the walk gives up
+# ---------------------------------------------------------------- gaps: exact, however many paths
 def diamonds(k: int) -> Description:
     """k optional NOPs (a BR over each) between a's COND FALL and its unbounded COND RISE (nom
     100): 2^k paths."""
@@ -570,15 +570,34 @@ def diamonds(k: int) -> Description:
 UNBOUNDED_B = f"P1 starts watching at {BIG + 5} but the event is visible at 103 (drift 2)"
 
 
-CAP_K = PATH_CAP.bit_length() - 1  # 2^12 = 4096 paths
+@pytest.mark.parametrize("k,start", [(12, None), (24, None), (25, 105), (40, 165)])
+def test_gaps_are_exact_however_many_paths(k, start):
+    """isa §6 (L): the worst case over 2^k paths, found without walking them (2^40 here): b starts
+    by 3 + 2 + 4k, so 24 diamonds are fine (101) and 25 aren't (105). Until 12-22 the checker
+    walked paths and gave up past 4096, calling 13 diamonds unbounded."""
+    want = [] if start is None else [f"pc {2 + 2 * k}: P1 starts watching at {start} but the event is visible at 103 (drift 2)"]
+    assert msgs(diamonds(k), "T5-watch") == want
 
 
-@pytest.mark.parametrize("k,bad", [(CAP_K, False), (CAP_K + 1, True)])
-def test_gaps_follow_at_most_4096_paths_then_count_the_gap_unbounded(k, bad):
-    """isa §6 (L): 12 diamonds make 4096 paths, all followed (b starts by 3 + 2 + 12·4 = 53); 13
-    make 8192, past the checker's limit, and the walk gives up: b may start at any time (BIG)."""
-    assert PATH_CAP == 1 << CAP_K
-    assert msgs(diamonds(k), "T5-watch") == ([f"pc {2 + 2 * k}: {UNBOUNDED_B}"] if bad else [])
+def test_an_untimed_polling_block_compiles_fast():
+    """A role block of 64 states polling two lines (RAW JPIN to the next two states, BR back) has
+    no timed step and exponentially many paths: the path walk took 53 s at 32 states (12-22,
+    found writing quadrature.py)."""
+    import time
+    d = Description("r", parties=("p0", "p1"))
+    a = d.line("a", owner="p0", idle=0)
+    b = d.line("b", owner="p0", idle=0)
+    d.label("top")
+    with d.only("p1"):
+        for k in range(64):
+            d.label(f"s{k}")
+            d.raw_jpin(a, 1, f"s{(k + 1) % 64}")
+            d.raw_jpin(b, 1, f"s{(k + 2) % 64}")
+            d.br(f"s{k}")
+    d.br("top")
+    t = time.perf_counter()
+    compile_desc(d)
+    assert time.perf_counter() - t < 5
 
 
 def test_an_untimed_loop_makes_the_gap_unbounded():
