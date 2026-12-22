@@ -382,10 +382,10 @@ _DIRECTED = (r"test_cosim\.test_(untimed|input_at_now_1|idle_0_start|hold_cond|c
              r"back_to_back_flags|both_engines_status|rxdata_polled|soft_reset|reset_state|hold_follower_at_sample|"
              r"to_cleared_by_next_step|bus_cond_bound|select_stop_mid_xfer|od_letgo_stretched|crc|trial|"
              r"no_invariant_fired)\b")
-_PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
+_PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|midi_protocol|spiflash_protocol|quadrature_protocol|servo_protocol|em4100_protocol|sirc_protocol|sbus_protocol|sent_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
               r"random_lead_program|random_spi_program|random_spi_lead_program|random_program_captured|random_stop|random_late_host|"
               r"no_invariant_fired)\b")
-_LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"
+_LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|i2c_reg_map_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"
             r"uart_protocol|uart_parity_protocol|lin_protocol|dmx512_\w+|onewire_\w+|mdio_\w+|jtag_\w+|"
             r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|window_at_the_clamp|no_invariant_fired)\b")
 _FZ = r"test_cosim\.test_(random_fz_program|fz_auto_tokens|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
