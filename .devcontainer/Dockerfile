@@ -4,14 +4,15 @@ FROM mcr.microsoft.com/vscode/devcontainers/base:${VARIANT}
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PDK_ROOT=/home/vscode/ttsetup/pdk
 ENV PDK=ihp-sg13cmos5l
-ARG TT_SUPPORT_TOOLS_BRANCH=main
+# CI's tools-ref: the shuttle's (tinytapeout-ihp-27a) tt submodule
+ARG TT_SUPPORT_TOOLS_REF=a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
 RUN apt update
 RUN apt install -y iverilog gtkwave python3 python3-pip python3-venv python3-tk python-is-python3 libcairo2 verilator libpng-dev libqhull-dev
 
 # Clone tt-support-tools
 RUN mkdir -p /ttsetup
-RUN git clone -b ${TT_SUPPORT_TOOLS_BRANCH} https://github.com/TinyTapeout/tt-support-tools /ttsetup/tt-support-tools
+RUN git clone https://github.com/TinyTapeout/tt-support-tools /ttsetup/tt-support-tools && git -C /ttsetup/tt-support-tools checkout ${TT_SUPPORT_TOOLS_REF}
 
 COPY test/requirements.txt /ttsetup/test_requirements.txt
 COPY .devcontainer/copy_tt_support_tools.sh /ttsetup
