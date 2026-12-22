@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 from emu.isa import (Dst, F_ABORT, F_CHK, F_MSB, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand)
 
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, UNUSED, Bench, Host, clocked_lane, eng_read, get_reg,
-                  line_byte, reset, run_program, wait_halted, write_tables, nxt, after_abort, model)
+                  line_byte, reset, run_program, wait_halted, write_tables, nxt, after_abort, model, check_wave)
 
 EDGE_LAT = 3
 TIMEOUT, CLK_PHASE, ABORT, UNDERRUN = 2, 5, 6, 8
@@ -48,21 +48,6 @@ async def setup(dut, prog, role, cpol, cpha, ld=0, prof=(5, 5, 5), uio=None, abo
     await write_tables(host, {1: prof}, {0: clocked_lane(DAT, CLK, cpol, cpha, ld)}, abort_pc)
     await run_program(host, [encode(i) for i in prog], role, lines(cpol, **lk))
     return host, bench
-
-
-def wire_from(drives, t, idle):
-    v = idle
-    for c, lv in sorted(drives):
-        if c < t:
-            v = lv
-    return v
-
-
-def check_wave(bench, pin, drives, idle, t0, t1, what):
-    for t in range(t0, t1):
-        out, oe = bench.pin(t, pin)
-        want = wire_from(drives, t, idle)
-        assert oe == 1 and out == want, f"{what}: pin {pin} at now {t}: out {out} oe {oe}, want {want}"
 
 
 def owner_plan(n, H, cpol, cpha, ld, v, start=2, tb=0):
