@@ -192,26 +192,35 @@ jobs:
           path: test/cosim/results.xml
 
   # the chip with the Plus debug commands (project.v's DEBUG, off by default); the suites with the
-  # DBG_HALT tests run on it too
+  # DBG_HALT tests run on it too. Then each command alone
   debug:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
 
       - uses: ./.github/actions/sim-setup
 
       - name: With the debug commands
         run: |
           cd test
-          make DBG=7 COCOTB_TEST_MODULES=test_debug,test_engine,test_engine1,test_host_regs,test_chaos,test_inv COCOTB_RESULTS_FILE=results-debug.xml
-          python -m cocotb_tools.check_results results-debug.xml
+          make DBG=7 COCOTB_TEST_MODULES=test_debug,test_crc,test_engine,test_engine1,test_host_regs,test_chaos,test_inv COCOTB_RESULTS_FILE=results-debug7.xml
+          python -m cocotb_tools.check_results results-debug7.xml
+
+      - name: With each command alone
+        if: always()
+        run: |
+          cd test
+          for d in 1 2 4; do
+            make DBG=$d COCOTB_TEST_MODULES=test_debug,test_inv COCOTB_RESULTS_FILE=results-debug$d.xml
+            python -m cocotb_tools.check_results results-debug$d.xml
+          done
 
       - name: Test Summary
-        uses: test-summary/action@v2.4
+        uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
         with:
-          paths: test/results-debug.xml
+          paths: test/results-debug*.xml
         if: always()
 
   # the chip without the fuzz unit (project.v's FUZZ = 0), the cut chip-spec §4 allows: Core's
