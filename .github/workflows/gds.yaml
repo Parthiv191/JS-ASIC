@@ -18,8 +18,9 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      # false also when this exact hardware tree already passed gds, precheck and the GL tests on any
-      # branch, main included (gds_pass below): a docs fix or a merge of main that changes no hardware skips the 2 h chain
+      # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
+      # branch or on main (gds_pass below; GitHub restores a cache from no other branch): a docs fix or
+      # a merge of main that changes no hardware skips the 2 h chain
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -109,17 +110,21 @@ jobs:
           n=$(grep -cE '^ *sg13cmos5l_(buf|and2)_2 +\\u_col[12][.]u_pm[.]u_(men|wen|ren) ' runs/wokwi/final/nl/*.nl.v || true)
           [ "$n" = 6 ] || { echo "::error::$n of prog_mem's 6 fixed SRAM pin cells are in the routed netlist; the resizer removed or renamed the rest"; exit 1; }
 
-      # how close each sign-off check is to its limit (the flow's reports list violators only), the
-      # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
-      # warns), and gates on hold, setup and routing iterations that main passes with margin
-      # (headroom.py). A failed gate or a crash fails gds, so precheck, gl_test and cosim_gl skip
       # the prefetch above only helps while its hash is the one the flow resolves
       - name: Check the prefetched PDK was the one used
         if: success() || failure()
         run: |
-          grep -q "$PDK_HASH" runs/wokwi/resolved.json 2>/dev/null ||
+          if [ ! -f runs/wokwi/resolved.json ]; then
+            echo "::warning::the flow stopped before it wrote resolved.json, so the PDK it used is unknown"
+          elif ! grep -q "$PDK_HASH" runs/wokwi/resolved.json; then
             echo "::warning::the flow used a PDK other than the prefetched one; update PDK_HASH"
+          fi
 
+      # how close each sign-off check is to its limit (the flow's reports list violators only), the
+      # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
+      # warns), and gates: hold and setup, which main passes with margin, and LVS, the power grid, the
+      # SRAMs' supply pins, router DRC and antennas (headroom.py). A failed gate, a missing report or a
+      # crash fails gds, so precheck, gl_test and cosim_gl skip
       - name: Sign-off headroom
         if: success() || failure()
         run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
@@ -135,7 +140,7 @@ jobs:
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
-  # the TT gl_test action's steps (gl_test@df73a1e), in shards: the whole suite took 63 min on
+  # the TT gl_test action's steps (gl_test@715292c), in shards: the whole suite took 63 min on
   # main (run 49086998084). test/shard.py takes every Nth test; N and k come from the matrix, so
   # no slice is left out, and skipped tests still skip
   gl_shard:
