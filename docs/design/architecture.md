@@ -339,6 +339,18 @@ the gate. Levers, in order, if it comes in over:
 4. Fewer readable registers.
 5. 2 lanes instead of 4 (this limits JTAG).
 
+**Plus debug, measured** (`DEBUG` in `project.v`, a bit per command, 0 by default). Synthesis and
+quick placement at the slow corner, 25 ns, not routed. Three runs each, the same RTL with the tool's
+cell numbering shifted, because that alone moves the slack by 1 ns and more:
+
+| Build | Cells without the macros, µm² | Over `DEBUG` = 0 | Flops | Worst slack, ns |
+|---|---|---|---|---|
+| `DEBUG` = 0 | 430.3–430.5K | | 3362 | +3.5 to +4.4 |
+| BREAK_PC (1) | 432.7–433.7K | +2.3 to +3.3K | +26 | +3.0 to +4.2 |
+| DBG_STEP (2) | 431.0–431.4K | +0.6 to +1.0K | +2 | +0.9 to +3.4 |
+| DBG_EXEC (4) | 431.9–433.1K | +1.5 to +2.7K | +2 | +3.3 to +4.0 |
+| all three (7) | 434.2–434.7K | +3.8 to +4.3K (1%) | +28 | +2.9 to +4.5 |
+
 ## 10. Open
 
 | Item | Decide by |
