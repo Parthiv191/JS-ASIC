@@ -7,7 +7,7 @@ concurrency:
 jobs:
   pytest:
     runs-on: ubuntu-24.04
-    # the runner GitHub hands out changes the time by about 2x: one tree took 8 and 15 min on 3.11 (12-22)
+    # the runner GitHub hands out changes the time by about 2x: one tree took 9 and 15 min on 3.11 (12-22)
     timeout-minutes: 40
     strategy:
       fail-fast: false
