@@ -1,0 +1,27 @@
+# A UART transaction on three engines (plan D1); see uart_txn_formal.sv. Run from this folder:
+# python gen.py (writes image.vh), then sby -f uart_txn.sby. `bmc` and `bmc_e1` (receiver and MON on
+# engine index 1) must pass to the frame's end;
+# `reach` must FAIL (expect fail), its trace showing a whole frame received.
+[tasks]
+bmc
+bmc_e1
+reach
+
+[options]
+mode bmc
+depth 260
+reach: expect fail
+
+[engines]
+smtbmc yices
+
+[script]
+bmc: read_verilog -sv -DFORMAL engine.v uart_txn_formal.sv
+bmc_e1: read_verilog -sv -DFORMAL -DRX_ON_E1 engine.v uart_txn_formal.sv
+reach: read_verilog -sv -DFORMAL -DREACH engine.v uart_txn_formal.sv
+prep -top uart_txn_formal
+
+[files]
+../../src/engine.v
+uart_txn_formal.sv
+image.vh
