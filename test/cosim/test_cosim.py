@@ -31,6 +31,7 @@ from emu.protocols.rc5 import word as rc5_word
 from emu.protocols.swd import DEFAULT_IDCODE as SWD_IDCODE, request as swd_request
 from emu.protocols.microwire import DEFAULT_VALUES as MW_VALUES, host_words as mw_words
 from emu.protocols.lin import expect as lin_expect
+from emu.protocols.spiflash import JEDEC_ID as SF_ID, command as sf_command, served as sf_served
 from emu.protocols.uart import wire_word
 from emu.protocols.wiegand import frame_words as wiegand_frame_words
 
@@ -1306,6 +1307,34 @@ async def test_midi_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: MIDI_WORDS}, late={Role.P0: MIDI_LATE}, max_ticks=40_000)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else MIDI_RX) and et.tx_left == 0 and not et.events
+SF_HOST = {   # the controller's host words (4 at most: TX_DEPTH), the flash's, then each role's RX
+    "read": (sf_command("rdid") + sf_command("read", 0x0ABCDE, n=1), sf_served([0x5A]),
+             {Role.P0: [*SF_ID, 0x5A], Role.P1: [0x9F, 0x03, 0x0A, 0xBCDE],
+              Role.MON: [0x9F, *SF_ID, 0x03, 0x0A, 0xBCDE, 0x5A]}),
+    "erase": (sf_command("wren") + sf_command("se", 0x00F000), [],
+              {Role.P0: [0x03, 0x00], Role.P1: [0x06, 0x20, 0x00, 0xF000, 0x05, 0x05],
+               Role.MON: [0x06, 0x20, 0x00, 0xF000, 0x05, 0x03, 0x05, 0x00]}),
+    "program": (sf_command("pp", 0x123456, [0xA5]), [],          # no WREN: ignored, one poll
+                {Role.P0: [0x00], Role.P1: [0x02, 0x12, 0x3456, 0xA5, 0x05],
+                 Role.MON: [0x02, 0x12, 0x3456, 0xA5, 0x05, 0x00]}),
+}
+
+
+@cocotb.test()
+@cocotb.parametrize(op=["read", "erase", "program"], role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_spiflash_protocol(dut, op, role):
+    """The library SPI NOR flash (emu/protocols/spiflash.py) at its shortest SCK half period (15
+    cycles), mode 0, as controller, flash and mon, against peers 2% slow: RDID and a 1-byte READ
+    the flash serves from its TX FIFO; WREN, an SE and the controller's status polls (busy once,
+    then ready); a PP without WREN, ignored. CS is a SELECT bus, MISO gated; READ, PP and RDSR
+    end in a bus exit for the flash and mon (the controller decides per byte in a lead block)."""
+    ctl, flash, rx = SF_HOST[op]
+    img = compile_desc(get("spiflash").build(half_cycles=15, erase_polls=1))
+    rep = model(img, role, (49, 50), host={Role.P0: ctl, Role.P1: flash}, max_ticks=100_000)
+    et = rep.trace.engines[0]
+    exits = {"read": 1, "erase": 2, "program": 2}[op]
+    assert et.rx == rx[role] and et.tx_left == 0
+    assert [e.kind for e in et.events] == ([] if role == Role.P0 else ["BUS"] * exits)
     await cosim(dut, rep, role)
 
 
