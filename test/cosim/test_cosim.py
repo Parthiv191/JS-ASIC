@@ -247,6 +247,29 @@ async def test_hold_follower_at_sample(dut):
     await cosim(dut, rep, Role.P1)
 
 
+
+@cocotb.test()
+@cocotb.parametrize(role=[Role.P1, Role.MON])
+async def test_chk_slot0_window_with_max_inf(dut, role):
+    """isa §4.3: a CHK XFER's window at boundary 0 is the accumulated one, with max INF too (0·INF
+    = 0). A pulse 10 cycles after the HOLD's nominal end, outside its window (96-104) and before slot
+    0's sample, is an edge at boundary 0: EDGE. Until 12-22 the model took that window as unbounded
+    and logged nothing where the RTL logged EDGE (devOps's blind tests found it, no co-sim case had
+    one)."""
+    d = Description("w0", parties=("a", "b"))
+    x = d.line("x", owner="a", idle=0)
+    lane = d.lane("L", x)
+    d.hold(x, 0, owner="a", prof=d.profile("J", nom=100, min=96, max=104))
+    d.xfer(4, lane, owner="a", prof=d.profile("B", nom=40, min=38, max=INF), src="zero", dst="r3", check=True)
+    d.halt()
+    img = compile_desc(d)
+    clean = model(img, role)
+    assert not kinds(clean)
+    boundary0 = clean.trace.engines[0].records[0].tb   # the HOLD's record: tb at its end
+    rep = model(img, role, glitches=[Glitch(0, boundary0 + 10, 2, 1)])
+    assert kinds(rep) == {"EDGE"}, rep.trace.engines[0].events
+    await cosim(dut, rep, role)
+
 @cocotb.test()
 async def test_cond_timeout_aborts(dut):
     """No owner: a stuck-low line gives the fall, then the windowed rise never comes, so the

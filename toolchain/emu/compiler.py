@@ -289,6 +289,14 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
             # its owner drives idle from now = 1 (isa §2): an idle-0 CS would fall at start-up, a
             # START to every detector that no COND START made
             err("S-bus", anchor, f"a SELECT bus's CS line {lines[a.index].name!r} idles at 1 (a fall is START)")
+    # isa §4.10: during a HOLD on a data line the chip drives only one d2_comp lane's data2, whether or
+    # not an XFER uses the lane, so the lanes, not the steps, are checked (review 12-22)
+    d2 = [la for la in desc.lanes if la.d2_comp and la.data2 is not None]
+    for i, la in enumerate(d2):
+        if any(o.data.index == la.data.index and o.data2.index != la.data2.index for o in d2[:i]):
+            anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
+            err("S-lane", anchor, f"d2_comp lanes on data line {desc.lines[la.data.index].name!r} name different "
+                                  f"data2 lines: during a HOLD on it the chip drives only one (isa §4.10)")
     c = desc.crc_cfg
     if not 1 <= c.width <= 16 or any(v < 0 or v >> c.width for v in (c.poly, c.init, c.xorout)):
         anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
@@ -411,11 +419,6 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
                                  f"line's owner")
             if not la.d2_comp and la.data2 is not None:
                 err("S-lane", s, f"data2 on CODEC lane {la.name!r} needs d2_comp")
-            if la.d2_comp and any(o.d2_comp and o.data.index == la.data.index
-                                  and (o.data2 is None or la.data2 is None or o.data2.index != la.data2.index)
-                                  for o in desc.lanes):
-                err("S-lane", s, f"d2_comp lanes on data line {ln.name!r} name different data2 lines: during a "
-                                 f"HOLD on it the chip drives only one (isa §4.10)")
             if s.lead:
                 err("S-lane", s, f"XFER on CODEC lane {la.name!r} in a lead block: nobody follows it there, "
                                  f"so the engines' line state would part (isa §4.10)")

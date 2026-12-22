@@ -454,7 +454,9 @@ def test_slot_0_window_is_the_accumulated_one_with_max_inf(codec):
     assert [e.kind for e in t.engines[1].events][:1] == ["EDGE"], t.engines[1].events
 
 
-def two_d2_lanes(same):
+def two_d2_lanes(same, xfers=True):
+    """Two d2_comp lanes on x. Without xfers only HOLDs on x run: the chip still drives one data2 then
+    (review 12-22: the rule first ran only at an XFER)."""
     d = Description("l", parties=("a", "b"), tolerance_ppm=500)
     x = d.line("x", owner="a", idle=0)
     y = d.line("y", owner="a", idle=1)
@@ -462,18 +464,29 @@ def two_d2_lanes(same):
     l1 = d.lane("L1", x, data2=y, nrzi=True, d2_comp=True)
     l2 = d.lane("L2", x, data2=y if same else z, stuff_n=7, d2_comp=True)
     d.hold(x, 0, owner="a", prof=d.profile("J", nom=100))
-    for la in (l1, l2):
-        d.xfer(8, la, owner="a", prof=d.profile("B" + la.name, nom=P, min=P - 2, max=P + 2))
+    if xfers:
+        for la in (l1, l2):
+            d.xfer(8, la, owner="a", prof=d.profile("B" + la.name, nom=P, min=P - 2, max=P + 2))
+    else:
+        d.hold(x, 1, owner="a", prof=d.profile("K", nom=100))
     d.halt()
     return d
 
 
+@pytest.mark.parametrize("xfers", [True, False], ids=["xfers", "holds-only"])
 @pytest.mark.parametrize("same", [True, False])
-def test_d2_comp_lanes_on_one_data_line_name_one_data2(same):
+def test_d2_comp_lanes_on_one_data_line_name_one_data2(same, xfers):
     """devOps, 12-22: during a HOLD on the data line the chip drives only the lowest such lane's
     data2, the model every one's: so two d2_comp lanes on one data line must share their data2."""
-    bad = [m for rule, m in diags(two_d2_lanes(same), check_timing=False) if rule == "S-lane" and "different data2" in m]
-    assert bool(bad) != same
+    bad = [m for rule, m in diags(two_d2_lanes(same, xfers), check_timing=False)
+           if rule == "S-lane" and "different data2" in m]
+    assert len(bad) == (0 if same else 1)
+
+
+def test_a_d2_comp_lane_without_data2_gets_one_error():
+    """It needs a data2 line; it isn't compared with itself as a lane naming another (review 12-22)."""
+    msgs = [m for rule, m in diags(lane_desc(d2_comp=True, data2=False), check_timing=False) if rule == "S-lane"]
+    assert any("needs a data2 line" in m for m in msgs) and not any("different data2" in m for m in msgs)
 
 
 @pytest.mark.parametrize("stuff_n", [0, 7])
