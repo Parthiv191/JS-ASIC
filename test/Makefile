@@ -8,6 +8,10 @@ FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
 PROJECT_SOURCES = project.v host_spi.v engine.v prog_mem.v capture.v fuzz.v
+# Whether the chip under test has the CODEC lanes: 0 is project.v's default. test_codec.py and
+# test_accept_codec.py read it, and fail if the chip disagrees
+CODEC ?= 0
+export CODEC
 
 # PDK behavioural models of the SRAM macro (simulation only, see sram/README.md)
 SRAM_MODELS = $(PWD)/sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
@@ -39,12 +43,11 @@ COMPILE_ARGS    += $(if $(findstring capture,$(CUT)),-DCUT_CAPTURE)
 export CUT
 endif
 
-# CODEC=1: a build with the CODEC lanes, which project.v leaves out (test_codec.py reads CODEC too)
+# CODEC=1: a build with the CODEC lanes
 ifeq ($(CODEC),1)
 SIM_BUILD				:= $(SIM_BUILD)-codec
 VERILOG_SOURCES += $(PWD)/codec_on.v
 COMPILE_ARGS    += -s codec_on
-export CODEC
 endif
 
 else
@@ -76,7 +79,7 @@ TOPLEVEL = tb
 COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl$(comma)test_host_path)
-COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec$(comma)test_accept_codec
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_chaos$(comma)test_inv
 
