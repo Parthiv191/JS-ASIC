@@ -181,7 +181,7 @@ jobs:
         if: always()
         run: |
           cd test
-          make CUT=crc COCOTB_TEST_MODULES=test_crc,test_host_regs,test_inv COCOTB_RESULTS_FILE=results-cut-crc.xml
+          make CUT=crc COCOTB_TEST_MODULES=test_crc,test_accept_crc,test_host_regs,test_inv COCOTB_RESULTS_FILE=results-cut-crc.xml
           python -m cocotb_tools.check_results results-cut-crc.xml
 
       - name: Test Summary

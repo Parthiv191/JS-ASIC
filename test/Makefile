@@ -29,7 +29,7 @@ export FZ_SLOTS
 endif
 
 # CUT=fuzz, capture or crc, or a comma list of them: a build without those units (project.v's FUZZ,
-# CAPTURE and CRC), running the suites that don't need them (test_engine1.py and test_crc.py read CUT too)
+# CAPTURE and CRC), running the suites that don't need them (test_engine1.py, test_crc.py and test_accept_crc.py read CUT too)
 ifneq ($(CUT),)
 SIM_BUILD				= sim_build/rtlcut-$(subst $(comma),-,$(CUT))
 VERILOG_SOURCES += $(PWD)/cut.v
@@ -66,7 +66,7 @@ TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
 # (a cut build leaves out the suites of the units it cuts)
-COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs,test_crc
+COCOTB_TEST_MODULES = test,test_engine,test_timed,test_fifo,test_clocked,test_bus,test_engine1,test_host_regs,test_crc,test_accept_crc
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,$(comma)test_capture)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl$(comma)test_host_path)
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
