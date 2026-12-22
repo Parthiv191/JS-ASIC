@@ -2,6 +2,7 @@
 with known answers, the blind random arm against its exact expectation, the pairing, the fixture
 loader and the decision rule. The family-wise error rate runs with FUZZ_LONG=1 (~15 s)."""
 import csv
+import hashlib
 import itertools
 import json
 import math
@@ -10,6 +11,7 @@ import random
 from dataclasses import replace
 from fractions import Fraction
 from math import comb
+from pathlib import Path
 
 import pytest
 
@@ -208,6 +210,16 @@ def test_fixtures_load_from_python_and_json(tmp_path):
 ])
 def test_a_fixture_that_cannot_test_anything_is_excluded_with_its_reason(dev, why):
     with pytest.raises(ValueError, match=why):
+        ev.prepare(dev)
+
+
+def test_no_held_out_device_is_excluded_and_the_file_is_the_registered_one():
+    path = Path(ev.__file__).with_name("heldout") / "devices.json"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == (
+        "bc4cd9449a8d86ea0535a7c24e106e6af44066460d0433a5f8a7c6eeeb34805b")   # bus-fuzzer.md §8.2
+    devs = ev.load_fixtures(path)
+    assert len(devs) == 12
+    for dev in devs:
         ev.prepare(dev)
 
 

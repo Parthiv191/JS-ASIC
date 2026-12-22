@@ -157,7 +157,10 @@ class TableDevice:
                 d.alu("eq", "r3", "r2", s)
                 d.br(f"{p}rep{s}", "z", "r3")
                 d.li("r4", v)
+                if not self.delay:   # a delay device's latency is what is observed: don't move it
+                    d.br(f"{p}replied")   # done: testing the rest would double the paths per reply
                 d.label(f"{p}rep{s}")
+        d.label(f"{p}replied")
         for s in sorted(self.halt):
             d.alu("eq", "r3", "r2", s)
             d.br(f"{p}live{s}", "z", "r3")
