@@ -9,15 +9,17 @@ from dataclasses import dataclass
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_RXDATA, E_VIOL, ENG0, ERR_CLR, GL, HALT, RUN, SOFT_RESET,
-                  Host, eng_read, get_reg, host_err, reset, set_reg, wait_halted, words)
+from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_RXDATA, E_VIOL, ENG0, ERR_CLR, GL, HALT, LINE, RUN,
+                  SOFT_RESET, Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg, wait_halted,
+                  words, write_tables)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
-from emu.isa import F_REG, AluOp, BrCond, CrcOp, Instr, Op, U, li, li_imm
+from emu.isa import F_REG, AluOp, BrCond, CrcOp, Instr, Op, Owner, RawOp, U, li, li_imm, xfer_operand
 
 CUT = "crc" in os.environ.get("CUT", "")
 CRC_CFG = 0x044C       # width, flags (bit 0 lsb_first), poly, init, xorout (architecture §4)
+DBG_HALT = 0x0008
 K_ILLEGAL = 10         # isa §7
 BOTH = (0, 1)
 
@@ -329,6 +331,90 @@ async def test_resets_clear_the_state(dut):
     await reset(dut)
     host = Host(dut)
     await expect([clear, clear], "after a second reset")
+
+
+@cocotb.test(skip=CUT)
+async def test_width_written_twice_while_stopped(dut):
+    """Only the start of a run cuts the state: width 5, then 16 again with no run between, keeps all 16 bits."""
+    cfg = Cfg(16, 0x1021, 0x8BD0, 0, False)
+    await reset(dut)
+    host = Host(dut)
+    await load(host, [RESET, HALT], cfg)
+    await go(host)
+    await host.write(RUN, [0])
+    for w in (5, 16):
+        await host.write(CRC_CFG, [w])
+    await load(host, READ)
+    await go(host)
+    assert [await get_reg(host, 2, e) for e in BOTH] == [cfg.init] * 2
+
+
+# ---------------------------------------------------------------- next to other steps, and under DBG_HALT
+
+@cocotb.test(skip=CUT)
+@cocotb.parametrize(n=[1, 2, 3, 4])
+async def test_feed_right_after_a_step_writes_ra(dut, n):
+    """XFER of n bits into r1, then FEED r1 in the next slot: the FEED takes the bits just received. A
+    nominal bit of 9 clk puts the XFER's end on either of the engine's cycles as n changes."""
+    cfg = Cfg(16, 0x1021, 0xFFFF, 0, False)
+    v = 0xFFFF >> (16 - n)
+    xfer = Instr(Op.XFER, owner=int(Owner.P0), line=0, prof=1, operand=xfer_operand(n, 8 + 4, 8 + 1))
+    await reset(dut)
+    host = Host(dut)
+    await host.write(LINE, lines_with(L0=line_byte(0, owner=0)))
+    await write_tables(host, profs={1: (0, 9, 0xFFFF)}, lanes={0: 0})
+    await load(host, [li(1, 0), li(4, v), RESET, xfer, feed(1, 8), get(2), HALT], cfg)
+    await host.write(ENG0 + E_ROLE, [0])
+    await host.write(RUN, [1])
+    await wait_halted(host, 0)
+    ref = Ref()
+    ref.run([RESET, li(1, v), feed(1, 8)], cfg)
+    assert [await get_reg(host, r) for r in (1, 2)] == [v, ref.held]
+
+
+@cocotb.test(skip=CUT)
+async def test_dbg_halt_before_a_feed(dut):
+    """DBG_HALT at a FEED's boundary: the FEED runs once, after the resume."""
+    cfg = Cfg(16, 0x1021, 0xFFFF, 0, False)
+    fed = [RESET, li(3, 0xA5C3), feed(3, 16)]
+    await reset(dut)
+    host = Host(dut)
+    await load(host, fed[:2] + [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=2000), fed[2], get(2), HALT], cfg)
+    await host.write(RUN, [3])
+    await host.write(DBG_HALT, [3])
+    for e in BOTH:
+        await wait_halted(host, e)
+        assert await eng_read(host, E_PC, 2, e) == 2      # the DELAY: the FEED hasn't started
+    await host.write(DBG_HALT, [0])
+    await ClockCycles(dut.clk, 20)
+    ref = Ref()
+    ref.run(fed, cfg)
+    assert [await get_reg(host, 2, e) for e in BOTH] == [ref.held] * 2
+
+
+@cocotb.test(skip=CUT)
+@cocotb.parametrize(lsb_first=[False, True])
+async def test_width_changed_under_dbg_halt(dut, lsb_first):
+    """A resume uses the tables written while both engines were halted (architecture §4): the state is cut
+    to the new width, as at the start of a run."""
+    wide, cfg = Cfg(16, 0x8005, 0xFFFF, 0, lsb_first), Cfg(5, 0x05, 0, 0, lsb_first)
+    spin, tail = Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=1), [li(3, 1), feed(3, 1)]
+    await reset(dut)
+    host = Host(dut)
+    await load(host, [RESET, spin, get(1), *tail, get(2), HALT], wide)
+    await host.write(RUN, [3])
+    await host.write(DBG_HALT, [3])
+    for e in BOTH:
+        await wait_halted(host, e)
+    await host.write(CRC_CFG, cfg.bytes())
+    await host.write_words(COL1 + 4, words([Instr(Op.NOP)]))       # over the spin
+    assert not await host_err(host)
+    await host.write(DBG_HALT, [0])
+    await ClockCycles(dut.clk, 60)
+    ref = Ref()
+    ref.held = 0x1F
+    ref.run(tail, cfg)
+    assert [[await get_reg(host, r, e) for r in (1, 2)] for e in BOTH] == [[0x1F, ref.held]] * 2
 
 
 # ---------------------------------------------------------------- ILLEGAL
