@@ -16,11 +16,11 @@ from pathlib import Path
 import cocotb
 
 from chip import (E_NOW, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, even_up, get_reg, line_byte,
-                  lines_with, reset, run_program, wait_halted, words, write_tables)
+                  lines_with, reset, run_program, wait_halted, wire_from, words, write_tables)
 from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Owner, Role, Src, li
 from test_bus import BUS_AB, BUS_CONFIRM, BUS_KIND
 from test_capture import T_BUS, cap_read, cap_start
-from test_timed import ABORT, EDGE, LEVEL, OVERRUN, cond, hold, wire_from, xfer
+from test_timed import ABORT, EDGE, LEVEL, OVERRUN, cond, hold, xfer
 
 BUILT = os.environ.get("CODEC") == "1"
 ON = BUILT and not GL                           # gate level: test_accept_codec.py covers the lanes there
