@@ -439,10 +439,11 @@ Run it with `cd toolchain && python -m emu.fuzz.evaluate <fixtures> --csv <runs.
 ### 8.6 Results (2026-12-22, main at c0df5b1)
 
 **Learning does not beat both baselines on most of these devices, so the claim does not hold.** It won 6
-of the 12, showed no difference on 5 and lost 1. The rule needed 7 wins with no loss.
+of the 12, showed no difference on 5 and lost 1. The rule needed 7 wins with no loss, or 8 with one.
 
 - **Against feedback off** (secondary), learning wins 7 and loses none. That comparison holds: what the
-  fuzzer learns from replies is worth something on devices it was not tuned on.
+  fuzzer learns from replies and their timing is worth something on devices it was not tuned on. It holds
+  by the smallest margin: 7 wins were needed, and one has p = 0.047.
 - **Against blind random** (secondary), it wins 6 and loses 1, so that comparison does not hold.
 - **The loss** is `silent_vendor_pair_aliased`, which gives no hint before the planted state. Blind random
   found it in all 20 runs, at a median of 1852.5 iterations. Learning found it in 11, at 27645.
@@ -502,7 +503,7 @@ Runs that found the planted state (of 20), the median iterations to it, and the 
 (492 s)
 
 **Read after the results, so not part of the test.** On `silent_vendor_pair_aliased`, feedback off also
-trails blind random (16 runs against 20, median 15010.5 against 1852.5). So the mutator causes at least
-part of the loss, with or without learning. A likely reason, not tested, is that it stays near the messages
-it starts from. Mixing in some blind random messages could help on such devices. That would be a new
+trails blind random (16 runs against 20, median 15010.5 against 1852.5). So at least part
+of the loss seems to come from what both arms share (the mutator, its all-zero start message and the LFSR),
+not from learning. A likely reason, not tested, is that the mutator stays near the messages it starts from. Mixing in some blind random messages could help on such devices. That would be a new
 design, and it would need new unseen devices to test it.
