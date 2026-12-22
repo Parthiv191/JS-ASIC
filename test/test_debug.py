@@ -503,13 +503,17 @@ def everything():
 
 @cocotb.test(skip=not STEP)
 async def test_step_matches_run(dut):
-    """Stepping a whole program ends as running it does: the same registers, pushes, EVT and IRQ id, the
-    same instructions in the same order, and the same levels on the pins in the same order.
+    """Stepped or run, this program ends with the same registers, pushes, EVT and IRQ id, by the same
+    instructions in the same order, with the same levels on the pins in the same order.
 
-    What may differ is time. Between steps the engine's time stands still while the board's goes on, so
-    the levels last longer. In the engine's own time each step costs a resume's 2 cycles, so NOW and TB
+    The time differs. Between steps the engine's time stands still while the board's goes on, so the
+    levels last longer. In the engine's own time each step costs a resume's 2 cycles, so NOW and TB
     differ, and a timed step planned for the moment its predecessor ends starts 2 cycles past the issue
-    slot (isa §4.1) and logs OVERRUN, which running it doesn't."""
+    slot (isa §4.1) and logs OVERRUN, which running it doesn't.
+
+    Such a late step can also change a result, in programs unlike this one. An owned XFER on an open-drain
+    line that starts past its sample point reads the line before its own drive lands. A pending let-go
+    (isa §4.3) can release a line between two XFERs that a run would have held through."""
     prog, ran = everything()
     host = await boot(dut, prog, profs={1: (30, 40, 50)}, lanes={0: 0, 1: 2},
                       lines=lines_with(L0=line_byte(0, owner=0), L1=line_byte(1, od=True), L2=line_byte(2, owner=1)))

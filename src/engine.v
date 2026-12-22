@@ -1750,7 +1750,7 @@ module crc_unit (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        clr,      // SOFT_RESET
-    input  wire        trunc,    // a run starts or resumes, or DBG_EXEC runs a CRC op next: cut the state to the new width
+    input  wire        trunc,    // a run starts or resumes, or DBG_EXEC runs a CRC op next: cut the state to the width
     input  wire        start,    // a CRC op starts: sub 0 RESET, 1 FEED, 2 GET
     input  wire [1:0]  sub,
     input  wire [15:0] a,        // FEED: ra and n - 1. Both hold through t+1: pf loads the next word
