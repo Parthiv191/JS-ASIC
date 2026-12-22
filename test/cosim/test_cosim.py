@@ -1116,6 +1116,7 @@ J1850_WORDS = [0x6C, 0x33, 0xF1, 0x59]  # two 1-byte frames (byte, CRC byte)
 J1850_RX = [0x6C, 0x33, 0x10, 0xF1, 0x59, 0x10]    # each frame, then the ECU's IFR (address 0x10)
 SPDIF_WORDS = [0x1234, 0xABCD, 0x8001, 0x7FFE]   # two frames (left, right)
 SPDIF_RX = [0x1234, 0xABCD, 0x188, 0x8001, 0x7FFE, 0x0000]   # each frame, then its status (BLOCK, C bits, parity)
+SENT_WORDS = [8, 0x748, 0x748]   # one message: status, signal 1, signal 2 (data 7 4 8 7 4 8, CRC 3)
 
 
 @cocotb.test()
@@ -1281,6 +1282,23 @@ async def test_spdif_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: SPDIF_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else SPDIF_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
+async def test_sent_protocol(dut, role):
+    """The library SAE J2716 SENT (emu/protocols/sent.py) at a tick of 44 cycles (3 µs is 120 at
+    40 MHz), as sensor, ECU and mon, against peers 2% slow: one message, every edge a COND with
+    `meas`; the sync checked by 13 HOLDs with ABORT and a bounded COND; each nibble decoded
+    against the sync by successive approximation in ALU steps, the CRC by rotations and
+    reductions (no CRC unit); the sensor's pulse lengths padded by RAW DELAYs that branches on
+    the nibble's bits pick. The sensor ends with the next sync's fall, held low, waiting for its
+    host."""
+    img = compile_desc(get("sent").build(tick=44))
+    rep = model(img, role, (49, 50), host={Role.P0: SENT_WORDS})
+    et = rep.trace.engines[0]
+    assert et.rx == ([] if role == Role.P0 else SENT_WORDS) and et.tx_left == 0 and not et.events
     await cosim(dut, rep, role)
 
 
