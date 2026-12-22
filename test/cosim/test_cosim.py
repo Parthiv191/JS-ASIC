@@ -1291,15 +1291,6 @@ async def test_spdif_protocol(dut, role):
 MIDI_WORDS = [0x90, 0x3C, 0xF8, 0x40]
 MIDI_LATE = [(4500, 0x90), (6500, 0x3E), (8500, 0xC1), (10500, 0x05)]
 MIDI_RX = [0xF8, 0x90, 0x3C, 0x40, 0x290, 0xC1, 0x05]   # 0x290: CUT | 0x90
-QUAD_MOVES = [3, -5, 2, 7]                       # signed step counts
-QUAD_WORDS = [m & 0xFFFF for m in QUAD_MOVES]
-QUAD_RX = [3, 0x7FFE, 0, 7]                      # the position after each move, 15 bits
-SERVO_WORDS = [1 << 12 | 150, 100, 200, 147]     # 150 µs in 2 frames, then 100, 200, 147 µs
-SERVO_RX = [153, 102, 204, 150]                 # measured against a controller 2% slow (50/49)
-EM4100_WORDS = [0xF7, 0x0000, 0xAAAA]   # one ID: version 0xF7 (1s on past the header), serial 0x0000AAAA
-SIRC_WORDS = [0xFFF, 0xFF, 0x555, 0x00]     # two 20-bit frames: all ones; alternating, then zeros
-SBUS_WORDS = [0x7FF, 0x0F, 0x2AA, 0x0C]          # two frames: channel 1, then the flags
-SBUS_RX = [0x7FF, 0x8000 | 0x0F, 0x2AA, 0x8000 | 0x0C]   # channel 1, then STATUS with the flags
 
 
 @cocotb.test()
@@ -1316,6 +1307,9 @@ async def test_midi_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: MIDI_WORDS}, late={Role.P0: MIDI_LATE}, max_ticks=40_000)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else MIDI_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
 SF_HOST = {   # the controller's host words (4 at most: TX_DEPTH), the flash's, then each role's RX
     "read": (sf_command("rdid") + sf_command("read", 0x0ABCDE, n=1), sf_served([0x5A]),
              {Role.P0: [*SF_ID, 0x5A], Role.P1: [0x9F, 0x03, 0x0A, 0xBCDE],
@@ -1345,6 +1339,15 @@ async def test_spiflash_protocol(dut, op, role):
     assert et.rx == rx[role] and et.tx_left == 0
     assert [e.kind for e in et.events] == ([] if role == Role.P0 else ["BUS"] * exits)
     await cosim(dut, rep, role)
+
+
+QUAD_MOVES = [3, -5, 2, 7]                       # signed step counts
+QUAD_WORDS = [m & 0xFFFF for m in QUAD_MOVES]
+QUAD_RX = [3, 0x7FFE, 0, 7]                      # the position after each move, 15 bits
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_quadrature_protocol(dut, role):
     """The library quadrature encoder (emu/protocols/quadrature.py) at its shortest step, 12 cycles
     (the default is 4000, 100 µs), pushed after 400 still, as enc, ctr and mon, against peers 2%
@@ -1358,6 +1361,14 @@ async def test_quadrature_protocol(dut, role):
     assert rep.trace.engines[0].tx_left == 0
     assert cut(rep, 3_600).trace.engines[0].rx == ([] if role == Role.P0 else QUAD_RX)
     await cosim(dut, rep, role, stop_at=3_600)
+
+
+SERVO_WORDS = [1 << 12 | 150, 100, 200, 147]     # 150 µs in 2 frames, then 100, 200, 147 µs
+SERVO_RX = [153, 102, 204, 150]                 # measured against a controller 2% slow (50/49)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_servo_protocol(dut, role):
     """The library RC servo PWM (emu/protocols/servo.py) at 4 cycles a µs (a servo's is 40 at
     40 MHz), widths 100-200 µs and a 600 µs gap, as ctl, servo and mon, against peers 2% slow:
@@ -1370,6 +1381,14 @@ async def test_servo_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: SERVO_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else SERVO_RX) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+EM4100_WORDS = [0xF7, 0x0000, 0xAAAA]   # one ID: version 0xF7 (1s on past the header), serial 0x0000AAAA
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_em4100_protocol(dut, role):
     """The library EM4100 (emu/protocols/em4100.py) at a half-bit of 80 cycles (RF/64's is 10240 at
     40 MHz), as tag, reader and mon, against peers 2% slow: one ID sent twice, back to back, as
@@ -1381,6 +1400,14 @@ async def test_em4100_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: EM4100_WORDS}, max_ticks=100_000)
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else EM4100_WORDS * 2) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+SIRC_WORDS = [0xFFF, 0xFF, 0x555, 0x00]     # two 20-bit frames: all ones; alternating, then zeros
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_sirc_protocol(dut, role):
     """The library Sony SIRC IR (emu/protocols/sirc.py), 20-bit frames at a unit of 100 cycles
     (SIRC's is 24000 at 40 MHz), as tx, rx and mon, against peers 2% slow: the start burst checked
@@ -1391,6 +1418,15 @@ async def test_sirc_protocol(dut, role):
     rep = model(img, role, (49, 50), host={Role.P0: SIRC_WORDS})
     et = rep.trace.engines[0]
     assert et.rx == ([] if role == Role.P0 else SIRC_WORDS) and et.tx_left == 0 and not et.events
+    await cosim(dut, rep, role)
+
+
+SBUS_WORDS = [0x7FF, 0x0F, 0x2AA, 0x0C]          # two frames: channel 1, then the flags
+SBUS_RX = [0x7FF, 0x8000 | 0x0F, 0x2AA, 0x8000 | 0x0C]   # channel 1, then STATUS with the flags
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P0, Role.P1, Role.MON]))
 async def test_sbus_protocol(dut, role):
     """The library Futaba S.BUS (emu/protocols/sbus.py) at a bit of 120 cycles (S.BUS's 100000 baud
     is 400 at 40 MHz), as tx, rx and mon, against peers 2% slow: two 25-byte frames on an inverted

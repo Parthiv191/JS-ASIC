@@ -388,6 +388,8 @@ def test_midi():
     assert len(got) == len(order), got
     for text, m in zip(got, order):
         assert re.fullmatch(_midi_text(m), text), (text, [hex(b) for b in m])
+
+
 # ---------------------------------------------------------------- SPI NOR flash
 def test_spiflash():
     """A W25Q80DV's commands at 1 MHz (mode 0), decoded by the spi decoder and the spiflash decoder
@@ -414,6 +416,8 @@ def test_spiflash():
         ["No write operation in progress."] * 2 + ["Write operation in progress."] * 2
         + ["No write operation in progress."] * 2)
     assert decode(t, dec, "spiflash=warnings") == ["Warning: WREN might be missing"]
+
+
 # ---------------------------------------------------------------- quadrature encoder
 @pytest.mark.parametrize("idle", [0, 1])
 def test_quadrature(idle):
@@ -458,6 +462,8 @@ def test_quadrature(idle):
     # "100 µs, 10.0 kHz": the frequency alone, as the µ's bytes depend on sigrok-cli's output code page
     assert all(g.startswith("100 ") and g.endswith("s, 10.0 kHz") for i, g in enumerate(gaps) if i not in lasts), gaps
     assert all(g.endswith(" Hz") and g.startswith("1.04 ms") for i, g in enumerate(gaps) if i in lasts), gaps
+
+
 # ---------------------------------------------------------------- RC servo PWM
 def test_servo():
     """At a servo's own timing (40 cycles a µs, the default 18.5 ms gap): pulses of 1000, 2000 and
@@ -517,6 +523,8 @@ def test_em4100_active_high():
     assert decode(t, dec, "em4100=tag") == ["Tag: 123456789A"]
     want = em4100_fields(*ids[1]) + em4100_fields(*ids[2], trailer=False)
     assert decode(t, dec, EM4100_FIELDS)[-len(want):] == want
+
+
 # ---------------------------------------------------------------- Sony SIRC IR
 @pytest.mark.parametrize("bits", [12, 15, 20])
 def test_sirc(bits):
@@ -528,6 +536,8 @@ def test_sirc(bits):
     got = decode(t, ["ir_sirc:ir=ir"], "ir_sirc=command:address:extended:warning")
     want = [f"Command: 0x{ws[0] & 0x7F:02X}", f"Address: 0x{ws[0] >> 7:02X}"]
     assert got == want + ([f"Extended: 0x{ws[1]:02X}"] if bits == 20 else [])
+
+
 # ---------------------------------------------------------------- Futaba S.BUS
 def test_sbus():
     """At S.BUS's 100000 baud (400 cycles a bit), inverted 8E2, two frames of all 16 channels from

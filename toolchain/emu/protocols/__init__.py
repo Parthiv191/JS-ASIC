@@ -48,41 +48,11 @@ def run_roles(desc: Description, perm, payload: dict[str, list[int]], clocks=Non
     return s.run(max_ticks)
 
 
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, midi  # noqa: E402  (registers after the helpers it uses)
+from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, midi, spiflash, quadrature, servo, em4100, sirc, sbus  # noqa: E402  (registers after the helpers it uses)
 
 PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
                                                            dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, midi.SPEC)}
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, spiflash  # noqa: E402  (registers after the helpers it uses)
-
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, spiflash.SPEC)}
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, quadrature  # noqa: E402  (registers after the helpers it uses)
-
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, quadrature.SPEC)}
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, servo  # noqa: E402  (registers after the helpers it uses)
-
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, servo.SPEC)}
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, em4100  # noqa: E402  (registers after the helpers it uses)
-
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, em4100.SPEC)}
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, sirc  # noqa: E402  (registers after the helpers it uses)
-
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, sirc.SPEC)}
-from . import cec, dali, dmx512, hd44780, i2c, i2c_reg, i2s, j1850, jtag, lin, mdio, microwire, nec, onewire, ps2, rc5, spdif, spi, swd, uart, wiegand, ws2812, sbus  # noqa: E402  (registers after the helpers it uses)
-
-PROTOCOLS: dict[str, ProtocolSpec] = {p.name: p for p in (uart.SPEC, spi.SPEC, i2c.SPEC, i2c_reg.SPEC, ps2.SPEC, onewire.SPEC,
-                                                           dmx512.SPEC, lin.SPEC, jtag.SPEC, mdio.SPEC, ws2812.SPEC, hd44780.SPEC,
-                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, sbus.SPEC)}
+                                                           wiegand.SPEC, nec.SPEC, rc5.SPEC, swd.SPEC, microwire.SPEC, dali.SPEC, i2s.SPEC, cec.SPEC, j1850.SPEC, spdif.SPEC, midi.SPEC, spiflash.SPEC, quadrature.SPEC, servo.SPEC, em4100.SPEC, sirc.SPEC, sbus.SPEC)}
 
 
 def get(name: str) -> ProtocolSpec:
