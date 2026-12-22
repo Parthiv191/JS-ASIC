@@ -20,14 +20,16 @@ from chip import (E_NOW, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, eve
 from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Owner, Role, Src, li
 from test_bus import BUS_AB, BUS_CONFIRM, BUS_KIND
 from test_capture import T_BUS, cap_read, cap_start
-from test_timed import ABORT, EDGE, LEVEL, cond, hold, wire_from, xfer
+from test_timed import ABORT, EDGE, LEVEL, OVERRUN, cond, hold, wire_from, xfer
 
-ON = os.environ.get("CODEC") == "1" and not GL
+BUILT = os.environ.get("CODEC") == "1"
+ON = BUILT and not GL                           # gate level: test_accept_codec.py covers the lanes there
 if ON:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import cosim
-    from emu.cosim import replay
+    from emu.cosim import Kind, replay
     from emu.image import BusCfg, Image, LaneCfg, LineCfg, Profile
+    from emu.isa import TX_DEPTH
     from emu.model.system import EngineSpec, Glitch
 
 D, D2, X, E, E2 = range(5)                      # lines: two data lines with a complement each, and X
@@ -461,13 +463,13 @@ async def test_run_resets_every_lane(dut, role):
 
 
 @cocotb.test(skip=not ON)
-@cocotb.parametrize(why=["abort", "bus"], role=ROLES)
+@cocotb.parametrize(why=["abort", "bus", "bus_stuff_due"], role=ROLES)
 async def test_exits_reset_every_lane(dut, why, role):
     """A fatal abort (a followed HOLD on X reads the wrong level) and a bus exit (X, a SELECT bus,
-    rises during an XFER with ABORT) put the lane back to idle, with no run: D, idle 0, was at 1 for
-    four slots or more. Both leave tb at the cycle they happen in (§4.1), so abort_pc's XFER is one
-    GAP after it."""
-    xo = Owner.P1 if role == Role.P0 else Owner.P0      # the engine follows X
+    rises during an XFER with ABORT) put the lane back to idle, with no run and no stuff due: D, idle
+    0, was at 1 for four slots or more, or for the seven that make a stuff due. Both leave tb at the
+    cycle they happen in (§4.1), so abort_pc's XFER is one GAP after it."""
+    xo, bus = Owner.P1 if role == Role.P0 else Owner.P0, why != "abort"      # the engine follows X
     lanes, idle = {0: Lane(D, D2, **USB)}, {D: 0, D2: 1, X: 0}
     first, last = 0b1110, 0b0111                        # the bits sent before and after the exit
     prog = [hold(D, 0, Owner.P0, IDLE_T), li(1, first), xfer(4, 0, Owner.P0, Src.R1, Dst.R2, BIT)]
@@ -476,19 +478,19 @@ async def test_exits_reset_every_lane(dut, why, role):
         t_exit = LEAD + 4 * P + NOM[GAP] // 2 + EDGE_LAT
     else:                                               # X rises on the wire in x_up: seen 2 later, confirmed
         prog.append(xfer(16, 0, Owner.P0, Src.ONES, Dst.R4, BIT, F_ABORT))   # 1 after that, the exit a cycle on
-        x_up = LEAD + 5 * P + P // 2                    # after the fifth and sixth slot at 1
+        x_up = LEAD + (6 if why == "bus_stuff_due" else 5) * P + 14    # the exit is before the next slot
         t_exit = x_up + 4
     prog += [HALT]
     pc = len(prog)
-    prog += [hold(X, int(why == "bus"), xo, GAP), li(1, last), xfer(4, 0, Owner.P0, Src.R1, Dst.R3, BIT), HALT]
+    prog += [hold(X, int(bus), xo, GAP), li(1, last), xfer(4, 0, Owner.P0, Src.R1, Dst.R3, BIT), HALT]
     d = [(LEAD, 1)]                                     # the 0: J to K. The 1s after it keep K
     t0 = t_exit + NOM[GAP]
     d += [(t0 + k * P, v) for k, v in enumerate(Code(lanes[0], idle[D]).encode(wire_bits(last, 4)))]
 
     host, bench = await start(dut, prog, role, table(idle, [X] if role == Role.P0 else ()), lanes, pins(idle), pc,
-                              (BusKind.SELECT if why == "bus" else BusKind.NONE, X, 0, 1))
-    changes = {t + 1 for t, _ in d} | ({x_up} if why == "bus" else set())
-    bench.at.update({t: pins({D: wire_from(d, t, 0), D2: 1 - wire_from(d, t, 0), X: int(why == "bus" and t >= x_up)})
+                              (BusKind.SELECT if bus else BusKind.NONE, X, 0, 1))
+    changes = {t + 1 for t, _ in d} | ({x_up} if bus else set())
+    bench.at.update({t: pins({D: wire_from(d, t, 0), D2: 1 - wire_from(d, t, 0), X: int(bus and t >= x_up)})
                      for t in changes})
     await wait_halted(host)
     assert await eng_read(host, E_VIOL, 2) == (1 << LEVEL | 1 << ABORT if why == "abort" else 0)
@@ -504,8 +506,7 @@ async def test_exits_reset_every_lane(dut, why, role):
 def random_image(rng):
     """Steps of every kind on two CODEC lines and their complements, not always sensible ones: the
     model says what each engine makes of them. Lanes 0 and 2 share a data line, and D and D2 may be an
-    SE0 bus. It leaves out what
-    isa doesn't settle: two data2 lines for one data line, and stuff_n 1."""
+    SE0 bus. It leaves out what isa doesn't settle: two data2 lines for one data line, and stuff_n 1."""
     owner = {D: Owner(rng.randrange(2)), E: Owner(rng.randrange(2)), X: Owner(rng.randrange(2))}
     owner |= {D2: owner[D], E2: owner[E]}
     lines = [LineCfg(f"l{i}", "pp", owner.get(i, Owner.P0), rng.randrange(2), pin=pin)
@@ -533,10 +534,11 @@ def random_image(rng):
             ln = rng.choice([X, X, D, E])
             return [cond(rng.choice([CondKind.RISE, CondKind.FALL]), ln, owner[ln], prof["idle"], flags=flag)]
         i, n = rng.randrange(4), rng.choice([1, 2, 5, 8, 8, 11, 16, 16])
-        src = rng.choice([Src.R1, Src.R1, Src.R1, Src.ZERO, Src.ONES])
+        src = rng.choice([Src.R1, Src.R1, Src.R1, Src.ZERO, Src.ONES, Src.FIFO])
+        dst = rng.choice([Dst.FIFO] + [Dst(8 + r) for r in range(2, 8)])
         flag |= rng.choice([0, F_CHK, F_RESYNC, F_CHK | F_RESYNC]) | (F_MSB if rng.random() < 0.3 else 0)
         pr = prof[rng.choice(["bit"] * 4 + ["tight"])]
-        send = xfer(n, i, owner[lanes[i].data], src, Dst(8 + rng.randrange(2, 8)), pr, flag)
+        send = xfer(n, i, owner[lanes[i].data], src, dst, pr, flag)
         return [li(1, runs(rng, n)), send] if src == Src.R1 else [send]
 
     first = [hold(D, lines[D].idle, owner[D], prof["idle"])]
@@ -559,7 +561,12 @@ def random_replay(seed):
         for _ in range(rng.randrange(3)):
             start, length = rng.randrange(20, 1500), rng.choice([1, 2, 4, 5, 30, 60])
             glitches += [Glitch(D, start, length, 0), Glitch(D2, start, length, 0)]
-    return replay(specs, 0, glitches=glitches), role
+    return replay(specs, 0, glitches=glitches, tx=host_words(rng, len(specs))), role
+
+
+def host_words(rng, engines):
+    """A full TX FIFO each, so no owner waits for a word."""
+    return {i: [runs(rng, 16) for _ in range(TX_DEPTH)] for i in range(engines)}
 
 
 @cocotb.test(skip=not ON)
@@ -567,6 +574,31 @@ def random_replay(seed):
 async def test_against_the_model(dut, seed):
     rep, role = random_replay(seed)
     await cosim(dut, rep, role)
+
+
+@cocotb.test(skip=not ON)
+async def test_late_slots(dut):
+    """An owner that starts late sends a slot a cycle until it has caught up, and every late slot
+    overruns, a stuffed one by a single cycle too: ISSUE covers slot 0 alone (isa §4.1). Sixteen 0s
+    with stuff_n 2 are 24 slots of 2 cycles, the last one a stuff. Slot 0 is 24 cycles late, the last
+    one 1."""
+    img = Image("late", ("a", "b"), words([hold(D, 1, Owner.P0, 1)] + [li(1, 0)] * 11 +
+                                          [xfer(16, 0, Owner.P0, Src.ZERO, Dst.R2, 1), HALT]),
+                [Profile("prof0", 0, 0, 0), Profile("bit", 2, 2, 2)],
+                [LineCfg(f"l{i}", "pp", Owner.P0, 1, pin=i) for i in range(8)], [LaneCfg(D, stuff_n=2)])
+    rep = replay([EngineSpec(img, Role.P0)], 0)
+    assert [p.now for p in rep.expected if p.kind == Kind.EVT and p.fields == (OVERRUN,)] == list(range(26, 50))
+    await cosim(dut, rep, Role.P0)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(seed=range(4))
+async def test_both_engines(dut, seed):
+    """Both of the chip's engines, P0 and P1, on one program, seeing only each other (LOOPBACK)."""
+    rng = random.Random(1000 + seed)
+    img = random_image(rng)
+    specs = [EngineSpec(img, Role.P0), EngineSpec(img, Role.P1, phase=1, engine=1)]
+    await cosim(dut, replay(specs, 0, engine1=1, tx=host_words(rng, 2)), Role.P0, loopback=True)
 
 
 # ---------------------------------------------------------------- SE0 (isa §4.7)
@@ -690,7 +722,7 @@ async def test_usb_packet(dut, role):
 
 # ---------------------------------------------------------------- without the lanes
 
-@cocotb.test(skip=ON)
+@cocotb.test(skip=BUILT)
 async def test_lanes_off(dut):
     """Without the CODEC lanes their LANE bits do nothing: the lane is a plain one, data2 stays idle."""
     s = Script({1: Lane(D)}, {D: 0, D2: 1})
@@ -700,7 +732,7 @@ async def test_lanes_off(dut):
     await play(dut, s, Role.P0)
 
 
-@cocotb.test(skip=ON)
+@cocotb.test(skip=BUILT)
 @cocotb.parametrize(role=ROLES)
 async def test_se0_off(dut, role):
     """Without the lanes an SE0 bus runs no detector: no flag, no exit, no BUS record."""

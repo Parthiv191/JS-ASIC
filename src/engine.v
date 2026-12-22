@@ -28,7 +28,7 @@
 // The tr_* signals are the RTL trace port (architecture §5): simulation only,
 // nothing loads them, so synthesis removes them.
 module engine #(
-    parameter CODEC = 0,              // 1: built with the CODEC lanes (isa §4.10); 0: their LANE bits do nothing
+    parameter CODEC = 0,              // 1: built with the CODEC lanes (isa §4.10) and the SE0 detector (§4.7)
     parameter E  = 0,                 // engine index: own cycles are ph == E
     parameter FZ = 0                  // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
 ) (
@@ -561,7 +561,7 @@ module engine #(
     reg  [2:0] rn [0:3];
     reg  [1:0] s_li;
     reg        s_d2, st_q, due, tail;
-    wire [1:0] li = sel ? pf_li : s_li;
+    wire [1:0] lane_i = sel ? pf_li : s_li;
     // per lane: d2_comp (a CODEC lane has no clock), the data line's idle level, and whether the
     // HOLD starting now (h_st) or last cycle (h_q) is on the data line
     reg  [3:0] d2c, idle, h_st, h_q;
@@ -576,14 +576,14 @@ module engine #(
     reg        nrzi;
     reg  [2:0] stuff_n;
     always @*
-      case (li)
+      case (lane_i)
         2'd0: {stuff_n, nrzi} = {lane_cfg[22:20], lane_cfg[14]};
         2'd1: {stuff_n, nrzi} = {lane_cfg[46:44], lane_cfg[38]};
         2'd2: {stuff_n, nrzi} = {lane_cfg[70:68], lane_cfg[62]};
         default: {stuff_n, nrzi} = {lane_cfg[94:92], lane_cfg[86]};
       endcase
-    wire       l    = lv[li];
-    wire [2:0] rn_1 = rn[li] + 3'd1;
+    wire       l    = lv[lane_i];
+    wire [2:0] rn_1 = rn[lane_i] + 3'd1;
     // NRZI: a 1 keeps the level, a 0 changes it, so level and bit map to each other alike. In a
     // slot where a stuff error is a data bit, the level is l: a 1 with NRZI, else the level
     wire       x    = c_do ? cd_b : inp;
@@ -618,7 +618,7 @@ module engine #(
         for (j = 0; j < 4; j = j + 1)
           if (s0 || abort_pend || (st_q && s_kind == K_COND)) begin lv[j] <= idle[j]; rn[j] <= 3'd0; end
           else if (st_q && s_kind == K_HOLD && h_q[j])        begin lv[j] <= s_level; rn[j] <= 3'd0; end
-          else if (cd_slot && li == j) begin
+          else if (cd_slot && lane_i == j[1:0]) begin
             lv[j] <= c_do ? cd_lvl : inp;
             rn[j] <= (due | ~same) ? 3'd1 : rn_1;
           end
