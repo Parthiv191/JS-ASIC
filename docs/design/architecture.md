@@ -184,7 +184,10 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
   12-14). The resume's refetch takes one fetch slot, so the engine runs on exactly 2 cycles later
   than without the pause (NOW at a later HALT shows it). A host that changes a CODEC lane's fields
   (`isa.md` §4.10) while halted leaves its line state (`lv`, `r`) as it was: the program should run
-  a COND, or a HOLD on that data line, before the lane's next XFER (devOps, 12-22).
+  a COND, or a HOLD on that data line, before the lane's next XFER (devOps, 12-22). DBG_HALT is
+  one register for both engines, so a host's write to it can release a breakpoint stop that landed
+  since the host last read it. While halted, PC reads the last instruction that started, not the
+  one the engine stopped before.
 - Always readable: PC, VIOL, EVT, the first violation's PC and kind, registers (through the
   REG window), `tb`, `now`.
 - SCRATCH, TESTMODE, LOOPBACK, GPIO override.
@@ -193,7 +196,9 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
 **Plus:**
 - **DBG_STEP** runs one instruction. A blocking step may never return; SOFT_RESET recovers. A step
   costs 2 engine cycles more than a free run, so a stepped timed step may log OVERRUN, and NOW,
-  `tb` and MEAS may differ from a free run.
+  `tb` and MEAS may differ from a free run. A register may differ too: an owned XFER on an
+  open-drain line that starts past its sample point reads the line before its own drive lands, and
+  a pending let-go can release between two XFERs.
 - **BREAK_PC** halts before running the instruction at that PC. It compares against the
   registered fetched PC. A break sets the engine's DBG_HALT bit, and clearing the bit resumes; a
   resume runs at least one instruction, so it passes a breakpoint on the PC it resumes at. RUN
@@ -203,6 +208,9 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
   through its prefetch register. It changes neither the PC nor the prefetch, and needs no SRAM.
   Any other instruction (a timed step, a branch, HALT, a reserved code, RAW DELAY, a POP of an
   empty TX FIFO) does nothing and sets `host_err`, so the host can tell (decisions 12-22).
+  A clock edge made with DBG_EXEC releases no held open-drain data line (`isa.md` §4.3), not even
+  after the resume: run RAW REL on that line. On engine 0 an FZ op only writes rd := 0 (`fz.tok`
+  does nothing) and sets no `host_err`.
 
 **Bring-up order** (each layer checked on its own):
 1. TESTMODE: clock, reset, every pad.
