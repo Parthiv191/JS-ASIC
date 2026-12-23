@@ -12,7 +12,11 @@
 `default_nettype none
 
 module uart_txn_formal (input wire clk);
+`ifdef PIN5
+`include "image_pin5.vh"             // the UART line on pin 5: the engines' line-to-pin map
+`else
 `include "image.vh"
+`endif
 
   // ---- reset, phase, RUN as project.v makes them
   reg [9:0] cyc = 0;                 // cycles since the start, saturating
