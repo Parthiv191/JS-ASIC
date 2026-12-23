@@ -38,7 +38,7 @@ module bus_formal (
   wire [7:0] drv_low, drv_high, evt_unused;
   engine #(.E(0)) dut (
       .clk(clk), .rst_n(!init), .ph(ph), .run(run), .soft_reset(soft_reset), .dbg_halt(1'b0), .role(role),
-      .line_cfg(line_cfg), .lane_cfg(96'h0), .prof_idx(), .prof_sh(48'h0), .abort_pc(9'd0), .bus_cfg(bus_cfg),
+      .line_cfg(line_cfg), .lane_cfg(96'h0), .prof_idx(), .prof_sh(48'h0), .abort_pc(9'd0), .bus_cfg(bus_cfg), .crc_cfg(69'h0),
       .pin_in(pin_in), .fetch(), .fetch_addr(fetch_addr), .sram_dout(sram_dout),
       .drv_low(drv_low), .drv_high(drv_high), .reg_sel(3'd0), .reg_we(1'b0), .reg_wdata(16'h0),
       .reg_rdata(), .viol_clr(16'h0), .irq_clr(1'b0), .running(), .halted(), .viol(), .evt(),
