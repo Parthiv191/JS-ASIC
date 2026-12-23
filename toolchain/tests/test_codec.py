@@ -383,3 +383,123 @@ def test_r2_edge_knows_a_hold_drives_data2_on_a_d2_comp_lane():
     d.cond("fall", dm, owner="host", prof=d.profile("F", nom=4 * P, min=0, max=INF))
     d.halt()
     assert any(r == "R2-edge" and "dm may not be high" in m for r, m in diags(d))
+
+
+# ---- devOps's questions of 12-22 (decisions.md 12-22) -----------------------------------
+def stuff_err_desc(check):
+    """As test_a_stuff_error_logs_edge_0, with windows tight enough that a mid-slot edge is out."""
+    d = Description("err", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    lane = d.lane("U", dp, nrzi=True, stuff_n=7)
+    bit = d.profile("BIT", nom=P, min=P, max=P)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P, min=4 * P - 3, max=4 * P + 3))
+    d.li("r1", 0xFFFE)
+    d.xfer(16, lane, owner="host", prof=bit, src="r1", dst="r2", check=check)
+    d.halt()
+    return compile_desc(d)
+
+
+def test_a_chk_edge_and_a_stuff_error_in_one_cycle_log_one_edge():
+    """A pulse whose second edge the follower sees in the cycle of the stuff slot's sample, where
+    the level shows no stuff: the CHK edge and the stuff error come in one cycle, and the chip's
+    event register has one EDGE bit for it, so the model logs one EDGE, not two."""
+    from dataclasses import replace
+    from emu.model.engine import EDGE_LAT
+    img = stuff_err_desc(True)
+    raw = replace(img, lanes=[replace(img.lanes[0], stuff_n=0)])   # the host doesn't stuff
+    clean = System([EngineSpec(raw, Role.P0), EngineSpec(img, Role.MON)]).run(5000)
+    at = [s.cycle for s in clean.engines[1].samples][8]            # the HOLD's, then slots 0..7
+    assert [(e.kind, e.cycle) for e in clean.engines[1].events][0] == ("EDGE", at)
+    lv = clean.engines[0].drives[at][0]
+    g = Glitch(0, at - EDGE_LAT - 2, 3, 1 - lv)                      # its second edge seen at `at`
+    t = System([EngineSpec(raw, Role.P0), EngineSpec(img, Role.MON)], glitches=[g]).run(5000)
+    at_sample = [(e.kind, e.measured) for e in t.engines[1].events if e.cycle == at]
+    assert len(at_sample) == 1 and at_sample[0][0] == "EDGE", t.engines[1].events
+    assert at_sample[0][1] != 0                     # the CHK edge's (its measured time), logged first
+
+
+def test_stuff_n_1_is_off_as_on_the_chip():
+    """The compiler rejects stuff_n 1 (S-lane); an image that has it anyway runs as stuff_n 0, as
+    the chip does: no stuffed slots."""
+    from dataclasses import replace
+    img = stuff_err_desc(False)
+    runs = []
+    for n in (1, 0):
+        im = replace(img, lanes=[replace(img.lanes[0], stuff_n=n)])
+        t = System([EngineSpec(im, Role.P0), EngineSpec(im, Role.MON)]).run(5000)
+        runs.append((t.engines[0].drives, t.engines[1].regs[2], [e.kind for e in t.engines[1].events]))
+    assert runs[0] == runs[1] and runs[0][1] == 0xFFFE and runs[0][2] == []
+
+
+@pytest.mark.parametrize("codec", [False, True], ids=["plain", "codec"])
+def test_slot_0_window_is_the_accumulated_one_with_max_inf(codec):
+    """isa §4.3: boundary k's window is the accumulated one plus k·(min, max) of this step, so with
+    max = INF slot 0 is still bounded by the steps before (0·INF = 0, as the RTL takes it; the model
+    made it unbounded until 12-22). An owner whose HOLD runs 10 cycles long puts the XFER's first
+    edge 10 cycles past the follower's window (and before slot 0's sample): CHK logs EDGE."""
+    from dataclasses import replace
+    d = Description("w", parties=("a", "b"), tolerance_ppm=500)
+    x = d.line("x", owner="a", idle=0)
+    lane = d.lane("L", x, nrzi=True) if codec else d.lane("L", x)
+    d.hold(x, 0, owner="a", prof=d.profile("J", nom=100, min=96, max=104))
+    d.li("r1", 0x00 if codec else 0x01)          # slot 0 makes an edge (NRZI: a 0 toggles)
+    d.xfer(8, lane, owner="a", prof=d.profile("B", nom=P, min=P - 2, max=INF), src="r1", dst="r2", check=True)
+    d.halt()
+    img = compile_desc(d)
+    late = replace(img, profiles=[replace(p, nom=p.nom + 10, min=p.min + 10, max=p.max + 10) if p.name == "J" else p
+                                  for p in img.profiles])
+    on_time = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.MON)]).run(5000)
+    assert not on_time.engines[1].events
+    t = System([EngineSpec(late, Role.P0), EngineSpec(img, Role.MON)]).run(5000)
+    assert [e.kind for e in t.engines[1].events][:1] == ["EDGE"], t.engines[1].events
+
+
+def two_d2_lanes(same, xfers=True):
+    """Two d2_comp lanes on x. Without xfers only HOLDs on x run: the chip still drives one data2 then
+    (review 12-22: the rule first ran only at an XFER)."""
+    d = Description("l", parties=("a", "b"), tolerance_ppm=500)
+    x = d.line("x", owner="a", idle=0)
+    y = d.line("y", owner="a", idle=1)
+    z = d.line("z", owner="a", idle=1)
+    l1 = d.lane("L1", x, data2=y, nrzi=True, d2_comp=True)
+    l2 = d.lane("L2", x, data2=y if same else z, stuff_n=7, d2_comp=True)
+    d.hold(x, 0, owner="a", prof=d.profile("J", nom=100))
+    if xfers:
+        for la in (l1, l2):
+            d.xfer(8, la, owner="a", prof=d.profile("B" + la.name, nom=P, min=P - 2, max=P + 2))
+    else:
+        d.hold(x, 1, owner="a", prof=d.profile("K", nom=100))
+    d.halt()
+    return d
+
+
+@pytest.mark.parametrize("xfers", [True, False], ids=["xfers", "holds-only"])
+@pytest.mark.parametrize("same", [True, False])
+def test_d2_comp_lanes_on_one_data_line_name_one_data2(same, xfers):
+    """devOps, 12-22: during a HOLD on the data line the chip drives only the lowest such lane's
+    data2, the model every one's: so two d2_comp lanes on one data line must share their data2."""
+    bad = [m for rule, m in diags(two_d2_lanes(same, xfers), check_timing=False)
+           if rule == "S-lane" and "different data2" in m]
+    assert len(bad) == (0 if same else 1)
+
+
+def test_a_d2_comp_lane_without_data2_gets_one_error():
+    """It needs a data2 line; it isn't compared with itself as a lane naming another (review 12-22)."""
+    msgs = [m for rule, m in diags(lane_desc(d2_comp=True, data2=False), check_timing=False) if rule == "S-lane"]
+    assert any("needs a data2 line" in m for m in msgs) and not any("different data2" in m for m in msgs)
+
+
+@pytest.mark.parametrize("stuff_n", [0, 7])
+def test_abort_without_check_is_legal_on_a_stuffing_lane(stuff_n):
+    """S-flags asks CHK of an unclocked XFER with ABORT and no bus, as an out-of-window edge is
+    its only fatal failure; on a stuffing CODEC lane a stuff error is one too (isa §4.10)."""
+    d = Description("l", parties=("a", "b"), tolerance_ppm=500)
+    x = d.line("x", owner="a", idle=0)
+    lane = d.lane("L", x, nrzi=True, stuff_n=stuff_n)
+    d.abort_to("top")
+    d.label("top")
+    d.hold(x, 0, owner="a", prof=d.profile("J", nom=100))
+    d.xfer(8, lane, owner="a", prof=d.profile("B", nom=P, min=P - 2, max=P + 2), abort=True)
+    d.halt()
+    flagged = any(rule == "S-flags" for rule, _ in diags(d, check_timing=False))
+    assert flagged == (stuff_n == 0)

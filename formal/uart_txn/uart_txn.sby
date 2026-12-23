@@ -1,10 +1,11 @@
 # A UART transaction on three engines (plan D1); see uart_txn_formal.sv. Run from this folder:
-# python gen.py (writes image.vh), then sby -f uart_txn.sby. `bmc` and `bmc_e1` (receiver and MON on
-# engine index 1) must pass to the frame's end;
+# python gen.py (writes image.vh), then sby -f uart_txn.sby. `bmc`, `bmc_e1` (receiver and MON on
+# engine index 1) and `bmc_pin5` (the UART line on pin 5) must pass to the frame's end;
 # `reach` must FAIL (expect fail), its trace showing a whole frame received.
 [tasks]
 bmc
 bmc_e1
+bmc_pin5
 reach
 
 [options]
@@ -18,6 +19,7 @@ abc bmc3
 [script]
 bmc: read_verilog -sv -DFORMAL engine.v uart_txn_formal.sv
 bmc_e1: read_verilog -sv -DFORMAL -DRX_ON_E1 engine.v uart_txn_formal.sv
+bmc_pin5: read_verilog -sv -DFORMAL -DPIN5 engine.v uart_txn_formal.sv
 reach: read_verilog -sv -DFORMAL -DREACH engine.v uart_txn_formal.sv
 prep -top uart_txn_formal
 # abc reads an AIG (as fetch.sby): registers with no initial value take any, x bits are free
@@ -32,3 +34,4 @@ opt_clean
 ../../src/engine.v
 uart_txn_formal.sv
 image.vh
+image_pin5.vh
