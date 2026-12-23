@@ -34,6 +34,7 @@ module tt_um_prot_emu_SAP (
   parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
+  parameter [2:0] DEBUG = 0;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
 
   // ---- Reset: async assert, sync release (2 flops) ----
   // Every other flop resets through its own RESET_B pin.
@@ -203,6 +204,41 @@ module tt_um_prot_emu_SAP (
   wire [3:0]  e1_rx_count;
   wire [15:0] e1_rx_head, e1_rx_next;
 
+  // Plus debug (architecture §4, §5). BREAK_PC takes each byte as it comes: the low byte clears the
+  // enable and the high byte sets it, so a running engine never compares with half a new address.
+  wire [9:0] e0_brk, e1_brk;           // {enable, pc}
+  wire       e0_brk_hit, e1_brk_hit;
+  generate if (DEBUG[0]) begin : g_brk
+    reg [9:0] b0, b1;
+    always @(posedge clk or negedge rst_n_sync) begin
+      if (!rst_n_sync) begin
+        b0 <= 10'd0;
+        b1 <= 10'd0;
+      end else begin
+        if (ewr  && off == 8'h10) {b0[9], b0[7:0]} <= {1'b0, hwdata};
+        if (ewr  && off == 8'h11) b0[9:8] <= {hwdata[7], hwdata[0]};
+        if (ewr1 && off == 8'h10) {b1[9], b1[7:0]} <= {1'b0, hwdata};
+        if (ewr1 && off == 8'h11) b1[9:8] <= {hwdata[7], hwdata[0]};
+      end
+    end
+    assign e0_brk = b0;
+    assign e1_brk = b1;
+  end else begin : g_nobrk
+    assign e0_brk = 10'd0;
+    assign e1_brk = 10'd0;
+  end endgenerate
+  // DBG_STEP and DBG_EXEC act on an engine that is halted with its RUN bit 1; a write for any other sets
+  // host_err. A step of one halted by HALT or ILLEGAL leaves it where it is (the engine ignores it).
+  // DBG_EXEC's bytes collect in the SRAM port's word buffer (below), and the 4th runs the word, or sets
+  // host_err if it is one the engine doesn't take (exec_no).
+  wire [1:0] dbg_ok     = run_eff & {e1_halted, e0_halted};
+  wire [1:0] dbg_step   = {2{DEBUG[1] & gwr & (off == 8'h09)}} & hwdata[1:0];
+  wire [1:0] exec_wr    = {2{DEBUG[2] & (off[7:2] == 6'h08)}} & {ewr1, ewr};
+  wire       exec_lost  = |(exec_wr & ~dbg_ok);
+  wire [1:0]  dbg_exec, exec_no;
+  wire       dbg_refuse = exec_lost | (|(dbg_step & ~dbg_ok)) | (|exec_no);
+  wire [31:0] dbg_word;
+
   wire soft_reset0 = gwr & (off == 8'h05) & hwdata[0];
   wire soft_reset1 = gwr & (off == 8'h05) & hwdata[1];
   wire irq_clr0    = gwr & (off == 8'h06) & hwdata[0];
@@ -281,7 +317,7 @@ module tt_um_prot_emu_SAP (
       if (ph) run_eff <= run;   // the next cycle has ph = 0
       if (soft_reset0) begin run[0] <= 1'b0; run_eff[0] <= 1'b0; end
       if (soft_reset1) begin run[1] <= 1'b0; run_eff[1] <= 1'b0; end
-      if (refuse) host_err <= 1'b1;
+      if (refuse | dbg_refuse) host_err <= 1'b1;
       if (gwr) begin
         case (off)
           8'h02: scratch <= hwdata;
@@ -296,6 +332,8 @@ module tt_um_prot_emu_SAP (
           default: ;
         endcase
       end
+      if (e0_brk_hit) dbg_halt[0] <= 1'b1;   // a breakpoint wins over a DBG_HALT write in its cycle
+      if (e1_brk_hit) dbg_halt[1] <= 1'b1;
       // the shared tables (0x0400), written only while no engine runs
       if (hwr && in_table && !any_running) begin
         if (off < 8'h30) begin
@@ -393,8 +431,10 @@ module tt_um_prot_emu_SAP (
   wire [68:0] crc_cfg  = {crc_lsb, crc_sh, crc_mask, crc_xorout & crc_mask,
                           crc_lsb ? crc_rev(crc_init, crc_sh) : crc_init & crc_mask, crc_rev(crc_poly, crc_sh)};
 
-  engine #(.CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
+  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
+      .dbg_step(dbg_step[0]), .dbg_exec(dbg_exec[0]), .dbg_word(dbg_word), .exec_no(exec_no[0]),
+      .brk(e0_brk), .brk_hit(e0_brk_hit),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
@@ -414,8 +454,10 @@ module tt_um_prot_emu_SAP (
       .fz_armed(fz_armed), .fz_byte(fz_byte), .fz_res_v(fz_res_v), .fz_res(fz_res)
   );
 
-  engine #(.CODEC(CODEC), .E(1), .CRC(CRC)) u_eng1 (
+  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(1), .CRC(CRC)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
+      .dbg_step(dbg_step[1]), .dbg_exec(dbg_exec[1]), .dbg_word(dbg_word), .exec_no(exec_no[1]),
+      .brk(e1_brk), .brk_hit(e1_brk_hit),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
       .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
@@ -498,9 +540,9 @@ module tt_um_prot_emu_SAP (
     if (!rst_n_sync) begin
       wbuf  <= 24'h0;
       wmask <= 3'b000;
-    end else if (hframe_end || commit) begin
+    end else if (hframe_end || commit || exec_lost) begin
       wmask <= 3'b000;
-    end else if (mem_wr) begin
+    end else if (mem_wr | (|(exec_wr & dbg_ok))) begin
       case (lane)
         2'd0: begin wbuf[7:0]   <= hwdata; wmask <= 3'b001; end  // a new word
         2'd1: begin wbuf[15:8]  <= hwdata; wmask[1] <= 1'b1; end
@@ -511,6 +553,10 @@ module tt_um_prot_emu_SAP (
   end
 
   wire [31:0] mem_wdata = {hwdata, wbuf};
+  assign dbg_word = mem_wdata;
+  // a word runs only if its engine took all 4 bytes: a refused byte empties the buffer, which may still
+  // hold an earlier word of this frame
+  assign dbg_exec = exec_wr & dbg_ok & {2{(lane == 2'd3) & (&wmask)}};
   wire [31:0] col1_q, col2_q;
   wire        col2_lost;
 
@@ -564,6 +610,7 @@ module tt_um_prot_emu_SAP (
   wire [23:0] x_tb = x_now - (es ? e1_tb_age : e0_tb_age);   // TB = NOW - tb's age
   wire [2:0] x_tx_count = es ? e1_tx_count : e0_tx_count;
   wire [15:0] x_viol = es ? e1_viol : e0_viol;
+  wire [9:0] x_brk = es ? e1_brk : e0_brk;
 
   always @* begin
     e_val = 24'h0; e_byte = 2'd0; e_multi = 1'b0;
@@ -598,6 +645,9 @@ module tt_um_prot_emu_SAP (
       8'h18, 8'h1C:                                    e_byte = 2'd2;
       default:                                         e_byte = 2'd0;
     endcase
+    if (DEBUG[0] && off[7:1] == 7'h08) begin   // BREAK_PC
+      e_val = {8'h0, x_brk[9], 6'h0, x_brk[8:0]}; e_byte = {1'b0, off[0]}; e_multi = 1'b1;
+    end
   end
 
   // The multi-byte registers outside the engines: CAP_COUNT, CAP_LOST; LFSR_SEED, FINDINGS_COUNT,

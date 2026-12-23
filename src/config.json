@@ -128,7 +128,7 @@
   "//": "120 um: at 120 the engine's 40%-density placement took ~31K um2 of wire buffers. Slew and",
   "//": "cap still fail the flow in every corner (below); local run aBC: 0 of either.",
   "DESIGN_REPAIR_MAX_WIRE_LENGTH": 250,
-  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 250,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 220,
   "//": "capacitance repair margins 20/10 -> 50%: the SRAM's A_DOUT pins (limit 0.064 pF) came out up to 9% over after routing at 25% (#48);",
   "//": "-> 70% with two engines: A_DOUT feeds both prefetch registers, and at 50% two pins came out 11% and 19% over",
   "//": "after detailed routing (its wires ran 13% longer than global routing's estimate); 0 at 70% (local, 12-02)",

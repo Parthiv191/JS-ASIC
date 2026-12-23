@@ -360,6 +360,19 @@ the gate. Levers, in order, if it comes in over:
 4. Fewer readable registers.
 5. 2 lanes instead of 4 (this limits JTAG).
 
+**Plus debug, measured** (`DEBUG` in `project.v`, a bit per command, 0 by default). Synthesis and
+quick placement at the slow corner, 25 ns, not routed, with the CRC unit in. Three runs each, the same
+RTL with the tool's cell numbering shifted, because that alone moves the slack by up to 1 ns:
+
+| Build | Cells without the macros, µm² | Over `DEBUG` = 0 | Flops | Worst slack, ns |
+|---|---|---|---|---|
+| `DEBUG` = 0 | 454.1–454.8K | | 3475 | +4.3 to +5.2 |
+| all three (7) | 458.9–459.5K | +4.0 to +5.4K (1%) | +30 | +3.5 to +3.7 |
+
+All three cost 0.5 to 1.7 ns of slack. Each command alone, measured before the CRC unit came in and
+before DBG_EXEC reported what it refuses (2 more flops): BREAK_PC +2.3 to +3.3K, DBG_STEP +0.6 to
++1.0K, DBG_EXEC +1.5 to +2.7K.
+
 ## 10. Open
 
 | Item | Decide by |

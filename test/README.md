@@ -19,6 +19,7 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test_crc.py` | the CRC unit (isa §4.4), and CRC as ILLEGAL without it (`make CUT=crc`) |
 | `test_accept_crc.py` | the CRC unit again, written from the spec before its author saw the hardware or the model (`accept_ref.py`: the references, and which statement each test asks) |
 | `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
+| `test_debug.py` | the Plus debug commands (architecture §5), in a build with them (`make DBG=7`); in every build, that the ones left out do nothing |
 | `test_chaos.py` | random host activity during a run |
 | `test_inv.py` | runs last: fails if any `tb.v` invariant fired |
 

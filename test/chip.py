@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   
 from emu.isa import Instr, Op, encode  # noqa: E402
 
 GL = os.environ.get("GATES") == "yes"   # a gate-level run (make GATES=yes)
+DBG = int(os.environ.get("DBG") or "0")  # the Plus debug commands in this build (make DBG=<bits>)
 
 SCK, MOSI, CS_N = 1 << 0, 1 << 1, 1 << 2
 TM_DIR, TM_STRAP = 1 << 6, 1 << 7
