@@ -7,6 +7,7 @@ from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.isa import INF, Role
 from emu.model.system import EngineSpec, Glitch, System
+from emu.protocols import slack
 
 from descs import diags
 
@@ -503,3 +504,83 @@ def test_abort_without_check_is_legal_on_a_stuffing_lane(stuff_n):
     d.halt()
     flagged = any(rule == "S-flags" for rule, _ in diags(d, check_timing=False))
     assert flagged == (stuff_n == 0)
+
+
+# ---- the T1 credit (isa §4.10) -----------------------------------------------------------------
+def credit_desc(resync=True, stuff_n=7, n=16, k=6, P=28, ppm=20000, check=True, tight=False):
+    """k n-bit XFERs on an NRZI lane after a K, at 2%: 6 × 16 slots is about 3000 cycles from the
+    anchor, past what P//2 holds at 2% (drift 61 > 14) unless RESYNC re-anchors."""
+    d = Description("credit", parties=("host", "dev"), tolerance_ppm=ppm)
+    dp = d.line("dp", owner="host", idle=0)
+    lane = d.lane("U", dp, nrzi=True, stuff_n=stuff_n)
+    s = 0 if tight else slack(P, ppm)
+    bit = d.profile("BIT", nom=P, min=P - s, max=P + s)
+    d.hold(dp, 1, owner="host", prof=bit)
+    for i in range(k):
+        d.xfer(n, lane, owner="host", prof=bit, src="ones", dst="r2", check=check, resync=resync)
+    d.halt()
+    return d
+
+
+def t1(d):
+    return [m for r, m in diags(d) if r == "T1-sample"]
+
+
+def test_t1_credit_takes_resync_on_a_stuffing_lane():
+    """With RESYNC on a stuffing lane no slot's sample lies more than stuff_n + 1 slots from an edge
+    (isa §4.10), so a long run of XFERs compiles at 2%; without RESYNC, or without stuffing (no
+    edge is due), the samples are counted from the K and it doesn't."""
+    assert t1(credit_desc()) == []
+    assert t1(credit_desc(resync=False))
+    assert t1(credit_desc(stuff_n=0))
+
+
+def test_t1_credit_needs_windows_that_take_the_edges():
+    """A follower re-anchors only on an edge inside its window (isa §4.3), CHK or not. With the
+    default profile (min = max = nom) the edges drift out of the windows at 2%, so the samples
+    are counted from the K: T1-sample fails, with or without CHK. Slack windows without CHK get
+    the credit. (Review, 12-23: the credit was taken without the windows, and the model then
+    mis-read such a program silently, 0xFFFF as 0xFFFB.)"""
+    assert t1(credit_desc(check=False, tight=True))
+    assert t1(credit_desc(check=False)) == []
+
+
+def test_t1_credit_needs_more_bits_than_stuff_n_to_carry_on():
+    """A step leaves the closer anchor only with n > stuff_n (isa §4.10): 7-bit XFERs on a lane with
+    stuff_n 7 may make no edge (seven 1s from a fresh run need no stuff), so a chain of them is
+    counted from the K, and fails; 8-bit ones carry the credit."""
+    assert t1(credit_desc(n=7, k=14))
+    assert t1(credit_desc(n=8, k=14)) == []
+
+
+def test_t1_credit_counts_the_first_slots_from_where_the_step_starts():
+    """Slots below stuff_n get no credit (after a reset, slot 0 can match the idle level with no
+    edge before it), so they are checked from the sampling anchor the step starts with: a long
+    HOLD before the XFERs, unanchored by any edge, fails at the XFER's 7th slot, not at the HOLD."""
+    def build(lead):
+        d = Description("credit", parties=("host", "dev"), tolerance_ppm=20000)
+        dp = d.line("dp", owner="host", idle=0)
+        lane = d.lane("U", dp, nrzi=True, stuff_n=7)
+        bit = d.profile("BIT", nom=28, min=26, max=30)
+        sl = slack(lead, 20000)    # windows that take the edges, so RESYNC re-anchors (credit needs it)
+        d.hold(dp, 1, owner="host", prof=d.profile("LEAD", nom=lead, min=lead - sl, max=lead + sl))
+        d.xfer(16, lane, owner="host", prof=bit, src="ones", dst="r2", resync=True)
+        d.halt()
+        return d
+    # the 7th slot's sample, at lead + 7·28, needs drift + 3 < 14 at 2%: lead + 196 <= 500
+    assert t1(build(304)) == [] and t1(build(306))
+    assert "anchor distance 306" in t1(build(306))[0]
+
+
+@pytest.mark.parametrize("phase", range(4))
+@pytest.mark.parametrize("fast", [True, False], ids=["host-fast", "host-slow"])
+def test_t1_credit_holds_on_the_model(fast, phase):
+    """Rule cross-check: the credit_desc the compiler takes, 2% apart, at each sub-cycle phase, with
+    ones only (a stuff every 7 slots, the longest gap between edges): no events, every word read."""
+    from descs import BASE, SLOW
+    img = compile_desc(credit_desc())
+    a, b = (BASE, SLOW) if fast else (SLOW, BASE)
+    t = System([EngineSpec(img, Role.P0, clock=a), EngineSpec(img, Role.P1, clock=b, phase=phase),
+                EngineSpec(img, Role.MON, clock=b, phase=phase)]).run(20_000)
+    for e in t.engines[1:]:
+        assert not e.events and e.regs[2] == 0xFFFF, (e.role, e.events)

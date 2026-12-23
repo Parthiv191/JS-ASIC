@@ -576,3 +576,20 @@ def test_sbus():
     assert decode(t, dec, "sbus_futaba=header:proportional:digital:framelost:failsafe:footer") == want
     assert not decode(t, dec, "sbus_futaba=warning")
     assert not decode(t, dec, "uart=rx-warnings:rx-parity-err")
+# ---------------------------------------------------------------- USB low speed
+def test_usb_ls():
+    """Three DATA packets at 27 cycles a bit (1.48 Mb/s at 40 MHz; sigrok's low-speed decoder
+    takes 1.5 Mb/s and resyncs on edges): every SYNC, PID, data byte and CRC16 as sent, the CRC16
+    sigrok computes matching the one the CRC unit sent, and no signalling error. The bytes are
+    heavy in 1s, so stuffed bits come mid-byte, across XFERs and after a byte's last bit."""
+    from emu.protocols.usb_ls import crc16, words
+    packets = [(0xC3, [0xFF, 0x7F, 0xFE, 0x12]), (0x4B, [0x80, 0xDF, 0xFF, 0xFC]), (0xC3, [0x00, 0x01, 0xAA, 0x3F])]
+    t = run("usb_ls", {"host": [w for pid, data in packets for w in words(pid, data)]}, bit_cycles=27)
+    sig = "usb_signalling:dp=dp:dm=dm:signalling=low-speed"
+    want = []
+    for pid, data in packets:
+        want += ["SYNC: 00000001", "PID: " + {0xC3: "DATA0", 0x4B: "DATA1"}[pid]]
+        want += [f"Databyte: {b:02X}" for b in data] + [f"CRC16: 0x{crc16(data):04X}"]
+    assert decode(t, [sig, "usb_packet"], "usb_packet=sync-ok:sync-err:pid:data:crc16-ok:crc16-err") == want
+    assert decode(t, [sig], "usb_signalling=error") == []
+    assert decode(t, [sig], "usb_signalling=eop") == ["EOP"] * len(packets)

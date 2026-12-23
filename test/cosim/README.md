@@ -285,6 +285,7 @@ COSIM_SLOW=1 COCOTB_TEST_FILTER=test_time_clamp make WAVES=0   # the clamp test,
 COSIM_SEED_BASE=100000 COCOTB_TEST_FILTER=test_random make WAVES=0   # new random programs: the base is added to every first seed
 COSIM_B2B=16 COCOTB_TEST_FILTER=test_back_to_back make WAVES=0       # more back-to-back triples (default 4)
 make GATES=yes PDK_ROOT=<pdk> GL_NETLIST=<netlist.v>            # gate level (default: ../gate_level_netlist.v)
+make CODEC=1 COCOTB_TEST_MODULES=test_cosim_codec WAVES=0          # the CODEC lanes (isa §4.10), on a build with them
 cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages directed,protocols --json out.json   # RTL mutants
 ```
 
@@ -292,6 +293,12 @@ cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages dire
   in stages (directed, protocols, library, fz, both: the whole module between them; a toolchain
   test keeps every co-sim test in exactly one), stopping at the first that fails. A new test
   belongs in the stage its name matches; `test_the_cosim_stages_split_the_cosim_module` says which.
+  `test_cosim_codec.py`'s tests are the `codec` stage, which builds with `CODEC=1`.
+
+- `CODEC=1` builds the RTL with the CODEC lanes (`../codec_on.v`, as `test/Makefile`) in its own
+  `sim_build/rtl-codec` and sets `COSIM_CODEC=1`; the harness checks the chip's `CODEC` matches.
+  `test_cosim_codec.py` runs only then (verification.md §1's CODEC plan); `test_cosim.py` runs on
+  either build. There is no CODEC netlist yet, so `GATES=yes CODEC=1` stops with an error.
 
 - The Makefile builds devOps's `PROJECT_SOURCES`, read from `../Makefile` so co-sim builds what
   the RTL tests build, plus the SRAM models in `../sram/` and `../tb.v`, with `TOPLEVEL = tb`.
