@@ -313,6 +313,7 @@ on `uio`, which makes a self-contained bring-up rig.
 | Buffer nets > 120 µm (`DESIGN_REPAIR_MAX_WIRE_LENGTH`) | run 41980432163 |
 | No flop memories > ~32 words | the flop-memory trial: 128 words ≈ 200K µm², hitting the 2 h CI limit |
 | RTL timing rules: 24-bit age counters (one compare per check); registered window thresholds; no multipliers; the abort decision registered; CRC 8 bits/cycle; a pipelined host read mux; a register at every block boundary. Estimated worst path: COND do `max(now, tb + nom)` ≈ 11–14 ns. | the Nov 5 hardware review |
+| CODEC lanes and SE0 (isa §4.10, §4.7; `CODEC` in `src/project.v`, off): "a stuff is due" is one flop, set by the slot before it, so whether a slot runs and whether it is late never wait for the lane lookup | placed estimates at 40 MHz: +70 flops, +9K µm² (+2 % of cell area); worst slack 2.3–5.2 ns (mean 3.9) in 7 builds with them, 3.5–4.8 ns (mean 4.1) in 4 without. The worst paths run from an engine's `busy` flop through the start decision, and the lanes share their last gates, where an XFER completes. Keeping the lane's level and NRZI bit in the step's own flops after its start cycle was no better (1.9–3.7 ns, 3 builds). Not hardened yet, so sign-off timing is open |
 
 **First-harden checks** (devOps). The SRAM trial had almost no logic, so these are still open:
 
