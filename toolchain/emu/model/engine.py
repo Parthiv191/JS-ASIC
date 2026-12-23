@@ -35,6 +35,13 @@ BIG = 1 << 40  # upper edge of an accumulated window that contains an unbounded 
 START_BIT, STOP_BIT = 1 << 0, 1 << 1
 
 
+
+def _span(k: int, mx: int) -> int:
+    """k·max, the window's growth over k slots of this step (isa §4.3): with max = INF unbounded
+    from slot 1 on, and 0 at slot 0, where the window is the accumulated one (devOps, 12-22: the
+    RTL took 0·INF = 0, the model BIG)."""
+    return 0 if k == 0 else BIG if mx == INF else k * mx
+
 class _BusExit(Exception):
     """A timed step with ABORT found a bus flag set when it started (isa §4.7)."""
 
@@ -137,8 +144,7 @@ class Engine:
             raise ValueError(f"need {NUM_REGS} registers, got {len(self.regs)}")
         self.evt = evt & EVT_MASK  # sticky; survives RUN like r0-r7 (reset and SOFT_RESET clear it)
         # the CRC unit (isa §4.4): a build parameter; the state survives RUN like r0-r7. The model
-        # keeps it right-justified in `width` bits, reflected when lsb_first (the RTL's register is
-        # left-justified, isa §4.4's RTL note; only GET shows it, as state ^ xorout)
+        # keeps it right-justified in `width` bits, reflected when lsb_first, as the RTL does
         self.crc_unit = crc_unit
         self._crc_mask = (1 << image.crc.width) - 1
         self.crc = crc & self._crc_mask
@@ -921,7 +927,7 @@ class Engine:
                     e = self.now - EDGE_LAT
                     m = e - self.anchor
                     lo = acc_lo + k * p.min - QUANT
-                    hi = min(BIG, acc_hi + (BIG if p.max == INF else k * p.max)) + QUANT
+                    hi = min(BIG, acc_hi + _span(k, p.max)) + QUANT
                     inside = lo <= m <= hi
                     if ins.flags & F_CHK and not inside:
                         self.log("EDGE", measured=m, lo=lo, hi=hi)
@@ -983,7 +989,7 @@ class Engine:
         NRZI and stuffing work on line levels, from the lane's state, which persists."""
         line, P, mask = lane.data, p.nom, (1 << n) - 1
         st = self._codec[ins.line]
-        stuff_n = lane.stuff_n
+        stuff_n = lane.stuff_n if lane.stuff_n >= 2 else 0   # 1 is off, as on the chip (isa §4.10)
 
         def pos(k: int) -> int:
             return n - 1 - k if msb else k
@@ -1017,6 +1023,7 @@ class Engine:
         else:
             _, acc_lo, acc_hi = self.acc
             a, aslot, v, k, slot = self.tb, 0, 0, 0, 0
+            edge_at = -1   # the cycle an EDGE was last logged: one a cycle, as the chip's event bit
             fresh = True
             while True:
                 if fresh and self.edge(line):
@@ -1024,10 +1031,11 @@ class Engine:
                     e = self.now - EDGE_LAT
                     m = e - self.anchor
                     lo = acc_lo + slot * p.min - QUANT
-                    hi = min(BIG, acc_hi + (BIG if p.max == INF else slot * p.max)) + QUANT
+                    hi = min(BIG, acc_hi + _span(slot, p.max)) + QUANT
                     inside = lo <= m <= hi
                     if ins.flags & F_CHK and not inside:
                         self.log("EDGE", measured=m, lo=lo, hi=hi)
+                        edge_at = self.now
                         if ins.flags & F_ABORT:
                             self._abort()
                             yield
@@ -1051,7 +1059,8 @@ class Engine:
                             yield
                             fresh = True
                             continue
-                        self.log("EDGE", measured=0)   # a stuff error (isa §4.10)
+                        if edge_at != self.now:   # with a CHK edge this cycle, one EDGE (devOps, 12-22)
+                            self.log("EDGE", measured=0)   # a stuff error (isa §4.10)
                         if ins.flags & F_ABORT:
                             self._abort()
                             yield

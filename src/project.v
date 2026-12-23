@@ -29,6 +29,8 @@ module tt_um_prot_emu_SAP (
   // parameters, not localparams, so a cut build's test can override them (test/cut.v)
   parameter CAPTURE = 1;    // the capture writer (capture.v); 0 cuts it
   parameter FUZZ = 1;       // the fuzz unit (fuzz.v); 0: FZ ops only take their cycles (isa §4.6)
+  parameter CODEC = 0;      // the CODEC lanes (isa §4.10) and the SE0 detector (§4.7); 0: their LANE bits and
+                            // bus_kind 3 do nothing
   parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
@@ -369,7 +371,7 @@ module tt_um_prot_emu_SAP (
       default: prof_of = prof_all[383:336];
     endcase
   endfunction
-  always @* begin
+  always @(prof_all or e0_prof_idx or e1_prof_idx) begin   // @* misses what a function reads: prof_all
     e0_prof_sh = prof_of(e0_prof_idx);
     e1_prof_sh = prof_of(e1_prof_idx);
   end
@@ -391,7 +393,7 @@ module tt_um_prot_emu_SAP (
   wire [68:0] crc_cfg  = {crc_lsb, crc_sh, crc_mask, crc_xorout & crc_mask,
                           crc_lsb ? crc_rev(crc_init, crc_sh) : crc_init & crc_mask, crc_rev(crc_poly, crc_sh)};
 
-  engine #(.E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
+  engine #(.CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
@@ -412,7 +414,7 @@ module tt_um_prot_emu_SAP (
       .fz_armed(fz_armed), .fz_byte(fz_byte), .fz_res_v(fz_res_v), .fz_res(fz_res)
   );
 
-  engine #(.E(1), .CRC(CRC)) u_eng1 (
+  engine #(.CODEC(CODEC), .E(1), .CRC(CRC)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
@@ -446,6 +448,7 @@ module tt_um_prot_emu_SAP (
         .clk(clk), .rst_n(rst_n_sync),
         .start(gwr & (off == 8'h10) & hwdata[0]), .on(cap_ctrl[0] & mem2_mode), .shift(cap_ctrl[5:2]),
         .bus(e ? e1_cap_bus : e0_cap_bus), .stop(e ? e1_cap_stop : e0_cap_stop),
+        .se0((CODEC != 0) & (bus_cfg[1:0] == 2'd3)),
         .ev(e ? e1_cap_ev : e0_cap_ev), .pc(e ? e1_cap_pc : e0_cap_pc),
         .rec(e ? e1_cap_rec : e0_cap_rec), .rtype(e ? e1_cap_type : e0_cap_type),
         .rval(e ? e1_cap_val : e0_cap_val),

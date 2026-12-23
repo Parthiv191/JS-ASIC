@@ -118,8 +118,8 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - a SLOT_META write while column 2 is busy (refused);
   - any write during boot;
   - a TXDATA write while that engine's TX FIFO is full (the word is dropped);
-  - DBG_STEP or DBG_EXEC writes to an engine that isn't halted, and REG_DATA writes to a
-    running engine.
+  - DBG_STEP or DBG_EXEC writes to an engine that isn't halted, a DBG_EXEC of an instruction it
+    doesn't run (§5), and REG_DATA writes to a running engine.
 - The read mux is a 2-cycle (multicycle) path. Large readable blocks use index windows, which
   keeps the mux small.
 
@@ -182,20 +182,35 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
   then. If it does, the pins' drives, and what is read from them (PINS, PIN_OE, the engines' samples
   and trace), are unspecified until each pin's next drive, a RUN stop or SOFT_RESET (decisions
   12-14). The resume's refetch takes one fetch slot, so the engine runs on exactly 2 cycles later
-  than without the pause (NOW at a later HALT shows it). DBG_HALT is one register for both engines, so a host's
-  write to it can release a breakpoint stop that landed since the host last read it. While halted,
-  PC reads the last instruction that started, not the one the engine stopped before.
+  than without the pause (NOW at a later HALT shows it). A host that changes a CODEC lane's fields
+  (`isa.md` §4.10) while halted leaves its line state (`lv`, `r`) as it was: the program should run
+  a COND, or a HOLD on that data line, before the lane's next XFER (devOps, 12-22). DBG_HALT is
+  one register for both engines, so a host's write to it can release a breakpoint stop that landed
+  since the host last read it. While halted, PC reads the last instruction that started, not the
+  one the engine stopped before.
 - Always readable: PC, VIOL, EVT, the first violation's PC and kind, registers (through the
   REG window), `tb`, `now`.
 - SCRATCH, TESTMODE, LOOPBACK, GPIO override.
 - **SOFT_RESET** resets only that engine's state and FIFOs, never the host port or globals.
 
 **Plus:**
-- **DBG_STEP** runs one instruction. A blocking step may never return; SOFT_RESET recovers.
+- **DBG_STEP** runs one instruction. A blocking step may never return; SOFT_RESET recovers. A step
+  costs 2 engine cycles more than a free run, so a stepped timed step may log OVERRUN, and NOW,
+  `tb` and MEAS may differ from a free run. A register may differ too: an owned XFER on an
+  open-drain line that starts past its sample point reads the line before its own drive lands, and
+  a pending let-go can release between two XFERs.
 - **BREAK_PC** halts before running the instruction at that PC. It compares against the
-  registered fetched PC.
+  registered fetched PC. A break sets the engine's DBG_HALT bit, and clearing the bit resumes; a
+  resume runs at least one instruction, so it passes a breakpoint on the PC it resumes at. RUN
+  stop and SOFT_RESET keep BREAK_PC and the DBG_HALT bit (host settings, like ROLE), so a host
+  can halt a program before its first instruction.
 - **DBG_EXEC** runs one host-written **untimed, non-branch** instruction on a halted engine
   through its prefetch register. It changes neither the PC nor the prefetch, and needs no SRAM.
+  Any other instruction (a timed step, a branch, HALT, a reserved code, RAW DELAY, a POP of an
+  empty TX FIFO) does nothing and sets `host_err`, so the host can tell (decisions 12-22).
+  A clock edge made with DBG_EXEC releases no held open-drain data line (`isa.md` §4.3), not even
+  after the resume: run RAW REL on that line. On engine 0 an FZ op only writes rd := 0 (`fz.tok`
+  does nothing) and sets no `host_err`.
 
 **Bring-up order** (each layer checked on its own):
 1. TESTMODE: clock, reset, every pad.
@@ -315,6 +330,7 @@ on `uio`, which makes a self-contained bring-up rig.
 | Buffer nets > 120 µm (`DESIGN_REPAIR_MAX_WIRE_LENGTH`) | run 41980432163 |
 | No flop memories > ~32 words | the flop-memory trial: 128 words ≈ 200K µm², hitting the 2 h CI limit |
 | RTL timing rules: 24-bit age counters (one compare per check); registered window thresholds; no multipliers; the abort decision registered; CRC 8 bits/cycle; a pipelined host read mux; a register at every block boundary. Estimated worst path: COND do `max(now, tb + nom)` ≈ 11–14 ns. | the Nov 5 hardware review |
+| CODEC lanes and SE0 (isa §4.10, §4.7; `CODEC` in `src/project.v`, off): "a stuff is due" is one flop, set by the slot before it, so whether a slot runs and whether it is late never wait for the lane lookup | placed estimates at 40 MHz: +70 flops, +9K µm² (+2 % of cell area); worst slack 2.3–5.2 ns (mean 3.9) in 7 builds with them, 3.5–4.8 ns (mean 4.1) in 4 without. The worst paths run from an engine's `busy` flop through the start decision, and the lanes share their last gates, where an XFER completes. Keeping the lane's level and NRZI bit in the step's own flops after its start cycle was no better (1.9–3.7 ns, 3 builds). Not hardened yet, so sign-off timing is open |
 
 **First-harden checks** (devOps). The SRAM trial had almost no logic, so these are still open:
 
