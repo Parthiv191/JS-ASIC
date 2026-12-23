@@ -15,6 +15,7 @@ Read only what your task needs. Status tags used in every doc: **Decided** (owne
 | `../plan.md` | need the schedule: tasks, owners, dates, risks | supervisor |
 | `../challenge.md` | need to know what the challenge and Tiny Tapeout require, and where we meet it | supervisor |
 | `../writeup.md` | want the story the judges read: what the chip is, why, and how it was verified | supervisor |
+| `../blind-trial.md` | run or check the blind trial: its rules, the draw and the record | supervisor (pool and harness: verification) |
 | `../demo.md` | run or plan the FPGA and demo-board demo, step by step | supervisor (run by verification) |
 | `../info.md` | need the datasheet: how it works, how to test, external hardware | supervisor |
 | `../superpowers/plans/2026-11-02-role-switching-emulator.md` | need a task design from the first plan (superseded by `../plan.md`) | supervisor |
