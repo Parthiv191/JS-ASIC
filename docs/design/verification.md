@@ -28,10 +28,12 @@ without them; the harness checks the build matches `COSIM_CODEC`. devOps adds th
 co-sim CI job. The protocol cases run as P0, P1 and MON against peers 2% slow; the directed ones
 that time a glitch to the cycle run with peers on the RTL's clock. The RTL mutation runner's
 `codec` stage runs the module on a `CODEC=1` build (`emu/mutate_rtl.py`). A sample of 30 mutants
-of `engine.v`'s CODEC and SE0 lines (12-23): 16 killed, 1 timed out; of the 13 left, 11 look
+of `engine.v`'s CODEC and SE0 lines (12-23): 16 killed, 1 timed out; of the 13 left, 12 look
 equivalent (reset values RUN overwrites, out-of-range loop bounds, a start-cycle lane select read
 a cycle later, an SE0 candidate that confirms only on a real SE0) or are another stage's (the I2C
-and SELECT detector, a confirm of 0). The sample's first pass found the per-lane fields past lane
+and SELECT detector, a confirm of 0), not yet reviewed one by one. The last (#925) takes an XFER's
+data2 through the HOLD path, which differs only where a lane's index is another `d2_comp` lane's
+data line: open. The sample's first pass found the per-lane fields past lane
 0 untested: `test_line_state` now puts the CODEC lane at 1, 2 and 3.
 
 | Case | What it shows | Status |
