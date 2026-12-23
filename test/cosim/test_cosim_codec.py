@@ -227,45 +227,67 @@ async def test_slot0_window_with_max_inf(dut, role):
 
 
 # ---- line state: a HOLD and a COND reset it, another lane's XFER doesn't ----------------------
-def reset_img(case):
+def reset_img(case, index=0):
     """A 0 leaves D+ at K. "hold": a HOLD J on D+ puts the level back at J (and D− at 1), so the
     next 0 toggles to K again. "cond": a COND on another line resets the lane to J (the line stays
     at K), so the next 0 sends K: no edge. "plain": an XFER of a plain lane on D+ leaves the CODEC
-    lane's state at K though it drives D+ to 0, so the CODEC lane's next 1 sends K: an edge."""
+    lane's state at K though it drives D+ to 0, so the CODEC lane's next 1 sends K: an edge.
+    "two": a second CODEC lane W on D+ (no NRZI, stuff_n 5) sends 1s between two of U's XFERs:
+    a level, not a kept one, so the RTL must take W's fields from the step's first slot on: one
+    edge, J to K. Then U, whose state W's XFER left at J, sends a 0 as K, where the line already
+    is, and a follower that kept J reads it as 0.
+    The CODEC lane is lane `index`, after plain lanes on x, so the RTL's per-lane state and fields
+    are checked past lane 0; with "hold" at 0, a d2_comp lane on x (data2 z) sits at 3, so a HOLD
+    on D+ must drive D−, not z (a mutation sample, 12-23: every case had one CODEC lane, at 0)."""
     d = Description("lv", parties=("host", "dev"), tolerance_ppm=500)
     dp = d.line("dp", owner="host", idle=0)
     dm = d.line("dm", owner="host", idle=1)
     x = d.line("x", owner="dev", idle=1)
+    z = d.line("z", owner="dev", idle=1) if case == "hold" and index == 0 else None
+    plain = d.lane("V", dp) if case == "plain" else d.lane("W", dp, stuff_n=5) if case == "two" else None
+    for k in range(index - (plain is not None)):
+        d.lane(f"pad{k}", x)
     lane = d.lane("U", dp, data2=dm if case == "hold" else None, nrzi=True, stuff_n=7, d2_comp=case == "hold")
-    plain = d.lane("V", dp) if case == "plain" else None
+    if z is not None:
+        d.lane("pad1", x)
+        d.lane("pad2", x)
+        d.lane("Z", x, data2=z, nrzi=True, d2_comp=True)
     bit = d.profile("BIT", nom=P_W, min=P_W - 2, max=P_W + 2)
     d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P_W))
-    d.xfer(1, lane, owner="host", prof=bit, src="zero", dst="r2")
+    d.xfer(1, lane, owner="host", prof=bit, src="ones" if case == "two" else "zero", dst="r2")
     if case == "hold":
         d.hold(dp, 0, owner="host", prof=d.profile("J2", nom=4 * P_W))
     elif case == "cond":
         d.cond("fall", x, owner="dev", prof=d.profile("F", nom=4 * P_W, min=0, max=INF))
         d.hold(x, 0, owner="dev", prof=d.profile("G", nom=4 * P_W))
     else:
-        d.xfer(2, plain, owner="host", prof=bit, src="zero", dst="r4")
+        d.xfer(2, plain, owner="host", prof=bit, src="ones" if case == "two" else "zero", dst="r4")
     d.xfer(1, lane, owner="host", prof=bit, src="ones" if case == "plain" else "zero", dst="r3")
     d.halt()
     return compile_desc(d)
 
 
 @cocotb.test(skip=not ON)
-@cocotb.parametrize(case=["hold", "cond", "plain"], role=ROLES)
+@cocotb.parametrize(case=["hold@0", "hold@3", "cond@1", "plain@2", "two@1"], role=ROLES)
 async def test_line_state(dut, case, role):
-    """isa §4.10's line state across steps, in every role (the docstring of reset_img)."""
+    """isa §4.10's line state across steps, in every role (the docstring of reset_img): case@the
+    CODEC lane's index."""
     need_codec()
-    rep = model(reset_img(case), role)
+    case, index = case.split("@")
+    index = int(index)
+    img = reset_img(case, index)
+    assert img.lanes[index].nrzi
+    rep = model(img, role)
     host = next(e for e in rep.trace.engines if e.role == Role.P0)
     dp = [v[0] for v in host.drives if v[0] is not None]
     edges = sum(1 for i in range(1, len(dp)) if dp[i] != dp[i - 1])
-    assert edges == {"hold": 3, "cond": 1, "plain": 3}[case], (case, edges)
+    assert edges == {"hold": 3, "cond": 1, "plain": 3, "two": 1}[case], (case, edges)
     for e in rep.trace.engines:
         if e.role != Role.P0:
-            assert e.regs[2:4] == [0, 1 if case == "plain" else 0] and not e.events, (e.role, e.regs, e.events)
+            want = {"plain": [0, 1], "two": [1, 0]}.get(case, [0, 0])
+            assert e.regs[2:4] == want and not e.events, (e.role, e.regs, e.events)
+            if case == "two":
+                assert e.regs[4] == 3, e.regs
     if case == "hold":
         assert all(v[1] == 1 - v[0] for v in host.drives if v[0] is not None and v[1] is not None)
     await cosim(dut, rep, role)
