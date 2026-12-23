@@ -26,7 +26,9 @@ from emu.isa import FZ_END_CYCLES, FZ_NEXT_CYCLES, NUM_REGS, TIME_CLAMP, FzOp, O
 from monitor import Monitor  # noqa: E402
 
 GATES = os.environ.get("COSIM_GATES") == "1"
-CODEC = os.environ.get("COSIM_CODEC") == "1"   # the chip has the CODEC lanes (make CODEC=1)
+# the chip has the CODEC lanes: co-sim's `make CODEC=1` sets COSIM_CODEC; test/'s Makefile, whose
+# test_codec.py runs co-sim through this harness, exports CODEC
+CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
 
 # Rising edges from the Monitor's start (just before the RUN write) to the edge that ends s0 (the
 # cycle with now = 0). It depends on chip.py's SPI timing and the RTL's RUN path; every RTL run
