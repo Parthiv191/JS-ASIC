@@ -115,6 +115,20 @@ def test_the_cosim_stages_split_the_cosim_module():
         assert "'" not in mr.STAGES[s][1] and "$" not in mr.STAGES[s][1]
 
 
+def test_every_cosim_test_is_registered_with_cocotb():
+    """An `async def test_*` without `@cocotb.test()` never runs and fails nothing. A batch merge
+    of protocol branches dropped decorators twice (#206, and the 12-22 batch before its PR)."""
+    import ast
+    tree = ast.parse((REPO / "test" / "cosim" / "test_cosim.py").read_text(encoding="utf-8"))
+    tests = [f for f in tree.body if isinstance(f, ast.AsyncFunctionDef) and f.name.startswith("test_")]
+    assert len(tests) > 40
+
+    def is_cocotb_test(d):
+        d = d.func if isinstance(d, ast.Call) else d
+        return isinstance(d, ast.Attribute) and d.attr == "test" and getattr(d.value, "id", None) == "cocotb"
+    assert [f.name for f in tests if not any(map(is_cocotb_test, f.decorator_list))] == []
+
+
 def test_resume_keeps_the_outcomes_and_runs_the_rest(tmp_path):
     import json
     from dataclasses import asdict
