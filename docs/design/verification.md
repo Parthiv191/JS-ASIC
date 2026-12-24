@@ -31,13 +31,27 @@ that time a glitch to the cycle run with peers on the RTL's clock. The RTL mutat
 of `engine.v`'s CODEC and SE0 lines (12-23): 16 killed, 1 timed out; of the 13 left, 12 look
 equivalent (reset values RUN overwrites, out-of-range loop bounds, a start-cycle lane select read
 a cycle later, an SE0 candidate that confirms only on a real SE0) or are another stage's (the I2C
-and SELECT detector, a confirm of 0), not yet reviewed one by one. The last (#925) takes an XFER's
-data2 through the HOLD path, which differs only where a lane's index is another `d2_comp` lane's
-data line: open. The sample's first pass found the per-lane fields past lane
+and SELECT detector, a confirm of 0), reviewed below. The last (#925), a HOLD's data2
+line, was open. The sample's first pass found the per-lane fields past lane
 0 untested: `test_line_state` now puts the CODEC lane at 1, 2 and 3. Rerun with the cases below
 (12-23), the 13 survivors: the new cases kill #965 (a deleted clear of the "stuff due" flag when a
 step ends early), listed above as looking equivalent; `test_exits_reset_the_lanes`' exit with a
-stuff due shows it isn't. 11 others survive, #925 among them.
+stuff due shows it isn't. 12 others survive, #925 among them. Reviewed one by one (12-24, with a
+fresh-context review): 4 are equivalent (`rtl_mutation_equivalents.json`: three out-of-range loop
+passes, whose writes Verilog drops; the lanes' levels at reset, which RUN sets before any step
+reads them, with no X). New cases kill 6. `test_reset_state_with_the_codec`, the reset check on a
+`CODEC=1` build, kills 2 (#948, #935: a lane's run and the latched data2 flag left out of the
+reset, X until RUN or a step sets them); the default build's check can't see them. And `test_slot0_in_the_start_cycle`
+(#860: an XFER whose slot 0 falls in its start cycle, right after its owner's COND, read the
+latched lane index there, not the fetched word's), `test_line_state`'s `hold@2` (#925: a HOLD's
+data2 line taken from lane 3's fields for lane 2's; `hold@1` kills the same at lane 1, #923,
+outside the sample, and all 9 mutants of that select die), `test_exits_reset_the_lanes`' `tail@2` (#967:
+a stuff due after the last bit, pending at a bus exit, kept to end the next XFER after its first
+slot) and `test_se0_confirm_0` (#1052: an SE0 candidate on either line low, which J is, so a STOP
+with J on the wire; the SE0 tests had left D+ and D− undriven, at 1, and now hold J). The last 2 (#1045, #1079) are the I2C and SELECT detector's,
+for the `directed` stage: `test_master_runs_no_detector` kills #1045, and `test_bus_confirm_0` (a START
+then a STOP on SELECT with `bus_confirm` 0) #1079, which took a candidate's kind from the one before it. Running them showed the `directed` stage failing its clean run since #198: it named
+`test_trial`, which needs a blind-trial attempt; no stage takes it now.
 
 | Case | What it shows | Status |
 |---|---|---|

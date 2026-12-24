@@ -101,7 +101,10 @@ def test_review_keys_are_unique():
 
 
 def test_the_cosim_stages_split_the_cosim_module():
-    """directed .. both run every co-sim test, each in one stage (the global invariant check in all)."""
+    """directed .. both run every co-sim test, each in one stage (the global invariant check in all),
+    but test_trial, which runs only with a blind-trial attempt (COSIM_TRIAL_*): no stage takes it,
+    or every stage's clean run fails there (cocotb runs a test its filter names even where the
+    test's skip is set)."""
     import re
     names = re.findall(r"^async def (test_\w+)\(", (REPO / "test" / "cosim" / "test_cosim.py")
                        .read_text(encoding="utf-8"), re.M)
@@ -109,7 +112,7 @@ def test_the_cosim_stages_split_the_cosim_module():
     split = ("directed", "protocols", "library", "fz", "both")
     for name in names:
         hits = [s for s in split if re.search(mr.STAGES[s][1], f"test_cosim.{name}")]
-        want = len(split) if name == "test_no_invariant_fired" else 1
+        want = len(split) if name == "test_no_invariant_fired" else 0 if name == "test_trial" else 1
         assert len(hits) == want, (name, hits)
     for s in split:
         assert "'" not in mr.STAGES[s][1] and "$" not in mr.STAGES[s][1]
