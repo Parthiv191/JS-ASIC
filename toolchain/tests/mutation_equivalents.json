@@ -31,7 +31,7 @@
   "why": "every Engine the model builds comes from System, which passes EngineSpec.engine; the default only serves tests that build one directly"},
  {"file": "emu/model/engine.py", "func": "Engine.__init__", "desc": "0 -> 1", "code": "evt: int = 0, engine: int = 0, fuzz: FuzzUnit | None = None, crc: int = 0,", "nth": 2,
   "why": "every Engine the model builds comes from System, which passes EngineSpec.crc; the default only serves tests that build one directly, and none of them runs CRC"},
- {"file": "emu/model/engine.py", "func": "Engine.__init__", "desc": "True -> False", "code": "crc_unit: bool = True):", "nth": 0,
+ {"file": "emu/model/engine.py", "func": "Engine.__init__", "desc": "True -> False", "code": "crc_unit: bool = True, codec_unit: bool = True):", "nth": 0,
   "why": "every Engine the model builds comes from System, which passes EngineSpec.crc_unit; the default only serves tests that build one directly, and none of them runs a CRC op but the one that passes crc_unit itself"},
  {"file": "emu/model/engine.py", "func": "Engine.__init__", "desc": "0 -> 1", "code": "self._tb0 = 0         # tb when the instruction started: a followed COND's m for its token", "nth": 0,
   "why": "_loop sets it at every instruction's start (after an abort or a bus exit too), before any step's record reads it"},

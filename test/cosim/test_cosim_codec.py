@@ -1,11 +1,14 @@
 """Co-sim of the CODEC lanes (isa §4.10) and the SE0 bus (§4.7): the plan in verification.md §1.
 
-These run on a chip built with the lanes (`make CODEC=1`) and are skipped without them. As in
-test_cosim.py, each test first checks on the model that its scenario does what it names."""
+These run on a chip built with the lanes (`make CODEC=1`) and are skipped without them, but for
+test_without_the_codec, which runs on a build without them. As in test_cosim.py, each test first
+checks on the model that its scenario does what it names."""
+import os
+
 import cocotb
 
 from harness import CODEC, GATES, TX_WRITE_CLK, cosim
-from test_cosim import model
+from test_cosim import capture_hooks, gl_one, model, random_case
 
 from emu.compiler import compile_desc
 from emu.desc import Description
@@ -321,4 +324,135 @@ async def test_se0_confirm(dut, role):
     stops = [t for t, k in et.bus_events if k == "STOP"]
     assert len(stops) == 2 and 600 < stops[0] < 700 and 1200 < stops[1] < 1300, et.bus_events
     assert et.halted and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=[Role.P1, Role.MON], shift=[0, 2])
+async def test_usb_ls_captured(dut, role, shift):
+    """The USB packets of test_usb_ls_protocol, followed with the capture writer on (isa §7,
+    §4.10): each XFER's DATA record carries the decoded data bits, not the line levels, and each
+    end of packet is a BUS record with value 2, as the model's records have them."""
+    need_codec()
+    from emu.capture import T_BUS, T_DATA, records
+    rep = usb_run(role)
+    want, lost = records(rep.trace, 0, rep.image, role, shift)
+    data = [v for t, _, v in want if t == T_DATA]
+    assert [v for t, _, v in want if t == T_BUS] == [2, 2] and not lost, want
+    assert data[1:4] == usb_words(*USB_PACKETS[0]), data   # after the SYNC's: the decoded words
+    before, after = capture_hooks(want, lost, shift)
+    await cosim(dut, rep, role, before_run=before, after_run=after)
+
+
+# ---- an abort and a bus exit reset the lanes ---------------------------------------------------
+P_X = 33
+X_FIRST, X_LAST = 0b1110, 0b0111     # LSB first 0 1 1 1 from J: K for four slots; then 1 1 1 0
+
+
+def exit_img(why):
+    """J, then X_FIRST on an NRZI lane with stuff_n 7, which leaves D+ at K with a run of 4.
+    "abort": a HOLD on x (dev's) with ABORT, which a glitch makes its followers read wrong: a fatal
+    abort. "bus@s": an XFER of 1s with ABORT, the run going on at K, and x a SELECT bus's CS, which
+    a glitch pulls low after slot s's sample: a bus exit (with s = 2 the run is at 7, a stuff due).
+    At abort_pc the host holds y, then sends X_LAST: from J, as the exit reset the lane (isa §4.10),
+    J J J K, with no stuffed slot.
+    Compiled without the timing checks: T5-abort puts a COND first on abort_pc's path, which would
+    reset the lane itself, so only an image the compiler rejects shows the exit's own reset."""
+    d = Description("exit", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    x = d.line("x", owner="dev", idle=0 if why == "abort" else 1)
+    y = d.line("y", owner="host", idle=1)
+    lane = d.lane("U", dp, data2=dm, nrzi=True, stuff_n=7, d2_comp=True)
+    if why != "abort":
+        d.bus("select", x, confirm=1)
+    d.abort_to("out")
+    bit = d.profile("BIT", nom=P_X, min=P_X - 2, max=P_X + 2)
+    gap = d.profile("GAP", nom=4 * P_X)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P_X))
+    d.li("r1", X_FIRST)
+    d.xfer(4, lane, owner="host", prof=bit, src="r1", dst="r2")
+    if why == "abort":
+        d.hold(x, 1, owner="dev", prof=gap, abort=True)
+    else:
+        d.xfer(16, lane, owner="host", prof=bit, src="ones", dst="r4", abort=True)
+    d.halt()
+    d.label("out")
+    d.hold(y, 1, owner="host", prof=gap)
+    d.li("r1", X_LAST)
+    d.xfer(4, lane, owner="host", prof=bit, src="r1", dst="r3")
+    d.halt()
+    return compile_desc(d, check_timing=False)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(why=["abort", "bus@1", "bus@2"], role=[Role.P0, Role.MON])
+async def test_exits_reset_the_lanes(dut, why, role):
+    """isa §4.10: an abort and a bus exit put every CODEC lane back to J with no run (exit_img).
+    The host's own exit shows on the wire (as P0, the RTL sends X_LAST from J), a follower's in
+    what it reads (r3)."""
+    need_codec()
+    img = exit_img(why)
+    clean = model(img, role)
+    samples = clean.trace.engines[0].samples
+    if why == "abort":   # x low over the HOLD's sample
+        at = next(s.cycle for s in samples if s.line == 2)
+        g = Glitch(2, at - EDGE_LAT - 10, 20, 0)
+    else:                # x low from just after slot s's sample of the 1s: a START
+        s = int(why.split("@")[1])
+        xfer1 = 8 * P_X  # J, then X_FIRST's four slots
+        g = Glitch(2, xfer1 + s * P_X + P_X // 2 + EDGE_LAT + 2, 5000, 0)
+    rep = model(img, role, glitches=[g])
+    et = rep.trace.engines[0]
+    kinds = [e.kind for e in et.events]
+    assert ("ABORT" in kinds) if why == "abort" else (et.bus_events and "BUS" in kinds), (kinds, et.bus_events)
+    assert et.regs[3] == X_LAST and et.halted, (et.regs, et.events)
+    if role == Role.P0:  # D+ at K when the exit came; from J again, X_LAST is an edge at slot 0 and at slot 3
+        edges = [t for t in rep.trace.wire_edges[0] if t > et.events[0].cycle]
+        assert len(edges) == 2 and edges[1] - edges[0] == 3 * P_X, edges
+    await cosim(dut, rep, role)
+
+
+# ---- random programs with CODEC lanes ----------------------------------------------------------
+RANDOM_CODEC_RUNS = int(os.environ.get("COSIM_RANDOM_CODEC", "24"))
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(k=list(range(RANDOM_CODEC_RUNS)))
+async def test_random_codec_program(dut, k):
+    """A random program of emu/gen's codec family (UART-style frames on CODEC lanes: NRZI,
+    stuffing, d2_comp, several XFERs a frame, frames with no HOLD before or after, plain-lane XFERs
+    on the same line) in one role, its lines on drawn pins, the peers at a tolerance corner on odd
+    k. COSIM_RANDOM_CODEC sets the count."""
+    need_codec()
+    r, rep, role = random_case(k, "codec")
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    assert any(f.codec is not None for f in r.frames), f"recipe {r.seed}: no CODEC frame"
+    await cosim(dut, rep, role)
+
+
+# ---- a chip built without the CODEC ------------------------------------------------------------
+@cocotb.test(skip=CODEC)
+@cocotb.parametrize(role=gl_one(ROLES))
+async def test_without_the_codec(dut, role):
+    """isa §4.10: a chip built without the CODEC runs the library usb_ls's image with plain lanes
+    (no NRZI, stuffing or data2) and an SE0 detector that never confirms; the peers have the CODEC.
+    As P1 or MON its COND STOP waits for good. As P0 it does the COND STOP itself (R1-bus's
+    follow-only rule needs the CODEC; decisions 12-23), a rise of D+, reads its own levels back,
+    so the CRC checks, pushes the packet and waits for the next one's words. The run is compared
+    until every engine waits for good. At gate level (a netlist without the CODEC) P0 only."""
+    if CODEC:
+        raise RuntimeError("this case needs an RTL build without the CODEC lanes: make CODEC=0")
+    first = usb_words(*USB_PACKETS[0])
+    img = compile_desc(get("usb_ls").build(bit_cycles=P_W, nbytes=4, tolerance_ppm=500))
+    rep = model(img, role, host={Role.P0: first}, max_ticks=8_000)
+    et = rep.trace.engines[0]
+    assert not et.bus_events and not et.halted and not et.events, (et.bus_events, et.events)
+    if role == Role.P0:   # D− left at its idle 1 through the XFERs: it changes at the EOP's RAW SETs only
+        dm = [v[1] for v in et.drives if v[1] is not None]
+        assert sum(a != b for a, b in zip(dm, dm[1:])) == 2 and et.drives[-1][0] == 1, dm
+        assert et.rx == first + [0], et.rx
+    else:
+        assert not et.rx
     await cosim(dut, rep, role)

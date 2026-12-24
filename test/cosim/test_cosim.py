@@ -12,7 +12,7 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from harness import GATES, RUN_S0, TX_WRITE_CLK, CosimMismatch, cosim
+from harness import CODEC, GATES, RUN_S0, TX_WRITE_CLK, CosimMismatch, cosim
 
 import fz   # after harness, which puts test/ (chip.py) on the path
 
@@ -54,8 +54,9 @@ def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), h
     TX FIFO (the harness writes the RTL's then). `fuzz`: the RTL's engine's fuzz unit, set up (a
     `FuzzUnit`), as the RTL's will be before RUN. `regs`, `evt` and `crc`: what an earlier run left
     in the RTL's engine (isa §1, §4.1, §4.4); the peers start clean. `settle=False`: the run need
-    not go quiescent, for a test the host stops (`stop_at`)."""
-    specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt, crc=crc)]
+    not go quiescent, for a test the host stops (`stop_at`). The RTL's engine has the CODEC
+    (isa §4.10) only on a build with it (`make CODEC=1`); the peers always have it."""
+    specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt, crc=crc, codec_unit=CODEC)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
     tx = {i: (host or {}).get(s.role, []) for i, s in enumerate(specs) if s.role != Role.MON}
@@ -2755,27 +2756,13 @@ CAPTURE_RUNS = int(os.environ.get("COSIM_CAPTURE", "1" if GATES else "12"))
 MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x0A, 0x10, 0x12, 0x14   # global registers (architecture §4)
 
 
-@cocotb.test()
-@cocotb.parametrize(k=list(range(CAPTURE_RUNS)))
-async def test_random_program_captured(dut, k):
-    """A random program (lines and I2C in turn, a monitor or a follower) with the capture writer
-    on engine 0 (MEM2_MODE 1, CAP_CTRL with a Δt shift of k mod 3). Besides every co-sim check,
-    column 2's records and CAP_LOST must be the model's (emu/capture.py; isa §7, architecture §7),
-    as the board's debug layer checks them for two library cases. The first record's Δt counts
-    from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it."""
+def capture_hooks(want, want_lost, shift):
+    """cosim's before_run and after_run for a run captured on engine 0 (MEM2_MODE 1, CAP_CTRL with
+    a Δt shift of `shift`): column 2's records and CAP_LOST must be the model's (`want`,
+    `want_lost`: emu.capture.records). The first record's Δt counts from the CAP_CTRL write, so it
+    isn't checked, nor the TIME_EXT records that carry it."""
     from chip import COL2
-    from emu.capture import T_TIME_EXT, parse, records, same
-    family, role, shift = ("lines", "i2c")[k % 2], (Role.MON, Role.P1)[k // 2 % 2], k % 3
-    j = 300 + k
-    while True:   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
-        r, rep, role = random_case(j, family, role=role)   # the model can't place
-        try:
-            want, want_lost = records(rep.trace, 0, rep.image, role, shift)
-            if want:
-                break
-        except ValueError:
-            pass
-        j += 100
+    from emu.capture import T_TIME_EXT, parse, same
 
     async def before(host):
         await host.write(MEM2_MODE, [1])
@@ -2795,7 +2782,31 @@ async def test_random_program_captured(dut, k):
         if same(got, want) and lost == want_lost:
             return []
         return [f"records (CAP_LOST {lost}): {got}", f"the model's (CAP_LOST {want_lost}): {want}"]
+    return before, after
 
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(CAPTURE_RUNS)))
+async def test_random_program_captured(dut, k):
+    """A random program (lines and I2C in turn, a monitor or a follower) with the capture writer
+    on engine 0 (MEM2_MODE 1, CAP_CTRL with a Δt shift of k mod 3). Besides every co-sim check,
+    column 2's records and CAP_LOST must be the model's (emu/capture.py; isa §7, architecture §7),
+    as the board's debug layer checks them for two library cases. The first record's Δt counts
+    from the CAP_CTRL write, so it isn't checked, nor the TIME_EXT records that carry it."""
+    from emu.capture import records
+    family, role, shift = ("lines", "i2c")[k % 2], (Role.MON, Role.P1)[k // 2 % 2], k % 3
+    j = 300 + k
+    while True:   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
+        r, rep, role = random_case(j, family, role=role)   # the model can't place
+        try:
+            want, want_lost = records(rep.trace, 0, rep.image, role, shift)
+            if want:
+                break
+        except ValueError:
+            pass
+        j += 100
+
+    before, after = capture_hooks(want, want_lost, shift)
     await cosim(dut, rep, role, before_run=before, after_run=after)
     dut._log.info(f"recipe {r.seed} as {role.name}: {len(want)} records, CAP_LOST {want_lost}, shift {shift}")
 

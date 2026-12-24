@@ -104,7 +104,7 @@ def _reflect(v: int, w: int) -> int:
 class Engine:
     def __init__(self, image: Image, role: Role, name: str = "", regs: list[int] | None = None,
                  evt: int = 0, engine: int = 0, fuzz: FuzzUnit | None = None, crc: int = 0,
-                 crc_unit: bool = True):
+                 crc_unit: bool = True, codec_unit: bool = True):
         self.image = image
         self.engine = engine  # FZ ops are ILLEGAL on engine 1 (isa §4.6)
         self.fuzz = fuzz      # engine 0's fuzz unit (bus-fuzzer.md), None if not enabled
@@ -119,15 +119,20 @@ class Engine:
         self._bus_kind = BusKind(bus.kind)
         self._bus_a, self._bus_b, self._confirm = bus.a, bus.b, bus.confirm_cycles
         if self._bus_kind == BusKind.SE0:
-            self._detects = True   # isa §4.7: for SE0 the detector runs in every role
+            # isa §4.7: for SE0 the detector runs in every role; a chip built without the CODEC
+            # has none, so it never confirms (§4.10)
+            self._detects = codec_unit
         elif self._bus_kind != BusKind.NONE:
             master = self.lines[bus.b if self._bus_kind == BusKind.I2C else bus.a].owner
             self._detects = self.role == Role.MON or int(master) != int(self.role)
         else:
             self._detects = False
+        self._se0 = self._bus_kind == BusKind.SE0 and codec_unit   # R1-bus's follow-only rule needs the CODEC
         self._cand: tuple[int, int, int] | None = None   # (cycle seen, flag bit, bus_a level)
-        # CODEC lanes (isa §4.10): per lane, the last slot's level and the run at it
-        self._codec = {i: [0, 0] for i, la in enumerate(image.lanes) if la.nrzi or la.stuff_n or la.d2_comp}
+        # CODEC lanes (isa §4.10): per lane, the last slot's level and the run at it. A chip built
+        # without the CODEC runs them as plain unclocked lanes: no NRZI, stuffing or data2
+        self._codec = {i: [0, 0] for i, la in enumerate(image.lanes)
+                       if codec_unit and (la.nrzi or la.stuff_n or la.d2_comp)}
         self._codec_reset()
         self.start_e = self.stop_e = 0
         self.bus_events: list[tuple[int, str]] = []     # (cycle confirmed, START/STOP)
@@ -353,9 +358,9 @@ class Engine:
             self.drv[line] = 0 if value == 0 else None
 
     def does(self, ins: Instr) -> bool:
-        if (ins.op == Op.COND and self._bus_kind == BusKind.SE0
+        if (ins.op == Op.COND and self._se0
                 and unpack_cond(ins.operand)[0] in (CondKind.START, CondKind.STOP)):
-            return False   # isa §5 R1-bus: follow-only on SE0, its owner too
+            return False   # isa §5 R1-bus: follow-only on SE0, its owner too (with the CODEC, §4.10)
         return self.role != Role.MON and (ins.owner == Owner.SHARED or int(ins.owner) == int(self.role))
 
     def _step_start(self, ins: Instr, rebase: bool = True) -> None:
