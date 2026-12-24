@@ -770,7 +770,7 @@ def test_a_cond_on_a_stretch_clock_completes_where_the_model_does(stretch):
     d = stretch_desc(stretch=stretch, body=body)
     steps = _steps(lower(d))
     conds = sorted(pc for pc, s in steps.items() if s.op == Op.COND)
-    t = run_sys(compile_desc(d, check_timing=False))
+    t = run_sys(compile_desc(d, check_timing=False, check_levels=False))   # (the last FALL, then HALT: R2-pulse)
     for i, r in enumerate((Role.P0, Role.P1, Role.MON)):
         recs = [rec for rec in t.engines[i].records if rec.op == "COND"]
         assert [rec.cycle - rec.tb for rec in recs] == [completion(steps[pc], r)[0] for pc in conds], r

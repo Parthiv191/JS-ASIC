@@ -929,7 +929,9 @@ def stretch_desc(stretch=True, hi=INF, abort=False, h=HS, body=None):
 
 
 def stretch_img(**kw):
-    return compile_desc(stretch_desc(**kw), check_timing=False)
+    """Model scenarios: no timing checks, and no level checks (a body's last FALL on SCL, then the
+    HALT that releases it, is a one-cycle low R2-pulse rejects)."""
+    return compile_desc(stretch_desc(**kw), check_timing=False, check_levels=False)
 
 
 START_S = 2                               # the XFER is instruction 0

@@ -453,7 +453,7 @@ def test_a_timed_out_xfer_gives_no_token():
         with d.only("per"):
             d.fz_end("r4")
         d.halt()
-        return compile_desc(d, check_timing=False)
+        return compile_desc(d, check_timing=False, check_levels=False)   # (bit 0 undoes the fall: R2-pulse)
     u = unit()
     et = System([EngineSpec(build(8), Role.P1, engine=0, fuzz=u),
                  EngineSpec(build(4), Role.P0, engine=1)]).run(20_000).engines[0]

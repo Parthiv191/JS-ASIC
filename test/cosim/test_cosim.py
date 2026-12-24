@@ -384,7 +384,8 @@ async def test_cond_do_slack(dut, nom):
     d.cond("rise", ln, owner="a", prof=z)
     d.cond("fall", ln, owner="a", prof=z)
     d.halt()
-    rep = model(compile_desc(d, check_timing=False), Role.P0, peers=False)
+    # (lows of nom cycles: R2-pulse, a level check, would reject them; nobody follows here)
+    rep = model(compile_desc(d, check_timing=False, check_levels=False), Role.P0, peers=False)
     assert kinds(rep) == ({"OVERRUN"} if nom else set()), kinds(rep)   # the model first
     await cosim(dut, rep, Role.P0)
 

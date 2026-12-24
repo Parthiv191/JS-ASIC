@@ -325,6 +325,7 @@ def compile_desc(desc: Description, *, check_timing: bool = True, check_levels: 
         diags += analysis.check_end(desc, low)
         if check_levels:
             diags += analysis.check_levels(desc, low)
+            diags += analysis.check_pulses(desc, low)
         if check_timing:
             diags += analysis.check_timing(desc, low)
     if diags:

@@ -965,12 +965,13 @@ def test_a_cond_rise_on_a_stretch_clock_completes_edge_lat_after_its_release():
     """isa §4.3: after a release at t the owner waits to read clk = 1 at c >= t + EDGE_LAT (§6:
     +E). A RISE released 2 cycles after its FALL still reads the 1 from before the FALL then;
     it waits for the real rise and completes EDGE_LAT after the release."""
-    from test_engine_clocked import stretch_img
+    from test_engine_clocked import stretch_desc
 
     def body(d, scl, sda, lane, prof):
         d.cond("fall", scl, owner="a", prof=prof)
         d.cond("rise", scl, owner="a", prof=d.profile("Z", nom=0, min=0, max=INF))
-    t = run_sys(stretch_img(body=body))
+    # (a low that short is what R2-pulse rejects, a level check: off, as the timing checks are)
+    t = run_sys(compile_desc(stretch_desc(body=body), check_timing=False, check_levels=False))
     fall, rise = t.engines[0].records[:2]
     assert rise.tb - fall.tb < EDGE_LAT and rise.cycle == rise.tb + EDGE_LAT
 

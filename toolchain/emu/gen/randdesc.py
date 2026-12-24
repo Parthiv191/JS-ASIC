@@ -231,10 +231,8 @@ def random_codec_recipe(seed: int) -> Recipe:
     the line state and a stuff due carry across XFERs; the others use a plain lane of the line,
     which leaves the CODEC lane's state as it was. A frame's HOLDs set the lane's level; about a
     third of the CODEC frames have no HOLD before the XFER (as CAN's start of frame is its first
-    bit), so it starts from the COND's reset. Such a frame sends ZERO or ONES, whichever keeps the
-    COND's post-edge level in slot 0: slot 0 starts at the edge, so another level there would make a
-    one-cycle pulse that a slower follower can miss, which no compiler rule rejects yet (open; the
-    first codec campaign found it, on a plain lane too). About a third leave the line where their
+    bit), so it starts from the COND's reset; R2-pulse rejects one whose slot 0 may undo the
+    COND's edge at once (the first codec campaign found that gap). About a third leave the line where their
     last slot left it (no HOLD back to idle); the next frame on that line is XFERs alone, going on
     from the last step whatever the line's level (R2-edge, which knows no level after a CODEC
     XFER, would reject a COND edge there), and more often than not a frame on another line comes
@@ -265,7 +263,7 @@ def random_codec_recipe(seed: int) -> Recipe:
                           rng.choice(("discard", "fifo"))) for _ in range(rng.choice((1, 2))))
             cont = f.line in left_open
             bare = not cont and rng.random() < 0.35
-            if bare:   # slot 0 at the post-edge level: a 0 with NRZI (it toggles from idle), else 1 - idle
+            if bare and rng.random() < 0.7:   # most keep the post-edge level in slot 0 (R2-pulse rejects the rest)
                 src = "zero" if codec[on[f.line]].nrzi or lines[f.line].idle else "ones"
             f = replace(f, codec=on[f.line], n=n, src=src, more=more if rng.random() < 0.33 else (), bare=bare,
                         cont=cont, open=rng.random() < 0.35, wait=None if cont else f.wait)
@@ -277,7 +275,7 @@ def random_codec_recipe(seed: int) -> Recipe:
         if f.open and others and rng.random() < 0.6:
             # a COND on another line, then the lane's XFERs again: from J and no run (isa §4.10)
             g = replace(rng.choice(others), skip_on=None, wait=None)
-            frames += [g, replace(f, cont=True, bare=False, open=False, prep=(), skip_on=None, more=(),
+            frames += [g, replace(f, cont=True, bare=False, open=False, prep=(), skip_on=None, more=(), wait=None,
                                   src=rng.choice(("ones", "zero", f.src)), dst="discard")]
             left_open.discard(f.line)
             left_open.discard(g.line)
