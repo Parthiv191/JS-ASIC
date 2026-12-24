@@ -720,7 +720,7 @@ def stretched(case: str):
         d.cond("fall", scl, owner="a", prof=prof)
     d.label("end")
     d.halt()
-    img = compile_desc(d, check_timing=False)
+    img = compile_desc(d, check_timing=False, check_levels=False)   # (the FALL, then HALT's release: R2-pulse)
     if case in ("abort", "late_abrt"):
         ws = list(img.words)
         k = [i for i, w in enumerate(ws) if decode(w).op == Op.COND][1]
