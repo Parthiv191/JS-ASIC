@@ -26,6 +26,9 @@ from emu.isa import FZ_END_CYCLES, FZ_NEXT_CYCLES, NUM_REGS, TIME_CLAMP, FzOp, O
 from monitor import Monitor  # noqa: E402
 
 GATES = os.environ.get("COSIM_GATES") == "1"
+# the chip has the CODEC lanes: co-sim's `make CODEC=1` sets COSIM_CODEC; test/'s Makefile, whose
+# test_codec.py runs co-sim through this harness, exports CODEC
+CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
 
 # Rising edges from the Monitor's start (just before the RUN write) to the edge that ends s0 (the
 # cycle with now = 0). It depends on chip.py's SPI timing and the RTL's RUN path; every RTL run
@@ -162,11 +165,15 @@ def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
 
 
 def _check_build(dut) -> None:
-    """COSIM_GATES must match the build: a stale COSIM_GATES=1 on RTL would skip the trace."""
+    """COSIM_GATES must match the build: a stale COSIM_GATES=1 on RTL would skip the trace. So must
+    COSIM_CODEC, on RTL (the netlist has no parameters left)."""
     rtl = hasattr(dut.user_project, "u_eng0")
     if rtl == GATES:
         raise RuntimeError(f"COSIM_GATES={int(GATES)}, but the design {'has a' if rtl else 'has no'} "
                            "trace port: run make, or make GATES=yes for the netlist")
+    if rtl and int(dut.user_project.CODEC.value) != int(CODEC):
+        raise RuntimeError(f"COSIM_CODEC={int(CODEC)}, but the RTL has CODEC={int(dut.user_project.CODEC.value)}: "
+                           "run make CODEC=0 or 1, which sets both")
 
 
 async def _poll(dut, host: Host, got: list[int], stop: list[bool]) -> None:

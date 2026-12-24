@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from .compiler import Diagnostic, Lowered, Span
 from .image import Profile
 from .isa import (
-    EDGE_LAT as E, F_ABORT, F_CHK, F_REG, INF, ISSUE, NUM_REGS, QUANT as Q, TIMED_OPS, U, BrCond, BusKind, Dst,
+    EDGE_LAT as E, F_ABORT, F_CHK, F_REG, F_RESYNC, INF, ISSUE, NUM_REGS, QUANT as Q, TIMED_OPS, U, BrCond, BusKind, Dst,
     Instr, Op, Owner,
     CondKind, CrcOp, FzOp, RawOp, Role, Src, FZ_END_CYCLES, FZ_NEXT_CYCLES, FZ_TOK_CYCLES,
     reg_of, unpack_cond, unpack_role_if, unpack_xfer,
@@ -20,7 +20,7 @@ from .isa import (
 ROLES = (Role.P0, Role.P1, Role.MON)
 BIG = 1 << 40            # "unbounded" accumulated window / gap
 A_CAP = 1 << 22          # anchor distance beyond which a loop counts as unanchored
-SET_CAP = 64             # distinct (A, LO, HI) tuples tracked per pc
+SET_CAP = 64             # distinct (A, LO, HI, SA) tuples tracked per pc
 
 
 def drift(ppm: int, x: int) -> int:
@@ -1067,6 +1067,8 @@ class _Step:
     prof: Profile
     n: int = 1
     smax: int = 0  # a CODEC XFER's most slots, data and stuffed (isa §4.10); 0: n, no stuffing
+    stuff_n: int = 0  # a stuffing CODEC XFER's stuff_n (isa §4.10); 0 otherwise
+    resync: bool = False
     clocked: bool = False
     clk_owner: Role | None = None
     clk_line: int | None = None
@@ -1117,11 +1119,13 @@ def _steps(low: Lowered) -> dict[int, _Step]:
         if ins.op == Op.XFER:
             kw["n"] = unpack_xfer(ins.operand)[0]
             kw["chk"] = bool(ins.flags & F_CHK)
+            kw["resync"] = bool(ins.flags & F_RESYNC)
             lane = img.lanes[ins.line]
             kw["od"] = any(x is not None and img.lines[x].kind == "od" for x in (lane.data, lane.data2))
             if lane.clk is None and lane.stuff_n >= 2:  # isa §4.10: the most stuffs n bits can need
                 n = kw["n"]
                 kw["smax"] = n + 1 + (n - 1) // (lane.stuff_n - 1)
+                kw["stuff_n"] = lane.stuff_n
             if lane.clk is not None:
                 kw.update(clocked=True, cpha=lane.cpha, clk_owner=Role(int(img.lines[lane.clk].owner)), clk_line=lane.clk,
                           ldelay=lane.ldelay, stretch=bool(lane.stretch), cpol=lane.cpol)
@@ -1258,16 +1262,20 @@ def _topo(nodes: list[int], nxt) -> list[int]:
     return order[::-1]
 
 
-def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict[int, set[tuple[int, int, int]]]:
+def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict[int, set[tuple[int, int, int, int]]]:
+    """Per pc, the anchor states a timed step there can start in: (A, LO, HI, SA). A is the nominal
+    distance from the window anchor, LO and HI the accumulated window (isa §4.1), and SA the nominal
+    distance from the sampling anchor, which RESYNC on a stuffing CODEC lane can bring closer
+    (isa §4.10's T1 credit); elsewhere SA = A."""
     instrs = low.instrs
-    state: dict[int, set[tuple[int, int, int]]] = {}
+    state: dict[int, set[tuple[int, int, int, int]]] = {}
 
     def walk(start: int) -> None:
-        state[start] = {(0, 0, 0)}
+        state[start] = {(0, 0, 0, 0)}
         work = [start]
         while work:
             pc = work.pop()
-            out = {u for t in state[pc] for u in _advances(steps.get(pc), t)}
+            out = {u for t in state[pc] for u in _advances(steps.get(pc), t, low.image.tolerance_ppm)}
             for s in successors(instrs, pc):
                 cur = state.setdefault(s, set())
                 new = out - cur
@@ -1301,15 +1309,48 @@ def _grow(k: int, mx: int) -> int:
     return 0 if k == 0 else BIG if mx == INF else k * mx
 
 
-def _advances(s: _Step | None, t: tuple[int, int, int]) -> set[tuple[int, int, int]]:
-    """The anchor states after step s, one per slot count it can take."""
+def _windows_hold(s: _Step, t: tuple[int, int, int, int], ppm: int) -> bool:
+    """Every boundary j >= 1 of an unclocked step, started in state t, has a window holding every
+    edge in tolerance (T2-window's test, which runs only with CHK). A follower re-anchors only on
+    an in-window edge (isa §4.3), with or without CHK."""
+    a, lo, hi, _ = t
+    p = s.prof
+    for j in range(1, max(_slots(s))):
+        nominal = a + j * p.nom
+        m = drift(ppm, nominal) + Q
+        if lo + j * p.min > nominal - m or min(BIG, hi + _grow(j, p.max)) < nominal + m:
+            return False
+    return True
+
+
+def _credit(s: _Step, t: tuple[int, int, int, int], ppm: int) -> bool:
+    """isa §4.10's T1 credit: RESYNC on a stuffing CODEC lane, where no stuff_n + 1 slots in a
+    row share a level, so an edge re-anchors the samples at least that often; and only where the
+    windows take those edges, as the follower re-anchors only on an in-window one (isa §4.3)."""
+    return s.resync and s.stuff_n >= 2 and _windows_hold(s, t, ppm)
+
+
+def _sample_dist(s: _Step, t: tuple[int, int, int, int], slots: int, ppm: int) -> int:
+    """The farthest a sample of an unclocked step with `slots` slots, started in state t, lies from
+    the sampling anchor: slot k's at SA + (k+1)·P, or with the credit, for k >= stuff_n, at
+    min(SA + (k+1)·P, (stuff_n+1)·P) (isa §4.10)."""
+    P, sa = s.prof.nom, t[3]
+    if slots <= s.stuff_n or not _credit(s, t, ppm):
+        return sa + slots * P
+    return max(sa + s.stuff_n * P, min(sa + slots * P, (s.stuff_n + 1) * P))
+
+
+def _advances(s: _Step | None, t: tuple[int, int, int, int], ppm: int) -> set[tuple[int, int, int, int]]:
+    """The anchor states after step s, one per slot count it can take. With the credit and
+    n > stuff_n, the step leaves SA = min(SA + S·P, stuff_n·P) (isa §4.10)."""
     if s is None:
         return {t}
     if s.op == Op.COND or s.clocked:
-        return {(0, 0, 0)}
-    a, lo, hi = t
+        return {(0, 0, 0, 0)}
+    a, lo, hi, sa = t
     p = s.prof
-    return {(a + k * p.nom, lo + k * p.min, min(BIG, hi + _grow(k, p.max)))
+    cap = s.stuff_n * p.nom if s.n > s.stuff_n and _credit(s, t, ppm) else BIG
+    return {(a + k * p.nom, lo + k * p.min, min(BIG, hi + _grow(k, p.max)), min(sa + k * p.nom, cap))
             for k in _slots(s)}
 
 
@@ -1357,15 +1398,17 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
         # T1: follower sample points
         if s.op == Op.HOLD or (s.op == Op.XFER and not s.clocked):
             P = p.nom
-            for a, lo, hi in tuples:
-                dr = drift(ppm, a + max(_slots(s)) * P)
+            for t in tuples:
+                sa = t[3]
+                far = max(_sample_dist(s, t, k, ppm) for k in _slots(s))
+                dr = drift(ppm, far)
                 if dr + Q + ISSUE >= P // 2:
-                    diags.add("T1-sample", pc, f"last sample of slot length {P} at anchor distance {a}: "
+                    diags.add("T1-sample", pc, f"last sample of slot length {P} at anchor distance {sa}: "
                                                f"needs drift {dr} + QUANT {Q} + ISSUE {ISSUE} = {dr + Q + ISSUE} "
                                                f"< P//2 = {P // 2} ({ppm} ppm)")
         # T2: accumulated windows of CHK unclocked XFER
         if s.op == Op.XFER and not s.clocked and s.chk:
-            for a, lo, hi in tuples:
+            for a, lo, hi, _ in tuples:
                 for j in range(max(_slots(s))):
                     nominal = a + j * p.nom
                     m = drift(ppm, nominal) + Q
@@ -1461,7 +1504,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
                                                   f"{confirm}, or it replaces that one's candidate")
             # anchor distance along this edge only (untimed instructions don't move it)
             a_edge = 0 if prev is None else max(
-                (u[0] for t in states.get(prev.pc, set()) for u in _advances(prev, t)), default=0)
+                (u[3] for t in states.get(prev.pc, set()) for u in _advances(prev, t, ppm)), default=0)
             if s.owner_role is None:
                 # a SHARED step: both parties do it. Each drives a HOLD or an unclocked XFER when it
                 # starts, so each starts by ISSUE (T5-overrun); the rest of a SHARED step's checks

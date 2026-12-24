@@ -10,6 +10,11 @@ SRC_DIR = $(CURDIR)/../../src
 PROJECT_SOURCES := $(shell sed -n 's/^PROJECT_SOURCES *= *//p' $(CURDIR)/../Makefile)
 SRAM_MODELS = $(CURDIR)/../sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(CURDIR)/../sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
 
+# CODEC=1: the RTL with the CODEC lanes (isa §4.10), through test/codec_on.v as test/Makefile
+# builds it; 0 is project.v's default. The harness checks the chip agrees (harness._check_build).
+CODEC ?= 0
+export COSIM_CODEC = $(CODEC)
+
 ifneq ($(GATES),yes)
 
 SIM_BUILD        = sim_build/rtl
@@ -17,9 +22,17 @@ COMPILE_ARGS    += -DFUNCTIONAL
 VERILOG_SOURCES += $(SRAM_MODELS)
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 export COSIM_GATES = 0
+ifeq ($(CODEC),1)
+SIM_BUILD        = sim_build/rtl-codec
+VERILOG_SOURCES += $(CURDIR)/../codec_on.v
+COMPILE_ARGS    += -s codec_on
+endif
 
 else
 
+ifeq ($(CODEC),1)
+$(error CODEC=1 at gate level needs a netlist built with the CODEC lanes: none yet)
+endif
 # as test/Makefile; the GDS action copies the netlist to test/gate_level_netlist.v
 GL_NETLIST      ?= $(CURDIR)/../gate_level_netlist.v
 SIM_BUILD        = sim_build/gl
@@ -40,6 +53,6 @@ COMPILE_ARGS    += -I$(SRC_DIR)
 VERILOG_SOURCES += $(CURDIR)/../tb.v
 TOPLEVEL = tb
 
-COCOTB_TEST_MODULES = test_cosim
+COCOTB_TEST_MODULES ?= test_cosim,test_cosim_codec
 
 include $(shell cocotb-config --makefiles)/Makefile.sim

@@ -487,10 +487,9 @@ program sees.
   so a slow host can't desync it.
 
 ### 4.10 CODEC lanes **[P]** (USB-LS; Plus, behind a parameter, chip-spec §4)
-Model status: in the model and the compiler, with the SE0 detector. The compiler doesn't take the
-T1 credit below yet: it checks a CODEC XFER's samples at its most slots from the anchor, which is
-stricter. After an XFER on a CODEC lane it knows neither line's level (`R2-edge`): with NRZI or
-stuffing the last level isn't the last bit. A CODEC lane is an unclocked lane (§4.3) with `nrzi`, `stuff_n ≠ 0` or `d2_comp`, on PP
+Model status: in the model and the compiler, with the SE0 detector and the T1 credit below. After
+an XFER on a CODEC lane the compiler knows neither line's level (`R2-edge`): with NRZI or stuffing
+the last level isn't the last bit. A CODEC lane is an unclocked lane (§4.3) with `nrzi`, `stuff_n ≠ 0` or `d2_comp`, on PP
 lines. Its XFER times **slots**: each data bit and each stuffed bit takes one slot of `P`. §4.3's
 unclocked rules hold with slot `s` in place of bit `k`: the owner drives slot `s` at the later of
 `tb + s·P` and one cycle after slot `s − 1`; a follower samples it at
@@ -543,7 +542,10 @@ slot count `S`.
   line changes level at a slot boundary inside any such run. On an XFER with RESYNC, slot
   `k ≥ stuff_n` is checked with `min(A + (k+1)·P, (stuff_n+1)·P)` in place of `A + (k+1)·P`
   (T1-sample), and with `n > stuff_n` the step leaves `A = min(A + S·P, stuff_n·P)`. Earlier slots
-  get no credit: after a reset, slot 0 can match the idle level with no edge before it.
+  get no credit: after a reset, slot 0 can match the idle level with no edge before it. A
+  follower re-anchors only on an in-window edge (§4.3), so the credit holds only where every
+  boundary `j ≥ 1` of the step passes T2-window's CHK test, with CHK or without it. `A` here is
+  `A_s`, the distance from the sampling anchor (§6): RESYNC doesn't move the window anchor.
 - **Slot count.** `S` depends on the data, but every engine counts the same slots from the wire.
   With stuffing, the compiler checks every `S` from `n` to `n + 1 + (n − 1) // (stuff_n − 1)`, the
   most stuffs `n` data bits can need from `r < stuff_n`.
@@ -551,8 +553,9 @@ slot count `S`.
   - A USB-LS sniffer: `data` = D+ and `data2` = D− with `d2_comp`, idle 0 (J). The start of packet
     is D+ rising, and an SE0 (end of packet, keep-alive) makes no edge on D+, so a COND RISE waits
     for the next packet. With `data` = D− an SE0 would look like a start of packet.
-  - v1 sniffs only. A device answering needs SE0 sent (both lines low at once), which no step
-    does yet (open).
+  - Sending an EOP needs both lines low at once, which no timed step does yet (open): the
+    library's `usb_ls` host does it with RAW SETs in its role block. A device answering needs the
+    lines' ownership to turn around (open).
   - CAN: sniffing works through a transceiver's RXD. A node's arbitration and ACK need one
     wired-AND line, which CODEC lanes (PP only) don't support, and CAN's fixed-form tail (CRC
     delimiter, ACK, end of frame) goes on a second, unstuffed lane on the same line.
@@ -583,7 +586,11 @@ paths. Anchors are reset, a followed COND (START/STOP included), a clocked XFER,
 HALT) is checked from `abort_pc` at `A = 0`, when a step has ABORT: a fatal abort's restart isn't
 synced to the owner, but T5-abort makes the first timed step there re-anchor. HOLD and unclocked
 XFER add their duration. `A` unbounded around a loop fails `T1-unanchored`, as does `A` past 2^22
-(the 24-bit clamp, §4.1) or more than 64 distinct `(A, window)` states at one step (the checker's limit).
+(the 24-bit clamp, §4.1) or more than 64 distinct `(A, window, A_s)` states at one step (the checker's limit).
+`A_s` = the same from the sampling anchor, which RESYNC moves (§4.3): it equals `A` but where
+§4.10's T1 credit brings it closer. T1-sample, T3-latency, a bounded COND's T2-window and the
+T5 checks use `A_s` (they bound a follower's samples and its `tb`, which follow the sampling
+anchor); CHK windows, the anchor rule and the 2^22 limit use `A`.
 
 `L` (used in T3) = the start cycle of a step relative to its `tb`. That is the predecessor's
 completion offset + `ISSUE` + `U` × (untimed instructions between them), worst case over paths,
@@ -595,7 +602,7 @@ paths there are (a longest path, as the best case is a shortest one). `A` and `L
 
 | Rule | Check |
 |---|---|
-| `T1-sample` | Follower sample of slot `k`: `ceil(d·(A + (k+1)·P)) + QUANT + ISSUE < P//2` |
+| `T1-sample` | Follower sample of slot `k`: `ceil(d·(A_s + (k+1)·P)) + QUANT + ISSUE < P//2`, with §4.10's credit on a stuffing CODEC lane |
 | `T2-window` | A bounded COND, and the accumulated CHK windows: `min ≤ t_lo − ceil(d·(A + nom)) − QUANT` (COND: only if `min > 0`) and (`max = INF` or) `max ≥ t_hi + ceil(d·(A + nom)) + QUANT`. For a COND the owner acts at `t = max(nom, its start)`: `t_lo` from its earliest start, `t_hi` from its latest (they differ from `nom` only when `nom < ISSUE`, T5-overrun). For a CHK window `t_lo = t_hi = nom`. The anchor rule: a CHK unclocked XFER at `A = 0` is rejected; drop `check` or put a timed step first. |
 | `T3-latency` | Clocked, clock followers: `H − ceil(d·H) ≥ 2`. A data owner (of `data` or `data2`), or a party that may drive an OD data line of the lane (it can hold a let-go into this step), that isn't the clock owner: `H ≥ EDGE_LAT + 1 + ldelay + ceil(d·2H)`. Its bit 0 with `cpha = 0`: `H ≥ max(0, L) + 1 + ceil(d·(A + H))`, as bit 0 goes out at `max(start, tb)` (§4.1): a data owner that starts early, having finished a HOLD it owns, still launches it at the step start. A bounded clock follower: the first edge, seen at `F = (cpha 0: max(0, L_clk) + H; cpha 1: max(H, L_clk)) + EDGE_LAT`, needs `F + ceil(d·(A + F)) − L_lo ≤ max + QUANT` (the follower's timeout runs until that edge), where `L_clk` is the clock owner's latest start and `L_lo` the follower's earliest; and `H + ceil(d·H) ≤ max + QUANT`. A clock owner that skips the lead block holding the step clocks the block's successor S meanwhile (`R3-lead`), so the step gets S's edges: after a step before the block, `L_clk` is its latest start of S, when S is a clocked XFER on the same clock with the same `H` and cpha, and at least as many bits. With no start for the step (the clock owner doesn't run it, and S gives none), a bounded clock follower fails: its edges may never come. |
 | `T4-profile` | `0 ≤ min ≤ nom ≤ max ≤ INF`. `nom ≥ 1` for HOLD and XFER. `H ≥ 2`. Stretch lanes: `H ≥ EDGE_LAT + 2`. A lane with an `ldelay`: `ldelay ≤ H − EDGE_LAT − 2`. |

@@ -28,7 +28,8 @@ under an `ifdef` naming FORMAL.
 Each mutant runs the stages in order and stops at the first that fails (STAGES: the fast directed
 co-sim tests, the protocol and random ones, the library protocols, the FZ programs and the two
 engines together, which between them are the whole co-sim module but `test_time_clamp` and
-`test_window_at_the_clamp`, which run only with COSIM_SLOW=1, then devOps's RTL tests; `formal` runs formal/'s proofs and bounded
+`test_window_at_the_clamp`, which run only with COSIM_SLOW=1, then devOps's RTL tests; `codec`
+runs test_cosim_codec.py on a build with the CODEC lanes, CODEC_STAGES; `formal` runs formal/'s proofs and bounded
 checks that read the target, FORMAL, with sby from `--formal-tools`). A stage whose simulator
 dies with no results is a crash, not a kill (most likely the machine, such as a worker out of
 memory), and `--resume` runs those again; cocotb's random seed is fixed (COCOTB_RANDOM_SEED, 1
@@ -390,12 +391,15 @@ _LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|i2c_reg_map_protocol|their_cont
             r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|window_at_the_clamp|no_invariant_fired)\b")
 _FZ = r"test_cosim\.test_(random_fz_program|fz_auto_tokens|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
 _BOTH = r"test_cosim\.test_(both_engines|random_program_both_engines|no_invariant_fired)\b"
+_CODEC = r"test_cosim_codec\.test_\w+"   # on a build with the CODEC lanes (CODEC_STAGES)
+CODEC_STAGES = {"codec"}    # stages run on a build with the CODEC lanes (make CODEC=1)
 STAGES = {  # name: (directory under the repo, filter); each runs if the stages before it passed
     "directed": ("test/cosim", _DIRECTED),
     "protocols": ("test/cosim", _PROTOCOLS),
     "library": ("test/cosim", _LIBRARY),     # directed .. both together are every co-sim test
     "fz": ("test/cosim", _FZ),
     "both": ("test/cosim", _BOTH),
+    "codec": ("test/cosim", _CODEC),
     "cosim": ("test/cosim", ""),
     "rtl": ("test", ""),
     "formal": ("formal", ""),   # the proofs and bounded checks that read the target (FORMAL)
@@ -570,7 +574,9 @@ def _stage(work: Path, stage: str, timeout: float, target: str = "src/engine.v")
     cwd = work / sub
     results = cwd / "results.xml"
     results.unlink(missing_ok=True)
-    cmd = ["make", "WAVES=0", "SIM_BUILD=sim_build/m"]  # one build per mutant, kept across stages
+    # one build per mutant, kept across stages; a CODEC stage builds the lanes in, apart
+    cmd = (["make", "WAVES=0", "CODEC=1", "SIM_BUILD=sim_build/m-codec"] if stage in CODEC_STAGES
+           else ["make", "WAVES=0", "SIM_BUILD=sim_build/m"])
     if filt:
         cmd.append(f"COCOTB_TEST_FILTER='{filt}'")  # the recipe passes it unquoted, so quote it here
     env = {**os.environ, "PWD": cwd.as_posix(), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -591,7 +597,8 @@ def _stage(work: Path, stage: str, timeout: float, target: str = "src/engine.v")
             p.stdout.close()
         return "timeout", time.monotonic() - t0, ""
     dt = time.monotonic() - t0
-    if not results.exists() and (cwd / "sim_build" / "m" / "sim.vvp").exists():
+    build = "m-codec" if stage in CODEC_STAGES else "m"
+    if not results.exists() and (cwd / "sim_build" / build / "sim.vvp").exists():
         tail = log.strip().splitlines()[-1] if log.strip() else ""
         return "crash", dt, f"the simulator stopped with no results: {tail}"[:200]
     if not results.exists():
