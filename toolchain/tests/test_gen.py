@@ -575,7 +575,7 @@ def test_planted_detector_bugs_fail_lead_programs(monkeypatch, plant):
     assert len(failed) >= 3
 
 
-@pytest.mark.parametrize("family", ["lines", "i2c", "spi", "spi_lead"])
+@pytest.mark.parametrize("family", ["lines", "i2c", "spi", "spi_lead", "codec"])
 def test_the_line_order_changes_neither_the_verdict_nor_the_run(family):
     """Co-sim declares each random program's lines in a drawn order (test/cosim random_case), so
     the RTL sees other line indices; the compiler and the model must not care: a program compiles
@@ -606,3 +606,52 @@ def test_the_line_order_changes_neither_the_verdict_nor_the_run(family):
             assert run(img) == run(img2), (seed, order)
     assert accepted >= 10 and moved >= accepted // 2
 
+
+
+# ---- the codec family: CODEC lanes on the lines family's data lines (emu/gen/randdesc.py)
+def test_codec_programs_pass_the_oracles():
+    """NRZI, stuffing and d2_comp lanes (isa §4.10) on UART-style frames: the value oracle predicts
+    the data bits, and agreement checks that every follower decodes what the owner encoded, stuffs
+    included, across XFERs, plain-lane XFERs on the same line and COND resets."""
+    from emu.gen.randdesc import random_codec_recipe
+    rep = campaign(seed=3, iters=150, family="codec")
+    assert rep.accepted >= 40 and rep.structural == []
+    assert [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+    drawn = [random_codec_recipe(s) for s in range(80)]
+    lanes = [c for r in drawn for c in r.codec]
+    assert all(r.codec for r in drawn) and {c.nrzi for c in lanes} == {False, True}
+    assert {0, 2, 5, 7} <= {c.stuff_n for c in lanes} and any(c.d2 is not None for c in lanes)
+    frames = [(r, f) for r in drawn for f in r.frames if f.kind == "uart"]
+    assert any(f.more for _, f in frames) and any(f.bare for _, f in frames)
+    assert any(f.codec is None and f.line in {c.data for c in r.codec} for r, f in frames)   # a plain lane on it
+
+
+def test_followers_that_keep_the_codec_state_at_a_cond_fail_the_codec_campaign(monkeypatch):
+    """A planted bug: only P0 resets its CODEC lanes at a COND (isa §4.10). A frame of XFERs alone
+    after a frame that left the line mid-run, with a COND on another line between, starts from
+    that reset, so the others encode or decode from a stale level and run."""
+    orig = engine.Engine._codec_reset
+
+    def bad(self):
+        if self.role == engine.Role.P0 or not hasattr(self, "start_e"):   # (RUN's reset stays)
+            orig(self)
+    monkeypatch.setattr(engine.Engine, "_codec_reset", bad)
+    rep = campaign(seed=3, iters=300, family="codec")
+    assert rep.failures, "the planted bug went unseen"
+    assert "agreement" in {r for _, res in rep.failures for r in res.rules}
+
+
+def test_a_monitor_that_stuffs_one_slot_early_fails_the_codec_campaign(monkeypatch):
+    """A planted bug: MON decodes with each lane's stuff_n one less (from 3 up), so it drops a data
+    slot as a stuff."""
+    from dataclasses import replace
+    orig = engine.Engine.__init__
+
+    def init(self, image, role, *a, **kw):
+        if role == engine.Role.MON:
+            image = replace(image, lanes=[replace(la, stuff_n=la.stuff_n - 1) if la.stuff_n >= 3 else la
+                                          for la in image.lanes])
+        orig(self, image, role, *a, **kw)
+    monkeypatch.setattr(engine.Engine, "__init__", init)
+    rep = campaign(seed=3, iters=100, family="codec")
+    assert rep.failures, "the planted bug went unseen"

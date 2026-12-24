@@ -536,8 +536,10 @@ slot count `S`.
   `lv` and `r` as they were.
 - **`stuff_n = 1`** is rejected (`S-lane`). An image that has it anyway stuffs nothing, as with 0.
 - **A chip built without the CODEC** runs these lanes as plain unclocked lanes (no NRZI, stuffing
-  or `data2`), its SE0 detector never confirms, and nothing reports it. Unlike CRC (§4.4) there is
-  no ILLEGAL: the host must know which build it drives.
+  or `data2`), its SE0 detector never confirms, and nothing reports it. R1-bus's follow-only rule
+  goes with the detector: a COND START/STOP on that bus is its owner's to do, a FALL/RISE of
+  `bus_a` (§4.2), and the others never see it: they time out, or wait for good on an unbounded profile. Unlike CRC (§4.4) there is no ILLEGAL: the host
+  must know which build it drives. The model has both builds (`codec_unit`, as `crc_unit`).
 - **T1 credit.** With stuffing, no `stuff_n + 1` slots in a row of one step share a level, so the
   line changes level at a slot boundary inside any such run. On an XFER with RESYNC, slot
   `k ≥ stuff_n` is checked with `min(A + (k+1)·P, (stuff_n+1)·P)` in place of `A + (k+1)·P`

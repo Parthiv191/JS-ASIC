@@ -391,7 +391,7 @@ _LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|i2c_reg_map_protocol|their_cont
             r"ps2_\w+|ws2812_protocol|hd44780_protocol|back_to_back|time_clamp|window_at_the_clamp|no_invariant_fired)\b")
 _FZ = r"test_cosim\.test_(random_fz_program|fz_auto_tokens|fuzz_campaign_loops_on_the_chip|no_invariant_fired)\b"
 _BOTH = r"test_cosim\.test_(both_engines|random_program_both_engines|no_invariant_fired)\b"
-_CODEC = r"test_cosim_codec\.test_\w+"   # on a build with the CODEC lanes (CODEC_STAGES)
+_CODEC = r"test_cosim_codec\.test_(?!without_the_codec)\w+"   # on a build with the CODEC lanes (CODEC_STAGES), but the one case without them
 CODEC_STAGES = {"codec"}    # stages run on a build with the CODEC lanes (make CODEC=1)
 STAGES = {  # name: (directory under the repo, filter); each runs if the stages before it passed
     "directed": ("test/cosim", _DIRECTED),

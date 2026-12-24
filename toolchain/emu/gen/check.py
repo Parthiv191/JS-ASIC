@@ -38,7 +38,7 @@ from ..model.engine import VIOLATIONS
 from ..model.system import EngineSpec, System
 from .randdesc import (HOST_WORDS, PARTIES, Recipe, build, expected_halts, expected_values, random_bus_recipe,
                        random_spi_lead_recipe, random_spi_recipe,
-                       random_fz_recipe, random_recipe)
+                       random_codec_recipe, random_fz_recipe, random_recipe)
 
 ROLES = (Role.P0, Role.P1, Role.MON)
 MAX_TICKS = 400_000
@@ -346,7 +346,11 @@ def simplifications(case: Case):
     for i, f in enumerate(fr):
         for g in (replace(f, prep=()), replace(f, skip_on=None), replace(f, n=1), replace(f, src="zero"),
                   replace(f, dst="discard"), replace(f, msb=False), replace(f, wait=None), replace(f, fzprep=()),
-                  replace(f, check=False), replace(f, resync=False)):
+                  replace(f, check=False), replace(f, resync=False), replace(f, more=()),
+                  replace(f, codec=None), replace(f, bare=False), replace(f, open=False),
+                  replace(f, cont=False)):
+            if f.bare and g.bare and (g.src != f.src or g.codec != f.codec):
+                continue   # a bare frame's src keeps slot 0 at the post-edge level (random_codec_recipe)
             if g != f:
                 yield replace(case, recipe=replace(r, frames=fr[:i] + (g,) + fr[i + 1:]))
     if r.loops > 1:
@@ -401,7 +405,7 @@ def underrun_free(r: Recipe) -> bool:
 
 
 FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe, "spi": random_spi_recipe,
-            "spi_lead": random_spi_lead_recipe}
+            "spi_lead": random_spi_lead_recipe, "codec": random_codec_recipe}
 
 
 def campaign(seed: int, iters: int, envs: int = 2, family: str = "lines") -> Report:

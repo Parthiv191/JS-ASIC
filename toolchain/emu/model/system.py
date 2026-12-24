@@ -30,6 +30,7 @@ class EngineSpec:
     evt: int = 0                      # the sticky event register an earlier RUN left (isa §4.1); 0 after reset
     crc: int = 0                      # the CRC state an earlier RUN left (isa §4.4); 0 after reset
     crc_unit: bool = True             # built with the CRC unit (isa §4.4); without it CRC is ILLEGAL
+    codec_unit: bool = True           # built with the CODEC (isa §4.10); without it CODEC lanes are plain and SE0 never confirms
 
     def __post_init__(self):
         if self.engine not in (0, 1):
@@ -122,7 +123,7 @@ class System:
         self.lines = engines[0].image.lines
         self.engines = [Engine(s.image, s.role, name=f"E{i}", engine=s.engine, fuzz=s.fuzz,
                               regs=None if s.regs is None else list(s.regs), evt=s.evt, crc=s.crc,
-                              crc_unit=s.crc_unit)
+                              crc_unit=s.crc_unit, codec_unit=s.codec_unit)
                         for i, s in enumerate(engines)]
         self.glitches = list(glitches)
         self._pushes: list[tuple[int, int, list[int]]] = []

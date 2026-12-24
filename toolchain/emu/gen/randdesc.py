@@ -10,7 +10,7 @@ split so that R2 holds by construction:
 Everything else is left to chance, and the compiler's timing rules and R2-edge decide what is
 accepted.
 
-Five families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
+Six families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
 (from a stream of their own, so every seed's other draws stay as they were), and clocked XFERs on
 point-to-point lines;
 `random_fz_recipe` adds the fuzzer to them (isa §4.6): FZ ops in one party's prep blocks and
@@ -28,7 +28,11 @@ drawn too, back to abort_pc, a START.
 MISO gated on about half the seeds (isa §2), every clock mode, the data line MOSI or MISO, and
 data2's owner's prep before each START. `random_spi_lead_recipe` adds lead blocks to those: the
 controller's, ending a transaction with its STOP, so the others take a SELECT bus exit, and the
-peripheral's, following that STOP away."""
+peripheral's, following that STOP away.
+`random_codec_recipe` puts CODEC lanes (isa §4.10) on the lines family's push-pull data lines:
+NRZI, a stuffing limit, `d2_comp` with a line of its own; most UART-style frames on those lines send
+on the CODEC lane, some with more XFERs after the first, so the line state carries across XFERs,
+and the rest on a plain lane of the same line."""
 from __future__ import annotations
 
 import random
@@ -85,6 +89,11 @@ class Frame:
     check: bool = False            # "uart": the XFER has CHK (each data edge checked against its window, isa §4.2)
     resync: bool = False           # "uart": the XFER has RESYNC (an in-window edge re-anchors the samples)
     prep2: tuple[tuple, ...] = ()  # with a duplex lane: data2's owner's prep, in only(it), after `prep`
+    codec: int | None = None       # "uart": the XFER is on this CODEC lane (Recipe.codec), not a plain lane
+    more: tuple[tuple, ...] = ()   # "uart": (n, src, dst) XFERs on the same lane after the first, same flags
+    bare: bool = False             # "uart": no HOLD before the XFER, which starts at the COND's edge
+    open: bool = False             # "uart": no HOLD back to idle after the XFERs
+    cont: bool = False             # "uart": no COND or HOLD before the XFERs: they go on from the last step
 
 
 @dataclass(frozen=True)
@@ -95,6 +104,14 @@ class Lane:
     cpha: int
     ldelay: int = 0
     data2: int | None = None       # duplex: the second data line, its owner sending the same `src`
+
+
+@dataclass(frozen=True)
+class CodecLane:
+    data: int                      # the data line, push-pull
+    nrzi: bool
+    stuff_n: int                   # 0, or 2-7
+    d2: int | None = None          # d2_comp's data2 line (its own, the data line's owner's), or none
 
 
 @dataclass(frozen=True)
@@ -114,6 +131,7 @@ class Recipe:
     #                                       is lines[order[k]] (None: as listed); frames name lines by index
     fz: str | None = None          # the fuzzing party (its FZ ops need engine 0, isa §4.6), or none
     win: tuple[int, int] | None = None  # the bit profile's window below and above P (None: `slack` each)
+    codec: tuple[CodecLane, ...] = ()   # CODEC lanes, which "uart" frames name by index
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -124,12 +142,14 @@ class Recipe:
             return Frame(**{**f, "prep": tuple(tuple(p) for p in f["prep"]),
                             "prep2": tuple(tuple(p) for p in f.get("prep2", ())),
                             "fzprep": tuple(tuple(p) for p in f.get("fzprep", ())),
+                            "more": tuple(tuple(m) for m in f.get("more", ())),
                             "wait": tuple(f["wait"]) if f.get("wait") else None,
                             "body": tuple(frame(g) for g in f.get("body", ()))})
         return Recipe(d["seed"], tuple(Line(**ln) for ln in d["lines"]), tuple(frame(f) for f in d["frames"]),
                       d["P"], d["H"], Lane(**d["lane"]) if d["lane"] else None, d["ppm"], d.get("loops", 1),
                       d.get("bus"), d.get("abort"), tuple(d["order"]) if d.get("order") else None,
-                      d.get("fz"), tuple(d["win"]) if d.get("win") else None)
+                      d.get("fz"), tuple(d["win"]) if d.get("win") else None,
+                      tuple(CodecLane(**c) for c in d.get("codec", ())))
 
 
 def random_recipe(seed: int) -> Recipe:
@@ -198,6 +218,82 @@ def uart_checks(r: Recipe) -> Recipe:
 
 
 FZ_P = 0.5     # a fuzzing party's frame sends src = FZ
+
+
+def random_codec_recipe(seed: int) -> Recipe:
+    """A `random_recipe` with CODEC lanes (isa §4.10), drawn from a second stream so the lines
+    family's recipes stay as they were. Each push-pull data line gets one about two times in three
+    (at least one in all): NRZI half the time, `stuff_n` 0 or 2-7 (USB's 7 and CAN's 5 most often),
+    and `d2_comp` on about a third, with a line of its own for data2 at the other idle level. Three
+    in four UART-style frames on such a line send on the CODEC lane (one frame at least: one more
+    is added if none does), a third of those with 8-16
+    bits, so stuffs come, and a third with one or two more XFERs after the first (1s often), so
+    the line state and a stuff due carry across XFERs; the others use a plain lane of the line,
+    which leaves the CODEC lane's state as it was. A frame's HOLDs set the lane's level; about a
+    third of the CODEC frames have no HOLD before the XFER (as CAN's start of frame is its first
+    bit), so it starts from the COND's reset. Such a frame sends ZERO or ONES, whichever keeps the
+    COND's post-edge level in slot 0: slot 0 starts at the edge, so another level there would make a
+    one-cycle pulse that a slower follower can miss, which no compiler rule rejects yet (open; the
+    first codec campaign found it, on a plain lane too). About a third leave the line where their
+    last slot left it (no HOLD back to idle); the next frame on that line is XFERs alone, going on
+    from the last step whatever the line's level (R2-edge, which knows no level after a CODEC
+    XFER, would reject a COND edge there), and more often than not a frame on another line comes
+    between, so its COND resets the lane (isa §4.10) while the line isn't at idle."""
+    base = random_recipe(seed)
+    rng = random.Random(f"codec-{seed}")
+    lines = list(base.lines)
+    codec: list[CodecLane] = []
+    cands = [i for i, ln in enumerate(base.lines)
+             if ln.kind == "pp" and ln.name.startswith("d")]
+    for i in cands:
+        if rng.random() < 0.67 or (not codec and i == cands[-1]):
+            nrzi = rng.random() < 0.5
+            stuff_n = rng.choice((0, 2, 3, 4, 5, 5, 6, 7, 7))
+            d2 = None
+            if rng.random() < 0.35:
+                lines.append(Line(f"e{i}", "pp", base.lines[i].owner, idle=1 - base.lines[i].idle))
+                d2 = len(lines) - 1
+            codec.append(CodecLane(i, nrzi or not (stuff_n or d2 is not None), stuff_n, d2))
+    on = {c.data: k for k, c in enumerate(codec)}
+    frames = []
+    left_open: set[int] = set()    # lines whose last frame left them where its last slot did
+    for f in base.frames:
+        if f.kind == "uart" and f.line in on and (f.line in left_open or rng.random() < 0.75):
+            n = rng.randint(8, 16) if rng.random() < 0.33 else f.n
+            src = "ones" if rng.random() < 0.3 else f.src
+            more = tuple((rng.randint(1, 16), rng.choice(("ones", "ones", "zero", src)),
+                          rng.choice(("discard", "fifo"))) for _ in range(rng.choice((1, 2))))
+            cont = f.line in left_open
+            bare = not cont and rng.random() < 0.35
+            if bare:   # slot 0 at the post-edge level: a 0 with NRZI (it toggles from idle), else 1 - idle
+                src = "zero" if codec[on[f.line]].nrzi or lines[f.line].idle else "ones"
+            f = replace(f, codec=on[f.line], n=n, src=src, more=more if rng.random() < 0.33 else (), bare=bare,
+                        cont=cont, open=rng.random() < 0.35, wait=None if cont else f.wait)
+            (left_open.add if f.open else left_open.discard)(f.line)
+        elif f.kind == "uart":
+            left_open.discard(f.line)
+        frames.append(f)
+        others = [g for g in base.frames if g.kind == "uart" and g.line != f.line]
+        if f.open and others and rng.random() < 0.6:
+            # a COND on another line, then the lane's XFERs again: from J and no run (isa §4.10)
+            g = replace(rng.choice(others), skip_on=None, wait=None)
+            frames += [g, replace(f, cont=True, bare=False, open=False, prep=(), skip_on=None, more=(),
+                                  src=rng.choice(("ones", "zero", f.src)), dst="discard")]
+            left_open.discard(f.line)
+            left_open.discard(g.line)
+    if not any(f.codec is not None for f in frames):   # one frame on a CODEC lane at least
+        c = rng.randrange(len(codec))
+        frames.append(Frame("uart", lines[codec[c].data].owner, codec[c].data, rng.randint(1, 16),
+                            rng.choice(("ones", "zero")), "discard", codec=c))
+    # the chip has 4 lanes: a plain one per line some frame sends on, the clocked one, the CODEC
+    # ones. Over that, a line with both kinds of frame sends all of them on its CODEC lane
+    while True:
+        plain = {f.line for f in frames if f.kind == "uart" and f.codec is None}
+        both = sorted(plain & set(on))
+        if len(plain) + (base.lane is not None) + len(codec) <= 4 or not both:
+            break
+        frames = [replace(f, codec=on[f.line]) if f.kind == "uart" and f.line == both[0] else f for f in frames]
+    return replace(base, lines=tuple(lines), frames=tuple(frames), codec=tuple(codec))
 
 
 def random_fz_recipe(seed: int) -> Recipe:
@@ -689,6 +785,8 @@ def build(r: Recipe) -> Description:
         d.bus("select", refs[next(i for i, ln in enumerate(r.lines) if ln.name == "cs")])
     else:
         d.bus(r.bus, refs[r.lane.data], refs[r.lane.clk])
+    codecs = [d.lane(f"C{k}", refs[c.data], nrzi=c.nrzi, stuff_n=c.stuff_n, d2_comp=c.d2 is not None,
+                     data2=None if c.d2 is None else refs[c.d2]) for k, c in enumerate(r.codec)]
     lane = half = None
     if r.lane is not None:
         lane = d.lane("L", refs[r.lane.data], clk=refs[r.lane.clk], cpol=r.lane.cpol, cpha=r.lane.cpha,
@@ -726,11 +824,16 @@ def build(r: Recipe) -> Description:
             ln = refs[f.line]
             idle = r.lines[f.line].idle
             wait = d.profile(f"W{i}", nom=f.wait[0], min=f.wait[1], max=INF) if f.wait else None
-            d.cond("fall" if idle else "rise", ln, owner=f.owner, **({"prof": wait} if wait else {}), **ab)
-            d.hold(ln, 1 - idle, owner=f.owner, prof=bit)
-            d.xfer(f.n, ln, owner=f.owner, prof=bit, src=f.src, dst=f.dst, msb_first=f.msb, check=f.check,
-                   resync=f.resync)
-            d.hold(ln, idle, owner=f.owner, prof=bit)
+            if not f.cont:
+                d.cond("fall" if idle else "rise", ln, owner=f.owner, **({"prof": wait} if wait else {}), **ab)
+            if not (f.bare or f.cont):
+                d.hold(ln, 1 - idle, owner=f.owner, prof=bit)
+            on = ln if f.codec is None else codecs[f.codec]
+            for n, src, dst in ((f.n, f.src, f.dst),) + f.more:
+                d.xfer(n, on, owner=f.owner, prof=bit, src=src, dst=dst, msb_first=f.msb, check=f.check,
+                       resync=f.resync)
+            if not f.open:
+                d.hold(ln, idle, owner=f.owner, prof=bit)
         elif f.kind == "clocked":
             d.xfer(f.n, lane, owner=f.owner, prof=half, src=f.src, dst=f.dst, msb_first=f.msb, **ab)
         elif f.kind in ("start", "stop"):
@@ -849,20 +952,21 @@ def expected_values(r: Recipe, words: dict[str, list[int]]) -> list[int]:
                 wire[f.dst] = f.imm & MASK16
             if f.kind not in ("uart", "clocked"):
                 continue
-            mask = (1 << f.n) - 1
+            for n, src, dst in ((f.n, f.src, f.dst),) + f.more:
+                mask = (1 << n) - 1
 
-            def sent(who: str) -> int:
-                if f.src in ("zero", "fz"):
-                    return 0
-                if f.src == "ones":
-                    return mask
-                if f.src == "fifo":
-                    return queue[who].popleft() & mask
-                return (wire if f.src in wire else prep[who])[f.src] & mask
-            v = sent(f.owner)
-            if two:   # dst = (v2 << n) | v1 (isa §4.3)
-                v |= sent(other) << f.n
-            out.append(v)
-            if f.dst in wire:
-                wire[f.dst] = v
+                def sent(who: str) -> int:
+                    if src in ("zero", "fz"):
+                        return 0
+                    if src == "ones":
+                        return mask
+                    if src == "fifo":
+                        return queue[who].popleft() & mask
+                    return (wire if src in wire else prep[who])[src] & mask
+                v = sent(f.owner)
+                if two:   # dst = (v2 << n) | v1 (isa §4.3)
+                    v |= sent(other) << n
+                out.append(v)
+                if dst in wire:
+                    wire[dst] = v
     return out

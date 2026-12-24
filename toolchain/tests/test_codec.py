@@ -584,3 +584,37 @@ def test_t1_credit_holds_on_the_model(fast, phase):
                 EngineSpec(img, Role.MON, clock=b, phase=phase)]).run(20_000)
     for e in t.engines[1:]:
         assert not e.events and e.regs[2] == 0xFFFF, (e.role, e.events)
+
+
+# ---- a chip built without the CODEC ----------------------------------------------------
+def test_without_the_codec_the_lanes_are_plain_and_se0_never_stops():
+    """isa §4.10: a chip built without the CODEC runs a CODEC lane as a plain unclocked lane (no
+    NRZI, no stuffing, data2 left alone), its SE0 detector never confirms, and a COND STOP on that
+    bus is its owner's to do, a rise of D+, as the RTL has it. 0x80 and 0xFF go out as their bits;
+    with the CODEC, the 0xFF would need a stuffed slot."""
+    d = Description("usb", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    dm = d.line("dm", owner="host", idle=1)
+    lane = d.lane("U", dp, data2=dm, nrzi=True, stuff_n=7, d2_comp=True)
+    d.bus("se0", dp, dm, confirm=20)
+    bit = d.profile("BIT", nom=P, min=P - 2, max=P + 2)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P))
+    for i, b in enumerate((0x80, 0xFF)):
+        d.li("r1", b)
+        d.xfer(8, lane, owner="host", prof=bit, src="r1", dst=f"r{2 + i}")
+    d.cond("stop", owner="host", prof=d.profile("W", nom=100, min=0, max=400))   # an end of packet, bounded
+    d.halt()
+    img = compile_desc(d)
+    se0 = [Glitch(0, 1000, 60, 0), Glitch(1, 1000, 60, 0)]
+    plain = System([EngineSpec(img, Role.P0, codec_unit=False), EngineSpec(img, Role.MON, codec_unit=False)],
+                   glitches=se0).run(5000)
+    start = 4 * P
+    assert wire(plain, 0, start, 16) == [0] * 7 + [1] * 9           # the bits, LSB first, no stuff
+    assert {v[1] for v in plain.engines[0].drives} <= {1, None}      # D− never driven from its idle
+    for e in plain.engines:
+        assert e.regs[2:4] == [0x80, 0xFF] and e.bus_events == [], (e.role, e.regs, e.bus_events)
+    host, mon = plain.engines
+    assert not host.events and host.halted and host.drives[-1][0] == 1, host.events   # it did the STOP: D+ rose
+    assert [ev.kind for ev in mon.events] == ["TIMEOUT"], mon.events                  # nobody detects it
+    full = System([EngineSpec(img, Role.P0), EngineSpec(img, Role.MON)], glitches=se0).run(5000)
+    assert all([k for _, k in e.bus_events] == ["STOP"] and not e.events for e in full.engines)

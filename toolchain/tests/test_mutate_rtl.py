@@ -117,7 +117,9 @@ def test_the_cosim_stages_split_the_cosim_module():
 
 def test_the_codec_stage_runs_the_codec_module_on_a_codec_build():
     """test_cosim_codec.py's tests run only on a build with the CODEC lanes (make CODEC=1): the codec
-    stage takes every one of them, and no other split stage takes any."""
+    stage takes every one of them, and no other split stage takes any. test_without_the_codec runs
+    only on a build without them: no split stage takes it (cocotb runs a test its filter names
+    even where the test's skip is set)."""
     import re
     names = re.findall(r"^async def (test_\w+)\(", (REPO / "test" / "cosim" / "test_cosim_codec.py")
                        .read_text(encoding="utf-8"), re.M)
@@ -125,7 +127,7 @@ def test_the_codec_stage_runs_the_codec_module_on_a_codec_build():
     for name in names:
         hits = [s for s in ("directed", "protocols", "library", "fz", "both", "codec")
                 if re.search(mr.STAGES[s][1], f"test_cosim_codec.{name}")]
-        assert hits == ["codec"], (name, hits)
+        assert hits == ([] if name == "test_without_the_codec" else ["codec"]), (name, hits)
     assert mr.CODEC_STAGES == {"codec"} and "'" not in mr.STAGES["codec"][1]
 
 
