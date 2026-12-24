@@ -200,7 +200,7 @@ def unclocked_check(pulse):
     w = d.profile("W", nom=40, min=0, max=INF)
     d.nop()
     d.cond("fall", y, owner="a", prof=w)
-    d.hold(y, 1, owner="a", prof=d.profile("HB", nom=40, min=36, max=44))
+    d.hold(y, 0, owner="a", prof=d.profile("HB", nom=40, min=36, max=44))   # the fall's low (R2-pulse)
     with d.only("b"):
         if pulse:
             d.raw_set(x, 0)
@@ -284,7 +284,7 @@ def unclocked(pulse, check, raw_rel_only=False):
     w = d.profile("W", nom=40, min=0, max=INF)
     d.nop()
     d.cond("fall", y, owner="a", prof=w)
-    d.hold(y, 1, owner="a", prof=d.profile("HB", nom=40, min=36, max=44))
+    d.hold(y, 0, owner="a", prof=d.profile("HB", nom=40, min=36, max=44))   # the fall's low (R2-pulse)
     with d.only("b"):
         if raw_rel_only:
             d.raw_rel(x)          # x is released already: no edge

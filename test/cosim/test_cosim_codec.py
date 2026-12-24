@@ -60,14 +60,17 @@ async def test_usb_ls_protocol(dut, role):
 
 
 # ---- CAN-style stuffing: on levels, no NRZI ---------------------------------------------------
-# devOps's frame (test/test_codec.py CAN_FRAME): SOF and an 11-bit ID, then 16 bits, then 10, LSB first
-CAN_WORDS = [(0x0140, 16), (0x203D, 16), (0x353, 10)]
+# devOps's frame (test/test_codec.py CAN_FRAME): SOF and an 11-bit ID, then 16 bits, then 10, LSB
+# first. SOF goes out alone, as an XFER of one 0, so the rest of the first word is 15 bits
+CAN_WORDS = [(0x0140 >> 1, 15), (0x203D, 16), (0x353, 10)]
 
 
 def can_img(P=40):
-    """The transmitter takes its words, then falls (SOF: the frame's first bit, 0, starts the first
-    run) and sends the frame. The first XFER starts at the fall, its anchor, so it has no CHK
-    (T2-window: no window for an edge at the anchor); the others have it."""
+    """The transmitter takes its words, then falls and sends the frame. The fall's low is SOF, a
+    1-bit XFER from ZERO (R2-pulse: a register's bit 0 might undo the fall the cycle after; as a
+    slot of the lane it counts in the stuffing run, as CAN counts SOF). That XFER starts at the
+    fall, its anchor, so it has no CHK (T2-window: no window for an edge at the anchor); the
+    others have it."""
     d = Description("can", parties=("tx", "rx"), tolerance_ppm=20000)
     ln = d.line("c", owner="tx", idle=1)
     lane = d.lane("C", ln, stuff_n=5)
@@ -76,8 +79,9 @@ def can_img(P=40):
         for k in range(len(CAN_WORDS)):
             d.pop(f"r{k}")
     d.cond("fall", ln, owner="tx", prof=d.profile("SOF", nom=P, min=0, max=INF))
+    d.xfer(1, lane, owner="tx", prof=bit, src="zero", dst="r7", resync=True)
     for k, (_, n) in enumerate(CAN_WORDS):
-        d.xfer(n, lane, owner="tx", prof=bit, src=f"r{k}", dst=f"r{k}", check=k > 0, resync=True)
+        d.xfer(n, lane, owner="tx", prof=bit, src=f"r{k}", dst=f"r{k}", check=True, resync=True)
     for k in range(len(CAN_WORDS)):
         d.push(f"r{k}")
     d.halt()
@@ -89,13 +93,13 @@ def can_img(P=40):
 async def test_can_stuffing(dut, role):
     """A CODEC lane with `stuff_n` 5 and no NRZI (CAN's bit stuffing, isa §4.10) in every role,
     against peers 2% slow: a stuffed slot after five equal levels, counted on levels, with the
-    stuffed slot starting the next run; CHK and RESYNC on every XFER."""
+    stuffed slot starting the next run; RESYNC on every XFER, CHK on all but SOF's."""
     need_codec()
     rep = model(can_img(), role, SLOW, host={Role.P0: [w for w, _ in CAN_WORDS]})
     et = rep.trace.engines[0]
     assert et.rx == [w for w, _ in CAN_WORDS] and not et.events, (et.rx, et.events)
     mon = next(e for e in rep.trace.engines if e.role == Role.MON)
-    slots = len(mon.samples) - 1                       # the HOLD's sample, then one a slot
+    slots = len(mon.samples) - 1                       # a sample a slot, less SOF's
     assert slots > sum(n for _, n in CAN_WORDS), slots    # stuffed slots
     await cosim(dut, rep, role)
 

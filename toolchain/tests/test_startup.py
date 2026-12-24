@@ -33,7 +33,7 @@ def rise(pad):
     if pad:
         d.nop()
     d.cond("rise", x, owner="a", prof=w)
-    d.hold(x, 0, owner="a", prof=d.profile("B", nom=20, min=18, max=22))
+    d.hold(x, 1, owner="a", prof=d.profile("B", nom=20, min=18, max=22))   # the rise's level (R2-pulse)
     d.halt()
     return d
 
@@ -78,6 +78,6 @@ def test_an_idle_1_line_at_pc_0_is_fine():
     d = Description("f", parties=("a", "b"))
     x = d.line("x", owner="a", idle=1)
     d.cond("fall", x, owner="a", prof=d.profile("W", nom=40, min=0, max=INF))
-    d.hold(x, 1, owner="a", prof=d.profile("B", nom=20, min=18, max=22))
+    d.hold(x, 0, owner="a", prof=d.profile("B", nom=20, min=18, max=22))   # the fall's level (R2-pulse)
     d.halt()
     compile_desc(d)

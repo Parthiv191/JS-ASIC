@@ -290,6 +290,88 @@ def leaders_away(instrs: list[Instr], spans: list[Span]) -> dict[int, set]:
     return away
 
 
+PULSE_MIN = 2   # cycles a COND's post-edge level lasts at the least: a follower within tolerance
+#                 may miss one tick of the wire, never two in a row
+
+
+def _first_level(ins: Instr, r: Role, line: int, lines, lanes):
+    """The level `ins`, the next instruction of party r, drives on `line` in its first cycle: 0 or
+    1, None where it may be either (a register's bit), or False where it doesn't drive the line
+    then. A COND before it reset every CODEC lane to its data line's idle level (isa §4.10)."""
+    def does(owner) -> bool:
+        return owner == Owner.SHARED or int(owner) == int(r)
+
+    def bit0(src: Src):
+        return 0 if src == Src.ZERO else 1 if src == Src.ONES else None
+    if ins.op == Op.HOLD and does(ins.owner):
+        lv = ins.operand & 1
+        if ins.line == line:
+            return lv
+        if any(_is_codec(la) and la.d2_comp and la.data == ins.line and la.data2 == line for la in lanes):
+            return 1 - lv                                   # d2_comp: data2 at the complement
+        return False
+    if ins.op == Op.HALT:                                 # it releases OD and gated lines (isa §4.1)
+        return 1 if lines[line].kind == "od" or lines[line].gated else False
+    if ins.op == Op.COND and does(ins.owner):
+        k = CondKind(unpack_cond(ins.operand)[0])
+        if k in (CondKind.FALL, CondKind.RISE):
+            return int(k == CondKind.RISE) if ins.line == line else False
+        # a SELECT STOP shuts the gates: a gated line is released (isa §2)
+        return 1 if k == CondKind.STOP and lines[line].gated else False
+    if ins.op == Op.RAW and ins.sub in (RawOp.SET, RawOp.REL) and ins.line == line:
+        if ins.sub == RawOp.SET:
+            return ins.operand & 1
+        return 1 if lines[line].kind == "od" else None
+    if ins.op != Op.XFER:
+        return False
+    la = lanes[ins.line]
+    _, src, _ = unpack_xfer(ins.operand)
+    b = bit0(Src(src))
+    if la.clk is not None:                                 # cpha 0: bit 0 at the step's start
+        if la.cpha or line not in (la.data, la.data2):
+            return False
+        owner = ins.owner if line == la.data else lines[la.data2].owner
+        return b if does(owner) else False
+    if not does(ins.owner) or line not in (la.data, la.data2 if la.d2_comp else None):
+        return False
+    if b is not None and _is_codec(la) and la.nrzi:        # from J: a 1 keeps it, a 0 toggles
+        idle = lines[la.data].idle
+        b = idle if b else 1 - idle
+    return b if b is None or line == la.data else 1 - b
+
+
+def check_pulses(desc, low: Lowered) -> list[Diagnostic]:
+    """R2-pulse (isa §5). A COND FALL or RISE its owner does drives the post-edge level and
+    completes, and its next instruction starts as early as the cycle after (isa §4.0). If that one
+    drives the line at once (a HOLD, an unclocked XFER's or a cpha 0 XFER's bit 0, a COND with nom
+    below PULSE_MIN, a SELECT STOP that shuts a gated line, a RAW SET/REL, a HALT that releases an
+    OD or gated line) at a level that may not be the post-edge one, the level may last a
+    cycle, and a follower whose clock is slower within tolerance may miss the edge. An untimed
+    instruction between gives it U cycles more."""
+    instrs, img = low.instrs, low.image
+    diags = _Diags(desc, low)
+    for pc, ins in enumerate(instrs):
+        if ins is None or ins.op != Op.COND or pc + 1 >= len(instrs) or instrs[pc + 1] is None:
+            continue
+        k = CondKind(unpack_cond(ins.operand)[0])
+        if k not in (CondKind.FALL, CondKind.RISE):
+            continue
+        post, nxt = int(k == CondKind.RISE), instrs[pc + 1]
+        for r in _PARTIES:
+            if not (ins.owner == Owner.SHARED or int(ins.owner) == int(r)):
+                continue
+            lv = _first_level(nxt, r, ins.line, img.lines, img.lanes)
+            if nxt.op == Op.COND and img.profiles[nxt.prof].nom >= PULSE_MIN:
+                lv = False                                 # it acts at tb + nom
+            if lv is not False and lv != post:
+                what = f"to {lv}" if lv is not None else "at a level that may not be it"
+                diags.add("R2-pulse", pc + 1, f"the COND {k.name} before it leaves line {ins.line} at {post}, "
+                          f"and this step drives it {what} the next cycle: a slower follower may miss "
+                          f"the edge. Hold the post-edge level first (a HOLD), or send ZERO/ONES that keep it")
+                break
+    return diags.list()
+
+
 def check_levels(desc, low: Lowered) -> list[Diagnostic]:
     """R2-edge (isa §5). A COND its owner does drives the post-edge level (isa §4.2): if the wire is
     already there, there is no edge and the others wait for one that never comes. So on every path

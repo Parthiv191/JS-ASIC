@@ -213,7 +213,8 @@ def test_a_halt_in_a_hold_0_s_slot_releases_the_od_line_before_the_followers_sam
     img = compile_desc(halt_after_hold(0), check_levels=False)
     t = System([EngineSpec(img, r) for r in (Role.P0, Role.P1, Role.MON)]).run(10_000)
     assert ("LEVEL", 1) in [(e.kind, e.pc) for e in t.engines[1].events]
-    compile_desc(halt_after_hold(1))            # released already: no change
+    # released already: no change (R2-pulse rejects the fall's one-cycle low; R2-edge has nothing)
+    assert "R2-edge" not in {r for r, _ in diags(halt_after_hold(1))}
     compile_desc(halt_after_hold(0, "pp"))      # a PP line keeps its level at HALT
 
 

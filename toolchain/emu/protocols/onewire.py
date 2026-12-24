@@ -8,7 +8,7 @@ low; bytes go LSB first. Times are in µs, `us` cycles each (40 at the 40 MHz si
 - **Reset:** the controller holds DQ low for 480 µs and releases it. The device waits 30 µs and
   pulls it low for 70 µs (presence), and the controller samples 65 µs after its release, as real
   controllers do (60-75 µs). DQ is released for 650 µs in all.
-- **Write slot:** 5 sub-bits of 6 µs from the controller's fall, a 30 µs tail, then 3 µs
+- **Write slot:** 5 sub-bits of 6 µs from the controller's fall (the first a HOLD 0, R2-pulse), a 30 µs tail, then 3 µs
   released: a 1 is low for 6 µs, a 0 for 60 µs. The device and a monitor read sub-bit 4, sampled
   27 µs after the fall (a real device samples at 15-60 µs).
 - **Read slot:** the controller pulls DQ low for 3 µs and lets go for `max(12, us // 2)` cycles
@@ -147,15 +147,16 @@ def build(us: int = 40, wbytes: int = 1, rbytes: int = 8, rom: tuple[int, ...] |
     d.li("r1", 8)
     d.label("wbit")
     with d.only("ctl"):
-        # r2 := 0x1E for a 1 (low for sub-bit 0 only), 0 for a 0
+        # r2 := 0xF for a 1 (released from sub-bit 1 on), 0 for a 0
         d.alu("and", "r2", "r0", 1)
         d.alu("xor", "r2", "r2", 1)
         d.alu("sub", "r2", "r2", 1)
-        d.alu("and", "r2", "r2", 0x1E)
+        d.alu("and", "r2", "r2", 0xF)
     slot_fall()
-    d.xfer(5, dq, owner="ctl", prof=sub, src="r2", dst="r3")
+    d.hold(dq, 0, owner="ctl", prof=sub)    # sub-bit 0, low in every slot: the fall's low (R2-pulse)
+    d.xfer(4, dq, owner="ctl", prof=sub, src="r2", dst="r3")   # sub-bits 1-4
     with d.only("dev", "mon"):
-        rx_bit(4, "r2", "r0")
+        rx_bit(3, "r2", "r0")
     d.xfer(1, dq, owner="ctl", prof=tail, src="r0")      # bit 0 of r0: low to 60 µs for a 0
     d.xfer(1, dq, owner="ctl", prof=pulse, src="ones")
     with d.only("ctl"):

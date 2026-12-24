@@ -296,7 +296,8 @@ def test_chk_xfer_at_anchor_raises_the_false_alarm_t2_prevents():
     from emu.compiler import CompileError
     with pytest.raises(CompileError, match="T2-window"):
         compile_desc(d)
-    t = run_sys(compile_desc(d, check_timing=False), roles=(Role.P0, Role.P1), tx={0: [0x01]},
+    # (bit 0, a 1, also undoes the fall the cycle after: R2-pulse, a level check, is off too)
+    t = run_sys(compile_desc(d, check_timing=False, check_levels=False), roles=(Role.P0, Role.P1), tx={0: [0x01]},
                 clocks={0: (49, 200), 1: (50, 200)}, phases={1: 1})
     assert t.engines[1].rx == [0x01]
     assert [(e.kind, e.measured, e.lo, e.hi) for e in t.engines[1].events] == [("EDGE", 2, -1, 1)]

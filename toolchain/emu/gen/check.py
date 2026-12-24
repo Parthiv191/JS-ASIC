@@ -349,8 +349,6 @@ def simplifications(case: Case):
                   replace(f, check=False), replace(f, resync=False), replace(f, more=()),
                   replace(f, codec=None), replace(f, bare=False), replace(f, open=False),
                   replace(f, cont=False)):
-            if f.bare and g.bare and (g.src != f.src or g.codec != f.codec):
-                continue   # a bare frame's src keeps slot 0 at the post-edge level (random_codec_recipe)
             if g != f:
                 yield replace(case, recipe=replace(r, frames=fr[:i] + (g,) + fr[i + 1:]))
     if r.loops > 1:
