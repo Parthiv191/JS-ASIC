@@ -8,11 +8,11 @@ import os
 import cocotb
 
 from harness import CODEC, GATES, TX_WRITE_CLK, cosim
-from test_cosim import capture_hooks, gl_one, model, random_case
+from test_cosim import capture_hooks, gl_one, model, random_case, reset_state_check
 
 from emu.compiler import compile_desc
 from emu.desc import Description
-from emu.isa import EDGE_LAT, INF, Role
+from emu.isa import EDGE_LAT, INF, Op, Role
 from emu.model.system import Glitch
 from emu.protocols import get, slack
 from emu.protocols.usb_ls import crc16, words as usb_words
@@ -25,6 +25,18 @@ def need_codec():
     if not ON:
         raise RuntimeError("the CODEC lanes' co-sim needs an RTL build with them: make CODEC=1")
 ROLES = [Role.P0, Role.P1, Role.MON]
+
+
+@cocotb.test(skip=not ON)
+async def test_reset_state_with_the_codec(dut):
+    """test_cosim.py's test_reset_state on a build with the CODEC lanes, whose flops the default
+    build doesn't have: no X anywhere at power-on (architecture §2). First in the module, at
+    power-on (a mutation sample, 12-24: a lane's run or the latched data2 flag left out of the
+    reset, which no step reads before RUN sets it, but silicon starts at a random value)."""
+    need_codec()
+    await reset_state_check(dut)
+
+
 SLOW = (49, 50)       # the peers, 2% slow
 USB_P = 26            # the shortest bit the compiler takes at 2% (tests/test_usb_ls.py)
 
@@ -241,7 +253,8 @@ def reset_img(case, index=0):
     is, and a follower that kept J reads it as 0.
     The CODEC lane is lane `index`, after plain lanes on x, so the RTL's per-lane state and fields
     are checked past lane 0; with "hold" at 0, a d2_comp lane on x (data2 z) sits at 3, so a HOLD
-    on D+ must drive D−, not z (a mutation sample, 12-23: every case had one CODEC lane, at 0)."""
+    on D+ must drive D−, not z (a mutation sample, 12-23: every case had one CODEC lane, at 0);
+    "hold" at 1 and 2 picks data2's line from that lane's fields (12-24)."""
     d = Description("lv", parties=("host", "dev"), tolerance_ppm=500)
     dp = d.line("dp", owner="host", idle=0)
     dm = d.line("dm", owner="host", idle=1)
@@ -271,7 +284,7 @@ def reset_img(case, index=0):
 
 
 @cocotb.test(skip=not ON)
-@cocotb.parametrize(case=["hold@0", "hold@3", "cond@1", "plain@2", "two@1"], role=ROLES)
+@cocotb.parametrize(case=["hold@0", "hold@1", "hold@2", "hold@3", "cond@1", "plain@2", "two@1"], role=ROLES)
 async def test_line_state(dut, case, role):
     """isa §4.10's line state across steps, in every role (the docstring of reset_img): case@the
     CODEC lane's index."""
@@ -292,12 +305,49 @@ async def test_line_state(dut, case, role):
             if case == "two":
                 assert e.regs[4] == 3, e.regs
     if case == "hold":
-        assert all(v[1] == 1 - v[0] for v in host.drives if v[0] is not None and v[1] is not None)
+        both = [v for v in host.drives if v[0] is not None and v[1] is not None]
+        assert both and all(v[1] == 1 - v[0] for v in both)
+    await cosim(dut, rep, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=ROLES)
+async def test_slot0_in_the_start_cycle(dut, role):
+    """An XFER whose slot 0 is due when it starts drives it in its start cycle: the owner's XFER
+    right after its own COND RISE (R2-pulse's case). The RTL reads the lane's fields and state by
+    the fetched word's lane index in that cycle, the latched one after: U is lane 1 behind a plain
+    lane, and the COND's word has 0 where an XFER keeps its lane, so a start cycle that read the
+    latched index sends slot 0 with lane 0's fields (a mutation sample, 12-24). 0b1110 from J (0),
+    LSB first 0 1 1 1 with NRZI: K (1) for four slots, D+ already at 1 from the RISE."""
+    need_codec()
+    d = Description("start", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", owner="host", idle=0)
+    x = d.line("x", owner="dev", idle=1)
+    d.lane("pad", x)
+    lane = d.lane("U", dp, nrzi=True, stuff_n=7)
+    d.hold(dp, 0, owner="host", prof=d.profile("J", nom=4 * P_W))
+    d.li("r1", 0b1110)
+    d.cond("rise", dp, owner="host", prof=d.profile("K", nom=2 * P_W, min=0, max=INF))
+    d.xfer(4, lane, owner="host", prof=d.profile("BIT", nom=P_W, min=P_W - 2, max=P_W + 2), src="r1", dst="r2")
+    d.halt()
+    img = compile_desc(d)
+    ins = img.instrs()
+    pc = next(i for i, w in enumerate(ins) if w.op == Op.COND)
+    assert ins[pc + 1].op == Op.XFER and ins[pc + 1].line == 1 and (img.words[pc] >> 21) & 3 != 1
+    rep = model(img, role)
+    assert rep.trace.wire_edges[0] == [1, 6 * P_W + 1], rep.trace.wire_edges[0]   # J at RUN, the RISE: K adds none
+    assert all(e.regs[2] == 0b1110 and not e.events for e in rep.trace.engines)
     await cosim(dut, rep, role)
 
 
 # ---- the SE0 bus ------------------------------------------------------------------------------
 SE0_CONFIRM = 20
+
+
+def se0_glitches(se0):
+    """J on the wire throughout (D+ 0, D− 1: nobody drives these OD lines, so the bench holds D+
+    low), and each (start, length) an SE0, D− low too."""
+    return [Glitch(0, 1, 5000, 0)] + [Glitch(1, t, n, 0) for t, n in se0]
 
 
 @cocotb.test(skip=not ON)
@@ -318,11 +368,31 @@ async def test_se0_confirm(dut, role):
     d.halt()
     img = compile_desc(d)
     se0 = [(300, SE0_CONFIRM), (600, 4 * SE0_CONFIRM), (1200, 2 * SE0_CONFIRM)]   # (start, length)
-    g = [Glitch(wire, t, n, 0) for t, n in se0 for wire in (0, 1)]
-    rep = model(img, role, glitches=g)
+    rep = model(img, role, glitches=se0_glitches(se0))
     et = rep.trace.engines[0]
     stops = [t for t, k in et.bus_events if k == "STOP"]
     assert len(stops) == 2 and 600 < stops[0] < 700 and 1200 < stops[1] < 1300, et.bus_events
+    assert et.halted and not et.events
+    await cosim(dut, rep, role)
+
+
+@cocotb.test(skip=not ON)
+@cocotb.parametrize(role=ROLES)
+async def test_se0_confirm_0(dut, role):
+    """bus_confirm 0 on SE0: the first cycle with both lines 0 is the STOP, and J (D+ 0, D- 1),
+    one line low, never is (a mutation sample, 12-24: a candidate on either line low, which J
+    is, confirmed a STOP with J on the wire)."""
+    need_codec()
+    d = Description("se0c0", parties=("host", "dev"), tolerance_ppm=500)
+    dp = d.line("dp", "od", owner="host", idle=0)
+    dm = d.line("dm", "od", owner="host", idle=1)
+    d.bus("se0", dp, dm, confirm=0)
+    d.nop()
+    d.cond("stop", owner="host", prof=d.profile("W", nom=100, min=0, max=INF))
+    d.halt()
+    rep = model(compile_desc(d), role, glitches=se0_glitches([(600, 3)]))
+    et = rep.trace.engines[0]
+    assert [k for _, k in et.bus_events] == ["STOP"] and 600 < et.bus_events[0][0] < 610, et.bus_events
     assert et.halted and not et.events
     await cosim(dut, rep, role)
 
@@ -354,6 +424,8 @@ def exit_img(why):
     "abort": a HOLD on x (dev's) with ABORT, which a glitch makes its followers read wrong: a fatal
     abort. "bus@s": an XFER of 1s with ABORT, the run going on at K, and x a SELECT bus's CS, which
     a glitch pulls low after slot s's sample: a bus exit (with s = 2 the run is at 7, a stuff due).
+    "tail@2": as "bus@2", but an XFER of three 1s, so that stuff falls after its last data bit, in
+    the step (a tail), and the exit comes before it: the next XFER must not take it as its own.
     At abort_pc the host holds y, then sends X_LAST: from J, as the exit reset the lane (isa §4.10),
     J J J K, with no stuffed slot.
     Compiled without the timing checks: T5-abort puts a COND first on abort_pc's path, which would
@@ -375,7 +447,8 @@ def exit_img(why):
     if why == "abort":
         d.hold(x, 1, owner="dev", prof=gap, abort=True)
     else:
-        d.xfer(16, lane, owner="host", prof=bit, src="ones", dst="r4", abort=True)
+        d.xfer(3 if why.startswith("tail") else 16, lane, owner="host", prof=bit, src="ones", dst="r4",
+               abort=True)
     d.halt()
     d.label("out")
     d.hold(y, 1, owner="host", prof=gap)
@@ -386,27 +459,31 @@ def exit_img(why):
 
 
 @cocotb.test(skip=not ON)
-@cocotb.parametrize(why=["abort", "bus@1", "bus@2"], role=[Role.P0, Role.MON])
+@cocotb.parametrize(why=["abort", "bus@1", "bus@2", "tail@2"], role=[Role.P0, Role.MON])
 async def test_exits_reset_the_lanes(dut, why, role):
     """isa §4.10: an abort and a bus exit put every CODEC lane back to J with no run (exit_img).
     The host's own exit shows on the wire (as P0, the RTL sends X_LAST from J), a follower's in
-    what it reads (r3)."""
+    what it reads (r3). "tail@2" is a mutation sample (12-24): the RTL kept the pending tail, so
+    X_LAST ended after one slot."""
     need_codec()
     img = exit_img(why)
     clean = model(img, role)
+    xfer1 = 8 * P_X + 1   # the second XFER's slot 0: J, then X_FIRST's four slots
     samples = clean.trace.engines[0].samples
     if why == "abort":   # x low over the HOLD's sample
         at = next(s.cycle for s in samples if s.line == 2)
         g = Glitch(2, at - EDGE_LAT - 10, 20, 0)
     else:                # x low from just after slot s's sample of the 1s: a START
         s = int(why.split("@")[1])
-        xfer1 = 8 * P_X  # J, then X_FIRST's four slots
         g = Glitch(2, xfer1 + s * P_X + P_X // 2 + EDGE_LAT + 2, 5000, 0)
     rep = model(img, role, glitches=[g])
     et = rep.trace.engines[0]
     kinds = [e.kind for e in et.events]
     assert ("ABORT" in kinds) if why == "abort" else (et.bus_events and "BUS" in kinds), (kinds, et.bus_events)
     assert et.regs[3] == X_LAST and et.halted, (et.regs, et.events)
+    if why == "tail@2":  # clean, the tail is the edge at slot 3; the exit comes after slot 2's sample, before it
+        assert xfer1 + 3 * P_X in clean.trace.wire_edges[0], clean.trace.wire_edges[0]
+        assert xfer1 + 2 * P_X + P_X // 2 < et.bus_events[0][0] < xfer1 + 3 * P_X, et.bus_events
     if role == Role.P0:  # D+ at K when the exit came; from J again, X_LAST is an edge at slot 0 and at slot 3
         edges = [t for t in rep.trace.wire_edges[0] if t > et.events[0].cycle]
         assert len(edges) == 2 and edges[1] - edges[0] == 3 * P_X, edges

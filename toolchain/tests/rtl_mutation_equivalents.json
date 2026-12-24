@@ -326,5 +326,37 @@
   "code": "timeout(24'sd1, 1'b1); wt_nx = 1'b0;",
   "nth": 0,
   "why": "as the deletion of this assignment: timeout() sets done, s_wt <= wt_nx & ~done is 0 either way, the completion test (line 840) needs !done, and no other reader of wt_nx runs after it in the stretch wait"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 619,
+  "desc": "< -> <=",
+  "code": "for (i = 0; i < 4; i = i + 1) begin",
+  "nth": 0,
+  "why": "the loop's extra pass, i = 4, writes d2c[4], idle[4], h_st[4] and h_q[4], which are out of range of the 4-bit vectors: Verilog drops the writes, and synthesis unrolls the pass to nothing"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 619,
+  "desc": "4 -> 5",
+  "code": "for (i = 0; i < 4; i = i + 1) begin",
+  "nth": 0,
+  "why": "as i <= 4 (the entry before): the pass with i = 4 writes only out-of-range bits, which Verilog drops"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 667,
+  "desc": "< -> <=",
+  "code": "for (j = 0; j < 4; j = j + 1)",
+  "nth": 0,
+  "why": "the extra pass, j = 4, writes lv[4] and rn[4], out of range of lv [3:0] and rn [0:3]: Verilog drops the writes"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 657,
+  "desc": "4'h0 -> 4'hf",
+  "code": "lv <= 4'h0; s_li <= 2'd0; s_d2 <= 1'b0; st_q <= 1'b0; due <= 1'b0; tail <= 1'b0;",
+  "nth": 0,
+  "why": "lv is read only by a CODEC XFER's slots, and RUN (s0) puts every lane's lv to its idle level before any step starts"
  }
 ]

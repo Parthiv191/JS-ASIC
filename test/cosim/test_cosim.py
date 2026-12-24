@@ -97,6 +97,11 @@ def x_signals(h, path: str, out: list[str]) -> list[str]:
 
 @cocotb.test(skip=GATES)
 async def test_reset_state(dut):
+    """architecture §2's reset (reset_state_check), on the default build."""
+    await reset_state_check(dut)
+
+
+async def reset_state_check(dut):
     """architecture §2: reset asserts asynchronously and every flop is reset. At power-on (so this
     is the module's first test: after any other, every flop holds what that test left), with reset
     asserted before the first clock edge: three cycles into the reset, and ten after it, no signal
@@ -110,7 +115,7 @@ async def test_reset_state(dut):
     from cocotb.triggers import Timer
 
     if dut.rst_n.value.is_resolvable:
-        raise RuntimeError("test_reset_state must run first, at power-on: a test before it drove rst_n")
+        raise RuntimeError("a reset-state test must run first, at power-on: a test before it drove rst_n")
     dut.ena.value = 1
     dut.ui_in.value = CS_N   # as chip.reset: the straps 0
     dut.uio_in.value = 0
@@ -608,6 +613,28 @@ async def test_bus_cond_bound(dut, case):
     else:
         assert not kinds(rep) and et.regs[1] == 31
     await cosim(dut, rep, Role.P1)
+
+
+@cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_bus_confirm_0(dut, role):
+    """isa §4.7: with bus_confirm 0 a candidate is confirmed in its own cycle, a fall of CS as a
+    START and a rise as a STOP, whatever the candidate before it was. START, STOP, START, STOP on
+    SELECT, followed. No co-sim test had a confirm of 0: the RTL taking that cycle's kind from the
+    last candidate's survived (a mutation sample, 12-24, #1079), which makes every STOP after a
+    START a START."""
+    d = Description("bc0", parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=0)
+    w = d.profile("W", nom=40, min=0, max=INF)
+    for k, kind in enumerate(["start", "stop", "start", "stop"]):
+        d.cond(kind, owner="a", prof=w, meas=f"r{k + 1}")
+    d.halt()
+    rep = model(compile_desc(d), role)
+    et = rep.trace.engines[0]
+    assert [k for _, k in et.bus_events] == ["START", "STOP"] * 2, et.bus_events
+    assert et.regs[1:5] == [40] * 4 and et.halted and not et.events, (et.regs, et.events)
+    await cosim(dut, rep, role)
 
 
 @cocotb.test()
