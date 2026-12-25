@@ -192,7 +192,7 @@ jobs:
           path: test/cosim/results.xml
 
   # co-sim of the CODEC lanes, on a build with them (plan A31). Beside cosim, whose default build skips
-  # these tests. main broke here unseen: #227 and #228 each passed alone, and no job ran the two together
+  # these tests: #227 and #228 each passed, and with both merged main's cosim skipped the test they broke
   cosim_codec:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
