@@ -358,5 +358,141 @@
   "code": "lv <= 4'h0; s_li <= 2'd0; s_d2 <= 1'b0; st_q <= 1'b0; due <= 1'b0; tail <= 1'b0;",
   "nth": 0,
   "why": "lv is read only by a CODEC XFER's slots, and RUN (s0) puts every lane's lv to its idle level before any step starts"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1137,
+  "desc": "16'h0 -> 16'h1",
+  "code": "assign crc_get = 16'h0;",
+  "nth": 0,
+  "why": "g_nocrc's crc_get reaches nothing: its one reader is u_val's `crc ?` arm, and crc is (CRC != 0) && ..., so 0 in a build without the CRC unit, the only build with g_nocrc"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1137,
+  "desc": "16'h0 -> 16'hffff",
+  "code": "assign crc_get = 16'h0;",
+  "nth": 0,
+  "why": "g_nocrc's crc_get reaches nothing: its one reader is u_val's `crc ?` arm, and crc is (CRC != 0) && ..., so 0 in a build without the CRC unit, the only build with g_nocrc"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1772,
+  "desc": "< -> <=",
+  "code": "for (i = 0; i < 16; i = i + 1) rev16[i] = x[15 - i];",
+  "nth": 1,
+  "why": "the extra iteration i = 16 writes rev16[16], past rev16's 16 bits, which Verilog drops (it reads x[-1], X); bits 0-15 are as before"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1772,
+  "desc": "16 -> 17",
+  "code": "for (i = 0; i < 16; i = i + 1) rev16[i] = x[15 - i];",
+  "nth": 1,
+  "why": "the extra iteration i = 16 writes rev16[16], past rev16's 16 bits, which Verilog drops (it reads x[-1], X); bits 0-15 are as before"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1777,
+  "desc": "< -> <=",
+  "code": "for (i = 0; i < 8; i = i + 1) rev8[i] = x[7 - i];",
+  "nth": 0,
+  "why": "the extra iteration i = 8 writes rev8[8], past rev8's 8 bits, which Verilog drops (it reads x[-1], X); bits 0-7 are as before"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1777,
+  "desc": "8 -> 9",
+  "code": "for (i = 0; i < 8; i = i + 1) rev8[i] = x[7 - i];",
+  "nth": 0,
+  "why": "the extra iteration i = 8 writes rev8[8], past rev8's 8 bits, which Verilog drops (it reads x[-1], X); bits 0-7 are as before"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1783,
+  "desc": "16 -> 17",
+  "code": "step = {1'b0, q[15:1]} ^ (p & {16{q[0] ^ b}});",
+  "nth": 0,
+  "why": "the 17th copy of q[0] ^ b meets bit 16 of p, a 16-bit input zero-extended to 17 bits, so the AND's bit 16 is 0, and step is 16 bits wide anyway"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1821,
+  "desc": "1'b0 -> 1'b1",
+  "code": "rst_q <= 1'b0;",
+  "nth": 0,
+  "why": "rst_q at 1 after rst_n loads init in the first cycle, but the CRC registers reset with the engines (rst_n_sync, project.v) to width 16 and zeros, so that init is 0 and the state is already 0"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1822,
+  "desc": "1'b0 -> 1'b1",
+  "code": "pass  <= 1'b0;",
+  "nth": 0,
+  "why": "pass at 1 after rst_n steps the state once under the reset configuration: state 0 and poly 0, so each step is {1'b0, 0} ^ (0 & ...) = 0 and next stays 0"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1823,
+  "desc": "1'b0 -> 1'b1",
+  "code": "more  <= 1'b0;",
+  "nth": 0,
+  "why": "more at 1 after rst_n makes pass 1 in the second cycle, a step of state 0 under the reset configuration's poly 0, which stays 0 (see pass's reset value)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1824,
+  "desc": "8'h0 -> 8'h1",
+  "code": "d     <= 8'h0;",
+  "nth": 0,
+  "why": "d is rewritten every cycle out of rst_n and SOFT_RESET, and read only when pass is 1; pass resets to 0, so the reset value is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1824,
+  "desc": "8'h0 -> 8'hff",
+  "code": "d     <= 8'h0;",
+  "nth": 0,
+  "why": "d is rewritten every cycle out of rst_n and SOFT_RESET, and read only when pass is 1; pass resets to 0, so the reset value is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1825,
+  "desc": "3'd0 -> 3'd1",
+  "code": "m1    <= 3'd0;",
+  "nth": 0,
+  "why": "m1 is rewritten every cycle out of rst_n and SOFT_RESET, and read only when pass is 1; pass resets to 0, so the reset value is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1825,
+  "desc": "3'd0 -> 3'd7",
+  "code": "m1    <= 3'd0;",
+  "nth": 0,
+  "why": "m1 is rewritten every cycle out of rst_n and SOFT_RESET, and read only when pass is 1; pass resets to 0, so the reset value is never read"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1830,
+  "desc": "del: more <= 1'b0;",
+  "code": "more  <= 1'b0;",
+  "nth": 1,
+  "why": "more left set by SOFT_RESET (a 16-bit FEED's first pass in the clr cycle) makes one pass in the second cycle after it, with d from the first, when a reads 0: SOFT_RESET clears r and wq_v on the clr edge, so the pass steps the cleared state 0 with 0 bits and it stays 0"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1830,
+  "desc": "1'b0 -> 1'b1",
+  "code": "more  <= 1'b0;",
+  "nth": 1,
+  "why": "more set to 1 by SOFT_RESET: as for deleting `more <= 1'b0` there, the pass it makes steps the cleared state 0 with a's bits, which SOFT_RESET cleared too, so the state stays 0"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1832,
+  "desc": "16 -> 17",
+  "code": "state <= rst_q ? init : next & (mask | {16{~trunc}});",
+  "nth": 0,
+  "why": "{17{~trunc}} widens the OR to 17 bits; state is 16 bits, so the extra top bit is dropped in the assignment"
  }
 ]

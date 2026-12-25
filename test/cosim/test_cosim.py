@@ -12,7 +12,7 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from harness import CODEC, GATES, RUN_S0, TX_WRITE_CLK, CosimMismatch, cosim
+from harness import CODEC, GATES, RUN_S0, STOP_MIN, TX_WRITE_CLK, CosimMismatch, cosim
 
 import fz   # after harness, which puts test/ (chip.py) on the path
 
@@ -2150,6 +2150,120 @@ async def test_crc(dut, cfg):
     await cosim(dut, rep, Role.P0)
 
 
+def crc_runs():
+    """Run A (CRC-16/CCITT-FALSE) leaves a state with bit 15 set; run W, under A's configuration,
+    GETs it whole (the host writes width 5 between the runs, then A's configuration); run B, under CRC-8 with
+    lsb_first (the host writes the configuration between the runs), GETs it before any RESET, then
+    feeds a byte; run L loops RESET and two 16-bit FEEDs, so a CRC op is mid-flight most cycles; run
+    C GETs before any RESET under CCITT with an xorout; run S FEEDs until the host stops it. Each
+    GET is pushed."""
+    def desc(name, cfg):
+        d = Description(name, parties=("a", "b"))
+        d.line("l", owner="a")
+        d.crc(*cfg)
+        return d
+    d = desc("crc_a", (16, 0x1021, 0xFFFF, 0, False))
+    d.li("r1", 0x8F3C)
+    d.crc_reset()
+    d.crc_feed("r1", 16)
+    d.crc_get("r2")
+    d.push("r2")
+    d.halt()
+    rep_a = model(compile_desc(d), Role.P0, peers=False)
+    d = desc("crc_w", (16, 0x1021, 0xFFFF, 0, False))
+    d.crc_get("r2")
+    d.push("r2")
+    d.halt()
+    img_w = compile_desc(d)
+    d = desc("crc_b", (8, 0x07, 0x00, 0x55, True))
+    d.crc_get("r2")
+    d.push("r2")
+    d.li("r1", 0xA5)
+    d.crc_feed("r1", 8)
+    d.crc_get("r3")
+    d.push("r3")
+    d.halt()
+    img_b = compile_desc(d)
+    d = desc("crc_l", (16, 0x1021, 0xFFFF, 0, False))
+    d.li("r1", 0xFFFF)
+    d.li("r0", 2000)
+    d.label("top")
+    d.crc_reset()
+    d.crc_feed("r1", 16)
+    d.crc_feed("r1", 16)
+    d.alu("sub", "r0", "r0", 1)
+    d.br("top", cond="nz", reg="r0")
+    d.halt()
+    img_l = compile_desc(d)
+    d = desc("crc_c", (16, 0x1021, 0xFFFF, 0x1234, False))
+    d.crc_get("r2")
+    d.push("r2")
+    d.halt()
+    rep_c = model(compile_desc(d), Role.P0, peers=False)
+    d = desc("crc_s", (16, 0x1021, 0xFFFF, 0, False))
+    d.li("r1", 0xFFFF)
+    d.label("top")
+    d.crc_feed("r1", 16)
+    d.crc_feed("r1", 16)
+    d.br("top")
+    img_s = compile_desc(d)
+    return rep_a, img_w, img_b, img_l, rep_c, img_s
+
+
+CRC_WIDTH = 0x044C   # the host's CRC width register (architecture §4)
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(k=list(range(10)))
+async def test_crc_across_runs(dut, k):
+    """What only a run after a run shows of the CRC unit (isa §4.4; architecture §4, §5). The state
+    survives RUN and is cut to the width at the next RUN, not when the host writes the width: run W,
+    after A and the host writing width 5 and then 16 again, reads all of A's state; run B, after W
+    with no reset and under a new width and bit order, reads it cut to 8 bits. SOFT_RESET clears it: run
+    C, after B and a SOFT_RESET, reads 0 ^ xorout. Then run L, which keeps a RESET or FEED in flight,
+    and a SOFT_RESET mid-run at 10 alignments by k, and C again: a RESET or a FEED's pass that
+    outlives the SOFT_RESET shows in C's GET. Last, S, stopped by the host at 10 alignments, then
+    width 5 and W again, which reads S's state whole. test_crc runs from a reset only; RTL mutation testing
+    (12-24) found every one of these unchecked."""
+    from chip import E_ROLE, ENG0, RUN, SOFT_RESET, Host
+    rep_a, img_w, img_b, img_l, rep_c, img_s = crc_runs()
+    sa = rep_a.trace.engines[0].crc
+    assert sa >> 15 and sa & 0xFF, hex(sa)
+    rep_w = model(img_w, Role.P0, peers=False, crc=sa, regs=tuple(rep_a.trace.engines[0].regs))
+    assert rep_w.trace.engines[0].rx == [sa], (rep_w.trace.engines[0].rx, hex(sa))
+    rep_b = model(img_b, Role.P0, peers=False, crc=sa, regs=tuple(rep_w.trace.engines[0].regs))
+    eb = rep_b.trace.engines[0]
+    assert eb.rx[0] == (sa & 0xFF) ^ 0x55 and eb.crc, (eb.rx, eb.crc)
+    assert rep_c.trace.engines[0].rx == [0x1234], rep_c.trace.engines[0].rx
+    await cosim(dut, rep_a, Role.P0)
+    host = Host(dut)
+    await host.write(RUN, [0])
+    await host.write(CRC_WIDTH, [5])
+    await cosim(dut, rep_w, Role.P0, fresh=False)
+    await cosim(dut, rep_b, Role.P0, fresh=False)
+    await host.write(SOFT_RESET, [1])
+    await cosim(dut, rep_c, Role.P0, fresh=False)
+    await host.write(RUN, [0])
+    for addr, data in img_l.host_writes():
+        await host.write(addr, data)
+    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await host.write(RUN, [1])
+    await ClockCycles(dut.clk, 400 + k)
+    await host.write(SOFT_RESET, [1])
+    await cosim(dut, rep_c, Role.P0, fresh=False)
+    # S, stopped by the host with a FEED or the BR in flight, then width 5 and W: only the next
+    # RUN cuts, so W reads all of S's state, whatever op the stopped engine last decoded
+    rep_s = model(img_s, Role.P0, peers=False, regs=tuple(rep_c.trace.engines[0].regs), settle=False,
+                  max_ticks=STOP_MIN + 600)
+    end = await cosim(dut, rep_s, Role.P0, fresh=False, stop_at=STOP_MIN + 200 + 3 * k)
+    ss = cut(rep_s, end).trace.engines[0]
+    assert ss.crc >> 5, hex(ss.crc)
+    rep_w2 = model(img_w, Role.P0, peers=False, crc=ss.crc, regs=tuple(ss.regs))
+    assert rep_w2.trace.engines[0].rx == [ss.crc]
+    await host.write(CRC_WIDTH, [5])
+    await cosim(dut, rep_w2, Role.P0, fresh=False)
+
+
 @cocotb.test()
 async def test_raw_delay_0(dut):
     """isa §4.1: RAW DELAY 0 takes U, as RAW DELAY 1 does (raw words: the compiler doesn't emit 0).
@@ -2200,14 +2314,16 @@ RANDOM_LEAD_RUNS = int(os.environ.get("COSIM_RANDOM_LEAD", "6"))
 # at gate level 1: a case with its readback of the unit (corpus, bitmap) is ~3.6 ms of simulated time
 RANDOM_FZ_RUNS = int(os.environ.get("COSIM_RANDOM_FZ", "1" if GATES else "12"))
 RANDOM_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_BOTH", "1" if GATES else "12"))
+RANDOM_CRC_RUNS = int(os.environ.get("COSIM_RANDOM_CRC", "1" if GATES else "9"))
+RANDOM_CRC_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_CRC_BOTH", "1" if GATES else "4"))
 # added to every family's first seed, so a run can draw programs no push has run (#133): a
 # nightly sets a new one; a failure names its recipe seed, and the same base reruns it
 SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | None = None, start=None,
-                late: bool = False):
-    """The k-th random program of `family` for co-sim: the first recipe from seed 1000 + 100 k that
+                late: bool = False, base: int = 1000, want=None):
+    """The k-th random program of `family` for co-sim: the first recipe from seed `base` + 100 k that
     the compiler accepts and whose RTL party needs at most 4 host words (all the harness writes
     before RUN), the RTL in role k mod 3, the peers at a tolerance corner (slow on odd k). Its lines
     are declared in an order and put on pins both drawn from the seed, so the RTL's line indices and
@@ -2221,7 +2337,8 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     earlier run left, its TX FIFO holding `kept` before this run's words (4 in all).
     `late`: from seed 9000 + 100 k, the RTL as P0 or P1 (k mod 2), its host writing k mod 3 words
     before RUN and the rest (up to 8 in all) during the run, one at a time, a write's length or
-    up to 200 cycles more apart; only runs where a POP or a src = FIFO step waits for one."""
+    up to 200 cycles more apart; only runs where a POP or a src = FIFO step waits for one.
+    `want(recipe, party)`: only recipes it accepts, for the RTL's party ("a", "b" or None)."""
     from emu.gen.check import FAMILIES, compile_recipe, ran_own_exit
     random_recipe = FAMILIES[family]
     role = role if role is not None else (Role.P0, Role.P1)[k % 2] if late else (Role.P0, Role.P1, Role.MON)[k % 3]
@@ -2238,10 +2355,10 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
     def bus_exit(rep) -> bool:
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
-    seed = SEED_BASE + (50000 + 1000 * k if lead else 9000 + 100 * k if late else 1000 + 100 * k)
+    seed = SEED_BASE + (50000 + 1000 * k if lead else 9000 + 100 * k if late else base + 100 * k)
     while True:
         r = random_recipe(seed)
-        if not lead or r.abort is not None:
+        if (not lead or r.abort is not None) and (want is None or want(r, party)):
             img, rejected = compile_recipe(r)
             if rejected is None and (k % 3 < words_needed(r) if late else words_needed(r) <= 4):
                 rng = random.Random(seed)
@@ -2278,23 +2395,24 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
         seed += 1
 
 
-def random_both_case(k: int):
-    """The k-th random program with both parties on the chip: the first recipe from seed 3000 + 100 k
-    (the lines family on even k, the bus family on odd k) that the compiler accepts and whose two
+def random_both_case(k: int, family: str | None = None, base: int = 3000, want=None):
+    """The k-th random program with both parties on the chip: the first recipe from seed `base` + 100 k
+    (the lines family on even k, the bus family on odd k, or `family`) that the compiler accepts and whose two
     parties each need at most 4 host words, its lines declared in a drawn order and put on drawn
     pins as in `random_case`. P0 is on engine 0 and P1 on engine 1 when k mod 4 < 2, swapped
-    otherwise; both run at the nominal clock, which every accepted recipe allows."""
+    otherwise; both run at the nominal clock, which every accepted recipe allows. `want(recipe)`:
+    only recipes it accepts."""
     from emu.gen.check import FAMILIES, compile_recipe
-    random_recipe = FAMILIES["i2c" if k % 2 else "lines"]
+    random_recipe = FAMILIES[family or ("i2c" if k % 2 else "lines")]
     first, second = (Role.P0, Role.P1) if k % 4 < 2 else (Role.P1, Role.P0)
 
     def words_needed(r, party) -> int:  # an upper bound: every frame runs, every loop
         return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == party)
-    seed = SEED_BASE + 3000 + 100 * k
+    seed = SEED_BASE + base + 100 * k
     while True:
         r = random_recipe(seed)
-        img, rejected = compile_recipe(r)
+        img, rejected = compile_recipe(r) if want is None or want(r) else (None, True)
         if rejected is None and max(words_needed(r, "a"), words_needed(r, "b")) <= 4:
             rng = random.Random(seed)
             r = replace(r, order=tuple(rng.sample(range(len(r.lines)), len(r.lines))))
@@ -2458,6 +2576,37 @@ async def test_random_program(dut, k):
     await cosim(dut, rep, role)
 
 
+def sends_crc(r, party) -> bool:
+    """`party` sends a value its CRC GET read (emu/gen's crc family)."""
+    return any(f.owner == party and f.src in {p[1] for p in f.prep if p[0] == "crc_get"} for f in r.frames)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_CRC_RUNS)))
+async def test_random_crc_program(dut, k):
+    """A random program with the CRC unit (emu/gen's crc family, isa §4.4: RESET, FEED and GET in the
+    owners' prep, catalogue and random configurations, both bit orders) as P0 on even k and P1 on
+    odd k, from seed 70000 + 100 k, a recipe where the RTL's party sends what a GET read: its CRC's
+    values reach the wire, where the model's peers and the pulses compare them. COSIM_RANDOM_CRC
+    sets the count."""
+    r, rep, role = random_case(k, "crc", role=(Role.P0, Role.P1)[k % 2], base=70000, want=sends_crc)
+    assert rep.expected, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_CRC_BOTH_RUNS)))
+async def test_random_crc_both(dut, k):
+    """The crc family with both parties on the chip (`random_both_case`, from seed 80000 + 100 k),
+    each sending what one of its GETs read, so engine 1's CRC unit runs too: P1 on engine 1 for
+    k mod 4 < 2, P0 on it otherwise. COSIM_RANDOM_CRC_BOTH sets the count."""
+    r, rep, first = random_both_case(k, "crc", base=80000, want=lambda r: sends_crc(r, "a") and sends_crc(r, "b"))
+    assert rep.expected and rep.expected1, f"recipe {r.seed}: nothing to compare"
+    assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
+    await cosim(dut, rep, first)
+
+
 @cocotb.test()
 @cocotb.parametrize(k=list(range(RANDOM_BUS_RUNS)))
 async def test_random_bus_program(dut, k):
@@ -2571,7 +2720,8 @@ def random_stop_case(k: int):
                 return r, rep, role, rng.randint(3, hi), None
             last = k % 4 == 1                    # aim the last running cycle, or the first stopped one
             cands = sorted({now + d for _, now in et.starts for d in (0, 1)} | {rec.cycle for rec in et.records})
-            cands = [t for t in cands if t % 2 == (1 if last else 0) and RUN_S0 + 4 <= t <= end - 2]
+            # aim = t + 1 or t, and a stop can't land before STOP_MIN (issue #203: an aim at 268)
+            cands = [t for t in cands if t % 2 == (1 if last else 0) and STOP_MIN <= t + last and t <= end - 2]
             rng.shuffle(cands)
             for t in cands[:60]:
                 if _visible(cut(rep, t)) != _visible(cut(rep, t + 1)):   # cycle t changes it

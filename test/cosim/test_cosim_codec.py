@@ -334,7 +334,9 @@ async def test_slot0_in_the_start_cycle(dut, role):
     d.cond("rise", dp, owner="host", prof=d.profile("K", nom=2 * P_W, min=0, max=INF))
     d.xfer(4, lane, owner="host", prof=d.profile("BIT", nom=P_W, min=P_W - 2, max=P_W + 2), src="r1", dst="r2")
     d.halt()
-    img = compile_desc(d)
+    # R2-pulse (#227) rejects it: it can't tell that NRZI's first 0, from the lane's reset to J,
+    # drives K, the RISE's own level, so no pulse is made (the wire edges below show none)
+    img = compile_desc(d, check_levels=False)
     ins = img.instrs()
     pc = next(i for i, w in enumerate(ins) if w.op == Op.COND)
     assert ins[pc + 1].op == Op.XFER and ins[pc + 1].line == 1 and (img.words[pc] >> 21) & 3 != 1

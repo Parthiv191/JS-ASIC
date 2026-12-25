@@ -6,11 +6,12 @@ split so that R2 holds by construction:
 - r1-r4 take the wire values of frames (`dst`), start at 0 in every role (a prologue of LIs) and
   are the only branch registers besides the loop counter r0. A frame on an OD line never writes
   them: the owner reads back the wire, so isa §5 R2 taints its `dst`.
-- r5-r7 belong to the owner's prep blocks (`only(owner)`): LI, POP, ALU and RAW DELAY.
+- r5-r7 belong to the owner's prep blocks (`only(owner)`): LI, POP, ALU and RAW DELAY (and CRC
+  GET in the crc family).
 Everything else is left to chance, and the compiler's timing rules and R2-edge decide what is
 accepted.
 
-Six families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
+Seven families. `random_recipe` draws UART-style frames, some with CHK or RESYNC on their XFER
 (from a stream of their own, so every seed's other draws stay as they were), and clocked XFERs on
 point-to-point lines;
 `random_fz_recipe` adds the fuzzer to them (isa §4.6): FZ ops in one party's prep blocks and
@@ -32,7 +33,10 @@ peripheral's, following that STOP away.
 `random_codec_recipe` puts CODEC lanes (isa §4.10) on the lines family's push-pull data lines:
 NRZI, a stuffing limit, `d2_comp` with a line of its own; most UART-style frames on those lines send
 on the CODEC lane, some with more XFERs after the first, so the line state carries across XFERs,
-and the rest on a plain lane of the same line."""
+and the rest on a plain lane of the same line.
+`random_crc_recipe` adds the CRC unit (isa §4.4) to the lines family: a configuration from the
+catalogue or drawn at random, and RESET, FEED and GET in the owners' prep blocks, with frames
+sending what a GET read."""
 from __future__ import annotations
 
 import random
@@ -76,7 +80,8 @@ class Frame:
     dst: str                       # "discard" | "fifo" | a register
     msb: bool = False
     prep: tuple[tuple, ...] = ()   # ("li", rd, imm) | ("pop", rd) | ("alu", op, rd, imm) | ("delay", n), in only(owner);
-    #                                ("fz_next", rd) | ("fz_tok", ra) | ("fz_end", rd), the fuzzing party's only
+    #                                ("fz_next", rd) | ("fz_tok", ra) | ("fz_end", rd), the fuzzing party's only;
+    #                                ("crc_reset",) | ("crc_feed", ra, n) | ("crc_get", rd) (Recipe.crc)
     skip_on: str | None = None     # a wire register: BR NZ over this frame
     wait: tuple[int, int] | None = None  # a COND's (nom, min), max INF (None: the default profile); a HOLD's nom
     edge: str | None = None        # "cond": "fall" | "rise"
@@ -132,6 +137,7 @@ class Recipe:
     fz: str | None = None          # the fuzzing party (its FZ ops need engine 0, isa §4.6), or none
     win: tuple[int, int] | None = None  # the bit profile's window below and above P (None: `slack` each)
     codec: tuple[CodecLane, ...] = ()   # CODEC lanes, which "uart" frames name by index
+    crc: tuple | None = None       # the CRC unit's (width, poly, init, xorout, lsb_first), isa §4.4
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -149,7 +155,8 @@ class Recipe:
                       d["P"], d["H"], Lane(**d["lane"]) if d["lane"] else None, d["ppm"], d.get("loops", 1),
                       d.get("bus"), d.get("abort"), tuple(d["order"]) if d.get("order") else None,
                       d.get("fz"), tuple(d["win"]) if d.get("win") else None,
-                      tuple(CodecLane(**c) for c in d.get("codec", ())))
+                      tuple(CodecLane(**c) for c in d.get("codec", ())),
+                      tuple(d["crc"]) if d.get("crc") else None)
 
 
 def random_recipe(seed: int) -> Recipe:
@@ -346,6 +353,86 @@ def random_fz_recipe(seed: int) -> Recipe:
         f = frames[mine[0]]
         frames[mine[0]] = replace(f, prep=(("fz_tok", rng.choice(PREP_REGS)),) + f.prep)
     return replace(base, frames=tuple(frames), fz=fz)
+
+
+# isa §4.4's three check values, and two more catalogue entries
+CRC_CATALOGUE = ((16, 0x1021, 0xFFFF, 0, False),   # CRC-16/CCITT-FALSE
+                 (16, 0x8005, 0xFFFF, 0, True),     # CRC-16/MODBUS
+                 (5, 0x05, 0x1F, 0x1F, True),       # CRC-5/USB
+                 (8, 0x07, 0, 0, False),            # CRC-8/SMBUS
+                 (16, 0x8005, 0, 0, True))          # CRC-16/ARC
+CRC_P = 0.5    # a frame's owner draws CRC ops in its prep
+
+
+def _reflect(v: int, w: int) -> int:
+    return int(f"{v:0{w}b}"[::-1], 2)
+
+
+def crc_reset_state(cfg: tuple) -> int:
+    """isa §4.4 RESET: init, held reflected when lsb_first."""
+    w, _, init, _, lsb = cfg
+    return _reflect(init, w) if lsb else init
+
+
+def crc_fed(cfg: tuple, state: int, v: int, n: int) -> int:
+    """isa §4.4 FEED: the low `n` bits of `v` into `state`, bit by bit (the oracle's own reading, not
+    the model's code), MSB first, or LSB first into the reflected register with lsb_first."""
+    w, poly, _, _, lsb = cfg
+    mask = (1 << w) - 1
+    for k in range(n):
+        if lsb:
+            fb = (state ^ v >> k) & 1
+            state = state >> 1 ^ (_reflect(poly, w) if fb else 0)
+        else:
+            fb = (state >> (w - 1) ^ v >> (n - 1 - k)) & 1
+            state = (state << 1 & mask) ^ (poly if fb else 0)
+    return state
+
+
+def random_crc_recipe(seed: int) -> Recipe:
+    """A `random_recipe` with the CRC unit (isa §4.4), drawn from a second stream so the lines
+    family's recipes stay as they were: a configuration from the catalogue about half the time, or
+    else a width of 1 to 16 with poly, init, xorout and the bit order at random. About half the
+    frames get 1 to 3 CRC ops in their owner's prep: RESET, FEED of 1 to 16 bits of any register the
+    owner holds a value in, and GET into a prep register, which the frame then often sends, so the
+    CRC's values reach the wire; when the width is more than the frame's bits (10 at most), half of
+    those shift it right first, so the frame sends its top bits. Some FEED and GET come before any RESET, from the state reset left (0). One frame
+    at least sends a GET's value."""
+    base = random_recipe(seed)
+    rng = random.Random(f"crc-{seed}")
+    if rng.random() < 0.5:
+        cfg = rng.choice(CRC_CATALOGUE)
+    else:
+        w = rng.randint(1, 16)
+        cfg = (w, rng.randrange(1 << w), rng.randrange(1 << w), rng.randrange(1 << w), rng.random() < 0.5)
+    written: list[str] = []        # wire registers some earlier frame writes
+    frames = list(base.frames)
+    sent = False
+    for i, f in enumerate(frames):
+        if rng.random() < CRC_P:
+            prep = list(f.prep)
+            got = None
+            for _ in range(rng.randint(1, 3)):
+                k = rng.randint(0, len(prep))
+                op = rng.choice(("reset", "feed", "feed", "get", "get"))
+                if op == "reset":
+                    prep.insert(k, ("crc_reset",))
+                elif op == "feed":
+                    prep.insert(k, ("crc_feed", rng.choice(PREP_REGS + tuple(written)), rng.randint(1, 16)))
+                else:
+                    got = rng.choice(PREP_REGS)
+                    prep.append(("crc_get", got))   # last, so the frame can send it
+            src = got if got is not None and rng.random() < 0.6 else f.src
+            sent |= src == got and got is not None
+            if src == got and got is not None and cfg[0] > f.n and rng.random() < 0.5:
+                prep.append(("alu", "shr", got, cfg[0] - f.n))   # the frame sends the GET's top bits
+            frames[i] = replace(f, prep=tuple(prep), src=src)
+        if f.dst in WIRE_REGS and f.dst not in written:
+            written.append(f.dst)
+    if not sent:
+        f = frames[0]
+        frames[0] = replace(f, prep=f.prep + (("crc_feed", "r5", 16), ("crc_get", "r6")), src="r6")
+    return replace(base, frames=tuple(frames), crc=cfg)
 
 
 SDA, SCL, X = 0, 1, 2   # the bus family's lines: SDA (OD, shared), SCL (OD, a's) and x (push-pull)
@@ -775,6 +862,8 @@ def build(r: Recipe) -> Description:
                           gated=r.lines[i].gated)
                 for i in (r.order or range(len(r.lines)))}
     refs = [declared[i] for i in range(len(r.lines))]
+    if r.crc is not None:
+        d.crc(*r.crc)
     if r.bus is None:
         s = slack(r.P, r.ppm)
         lo, hi = r.win or (s, s)
@@ -867,6 +956,12 @@ def build(r: Recipe) -> Description:
                 d.alu(p[1], p[2], p[2], p[3])
             elif p[0] in ("fz_next", "fz_tok", "fz_end"):
                 getattr(d, p[0])(p[1])
+            elif p[0] == "crc_reset":
+                d.crc_reset()
+            elif p[0] == "crc_feed":
+                d.crc_feed(p[1], p[2])
+            elif p[0] == "crc_get":
+                d.crc_get(p[1])
             else:
                 d.raw_delay(p[1])
         if f.kind == "raw" and f.level is None:
@@ -921,9 +1016,11 @@ def _alu(op: str, a: int, b: int) -> int:
 def expected_values(r: Recipe, words: dict[str, list[int]]) -> list[int]:
     """Each XFER's value, in program order, from the recipe alone: the reference the model's
     records must match (the `value` oracle). `words` are each party's host words. With FZ, for a
-    run with no fuzz unit (isa §4.6): fz.next and fz.end write 0, and src = FZ reads 0."""
+    run with no fuzz unit (isa §4.6): fz.next and fz.end write 0, and src = FZ reads 0. With CRC,
+    each party's unit starts from the 0 reset leaves (isa §4.4; a fresh run)."""
     wire = {reg: 0 for reg in WIRE_REGS}
     prep = {p: {reg: 0 for reg in PREP_REGS} for p in PARTIES}
+    crc = {p: 0 for p in PARTIES}
     queue = {p: deque(words[p]) for p in PARTIES}
     out: list[int] = []
     for _ in range(r.loops):
@@ -946,6 +1043,12 @@ def expected_values(r: Recipe, words: dict[str, list[int]]) -> list[int]:
                         regs[p[2]] = _alu(p[1], regs[p[2]], p[3])
                     elif p[0] in ("fz_next", "fz_end"):
                         regs[p[1]] = 0
+                    elif p[0] == "crc_reset":
+                        crc[who] = crc_reset_state(r.crc)
+                    elif p[0] == "crc_feed":
+                        crc[who] = crc_fed(r.crc, crc[who], (wire if p[1] in wire else regs)[p[1]], p[2])
+                    elif p[0] == "crc_get":
+                        regs[p[1]] = crc[who] ^ r.crc[3]
             if f.kind == "li":
                 wire[f.dst] = f.imm & MASK16
             if f.kind not in ("uart", "clocked"):

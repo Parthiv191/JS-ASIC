@@ -655,3 +655,92 @@ def test_a_monitor_that_stuffs_one_slot_early_fails_the_codec_campaign(monkeypat
     monkeypatch.setattr(engine.Engine, "__init__", init)
     rep = campaign(seed=3, iters=100, family="codec")
     assert rep.failures, "the planted bug went unseen"
+
+
+# ---- the crc family: the CRC unit's ops in the lines family's prep blocks (emu/gen/randdesc.py)
+def test_the_crc_oracle_gives_the_catalogue_check_values():
+    """The value oracle's own CRC (`crc_fed`, not the model's code) against isa §4.4's check values
+    for "123456789" and two more catalogue entries."""
+    from emu.gen.randdesc import CRC_CATALOGUE, crc_fed, crc_reset_state
+    got = []
+    for cfg in CRC_CATALOGUE:
+        s = crc_reset_state(cfg)
+        for c in b"123456789":
+            s = crc_fed(cfg, s, c, 8)
+        got.append(s ^ cfg[3])
+    assert got == [0x29B1, 0x4B37, 0x19, 0xF4, 0xBB3D]
+
+
+def test_the_crc_oracle_is_polynomial_division():
+    """The oracle against the textbook CRC, not a shift register: the register after feeding bits
+    m_1 .. m_L from init is the remainder of init x^L + M(x) x^w over P(x) = x^w + poly, reflected
+    with lsb_first. FEEDs of any n, in either bit order (isa §4.4: MSB first, or with lsb_first the
+    low bit first), must be the bits fed one by one; the check values only use n = 8."""
+    import random
+    from emu.gen.randdesc import _reflect, crc_fed, crc_reset_state
+
+    def division(cfg, bits):
+        w, poly, init, _, lsb = cfg
+        a = init << len(bits) ^ (int("".join(map(str, bits)), 2) if bits else 0) << w
+        p = 1 << w | poly
+        while a.bit_length() > w:
+            a ^= p << (a.bit_length() - 1 - w)
+        return _reflect(a, w) if lsb else a
+
+    rng = random.Random(7)
+    for _ in range(400):
+        w = rng.randint(1, 16)
+        cfg = (w, rng.randrange(1 << w), rng.randrange(1 << w), 0, rng.random() < 0.5)
+        s, bits = crc_reset_state(cfg), []
+        for _ in range(rng.randint(0, 6)):
+            v, n = rng.randrange(1 << 16), rng.randint(1, 16)
+            s = crc_fed(cfg, s, v, n)
+            order = range(n) if cfg[4] else reversed(range(n))
+            bits += [v >> i & 1 for i in order]
+        assert s == division(cfg, bits), (cfg, bits)
+
+
+def test_crc_programs_pass_the_oracles():
+    """RESET, FEED and GET (isa §4.4) in the owners' prep, catalogue and random configurations in
+    both bit orders: the value oracle follows each party's CRC state, so a GET's value sent on the
+    wire is predicted from the recipe."""
+    from emu.gen.randdesc import random_crc_recipe
+    rep = campaign(seed=3, iters=150, family="crc")
+    assert rep.accepted >= 50 and rep.structural == []
+    assert [(c.recipe.seed, r.detail) for c, r in rep.failures] == []
+    drawn = [random_crc_recipe(s) for s in range(60)]
+    ops = {p[0] for r in drawn for f in r.frames for p in f.prep}
+    assert {"crc_reset", "crc_feed", "crc_get"} <= ops
+    assert {r.crc[4] for r in drawn} == {False, True} and len({r.crc[0] for r in drawn}) >= 10
+    assert all(any(f.src in {p[1] for p in f.prep if p[0] == "crc_get"} for f in r.frames) for r in drawn)
+
+
+@pytest.mark.parametrize("bug", ["no reflect", "feed 15 of 16", "get loses bits 11-15"])
+def test_a_planted_crc_bug_fails_the_crc_campaign(monkeypatch, bug):
+    """The model's FEED without the reflected register (lsb_first read as MSB first), or one bit
+    short when n = 16; or its GET without the top 5 bits, which only the frames that send a GET
+    shifted right can show (a frame sends 10 bits at most)."""
+    from dataclasses import replace
+    from emu.isa import CrcOp
+    if bug == "no reflect":
+        monkeypatch.setattr(engine, "_reflect", lambda v, w: v)
+    elif bug == "feed 15 of 16":
+        orig = engine.Engine._op_crc
+
+        def bad(self, ins):
+            if CrcOp(ins.sub) == CrcOp.FEED and ins.operand & 15 == 15:
+                ins = replace(ins, operand=14)
+            return orig(self, ins)
+        monkeypatch.setattr(engine.Engine, "_op_crc", bad)
+    else:
+        orig = engine.Engine._op_crc
+
+        def bad(self, ins):
+            for _ in orig(self, ins):
+                if CrcOp(ins.sub) == CrcOp.GET:
+                    self.regs[ins.rd] &= 0x07FF
+                yield
+        monkeypatch.setattr(engine.Engine, "_op_crc", bad)
+    rep = campaign(seed=3, iters=150, family="crc")
+    assert rep.failures, "the planted bug went unseen"
+    assert {r for _, res in rep.failures for r in res.rules} == {"value"}
