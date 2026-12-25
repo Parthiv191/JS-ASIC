@@ -38,7 +38,7 @@ from ..model.engine import VIOLATIONS
 from ..model.system import EngineSpec, System
 from .randdesc import (HOST_WORDS, PARTIES, Recipe, build, expected_halts, expected_values, random_bus_recipe,
                        random_spi_lead_recipe, random_spi_recipe,
-                       random_codec_recipe, random_fz_recipe, random_recipe)
+                       random_codec_recipe, random_crc_recipe, random_fz_recipe, random_recipe)
 
 ROLES = (Role.P0, Role.P1, Role.MON)
 MAX_TICKS = 400_000
@@ -403,7 +403,7 @@ def underrun_free(r: Recipe) -> bool:
 
 
 FAMILIES = {"lines": random_recipe, "i2c": random_bus_recipe, "fz": random_fz_recipe, "spi": random_spi_recipe,
-            "spi_lead": random_spi_lead_recipe, "codec": random_codec_recipe}
+            "spi_lead": random_spi_lead_recipe, "codec": random_codec_recipe, "crc": random_crc_recipe}
 
 
 def campaign(seed: int, iters: int, envs: int = 2, family: str = "lines") -> Report:

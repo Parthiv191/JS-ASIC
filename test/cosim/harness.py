@@ -35,6 +35,12 @@ CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
 # checks it against the engine's `run` input and tr_now, every run against ACT (README §1).
 RUN_S0 = 263
 
+# The tick at which the host's RUN write returns (its CS-high gap ends), so the earliest a next
+# host write can start. A RUN 0 write takes effect RUN_S0 ticks after it starts, on an even tick
+# (isa §4.0), so a RUN stop never lands before STOP_MIN. Every run checks RUN_RET.
+RUN_RET = 6
+STOP_MIN = RUN_S0 + RUN_RET + (RUN_S0 + RUN_RET) % 2
+
 # A late host word (Replay.late): the host starts its TXDATA write (one pair-mode word, 5 bytes)
 # TX_PUSH_LAT clk before the cycle the word is pushed in (the engine's tx_push), the cycle before the
 # tick it enters the FIFO; the write takes TX_WRITE_CLK clk with its CS-high gap. Both follow
@@ -413,6 +419,9 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if starts and mon.tick >= starts[0]:
         raise ValueError(f"late host word at tick {rep.late[0][0]}: the host is still writing RUN at tick "
                          f"{mon.tick}, and the write must start at {starts[0]}")
+    if mon.tick != RUN_RET:
+        raise CosimMismatch(f"the RUN write returned at tick {mon.tick}, not RUN_RET = {RUN_RET}: "
+                            f"has the host's SPI timing changed?")
     if stop_at is not None:
         return await _stopped(dut, host, mon, rep, stop_at, margin, pushing)
     polled: list[int] = []
