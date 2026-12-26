@@ -18,6 +18,7 @@ import pytest
 from emu.fuzz import evaluate as ev
 from emu.fuzz.campaign import Report
 from emu.fuzz.devices import DEVICES, TableDevice, Target, key
+from emu.isa import PROG_DEPTH
 
 N = 30_000
 # RDY's latency bucket depends on which of the 8 bytes matched: the cache must tell them apart
@@ -206,11 +207,21 @@ def test_fixtures_load_from_python_and_json(tmp_path):
     (replace(DEVICES["unlock"](), length=7), "outside 2 to 6"),
     (TableDevice("z", 2, {0: {0: 1}}, planted=1), "all-zero"),
     (TableDevice("b", 2, {0: {256: 1}}, planted=1), "outside 0 to 255"),
-    (TableDevice("big", 6, {0: {b: 1 for b in range(1, 90)}}, planted=1), "does not run"),
+    (TableDevice("big", 6, {0: {b: 1 for b in range(1, 256)}}, planted=1), "role block longer than 511"),
 ])
 def test_a_fixture_that_cannot_test_anything_is_excluded_with_its_reason(dev, why):
     with pytest.raises(ValueError, match=why):
         ev.prepare(dev)
+
+
+def test_a_device_longer_than_the_chips_program_memory_answers_as_its_table_says():
+    dev = TableDevice("big", 6, {0: {b: 1 for b in range(1, 90)}, 1: {0xA5: 2}}, default={1: 1, 2: 2},
+                      reply={1: 0x11, 2: 0x22}, planted=2)
+    target = ev.prepare(dev)
+    assert len(target.image.words) > PROG_DEPTH
+    for m in (bytes(6), bytes([0, 0, 89, 0, 0xA5, 0]), bytes([0, 0, 0, 0, 1, 0xA5])):
+        obs = target.simulate(m)
+        assert not obs.hang and list(obs.tokens[1:12:2]) == [dev.reply.get(s, 0) for s in dev.path(m)]
 
 
 def test_no_held_out_device_is_excluded_and_the_file_is_the_registered_one():

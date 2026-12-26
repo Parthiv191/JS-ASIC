@@ -8,10 +8,15 @@ FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
 PROJECT_SOURCES = project.v host_spi.v engine.v prog_mem.v capture.v fuzz.v
-# Whether the chip under test has the CODEC lanes: 0 is project.v's default. test_codec.py and
-# test_accept_codec.py read it, and fail if the chip disagrees
-CODEC ?= 0
-export CODEC
+# The optional blocks of the chip under test, as project.v (and so the netlist) has them by default:
+# CODEC=0 or 1, the CODEC lanes; DBG=0 to 7, the Plus debug commands (project.v's DEBUG, a bit each: 1
+# BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC). The tests read both, and fail if the chip disagrees
+CODEC ?= $(shell sed -nE 's/^ *parameter CODEC = ([01]);.*/\1/p' $(SRC_DIR)/project.v)
+DBG ?= $(shell sed -nE 's/^ *parameter \[2:0\] DEBUG = ([0-7]);.*/\1/p' $(SRC_DIR)/project.v)
+ifeq ($(and $(CODEC),$(DBG)),)
+$(error no CODEC or DEBUG value in $(SRC_DIR)/project.v)
+endif
+export CODEC DBG
 
 # PDK behavioural models of the SRAM macro (simulation only, see sram/README.md)
 SRAM_MODELS = $(PWD)/sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
@@ -44,21 +49,10 @@ COMPILE_ARGS    += $(if $(findstring crc,$(CUT)),-DCUT_CRC)
 export CUT
 endif
 
-# CODEC=1: a build with the CODEC lanes
-ifeq ($(CODEC),1)
-SIM_BUILD				:= $(SIM_BUILD)-codec
-VERILOG_SOURCES += $(PWD)/codec_on.v
-COMPILE_ARGS    += -s codec_on
-endif
-
-# DBG=1 to 7: a build with the Plus debug commands (project.v's DEBUG, a bit each: 1 BREAK_PC, 2
-# DBG_STEP, 4 DBG_EXEC), off by default (test_debug.py reads DBG too)
-ifneq ($(DBG),)
-SIM_BUILD				:= $(SIM_BUILD)-dbg$(DBG)
-VERILOG_SOURCES += $(PWD)/debug.v
-COMPILE_ARGS    += -s debug -DDBG=$(DBG)
-export DBG
-endif
+# CODEC and DBG, each value in its own build
+SIM_BUILD				:= $(SIM_BUILD)-codec$(CODEC)-dbg$(DBG)
+VERILOG_SOURCES += $(PWD)/codec.v $(PWD)/debug.v
+COMPILE_ARGS    += -s codec -DCODEC=$(CODEC) -s debug -DDBG=$(DBG)
 
 else
 
