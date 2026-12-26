@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exit 1 unless the results file shows at least one test that ran, and none that failed.
 
-`make` exits 0 when tests fail. cocotb's own checker passes a run where a filter matched nothing or
-every test was skipped, and its exit code, the number of failures, wraps to 0 at 256.
+`make` runs cocotb's own checker, which passes a run where a filter matched nothing or
+every test was skipped, and whose exit code, the number of failures, wraps to 0 at 256.
 """
 import sys
 from xml.etree import ElementTree

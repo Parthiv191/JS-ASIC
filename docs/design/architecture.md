@@ -333,14 +333,14 @@ on `uio`, which makes a self-contained bring-up rig.
 | CODEC lanes and SE0 (isa §4.10, §4.7; `CODEC` in `src/project.v`, on): "a stuff is due" is one flop, set by the slot before it, so whether a slot runs and whether it is late never wait for the lane lookup | placed estimates at 40 MHz: +70 flops, +9K µm² (+2 % of cell area); worst slack 2.3–5.2 ns (mean 3.9) in 7 builds with them, 3.5–4.8 ns (mean 4.1) in 4 without. The worst paths run from an engine's `busy` flop through the start decision, and the lanes share their last gates, where an XFER completes. Keeping the lane's level and NRZI bit in the step's own flops after its start cycle was no better (1.9–3.7 ns, 3 builds). On the chip since 12-26, with the debug commands: the layout's numbers are below |
 
 **First-harden checks** (devOps). The SRAM trial had almost no logic, so these waited for the full chip. The congestion and
-IR drop numbers are from the layout of 12-26 with the CODEC and the debug commands off (run 51870721979):
+IR drop numbers are from the layout with the CODEC and the debug commands on (run 51864913315):
 
 | Check | Result |
 |---|---|
-| **Routing congestion** from the macro power bridges | done: 8x4 routes with 0 DRC errors, and Metal3 peaks at 56.4 % of its global-route capacity. The margin is thin: 43 of 64 detailed-route rounds |
+| **Routing congestion** from the macro power bridges | done: 8x4 routes with 0 DRC errors, and Metal3 peaks at 59.0 % of its global-route capacity. Detailed routing took 35 of its 64 rounds (43 with both blocks off, run 51870721979) |
 | Fail on global-route overflow | done: `src/config.json` sets `GRT_ALLOW_CONGESTION = 0` (the template's 1 let overflow pass silently) |
 | Placement blockages | the strip above the macros: done, a soft blockage (`PL_SOFT_OBSTRUCTIONS`, 12-14). Its cells reached the chip only through the strip's ends, and the last global route, run after the last repair, sent one net 1.8 mm around a macro (#148). Still open: the ~13 µm sliver between the macros and the right-edge sliver |
-| **IR drop** | done: worst 9.97 mV (VPWR) and 9.37 mV (VGND), static, at the typical corner. The other corners and switching peaks aren't covered. One VPWR/VGND pin pair at x ≈ 368 feeds more than the right two-thirds of the die |
+| **IR drop** | done: worst 9.11 mV (VPWR) and 7.76 mV (VGND), static, at the typical corner. The other corners and switching peaks aren't covered. One VPWR/VGND pin pair at x ≈ 368 feeds more than the right two-thirds of the die |
 
 **Area estimate, made before the RTL** (the measured layouts are at the end of this section), at the flop-memory trial's ~49 µm² per flop-bit and 15.6 µm²/cell +20%:
 
@@ -387,8 +387,8 @@ RTL and the flow are the same). One layout each; in the quick placements above, 
 With both on, the worst paths run from engine 0's prefetch register (`pf_li`) to its register-write
 stage (`wq_val`) and, 0.0001 ns behind, to its pin drives (`e0_high`). The design's worst slew
 (`wire12904`) is at 92 % of its limit. 61.7 % is over the 60 % target above; we keep both blocks because
-this layout routed with no violation. If a later one doesn't, debug comes out first, then CODEC:
-chip-spec §4's cut order, which replaces the lever list above.
+this layout routed with no violation. If a later one doesn't, use the levers above in order:
+debug comes out first, then CODEC, as in chip-spec §4's cut order.
 
 ## 10. Open
 
