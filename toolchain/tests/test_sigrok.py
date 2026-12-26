@@ -224,6 +224,7 @@ def test_wiegand():
 
 
 # ---------------------------------------------------------------- NEC IR
+@needs_newer("its ir_nec decoder has no warning annotation")
 def test_nec():
     """At NEC's own 562.5 µs unit (about 6.4 M ticks, the slowest test here): a code, its inverted
     bytes, then a repeat code."""
@@ -306,6 +307,7 @@ def test_i2s(bits):
     got = decode(t, ["i2s:sck=sck:ws=ws:sd=sd"], "i2s=left:right:warnings")
     assert got == [f"{('Left', 'Right')[i % 2]} channel: {s:08x}" for i, s in enumerate(samples)]
 # ---------------------------------------------------------------- HDMI-CEC
+@needs_newer("its CEC decoder has no frame annotation")
 def test_cec():
     """At CEC's own 50 µs unit (about 6.4 M ticks): a message to playback device 1 the follower
     acknowledges (User Control Pressed, volume up), then one to tuner 1 that nobody does, which
@@ -315,6 +317,7 @@ def test_cec():
     got = decode(t, ["cec:cec=cec"], "cec=frame:eom-0:eom-1:ack:nack")
     assert got == ["EOM=N", "ACK", "EOM=N", "ACK", "EOM=Y", "ACK", "04:44:41", "EOM=N", "NACK", "03"]
 # ---------------------------------------------------------------- SAE J1850 VPW
+@needs_newer("it has no SAE J1850 VPW decoder")
 def test_j1850():
     """At J1850's own µs (unit 40, about 400k ticks): a GM mode 0x22 request (read data by ID) and
     a mode 0x41 answer, without IFRs (sigrok's decoder has no IFR: it would take the EOD for an
@@ -329,6 +332,7 @@ def test_j1850():
                                              "sae_j1850_vpw=sof:byte:ifs:warn", exe=EXE)]
     assert got == ["1x SOF"] + ["%02x" % b for b in req] + ["EOF", "1x SOF"] + ["%02x" % b for b in other] + ["EOF"]
 # ---------------------------------------------------------------- S/PDIF
+@needs_newer("its S/PDIF decoder has no sample annotation, and calls the first preamble unknown while it syncs")
 def test_spdif():
     """Twelve frames at a 50-cycle half-cell (6.25 kHz at 40 MHz), blocks of 4 frames: the decoder
     needs a few pulses to find the three widths, so it starts a frame or so in; from there every
@@ -545,6 +549,7 @@ def test_em4100_active_high():
 
 
 # ---------------------------------------------------------------- Sony SIRC IR
+@needs_newer("it has no Sony SIRC decoder")
 @pytest.mark.parametrize("bits", [12, 15, 20])
 def test_sirc(bits):
     """At SIRC's own 600 µs unit, one frame of each width, with a period just long enough (the
@@ -558,6 +563,7 @@ def test_sirc(bits):
 
 
 # ---------------------------------------------------------------- Futaba S.BUS
+@needs_newer("it has no S.BUS decoder")
 def test_sbus():
     """At S.BUS's 100000 baud (400 cycles a bit), inverted 8E2, two frames of all 16 channels from
     the host, 3.2 ms apart (the 7 ms and 14 ms gaps only add delay; at the shortest period, 312
