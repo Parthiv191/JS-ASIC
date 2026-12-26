@@ -417,8 +417,8 @@ slow corner, 25 ns, not routed. Four runs each with the cell numbering shifted; 
 | PROF (isa §4.8), as specified | +12.2K | +102 | +1.0 to +1.9 points | 3.63 against 4.35 ns, with the SRAMs at old positions: unresolved |
 | PROF, only `nom` private to each engine | +2.2K | +18 | +0.2 to +0.3 points | 4.05 against 4.35 ns, likewise |
 
-"No measurable cost" means within the spread of four placements (1.3 ns for the base). The last layout is only 0.22 ns
-over its gate, so any of these needs its own layout. PROF's base is four runs of the old RTL and four with PROF off.
+"No measurable cost" means within the spread of four placements (1.3 ns for the base). Two layouts of nearly
+the same RTL ended at +1.22 and +4.07 ns (below), so any of these needs its own layout. PROF's base is four runs of the old RTL and four with PROF off.
 
 - **REPORT: skip, on cost.** It may take over a point of utilisation, and chip-spec §4 cuts it early. What we give up: a
   log longer than 512 records, and output with no host. Today the host reads the first 512 records, once capture stops.
