@@ -22,7 +22,7 @@ from emu.isa import (F_IRQ, INF, AluOp, BrCond, BusKind, CondKind, CrcOp, FzOp, 
                      encode, reserved, xfer_operand)
 from emu.model.system import DebugOp, EngineSpec
 
-HALT, STEP, BREAK, EXEC, LOAD = DebugOp.HALT, DebugOp.STEP, DebugOp.BREAK, DebugOp.EXEC, DebugOp.LOAD
+HALT, STEP, BREAK, EXEC, LOAD, CHECK = DebugOp.HALT, DebugOp.STEP, DebugOp.BREAK, DebugOp.EXEC, DebugOp.LOAD, DebugOp.CHECK
 ENGINES = [0, 1]
 SKIP = not DEBUG or GATES   # RTL only for now: at gate level only the pins, ACT and the readback would show a stop
 A, B = Role.P0, Role.P1
@@ -201,52 +201,82 @@ async def test_halt_in_a_stall(dut):
 
 
 # ---------------------------------------------------------------- BREAK_PC
-def break_img():
-    """Role a skips a role block, takes and falls through branches, loops, and aborts to `out`."""
+def break_img(turns):
+    """`turns` turns in which role a takes a branch over a NOP, skips a role block, loops three times and waits;
+    then a times out and aborts to `out`. Returns the image and the pcs a never runs."""
     d = desc("brk")
     x = d.line("x", owner="b", idle=1)
     d.line("y", owner="a", idle=1)
     d.abort_to("out")
+    d.li("r6", turns)
+    d.label("turn")
     d.li("r0", 3)
     d.br("go")
-    d.nop()                                  # 2: never run
+    d.nop()                                  # 3
     d.label("go")
-    with d.only("b"):
-        d.nop()                              # 4: skipped by a, run by b
+    with d.only("b"):                        # 5 and 6
+        d.nop()
         d.li("r5", 3)
     d.label("top")
-    d.alu("add", "r1", "r1", 1)              # 6: a loop's first instruction
+    d.alu("add", "r1", "r1", 1)              # 7
     d.alu("sub", "r0", "r0", 1)
     d.br("top", cond="nz", reg="r0")
-    with d.only("a"):
-        d.raw_delay(40)
+    d.raw_delay(900)                         # 10: the host moves the breakpoint
+    d.alu("sub", "r6", "r6", 1)
+    d.br("turn", cond="nz", reg="r6")
     with d.only("b"):
-        d.raw_delay(400)
-    d.cond("fall", x, owner="b", prof=d.profile("T", nom=100, min=0, max=150), abort=True)   # a aborts
-    d.mark(9)                                # a fetches it, then drops it
+        d.raw_delay(400)                     # 14
+    d.cond("fall", x, owner="b", prof=d.profile("T", nom=100, min=0, max=150), abort=True)
+    d.mark(9)                                # 16: a fetches it, then drops it
     d.label("out")
     d.mark(3)
     d.halt()
-    return compile_desc(d, check_timing=False)
+    return compile_desc(d, check_timing=False), [3, 5, 6, 14, 16]
 
 
 @cocotb.test(skip=SKIP)
 @cocotb.parametrize(eng=ENGINES)
-async def test_break(dut, eng):
-    """A breakpoint at each instruction of a program in turn (on engine 1, every third): it stops the
-    engine before each run of that instruction, at every turn of the loop, and at none that a branch, a
-    role block or an abort leaves out. Each resume runs the instruction."""
-    img = break_img()
-    for pc in range(0, len(img.words), 3 if eng else 1):
-        s = Script(img, (BREAK, pc, eng))
-        for _ in range(3):
-            s.add(HALT, 0)
-        rep = play(img, eng, s)
-        et = mine(rep, eng)
-        ran = [p for p, _ in et.starts].count(pc)
-        assert len(et.stops) == ran, (pc, et.stops, et.starts)
-        assert pc != 6 or ran == 3
-        await cosim(dut, rep, rep.trace.engines[0].role)
+async def test_break_each(dut, eng):
+    """The breakpoint moves through the program an instruction ahead of the engine: every one that starts, a
+    loop's first and an abort's target too, first stops the engine. Each resume runs one."""
+    img, _ = break_img(1)
+    free = mine(play(img, eng, Script(img)), eng).starts
+    s = Script(img, (BREAK, free[0][0], eng))
+    for (_, now), (pc, after) in zip(free, free[1:]):
+        s.add(BREAK, pc, eng)
+        s.add(HALT, 0)
+        s.free += after - now     # it gets there before the next write lands
+    s.add(HALT, 0)
+    rep = play(img, eng, s)
+    et = mine(rep, eng)
+    assert [pc for pc, _ in et.starts] == [pc for pc, _ in free] and len(et.stops) == len(free) and et.halted, et.stops
+    await cosim(dut, rep, rep.trace.engines[0].role)
+
+
+@cocotb.test(skip=SKIP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_break_passed(dut, eng):
+    """A breakpoint on an instruction that a branch, a role block or an abort leaves out stops nothing; one
+    that stays on a loop's first instruction stops the engine at every turn."""
+    turns = 5
+    img, never = break_img(turns)
+    delays = [now + eng for pc, now in mine(play(img, eng, Script(img)), eng).starts if pc == 10]
+    s = Script(img, (BREAK, never[0], eng))
+    for pc, at in zip([*never[1:4], 7], delays):   # one a turn, written in the turn before's delay
+        s.free = max(s.free, at + 10)
+        s.add(BREAK, pc, eng)
+    s.free = delays[-1]
+    for _ in range(3):
+        s.add(HALT, 0)
+    s.add(BREAK, never[4], eng)
+    rep = play(img, eng, s)
+    et = mine(rep, eng)
+    assert [pc for pc, _ in et.starts].count(7) == 3 * turns and not {pc for pc, _ in et.starts} & set(never), et.starts
+    assert [pc for _, pc in et.stops] == [4, 9, 9] and et.halted, et.stops
+    moved = [next(d.tick for d in s.out if d.op == BREAK and d.value == pc) for pc in never[1:]]
+    ats = [[et.cycle_tick[now] for pc, now in et.starts if pc == k] for k in (10, 17)]
+    assert all(m < a for m, a in zip(moved, ats[0][1:4] + ats[1])), (moved, ats)   # on in time
+    await cosim(dut, rep, rep.trace.engines[0].role)
 
 
 @cocotb.test(skip=SKIP)
@@ -404,26 +434,29 @@ def refused_words(eng):
 @cocotb.test(skip=SKIP)
 @cocotb.parametrize(eng=ENGINES)
 async def test_exec_refused(dut, eng):
-    """Each kind of instruction DBG_EXEC doesn't run does nothing and sets host_err, one a run, between
-    two it does run; so do a DBG_EXEC and a DBG_STEP of a running engine. On engine 1, FZ (a reserved
-    code there) and a timed step only."""
-    img = every_img()
+    """Each kind of instruction DBG_EXEC doesn't run does nothing and sets host_err, which the host reads and
+    clears after each; one it does run leaves it 0. A DBG_EXEC and a DBG_STEP of a running engine are refused too."""
+    d = desc("refused")
+    x = d.line("x", "od", owner="b", idle=1)
+    d.line("y", owner="b", idle=1)
+    d.lane("L", x)
+    loop(d, 300)
+    img = compile_desc(d)
     bad = refused_words(eng)
-    for name in [*(bad if eng == 0 else ["fz", "xfer"]), "running", "step"]:
-        s = Script(img if name in bad else loop_img(80), (BREAK, 6, eng) if name in bad else (HALT, 0))
-        if name in bad:
-            for w in (add(1, 1), bad[name], add(1, 2)):
-                s.add(EXEC, w, eng)
-            s.add(HALT, 0)
-        elif name == "running":
-            s.add(EXEC, add(1, 0x100), eng)
-        else:
-            s.add(STEP, 1 << eng)
-        rep = play(s.image, eng, s, role=B, tx=[0xBEEF])
-        et = mine(rep, eng)
-        assert rep.trace.host_err and et.halted and len(et.stops) == int(name in bad), (name, et.stops)
-        assert name in bad or et.regs[1] == 80
-        await cosim(dut, rep, rep.trace.engines[0].role)
+    s = Script(img, (BREAK, 4, eng))
+    for w in [add(1, 1), *bad.values(), add(1, 2)]:
+        s.add(EXEC, w, eng)
+        s.add(CHECK, None)
+    s.add(BREAK, None, eng)
+    s.add(HALT, 0)
+    for op, value in ((EXEC, add(1, 0x100)), (STEP, 1 << eng)):
+        s.add(op, value, eng)
+        s.add(CHECK, None)
+    rep = play(img, eng, s, role=B)
+    et = mine(rep, eng)
+    assert rep.trace.errs_read == [False, *(True for _ in bad), False, True, True], rep.trace.errs_read
+    assert et.halted and len(et.stops) == 1 and et.regs[1] == 303 and s.out[-1].tick < et.cycle_tick[et.halt_cycle]
+    await cosim(dut, rep, rep.trace.engines[0].role)
 
 
 # ---------------------------------------------------------------- open-drain let-go
@@ -561,17 +594,21 @@ def crc_img(width, poly, lsb_first=False):
 
 
 @cocotb.test(skip=SKIP)
-@cocotb.parametrize(case=["kept", "narrower", "exec", "lsb_first"], eng=ENGINES)
+@cocotb.parametrize(case=["kept", "restored", "narrower", "exec", "lsb_first"], eng=ENGINES)
 async def test_crc_state(dut, case, eng):
-    """The CRC state across a stop (isa §4.4). `kept`: as it was. `narrower`: the host narrows the width
+    """The CRC state across a stop (isa §4.4). `kept`: as it was. `restored`: the host narrows the width and widens
+    it again before the resume, stopped at a CRC op, with a DBG_EXEC of no CRC op between: still as it was. `narrower`: the host narrows the width
     while no engine runs, and the resume cuts the state to it. `exec`: a GET and a FEED through DBG_EXEC read the
     state under the new width before any resume. `lsb_first`: `narrower`, in the other bit order."""
     lsb = case == "lsb_first"
     wide, narrow = crc_img(16, 0x8005, lsb), crc_img(5, 0x05, lsb)
-    s = Script(wide, (HALT, 3), (BREAK, 3, eng))
+    s = Script(wide, (HALT, 3), (BREAK, 4 if case == "restored" else 3, eng))
     s.add(HALT, 2 >> eng)            # this engine runs to the breakpoint; the other never starts
     if case != "kept":
         s.add(LOAD, narrow, gap=40)
+    if case == "restored":
+        s.add(EXEC, add(5, 1), eng)
+        s.add(LOAD, wide)
     if case == "exec":
         s.add(EXEC, word(Op.CRC, sub=int(CrcOp.GET), rd=4), eng)
         s.add(EXEC, word(Op.CRC, sub=int(CrcOp.FEED), ra=1, operand=5), eng)
@@ -582,7 +619,7 @@ async def test_crc_state(dut, case, eng):
     ref = mine(replay([EngineSpec(wide, A), EngineSpec(wide, B, phase=1, engine=1)], 0, engine1=1), eng).regs[2]
     if case in ("narrower", "lsb_first"):
         assert ref > 0x1F and et.regs[2] == ref & 0x1F, (hex(ref), et.regs)
-    elif case == "kept":
+    elif case in ("kept", "restored"):
         assert et.regs[2] == ref
     else:
         assert et.regs[4] == ref & 0x1F

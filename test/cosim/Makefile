@@ -20,7 +20,10 @@ endif
 export COSIM_CODEC = $(CODEC)
 
 # project.v's debug commands (DEBUG, 7: all of them), so test_cosim_debug.py skips a chip without them
-export COSIM_DEBUG = $(shell sed -nE 's/^ *parameter \[2:0\] DEBUG = ([0-7]);.*/\1/p' $(SRC_DIR)/project.v)
+export COSIM_DEBUG := $(shell sed -nE 's/^ *parameter \[2:0\] DEBUG = ([0-7]);.*/\1/p' $(SRC_DIR)/project.v)
+ifeq ($(COSIM_DEBUG),)
+$(error no DEBUG value in $(SRC_DIR)/project.v)
+endif
 
 ifneq ($(GATES),yes)
 

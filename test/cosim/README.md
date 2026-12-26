@@ -82,9 +82,16 @@ devOps's SPI host (`test/chip.py`) without editing it.
   DBG_STEP, DBG_EXEC and new tables or program words under a halt, each a `Debug` with its tick. The
   harness starts each SPI write so that it lands in that tick (`Script` lays a session out), and the
   model takes it in the same tick. The other parties run on during a stop, in both.
-  - The spec gives no cycle for two of them, so the harness fixes what the RTL does and every run checks it:
-    a start sees BREAK_PC one cycle later than it would DBG_HALT (`BREAK_LAT`), and
-    DBG_EXEC's instruction acts two cycles after its last byte (`EXEC_LAT`).
+  - `CHECK` reads STATUS.host_err over the host port and clears it, so one run can refuse many
+    commands and see each.
+  - Taken from the RTL, not the spec, which doesn't give them (isa §4.0 and architecture §5 give the rest: where a
+    stop lands, what it freezes, the 2 cycles of a resume or a step, what DBG_EXEC refuses). A case that fails on
+    one of these is a question for the spec first:
+    - a DBG_HALT or DBG_STEP acts from the cycle after its byte lands, a start sees BREAK_PC one
+      cycle later still (`BREAK_LAT`), and DBG_EXEC's instruction acts two cycles after its last byte (`EXEC_LAT`);
+    - NOW in a stop is the boundary's cycle plus 1. At a HALT it is the HALT's own start cycle;
+    - an edge that the synchronizer shows only during a stop is missed by the detector and the let-go;
+    - an event of a DBG_EXEC instruction carries the PC the host reads and the frozen NOW.
   - BREAK_PC's low byte turns the breakpoint off until its high byte comes, 64 clk later.
   - Refused before simulating, since the spec leaves them open: a DBG_HALT clear in the two cycles
     where a break sets the bit, and an engine that stops or goes on between the bytes of a DBG_EXEC
@@ -287,7 +294,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | soft reset | P1 | SOFT_RESET after a run that leaves r0–r7, `evt`, IRQ_ID and the IRQ, VIOL and FIRST_VIOL, 2 TX words and a driven pin, then mid-run at 4 alignments with RX full: from the write on, no pin is driven beyond what was, then all are released; the page reads as after a chip reset; r0–r7, RUN, IRQ and the ERR and IRQ pins read 0; the next run matches the model from a fresh engine |
 | invariants | (all) | last in the module: none of `tb.v`'s always-on invariants (test/test_inv.py's rules) fired in any co-sim test |
 | rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Before devOps's RXDATA fix (#83), a push during a read of an empty RX tore the word or popped it unseen, and the host lost 4 of the 8 |
-| the debug commands (`test_cosim_debug.py`) | P0, P1 on engines 0 and 1 | architecture §5, RTL only, on a chip with all of them (project.v's DEBUG = 7). DBG_HALT at each phase, before RUN, on both engines, inside a RAW DELAY, a HOLD, an XFER, a followed COND, a clocked follower and a stalled POP. BREAK_PC on every instruction of a program with a loop, a skipped block and an abort. A program stepped from end to end. DBG_EXEC of every instruction it runs, on a stopped and on a halted engine, and of every kind it refuses. What a stop must keep: a held open-drain line, the START/STOP detector, the CRC state (with the width changed under the halt) and a CODEC lane's level and run (with `stuff_n` changed) |
+| the debug commands (`test_cosim_debug.py`) | P0, P1 on engines 0 and 1 | architecture §5, RTL only, on a chip with all of them (project.v's DEBUG = 7). DBG_HALT at each phase, before RUN, on both engines, inside a RAW DELAY, a HOLD, an XFER, a followed COND, a clocked follower and a stalled POP. BREAK_PC moved through every instruction that starts, on each that a branch, a role block or an abort leaves out, and left on a loop's. A program stepped from end to end. DBG_EXEC of every instruction it runs, on a stopped and on a halted engine, and of every kind it refuses. What a stop must keep: a held open-drain line, the START/STOP detector, the CRC state (with the width changed, or changed and put back, under the halt) and a CODEC lane's level and run (with `stuff_n` changed) |
 | random debug | P0, P1 or MON; both engines on k mod 3 = 2 | `COSIM_RANDOM_DEBUG` (24) random programs from `emu/gen` (lines, i2c, spi, crc) from seed 120000 + 100 k, each under a random session of up to 9 writes drawn one at a time, by whether the model's engine is stopped when the write lands |
 
 Every test compares the pins, ACT and the status, at gate level too. The library protocol cases from PS/2 on run one role each at gate level (`gl_one`): RTL co-sim runs every role, and gate level looks for synthesis mismatches and X, which keeps `cosim_gl` inside its time. There, illegal and role branches check
@@ -299,7 +306,7 @@ only ACT: an ILLEGAL halts 2 cycles before the HALT behind it would.
 3. Engine 1 alone (RUN = 2), so ACT's rise comes from engine 1: at gate level the only view of when engine 1 starts.
 4. Late host words with polling, and for engine 1.
 5. The debug commands at gate level, with a RUN stop or SOFT_RESET, and with the fuzz unit or the capture
-   writer on.
+   writer on; REG_DATA written during a stop.
 
 ## 5. Running
 

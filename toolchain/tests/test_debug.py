@@ -8,7 +8,7 @@ from emu.desc import Description
 from emu.isa import INF, AluOp, CrcOp, Instr, Op, RawOp, Role, U, encode
 from emu.model.system import Debug, DebugOp, EngineSpec
 
-HALT, STEP, BREAK, EXEC, LOAD = DebugOp.HALT, DebugOp.STEP, DebugOp.BREAK, DebugOp.EXEC, DebugOp.LOAD
+HALT, STEP, BREAK, EXEC, LOAD, CHECK = DebugOp.HALT, DebugOp.STEP, DebugOp.BREAK, DebugOp.EXEC, DebugOp.LOAD, DebugOp.CHECK
 
 
 def ladder(n=8, **crc):
@@ -128,6 +128,14 @@ def test_a_resume_cuts_the_crc_to_the_width_the_host_wrote():
     assert whole > 0x1F
     assert run(wide, *s, Debug(600, LOAD, narrow))[0].crc == whole                 # not before the resume
     assert run(wide, *s, Debug(600, LOAD, narrow), Debug(700, HALT, 0))[0].crc == whole & 0x1F
+    back = Debug(600, LOAD, narrow), Debug(650, EXEC, word(Op.NOP)), Debug(680, LOAD, wide), Debug(700, HALT, 0)
+    assert run(wide, *s, *back)[0].crc == whole                                    # nor by a DBG_EXEC of no CRC op
+
+
+def test_host_err_is_sticky_until_the_host_clears_it():
+    _, rep = run(ladder(), Debug(0, BREAK, 4), Debug(500, EXEC, word(Op.HALT)), Debug(510, EXEC, word(Op.NOP)),
+                 Debug(520, CHECK, None), Debug(530, CHECK, None), Debug(700, HALT, 0))
+    assert rep.trace.errs_read == [True, False] and not rep.trace.host_err
 
 
 def test_tables_are_written_only_while_no_engine_runs():

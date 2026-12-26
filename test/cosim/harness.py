@@ -18,7 +18,8 @@ import cocotb  # noqa: E402
 from cocotb.triggers import ClockCycles, RisingEdge  # noqa: E402
 
 from chip import (E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_ROLE, E_RUNNING,  # noqa: E402
-                  E_RXDATA, E_STATUS, E_TB, E_TXDATA, E_VIOL, ENG0, IRQ, LOOPBACK, PIN_CTRL, RUN, Host, eng_read, get_reg, host_err, reset)
+                  E_RXDATA, E_STATUS, E_TB, E_TXDATA, E_VIOL, ENG0, ERR_CLR, IRQ, LOOPBACK, PIN_CTRL, RUN, STATUS, STATUS_HOST_ERR,
+                  Host, eng_read, get_reg, host_err, reset)
 from emu.cosim import (ACT_FROM, HOST_BYTE, MASK24, Mismatch, PinMismatch, Replay, act, compare, compare_pins, cut,  # noqa: E402
                        expected, pins, status)
 from emu.isa import FZ_END_CYCLES, FZ_NEXT_CYCLES, NUM_REGS, TIME_CLAMP, FzOp, Op, Role, decode  # noqa: E402
@@ -29,9 +30,9 @@ from monitor import Monitor  # noqa: E402
 GATES = os.environ.get("COSIM_GATES") == "1"
 # the chip has the CODEC lanes: co-sim's `make CODEC=1` sets COSIM_CODEC; test/'s Makefile, whose
 # test_codec.py runs co-sim through this harness, exports CODEC
+CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
 # the chip has every debug command (architecture §5, project.v's DEBUG); test/'s Makefile exports DBG
 DEBUG = os.environ.get("COSIM_DEBUG", os.environ.get("DBG")) == "7"
-CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
 
 # Rising edges from the Monitor's start (just before the RUN write) to the edge that ends s0 (the
 # cycle with now = 0). It depends on chip.py's SPI timing and the RTL's RUN path; every RTL run
@@ -223,9 +224,10 @@ def _check_halts(mon: Monitor, rep: Replay, c: int) -> None:
                             f"{want[k:k + 3]}, observed {got[k:k + 3]}")
 
 
-def frames(op: DebugOp, value, engine: int, image) -> tuple[list[tuple[int, bytes]], int]:
-    """The host writes of one debugger command on a chip that holds `image`, and the clk from the start of
-    the first to the tick of the model's `Debug`."""
+def frames(op: DebugOp, value, engine: int, image) -> tuple[list[tuple[int, bytes | None]], int]:
+    """The host's frames for one debugger command on a chip that holds `image`, and the clk from the start of
+    the first to the tick of the model's `Debug`. A frame is a write, (address, bytes), or with None for the
+    bytes a read of one byte."""
     base, lat = ENG0 + 0x100 * engine, 0
     if op in (DebugOp.HALT, DebugOp.STEP):
         out = [(DBG_HALT if op == DebugOp.HALT else DBG_STEP, bytes([value]))]
@@ -234,16 +236,18 @@ def frames(op: DebugOp, value, engine: int, image) -> tuple[list[tuple[int, byte
                     else (base + E_BREAK, (1 << 15 | value).to_bytes(2, "little"))], BREAK_LAT
     elif op == DebugOp.EXEC:
         out, lat = [(base + E_EXEC, value.to_bytes(4, "little"))], EXEC_LAT
+    elif op == DebugOp.CHECK:
+        out = [(STATUS, None), (ERR_CLR, b"\1")]
     else:
         out = changed(image, value)
     return out, duration(out[:-1]) + land(len(out[-1][1]) - 1) + lat
 
 
-def duration(writes) -> int:
-    return sum(write_clk(len(data)) for _, data in writes)
+def duration(fs) -> int:
+    return sum(write_clk(2 if data is None else len(data)) for _, data in fs)   # a read: a dummy byte, then its byte
 
 
-def _debug_writes(rep: Replay) -> list[tuple[int, list[tuple[int, bytes]]]]:
+def _debug_writes(rep: Replay) -> list[tuple[int, list[tuple[int, bytes | None]]]]:
     """Each debugger write during the run: the tick its first frame starts, and its frames."""
     out, image = [], rep.image
     for d in (d for d in rep.debug if d.tick > 0):
@@ -567,9 +571,14 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
                   now_at=[et.now_at for et in ets] if rep.debug else None)
     pushing: list = []
 
+    errs_read: list[bool] = []
+
     async def send(fs):
         for addr, data in fs:
-            await host.write(addr, data)
+            if data is None:
+                errs_read.append(bool((await host.read(addr, 1))[0] & STATUS_HOST_ERR))
+            else:
+                await host.write(addr, data)
     for start, fs in writes:
         mon.hooks.setdefault(start, []).append(lambda f=fs: pushing.append(cocotb.start_soon(send(f))))
     for start, (_, w) in zip(starts, rep.late):
@@ -652,6 +661,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
                                     f"observed {[hex(w) for w in got]}")
     await _check_status(dut, host, rep, fuzz_irq, irq_id_kept)
     if rep.debug:
+        if errs_read != rep.trace.errs_read:
+            raise CosimMismatch(f"host_err as the debugger read it during the run: {errs_read}, the model {rep.trace.errs_read}")
         await _check_debug_state(host, rep)
     if after_run is not None:
         bad = await after_run(host)

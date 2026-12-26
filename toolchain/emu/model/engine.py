@@ -298,7 +298,8 @@ class Engine:
             return False
         kept, drv0, n = (self.pc, self.now, self.fuzz), list(self.drv), len(self.events)
         self.pc, self.now, self.fuzz = self.last_pc, self.host_now, None   # an FZ op only writes rd := 0
-        self.crc &= self._crc_mask
+        if ins.op == Op.CRC:
+            self.crc &= self._crc_mask   # a CRC op reads the state's low `width` bits (isa §4.4)
         next(getattr(self, f"_op_{ins.op.name.lower()}")(ins))
         self.pc, self.now, self.fuzz = kept
         if ins.op == Op.MARK:

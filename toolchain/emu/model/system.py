@@ -55,6 +55,7 @@ class DebugOp(Enum):
     BREAK = "BREAK_PC"   # value: the pc, or None to turn it off; seen by instruction starts from the next cycle
     EXEC = "DBG_EXEC"    # value: the instruction word; `tick` is the cycle it acts in
     LOAD = "tables"      # value: the Image whose program and tables replace the old ones, no engine running
+    CHECK = "ERR_CLR"    # value: None. The host reads STATUS.host_err, then clears it
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ class Trace:
     contention: list[tuple[int, int]] = field(default_factory=list)
     glitches: list[Glitch] = field(default_factory=list)
     host_err: bool = False   # a DBG_STEP or DBG_EXEC was refused (architecture §4)
+    errs_read: list[bool] = field(default_factory=list)   # what each DebugOp.CHECK read, the oldest first
 
 
 def enabled(spec: EngineSpec, tick: int) -> bool:
@@ -169,6 +171,7 @@ class System:
         self._tx_in_level: list[list[int]] = [[] for _ in engines]
         self.chip = [self.engines[i] for i in chip]
         self.host_err = False
+        self.errs_read: list[bool] = []
         self._debug = deque(debug)
         if [d.tick for d in debug] != sorted(d.tick for d in debug):
             raise ValueError("debug: in tick order")
@@ -196,6 +199,9 @@ class System:
             e = self.chip[d.engine]
             if not (halted[id(e)] and e.execute(d.value)):
                 self.host_err = True
+        elif d.op == DebugOp.CHECK:
+            self.errs_read.append(self.host_err)
+            self.host_err = False
         else:
             if not all(halted[id(e)] for e in self.chip):
                 raise ValueError(f"tick {d.tick}: the tables are written while an engine runs")
@@ -313,4 +319,5 @@ class System:
             contention=contention,
             glitches=list(self.glitches),
             host_err=self.host_err,
+            errs_read=list(self.errs_read),
         )
