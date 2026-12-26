@@ -93,7 +93,7 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   reference reads the four and derives from isa what each means for `now` and the detector. It
   assumes that `halt_r` and `dbg_h` exclude each other, which formal/fetch proves (H10).
 - **`bmc_real` cuts nothing.** The whole engine runs any program under its real debug commands for 16
-  cycles from reset, against the same reference.
+  cycles from reset, against the same reference, and that assumption is asserted.
 - **What the detector reads** is each pin through its synchronizer, and the same a cycle earlier
   (`sync_p`, which #83 preloads at RUN, so a level from before RUN makes no edge). Both keep sampling
   in a debug stop, so a level that changed during one makes no edge at the resume.

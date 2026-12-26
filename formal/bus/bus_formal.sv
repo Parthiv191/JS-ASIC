@@ -83,7 +83,11 @@ module bus_formal (
   wire       dstop = dut.dbg_h;                           // a debug stop: `now` and the detector freeze
   wire       runs  = run && dut.started && !dut.halt_r && !dstop;
   wire       tick  = runs && !(dut.start && dut.stop_op);   // `now` stops at the HALT's own cycle (§4.1)
+`ifdef REAL
+  always @(*) if (live) assert (!(dut.halt_r && dstop));
+`else
   always @(*) assume (!(dut.halt_r && dstop));              // formal/fetch proves it (H10)
+`endif
   wire       detects = runs && (se0 || ((i2c || sel) && (role == 2'd2 || m_own != role)));
   wire       a = dut.sync_s[pa], a_q = dut.sync_p[pa], b = dut.sync_s[pb], b_q = dut.sync_p[pb];
 

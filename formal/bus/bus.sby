@@ -45,7 +45,7 @@ reach_se0: abc pdr
 plugin -i slang
 prove: read_slang --allow-use-before-declare engine.v bus_formal.sv --top bus_formal
 prove_off: read_slang --allow-use-before-declare -D OFF engine.v bus_formal.sv --top bus_formal
-bmc_real: read_slang --allow-use-before-declare engine.v bus_formal.sv --top bus_formal
+bmc_real: read_slang --allow-use-before-declare -D REAL engine.v bus_formal.sv --top bus_formal
 reach_start: read_slang --allow-use-before-declare -D REACH -D REACH_START engine.v bus_formal.sv --top bus_formal
 reach_stop: read_slang --allow-use-before-declare -D REACH -D REACH_STOP engine.v bus_formal.sv --top bus_formal
 reach_window: read_slang --allow-use-before-declare -D REACH -D REACH_WINDOW engine.v bus_formal.sv --top bus_formal
