@@ -1,6 +1,6 @@
 # Learning bus fuzzer ("AFL for wires")
 
-Status: design (2026-11-05), owner: devOps role. The FZ ops' semantics and cycle costs (§3) are
+Status: built and on the chip (`src/fuzz.v`, §7). The design is from 2026-11-05. Owner: devOps role. The FZ ops' semantics and cycle costs (§3) are
 program-visible, so changes to them need the verification role's OK.
 - Storage is on SRAM column 2, and the fingerprint has its own CRC unit.
 - Hang inputs are saved and pinned at the abort; costs are totals; determinism rules are added.
@@ -11,6 +11,10 @@ program-visible, so changes to them need the verification role's OK.
   drawn slot: about 2× faster to every planted finding (§7.3).
 - 2026-12-22: §8 tests the learning claim on 12 devices written by someone who had not seen the
   fuzzer. "Learning beats both baselines" does not hold. It beats feedback off, but not blind random (§8.6).
+- 2026-12-26: §9 fixes the test of a variant that mixes in random messages, before any run. Model only.
+- 2026-12-26: §9.7 has the result. The variant is not built: on two of 16 unseen devices it was more than 2
+  times slower than blind random. In the model, it beat feedback off and blind random on 10 of the 16. §8's
+  result stands for the chip.
 
 ## 1. Idea
 
@@ -43,7 +47,7 @@ Requirements: `MEM2_MODE = 0` (column 2 belongs to the fuzz unit), and a complet
 | Mutator | – | Applied while the seed is copied into staging: at most one structural op (DELETE, DUP, or SPLICE = a tail from another slot), then 1–4 point ops (FLIP one bit, INTERESTING 0x00 0x01 0x7F 0x80 0xFF, ADD ±1..4, random byte). Positions only where the host's per-byte mask (32 bits) allows. |
 | Staging | 32 B, flops | an exact copy of what was sent; `XFER src=FZ` reads it byte by byte |
 | Fingerprint | its **own** CRC-16 (CCITT poly, init 0xFFFF), 8 bits per cycle. It's fed by a 4-entry data-token queue and an 11-bit per-iteration **event mask** | it doesn't use the engine's CRC unit, so program `CRC FEED`s never collide with tokens |
-| Coverage bitmap | 8192 bits in SRAM (host-set 1K–8K) | indexed by `fingerprint mod size`, test-and-set |
+| Coverage bitmap | 4096 bits in SRAM (host-set 1K–4K; the first design had 8192, §7.2 #1) | indexed by `fingerprint mod size`, test-and-set |
 | Findings log | 2 entries × 32 bits, plus FINDINGS_COUNT | kind (new / hang / hang not saved), slot, iteration. Each finding raises the IRQ and is printed on REPORT (`architecture.md` §7), so 2 entries are enough. |
 
 ### 2.1 Storage
@@ -54,7 +58,7 @@ one cycle later). Its layout passed precheck and the GL test on 6x4 (run 4199481
 | Region | Size | Notes |
 |---|---|---|
 | Corpus | 32 × 32 B = 1 KB | 8 words per slot |
-| Bitmap | 8192 bits = 1 KB | lost fingerprints ≈ n/2m (n = distinct behaviours, m = bitmap bits): ~0.6% at n = 100 |
+| Bitmap | 4096 bits = 512 B | lost fingerprints ≈ n/2m (n = distinct behaviours, m = bitmap bits): ~1.2% at n = 100 |
 
 Why 32 slots: the metadata and the lowest-energy comparator tree are flops and grow with the
 slot count. 32 matches the model, where the learning experiments run.
@@ -201,10 +205,10 @@ loop:  reset prefix                      ; device to a known state (steps, or RA
 
 1. **Model:** `toolchain/emu/fuzz/` plus the `FZ` ops, against emulated devices with planted
    hidden behaviour. Measure learning against a no-feedback baseline. Done for the unit and the
-   devices (results below); the `FZ` ops in the engine are the verification role's next step.
+   devices (results below), and for the `FZ` ops in the engine and the compiler (#57).
 2. **Host-driven:** the same algorithm with the host doing the scheduling, on the Basys 3. This
-   is the fallback if stage 3 is cut (`chip-spec.md` §4).
-3. **RTL:** the fuzz unit in Verilog, diffed draw-for-draw against the model.
+   is the fallback if stage 3 is cut (`chip-spec.md` §4). Not needed: stage 3 is on the chip.
+3. **RTL:** the fuzz unit in Verilog, diffed draw-for-draw against the model. Done (§7).
 
 ### 6.1 Stage 1 results (2026-11-11)
 
@@ -506,4 +510,294 @@ Runs that found the planted state (of 20), the median iterations to it, and the 
 trails blind random (16 runs against 20, median 15010.5 against 1852.5). So at least part
 of the loss seems to come from what both arms share (the mutator, its all-zero start message and the LFSR),
 not from learning. A likely reason, not tested, is that the mutator stays near the messages it starts from. Mixing in some blind random messages could help on such devices. That would be a new
-design, and it would need new unseen devices to test it.
+design, and it would need new unseen devices to test it. §9 tested such a design.
+
+## 9. A fuzzer that mixes in random messages (pre-registered 2026-12-26)
+
+§9.1 to §9.5 were committed before any run on the new devices. The design was frozen first (5012574). The
+code is `toolchain/emu/fuzz/mixed.py` and `evaluate_mixed.py`. This is a model experiment: the chip runs
+§3's unit, `unit.py` is unchanged, and no program sees a difference.
+
+**The cause of §8's loss, measured on `silent_vendor_pair_aliased`** (feedback off, 20 development seeds,
+30 000 iterations). The mutator repeats messages near its start message. Its messages cover 4 424
+different first two bytes, and blind random's cover 24 063. It hits the planted state 35 times in
+600 000 messages, and blind random 270 times. The LFSR is not the cause: true random draws in its place
+give 33 hits and 4 436 pairs. Another start message doesn't help either (39 hits).
+
+**The design.** After §3's step 1, the draw of step 2 also decides, by its bits 5:2, how to go on:
+
+| Case | The message |
+|---|---|
+| The pick landed on an empty slot | every byte is random. Nothing learned means few slots filled, so the share of these is highest when there is nothing to learn from |
+| Otherwise, bits 5:2 below 12 (12 times in 16) | one draw gives a cut `pos(d)`. The parent's bytes below it stay, and the rest are random |
+| Otherwise | §3's steps 2 to 4, unchanged |
+
+Random bytes take two draws per 4 bytes: the LFSR's 32 bits after them, low byte first. A masked byte
+keeps the value the pick gave it. In wire mode the length stays the pick's. A random message that finds
+nothing new costs its parent no energy.
+
+**Development results. These are not evidence:** the design was chosen on these devices. The first set is
+§6.1's four devices, §8's twelve, and 29 written by the variant's author (100 seeds). The second is 87
+more that the same author's generator made (91 seeds). Each cell is a geometric mean of speeds, first set
+then second. "Hint" devices are those where today's learning beats blind random.
+
+| Design | Against today's, hint devices | Against today's, the others | Against blind random, the others |
+|---|---|---|---|
+| Today's learning | 1 / 1 | 1 / 1 | 0.27 / 0.21 |
+| A fixed share of whole random messages, 1 in 4 | 0.89 / not run | 1.71 / not run | 0.46 / not run |
+| A share that grows from 0 to 1 in 2 while nothing new is found | 0.86 / not run | 1.89 / not run | 0.50 / not run |
+| Random on an empty slot only | 1.11 / 1.09 | 2.48 / 2.52 | 0.66 / 0.54 |
+| ... and a random tail, 8 in 16 | 1.40 / 1.69 | 2.73 / 2.94 | 0.73 / 0.63 |
+| **... and a random tail, 12 in 16 (frozen)** | **1.46 / 1.91** | **2.79 / 3.11** | **0.74 / 0.67** |
+| ... and a random tail always, no other mutation | 1.05 / not run | 2.84 / not run | 0.76 / not run |
+
+So we expect the design to be faster than today's on both kinds on average, and still about 1.5 times
+slower than blind random where nothing gives a hint. The worst development device was 3.2 times slower. The design narrows
+the loss, and does not remove it.
+
+Learning also got slower on some devices: 9 of the 44 that count in the first set, and 4 of the 87 in the
+second. Most of them today's learning solves within 3 000 iterations. The worst (mean iterations, today's
+to mixed): `dev_noisy_silent_0` 1 191 to 4 593, `dev_noisy_map_0` 405 to 1 183, `dev_one_gate_1` 58 to 157,
+`valA_end_graded_0` 1 894 to 3 838, and §8's `sensor_register_map_debug_bank` 806 to 1 547.
+
+### 9.1 Hypothesis
+On devices of §8's kind, the mixed fuzzer reaches the planted state in fewer iterations than today's
+learning on more devices than it is slower on. We also expect no device to show it more than 2 times
+slower than blind random.
+The null hypothesis, per device and baseline, is §8.1's.
+
+### 9.2 Design
+
+| Item | Fixed value |
+|---|---|
+| Fixtures | `TableDevice`s in `heldout/devices.json`'s format, by an author who had not seen this design. File: `heldout/devices_mixed.json` (committed with the results), SHA-256 `e33d2fb7cea28eedef2896651cce3ebfea6722bad6144dc34c753427a11ad438`, devices: 16. These, and `FIXTURES_SHA256` in `evaluate_mixed.py`, were filled in one commit before the run. When this was committed, the variant's author knew only that the file had 16 devices |
+| Arm 1, mixed | `MixedUnit` as frozen, otherwise §8.2's arm 1: 32 slots, a 4096-bit bitmap, the ring, one all-zero start message |
+| Arm 2, today's learning | §8.2's arm 1 |
+| Arm 3, feedback off | §8.2's arm 2 |
+| Arm 4, blind random | §8.2's arm 3 |
+| Seeds | 40 per arm, the same for every device: `aa19 497d 2e62 332a 95d2 c8df ce5b e8e5 5f35 ea59 6efa b0b5 cd6b 952f 588a 785f 81ea 50b6 c05f 7be1 f577 1a68 bdcf bb13 b2d6 cc03 ad4e 9a0c 0cdb d3d0 78e4 4c43 235d eed2 9713 c3ad a959 4b80 9851 88be` (hex). They are drawn as §8.2's, from SHA-256(`JS-ASIC mixed seed:<i>`), skipping also §8.2's seeds and the 192 used in development |
+| Pairs | run `i` of each arm has seed `i` |
+| Budget | 30 000 iterations per run. No early stop, and no added seeds |
+
+### 9.3 Outcome and statistics
+
+| Item | Choice |
+|---|---|
+| Primary outcome, test | §8.3's: iterations to the planted state, and the exact paired Prentice-Wilcoxon test, two-sided, on 40 pairs |
+| Multiple tests | Holm at 5% over one family: every device that runs, against all three baselines (48 tests for 16 devices) |
+| Speed | the baseline's mean iterations over mixed's, each run counted up to its find or the budget |
+| Pooled speed against today's | the geometric mean over the devices that either of the two arms found in at least 4 of 40 runs. An exact one-sided sign-flip test over the devices, at 5%, asks if it is above 0.8 |
+| Too slow against blind random | per device, the same paired test against blind random's times doubled (past the budget: censored), at 5%. It has **no** correction for multiple tests, because a false alarm here can only stop a build |
+| Harness check | §8.3's, on the random arm's 1 200 000 messages per device. If it fails, the run is void |
+
+### 9.4 Decision rule
+A win and a loss against one baseline are §8.4's: adjusted p ≤ 0.05, and for a win a speed above 1.
+
+**We build it only if all five hold.** If any one fails, we don't build it, and the chip keeps §3's unit:
+
+1. It beats today's learning on more devices than it loses to, by an exact two-sided sign test at 5% (at
+   least 6 wins with no loss).
+2. It loses to today's learning on no device.
+3. The pooled speed against today's learning is above 0.8, by the test above.
+4. It beats feedback off on more devices than it loses to, by the same sign test.
+5. No device shows it to be more than 2 times slower than blind random.
+
+Condition 5 can stop a build, but meeting it does not show that the slowdown is below 2 times. On
+made-up geometric times, one device with a true slowdown of 3 times is flagged in 17 to 34% of samples,
+and one of 4 times in 38 to 78%.
+
+"Build it" means that the design has earned its RTL work. Area, timing and verification's agreement
+still decide whether it ships (§9.6).
+
+**The claim** "it beats feedback off and blind random on most devices" is judged by §8.4's rule, unchanged,
+and reported whatever the build answer is. Each baseline alone is reported as secondary. If the claim
+fails, the docs may not say that the fuzzer beats blind random, even if we build it.
+
+For 16 fixtures the claim needs 9 wins with at most 1 loss, 10 with 2, or 12 with 3. Its tests use this
+section's 40 pairs and its Holm family, which also holds the tests against today's learning.
+
+| Result | What we may write |
+|---|---|
+| Build, and the claim holds | On these unseen devices, in the model, the mixed fuzzer beat feedback off and blind random on most, and beat today's learning on more than it lost to |
+| Build, but the claim fails | It beat today's learning and feedback off on more devices than it lost to. We did not show that it beats blind random on most devices |
+| No build, but the claim holds | The claim, for a model variant that the chip does not have, together with the conditions that failed |
+| Neither | It did not pass, with the conditions that failed |
+
+In every case §8's result stands for the chip's unit, and we say that this was the second design tried.
+
+**What the rule does on development data** (sets of devices and seeds resampled from the second set, 100
+sets each, seen before this rule was fixed):
+
+| Variant | Devices | Build | The claim holds |
+|---|---|---|---|
+| Mixed | 12 | 66% | 26% |
+| Mixed | 16 | 62% | 45% |
+| Today's learning, as its own variant | 12 | 0% | 3% |
+| Today's learning, as its own variant | 16 | 0% | 0% |
+
+These rates may be too kind: more of the first set's devices are slower than with today's learning, and
+one such loss stops a build. Condition 5 stops most of the failed builds. An earlier draft had two conditions against
+blind random: lose to it on no device (met in 22% of sets of 12), and beat it on more devices than it
+loses to, by the sign test (met in 30%). It allowed a build in 18% of sets. After seeing that, we
+dropped both and put the 2 times limit in their place, because a loss of about 1.5 times is already
+expected where nothing gives a hint. The same change made condition 1 stricter: the draft asked only
+for one win against today's learning. The claim keeps the strict rule.
+
+### 9.5 Exclusions, and what happens afterwards
+- **Exclusions are §8.5's:** the same five reasons, none of which depends on an arm's result. An excluded
+  fixture is named and counts as not won. No run is excluded.
+- **Reporting:** the whole printed output comes into this section as §9.7, and the CSV is committed.
+- **If the command stops** (a crash, a kill or a reboot), the same commit is run again from the start,
+  whatever the partial CSV shows. The runs are deterministic, so a restart gives the same numbers. If the
+  model itself fails, or the harness check voids the run, there is no verdict. The fix is listed here, with
+  the results already seen.
+- **Before the arms run,** each device is compiled and each of its distinct paths is run once on the model.
+  That shows no arm's result. A limit of our own tools found there is fixed and listed here first.
+- **Changes after this commit** to the design, the arms or the rules are listed here with the reason, and
+  whether results had been seen. One, on 12-26, before the devices were opened: an independent check asked for
+  §9.4's full account of the earlier draft and its table of what we may write, condition 5's limits, and the
+  two rules above. No arm, seed, test or threshold changed.
+- **A second change, on 12-26, after the devices were opened and before any arm ran on them.** The run of every
+  path, above, starts by compiling each device, and five of the 16 would have been excluded for our own limit:
+  `motor_driver_shadow_registers`, `eeprom_locked_page_write`, `touch_controller_vendor_report`,
+  `clock_chip_auto_increment_decoy` and `stepper_driver_stall_ladder`. Each state is code in the generated
+  device program, and theirs came to 579 to 1227 words, over the chip's 512. The device is emulated, so that
+  limit doesn't bind it: `devices.py` now compiles devices for 4096 words, all a branch target can address.
+  One limit stays, and none of the 16 reaches it: the code for one message byte is at most 511 words. The
+  programs of the other 11, of §8's devices and of §6.1's four are unchanged, bit for bit. The five programs,
+  as generated, don't fit the chip, so for them the result is about the model only.
+- **What the second change does to the rules.** No arm, seed, test or threshold changed. All 16 devices now
+  run, so the Holm family is §9.3's 48 tests, not 33. An excluded device counts as not won, so the change can
+  help the claim. A loss on one of the five can also stop a build.
+- **Not every path is run once, for two devices.** `touch_controller_vendor_report` has 435 625 paths and
+  `stepper_driver_stall_ladder` 376 539. For these two we ran every step instead (a position in the message,
+  the device's state there, and the rule byte that matched, or none), from several random histories, and
+  3 000 random paths each. An independent check compared the instructions both engines ran, cycle by cycle. A
+  step's were the same whatever came before it, so every path is a chain of steps already run. Added up over
+  the state table, the longest path takes 2 635 and 3 477 ticks, against the model's limit of 40 000.
+- **What had been seen when this was written:** the devices' names, message lengths, numbers of states and
+  paths, how many paths reach the planted state, program lengths and compile messages. The independent check
+  also read the state tables, to compare the model with them. Nobody had seen an arm's result.
+  Added after the run: the session that made the change also knew how many devices were in each difficulty and
+  hint class.
+- These devices are spent after the run. Another variant needs new ones.
+
+Run it with `cd toolchain && python -m emu.fuzz.evaluate_mixed <fixtures> --csv <runs.csv>`. It refuses a
+file whose SHA-256 is not the registered one. `--development` runs any file on used seeds.
+
+### 9.6 What the RTL would cost (an estimate)
+
+| Item | Estimate | From |
+|---|---|---|
+| Area | +1.8K µm² (+3.3% of the unit), about 240 NAND2s: 53 005 to 54 778 µm² | Yosys on a scratch sketch of `fuzz.v`, not simulated or laid out. The sketch tests one bit (a share of 8 in 16), and 12 in 16 needs one more gate |
+| Flops | +1 (406 to 407): "this message is random" | the same |
+| `fz.next` | stays below its worst case (47 of 48 cycles): the copy writes the random bytes, and the four point ops and the donor's reads are skipped | counted from the states, not proven |
+| Changes | the decision in `S_PAR`, the cut in `S_ST2` (reusing `sp_q`), draws during `S_CP` and a byte multiplexer on its write data, no energy decay after a random message | the sketch |
+| Risk | the LFSR's next state would reach column 2's write data in one cycle. No timing run yet | reading |
+
+It changes §3's draw sequence, so verification would have to agree. The model, `test_fuzz.py` and
+`formal/fuzz_budget` would all need to follow it.
+
+### 9.7 Results (2026-12-26, run at 856b7e2)
+
+**Build it: no. The claim holds.** Four of §9.4's five conditions are met. The fifth is not: on two devices the
+mixed fuzzer is more than 2 times slower than blind random. So by the rule fixed before the run, we don't
+build it.
+
+**The change made after the devices were opened decided both answers.** §9.5 let in five devices that were too
+long for our own limit. Both losses to blind random are among those five, and so are two of the ten wins.
+With the five excluded, as they would have been, all five conditions would be met (build it), and the claim
+would fail, with 8 wins and no loss of 16. The plan pushed before the file was opened already said that such a
+limit of our own tools is fixed. The change was pushed before any arm ran, but whoever made it had seen the
+devices' names, and one of them says "decoy".
+
+- **What we may write** (§9.4's third row): on these 16 unseen devices, in the model, a variant that the chip
+  does not have beat both feedback off and blind random on 10, showed no difference on 4 and lost on 2. It is
+  not built, because on two devices it was more than 2 times slower than blind random. §8's result stands
+  for the chip's unit, and this was the second design tried.
+- **The claim holds by the smallest margin.** With 2 losses it needs 10 wins, and it has 10 (sign test,
+  p = 0.039). One win fewer and it would fail. The weakest of the ten is `temperature_sensor_busy_window`
+  (p = 0.021 against blind random).
+- **Against today's learning** it wins 13 and loses none, at 2.43 times its speed (geometric mean over the 15
+  devices that either arm found).
+- **Against feedback off** it wins 15 and loses none.
+- **The two losses** are `clock_chip_auto_increment_decoy` (0.26 of blind random's speed, so 3.8 times slower)
+  and `stepper_driver_stall_ladder` (0.39, 2.6 times slower). The second is probably worse than that: mixed
+  found it in 16 of 40 runs and blind random in 37, and a run without a find counts as only 30 000. Condition
+  5's tests give p = 0.014 and 0.0074, without a correction for 16 tests, as §9.3 fixed. The losses themselves
+  hold after correction. So §9.1's second expectation, no device more than 2 times slower, was wrong. On both
+  devices mixed is still faster than today's learning.
+- **`power_chip_fuse_key`** is no evidence: no arm found it in any run.
+- **The device author's predictions** (`heldout/NOTES_mixed.md`, written before the run, not part of the test)
+  were about any search guided by feedback. Counted by this section's outcomes, all 8 devices expected to beat
+  blind random did, and so did 2 of the 8 expected not to. By §8.5's median rule, 12 of 15 were right, and
+  `power_chip_fuse_key` is no evidence. The author had not seen this design, but knew from a commit title that
+  the claim had failed on the first 12 devices, and had read §8.2.
+- **Two lines below look alike.** "Beats today's learning on more devices than it loses to" is a build condition.
+  "Beats today's learning alone" also needs wins on more than half of all the devices.
+- **Another variant needs new devices** (§9.5). These 16 are spent.
+
+The devices are in `toolchain/emu/fuzz/heldout/devices_mixed.json`, and the runs in `runs_mixed.csv` beside it (SHA-256
+`d27431ce6b2dbf78581a9e4aa987aa72bd7cd64beafd5312b8dd457c13015c06`). This is everything the command printed:
+
+Fixtures: devices_mixed.json, SHA-256 e33d2fb7cea28eedef2896651cce3ebfea6722bad6144dc34c753427a11ad438. Budget: 30000 iterations a run.
+Seeds: aa19 497d 2e62 332a 95d2 c8df ce5b e8e5 5f35 ea59 6efa b0b5 cd6b 952f 588a 785f 81ea 50b6 c05f 7be1 f577 1a68 bdcf bb13 b2d6 cc03 ad4e 9a0c 0cdb d3d0 78e4 4c43 235d eed2 9713 c3ad a959 4b80 9851 88be
+
+Speed: the baseline's mean iterations to the find over mixed's, each run counted up to the budget. The outcome rests on p, Holm-adjusted over all 48 tests.
+
+| Device | vs today's learning | speed | p | vs feedback off | speed | p | vs blind random | speed | p |
+|---|---|---|---|---|---|---|---|---|---|
+| display_page_test_pattern | wins | 2.07 | 0.048 | wins | 23.79 | 8.7e-11 | wins | 4.71 | 0.00016 |
+| fram_bank_window | wins | 6.43 | 3e-05 | wins | 31.59 | 8.7e-11 | wins | 22.19 | 1.4e-10 |
+| motor_driver_shadow_registers | no difference | 1.24 | 1 | wins | 3.59 | 8.7e-11 | wins | 3.17 | 1.7e-08 |
+| battery_gauge_access_ladder | wins | 3.17 | 1.2e-06 | wins | 5.38 | 8.7e-11 | wins | 5.38 | 8.7e-11 |
+| gnss_receiver_half_checked_frame | wins | 1.89 | 5.1e-10 | wins | 1.92 | 5.1e-10 | wins | 1.92 | 5.1e-10 |
+| temperature_sensor_busy_window | wins | 2.78 | 3.4e-05 | wins | 94.62 | 8.7e-11 | wins | 3.01 | 0.021 |
+| eeprom_locked_page_write | wins | 2.11 | 7e-05 | wins | 38.02 | 8.7e-11 | wins | 24.10 | 8.7e-11 |
+| bootloader_password_compare | wins | 1.85 | 4.7e-05 | wins | 3.12 | 8.7e-11 | wins | 3.12 | 8.7e-11 |
+| secure_element_retry_backoff | wins | 2.53 | 2.1e-09 | wins | 3.26 | 1.4e-10 | wins | 3.26 | 1.4e-10 |
+| pressure_sensor_partial_decode | wins | 14.33 | 1e-08 | wins | 12.15 | 4.7e-08 | no difference | 0.89 | 1 |
+| serial_flash_wake_signature | no difference | 1.16 | 0.14 | wins | 1.19 | 0.033 | no difference | 1.02 | 1 |
+| touch_controller_vendor_report | wins | 2.40 | 1.9e-09 | wins | 2.40 | 1.9e-09 | no difference | 1.06 | 1 |
+| power_chip_fuse_key | no difference | 1.00 | 1 | no difference | 1.00 | 1 | no difference | 1.00 | 1 |
+| clock_chip_auto_increment_decoy | wins | 3.30 | 0.017 | wins | 9.15 | 1.1e-08 | loses | 0.26 | 0.00034 |
+| stepper_driver_stall_ladder | wins | 1.34 | 0.012 | wins | 1.39 | 0.0011 | loses | 0.39 | 0.00033 |
+| radio_false_progress_calibration | wins | 1.28 | 0.048 | wins | 1.45 | 4.2e-05 | wins | 1.45 | 4.2e-05 |
+
+Runs that found the planted state (of 40) and the median iterations to it, as mixed / today's learning / feedback off / blind random. The last column checks the blind random arm against its exact expectation.
+
+| Device | Found | Median iterations | Random: hits, expected (p) |
+|---|---|---|---|
+| display_page_test_pattern | 40 / 40 / 40 / 40 | 204.5 / 421.5 / 5754.5 / 917 | 1196, 1172 (0.49) |
+| fram_bank_window | 40 / 38 / 0 / 21 | 704.5 / 3750 / >30000 / 29550 | 25, 27.25 (0.76) |
+| motor_driver_shadow_registers | 40 / 39 / 0 / 10 | 7856 / 10520.5 / >30000 / >30000 | 11, 12.47 (0.82) |
+| battery_gauge_access_ladder | 40 / 30 / 0 / 0 | 3745.5 / 17515 / >30000 / >30000 | 0, 0.004165 (1) |
+| gnss_receiver_half_checked_frame | 37 / 2 / 0 / 0 | 13858 / >30000 / >30000 / >30000 | 0, 0.003353 (1) |
+| temperature_sensor_busy_window | 40 / 40 / 34 / 40 | 140 / 340.5 / 12448 / 282 | 2354, 2325 (0.56) |
+| eeprom_locked_page_write | 40 / 40 / 0 / 26 | 726.5 / 1372 / >30000 / 21548.5 | 40, 36.62 (0.62) |
+| bootloader_password_compare | 40 / 32 / 0 / 0 | 8770 / 18282 / >30000 / >30000 | 0, 0.0008349 (1) |
+| secure_element_retry_backoff | 39 / 22 / 0 / 0 | 6171.5 / 27020.5 / >30000 / >30000 | 0, 0.07153 (1) |
+| pressure_sensor_partial_decode | 40 / 40 / 40 / 40 | 330.5 / 5333.5 / 4304 / 376.5 | 2345, 2344 (0.98) |
+| serial_flash_wake_signature | 14 / 4 / 3 / 15 | >30000 / >30000 / >30000 / >30000 | 21, 18.31 (0.59) |
+| touch_controller_vendor_report | 35 / 0 / 0 / 35 | 9317 / >30000 / >30000 / 9861.5 | 105, 109.9 (0.69) |
+| power_chip_fuse_key | 0 / 0 / 0 / 0 | >30000 / >30000 / >30000 / >30000 | 0, 0.07153 (1) |
+| clock_chip_auto_increment_decoy | 40 / 36 / 23 / 40 | 2301 / 3829 / 26234.5 / 447.5 | 1681, 1686 (0.92) |
+| stepper_driver_stall_ladder | 16 / 3 / 1 / 37 | >30000 / >30000 / >30000 / 5091.5 | 129, 132.9 (0.78) |
+| radio_false_progress_calibration | 20 / 11 / 0 / 0 | >30000 / >30000 / >30000 / >30000 | 0, 0.2129 (1) |
+
+Excluded: 0 of 16. 
+
+- met: beats today's learning on more devices than it loses to, by the sign test
+- met: loses to today's learning on no device
+- met: keeps more than 0.8 of today's speed (pooled 2.43, p = 3.1e-05)
+- met: beats feedback off on more devices than it loses to, by the sign test
+- NOT MET: is more than 2 times slower than blind random on no device (clock_chip_auto_increment_decoy, stepper_driver_stall_ladder)
+
+**Build it: NO.**
+
+- **Mixed beats both feedback off and blind random (the claim): HOLDS** (10 wins, 4 no difference, 2 loses, 0 excluded).
+- **Mixed beats today's learning alone: HOLDS** (13 wins, 3 no difference, 0 loses, 0 excluded).
+- **Mixed beats feedback off alone: HOLDS** (15 wins, 1 no difference, 0 loses, 0 excluded).
+- **Mixed beats blind random alone: HOLDS** (10 wins, 4 no difference, 2 loses, 0 excluded).
+
+(9173 s)

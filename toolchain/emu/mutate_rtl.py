@@ -413,9 +413,9 @@ STAGES = {  # name: (directory under the repo, filter); each runs if the stages 
 FORMAL_LEFT_OUT = {"host_fifo": "its proof doesn't converge (formal/README.md)",
                    "uart_txn": "a bounded check of three engines, 6-9 minutes a task: too slow a mutant"}
 FORMAL = {
-    "bus": ("bus.sby", ("prove",)),
-    "fetch": ("fetch.sby", ("prove",)),
-    "letgo_halt": ("letgo_halt.sby", ("prove_e0", "prove_e1")),
+    "bus": ("bus.sby", ("prove", "prove_off", "bmc_real")),
+    "fetch": ("fetch.sby", ("prove", "prove_off")),
+    "letgo_halt": ("letgo_halt.sby", ("prove_e0", "prove_e1", "prove_off_e0", "prove_off_e1")),
     "host_spi": ("host_spi.sby", ("prove",)),
     "fuzz_budget": ("fuzz_budget.sby", ("next", "end", "hang")),
 }

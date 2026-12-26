@@ -8,6 +8,12 @@
 //   U1  MON and the receiver never drive a pin.
 //   U2  neither logs a violation.
 //   U3  each holds at most one RX word, the byte sent, and by the end exactly one.
+// Each engine is built as the chip builds it, or with -D OFF with CODEC = 0 and DEBUG = 0. No debug
+// command stops an engine here, as a halt breaks the frame U2 and U3 follow: DBG_HALT is 0 and no
+// DBG_EXEC comes (project.v passes one only to a halted engine). What a running engine must ignore is
+// free on every cycle: a stray DBG_STEP, DBG_EXEC's word, and a BREAK_PC that is disabled at any
+// address or enabled at any address from 256 up. The program ends far below that; by its wiring, not
+// by an assumption, the engines stay constant enough for a fast BMC (a free one took 7 min a task).
 `default_nettype none
 
 module uart_drift_formal (input wire clk);
@@ -70,11 +76,19 @@ module uart_drift_formal (input wire clk);
 `else
   localparam integer E_RX = 0;
 `endif
+`ifdef OFF
+  localparam CODEC = 0, DEBUG = 0;
+`else
+  localparam CODEC = 1, DEBUG = 7;
+`endif
   `define ENGINE(N, ROLE, PIN, LOW, HIGH, VIOL, RXC, RXH) \
   wire [2:0] pidx``N; wire f``N; wire [8:0] fa``N; reg [31:0] dout``N; \
   always @(posedge clk) if (f``N) dout``N <= rom(fa``N); \
-  engine #(.E(E_RX), .FZ(0)) u_e``N ( \
-      .clk(clk), .rst_n(rst_n), .ph(ph), .run(run_eff), .soft_reset(1'b0), .dbg_halt(1'b0), \
+  (* anyseq *) reg step``N; (* anyseq *) reg [31:0] word``N; (* anyseq *) reg [9:0] brk``N; \
+  engine #(.E(E_RX), .FZ(E_RX == 0), .CODEC(CODEC), .DEBUG(DEBUG), .CRC(1)) u_e``N ( \
+      .clk(clk), .rst_n(rst_n), .ph(ph), .run(run_eff), .soft_reset(1'b0), \
+      .dbg_halt(1'b0), .dbg_step(step``N), .dbg_exec(1'b0), .dbg_word(word``N), .exec_no(), \
+      .brk(brk``N | {1'b0, brk``N[9], 8'h00}), .brk_hit(), \
       .role(ROLE), .line_cfg(LINE_CFG), .lane_cfg(LANE_CFG), \
       .prof_idx(pidx``N), .prof_sh(PROF_ALL[48*pidx``N +: 48]), .abort_pc(ABORT_PC), .bus_cfg(BUS_CFG), .crc_cfg(69'h0), \
       .pin_in(PIN), .fetch(f``N), .fetch_addr(fa``N), .sram_dout(dout``N), \

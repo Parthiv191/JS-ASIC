@@ -38,8 +38,8 @@ jobs:
           done
           echo "suites: $rest"
           make COCOTB_TEST_MODULES="$rest"
-          # make will return success even if the tests fail, so check results.xml for failed tests
-          python -m cocotb_tools.check_results results.xml
+          # make's own check passes a run where no test ran, so check again
+          python check_results.py results.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
@@ -79,7 +79,7 @@ jobs:
         run: |
           cd test
           make COCOTB_TEST_MODULES=test_fuzz,shard,test_inv   # test_inv last: the testbench invariants (#132) over this shard
-          python -m cocotb_tools.check_results results.xml
+          python check_results.py results.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
@@ -118,7 +118,7 @@ jobs:
         run: |
           cd test
           make FZ_SLOTS=16 COCOTB_TEST_MODULES=test_fuzz,shard,test_inv COCOTB_RESULTS_FILE=results16.xml
-          python -m cocotb_tools.check_results results16.xml
+          python check_results.py results16.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
@@ -148,14 +148,14 @@ jobs:
         run: |
           cd test
           make CODEC=1 COCOTB_TEST_MODULES=test_codec,test_inv
-          python -m cocotb_tools.check_results results.xml
+          python check_results.py results.xml
 
       - name: Without the CODEC lanes and the debug commands
         if: always()
         run: |
           cd test
           make CODEC=0 DBG=0 COCOTB_TEST_MODULES=test_codec,test_accept_codec,test_debug,test_crc,test_accept_crc,test_timed,test_clocked,test_bus,test_fifo,test_capture,test_inv COCOTB_RESULTS_FILE=results-off.xml
-          python -m cocotb_tools.check_results results-off.xml
+          python check_results.py results-off.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
@@ -187,7 +187,7 @@ jobs:
         run: |
           cd test/cosim
           make COCOTB_TEST_MODULES=test_cosim
-          python -m cocotb_tools.check_results results.xml
+          python ../check_results.py results.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
@@ -216,7 +216,7 @@ jobs:
         run: |
           cd test/cosim
           make CODEC=1 COCOTB_TEST_MODULES=test_cosim_codec
-          python -m cocotb_tools.check_results results.xml
+          python ../check_results.py results.xml
           # a build without the lanes skips these and would pass the line above
           python - <<'PY'
           import xml.etree.ElementTree as ET
@@ -231,7 +231,7 @@ jobs:
         run: |
           cd test/cosim
           make CODEC=0 COCOTB_TEST_MODULES=test_cosim,test_cosim_codec COCOTB_RESULTS_FILE=results-off.xml
-          python -m cocotb_tools.check_results results-off.xml
+          python ../check_results.py results-off.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
@@ -260,7 +260,7 @@ jobs:
         run: |
           cd test/cosim
           make CODEC=1 COCOTB_TEST_MODULES=test_cosim_debug
-          python -m cocotb_tools.check_results results.xml
+          python ../check_results.py results.xml
           # a build without the commands or the lanes skips cases and would pass the line above
           python - <<'PY'
           import xml.etree.ElementTree as ET
@@ -297,7 +297,7 @@ jobs:
         run: |
           cd test
           make DBG=0 COCOTB_TEST_MODULES=test_debug,test_crc,test_engine,test_engine1,test_host_regs,test_chaos,test_inv COCOTB_RESULTS_FILE=results-debug0.xml
-          python -m cocotb_tools.check_results results-debug0.xml
+          python check_results.py results-debug0.xml
 
       - name: With each command alone, and all three
         if: always()
@@ -305,7 +305,7 @@ jobs:
           cd test
           for d in 1 2 4 7; do
             make DBG=$d COCOTB_TEST_MODULES=test_debug,test_inv COCOTB_RESULTS_FILE=results-debug$d.xml
-            python -m cocotb_tools.check_results results-debug$d.xml
+            python check_results.py results-debug$d.xml
           done
 
       - name: Test Summary
@@ -329,7 +329,7 @@ jobs:
         run: |
           cd test
           make CUT=fuzz COCOTB_RESULTS_FILE=results-cut.xml
-          python -m cocotb_tools.check_results results-cut.xml
+          python check_results.py results-cut.xml
 
       # the chip without the CRC unit (project.v's CRC = 0), another cut chip-spec §4 allows
       - name: Without the CRC unit
@@ -337,7 +337,7 @@ jobs:
         run: |
           cd test
           make CUT=crc COCOTB_TEST_MODULES=test_crc,test_accept_crc,test_host_regs,test_inv COCOTB_RESULTS_FILE=results-cut-crc.xml
-          python -m cocotb_tools.check_results results-cut-crc.xml
+          python check_results.py results-cut-crc.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
