@@ -36,12 +36,17 @@ both RTL and gate-level runs.
 
 ## How to run
 
-RTL simulation (CI runs this with Icarus):
+Set up `.venv` with the setup line in the [README](../README.md). Then, from this folder (CI runs this with Icarus):
 
 ```sh
-make -B
+export PATH=$PWD/../.venv/bin:$PATH
+make -B COCOTB_TEST_MODULES=test,test_inv   # one suite, then the invariant check
+make -B                                     # every suite
+python -m cocotb_tools.check_results results.xml   # make exits 0 even when a test fails
 make -B SIM=verilator EXTRA_ARGS=--timing   # Verilator needs --timing for the models' delays
 ```
+
+cocotb needs Verilator 5.036 or later. Ubuntu 24.04's package is 5.020, which it refuses.
 
 Gate-level simulation needs a netlist and the PDK's cell models:
 
