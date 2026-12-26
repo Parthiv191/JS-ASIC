@@ -4,12 +4,15 @@
 // table, on engine.v alone, built as the chip builds it (CODEC = 1 brings the SE0 detector). -D OFF
 // builds it with CODEC = 0 and DEBUG = 0, where bus_kind 3 must run no detector.
 // - The pins are free, and so are the program (sram_dout), RUN, SOFT_RESET and every debug input.
-// - The tables start anywhere and change only while the engine isn't running, as the host may write
-//   them then, under a DBG_HALT or a breakpoint too: the role, LINE[0..7] and the bus's kind, lines
-//   and confirm count.
-// - bus.sby frees s0, `running` and `tick`, so the fetch and execute logic drops out, and the
-//   detector must be right for any run, halt and RUN pattern. The reference reads them too: they
-//   are the time base, not the detector.
+// - The tables start anywhere and change only while the engine isn't running and no candidate is
+//   pending: the role, LINE[0..7] and the bus's kind, lines and confirm count.
+// - The time base is what the engine is doing: stopped by RUN, in its first own cycle (s0), running,
+//   ended by a HALT or ILLEGAL (halt_r), or stopped by the debugger (dbg_h: DBG_HALT, a breakpoint or
+//   the end of a DBG_STEP). bus.sby frees `started`, `halt_r`, `dbg_h` and `start`, so the fetch and
+//   execute logic drops out, and the detector must be right for any pattern of them. The reference
+//   reads those and derives the rest from isa §4.0 and §4.7: a HALT ends the detector, and a debug
+//   stop freezes `now` and the detector, so a pending candidate keeps its count through it.
+// - `bmc_real` cuts nothing: the whole engine, from reset, stopped by its real debug commands.
 // What the detector reads is each pin through its synchronizer (`sync_s`) and the same a cycle
 // earlier (`sync_p`, which #83 preloads at RUN, so a level from before RUN makes no edge).
 // The hierarchical references need the slang frontend (`read_slang`).
@@ -34,12 +37,12 @@ module bus_formal (
   reg init = 1'b1;
   always @(posedge clk) init <= 1'b0;
 
-  // the tables: any start, and any change while the engine isn't running
+  // the tables: any start, and any change while the engine isn't running and no candidate is pending
   reg [1:0]  role;
   reg [63:0] line_cfg;
   reg [15:0] bus_cfg;
   always @(posedge clk)
-    if (!dut.running) begin role <= role_in; line_cfg <= line_in; bus_cfg <= bus_in; end
+    if (!runs && !pv) begin role <= role_in; line_cfg <= line_in; bus_cfg <= bus_in; end
 
   // the phase bit, and RUN taking effect on a ph = 0 cycle (project.v)
   reg ph = 1'b0, run = 1'b0;
@@ -76,8 +79,12 @@ module bus_formal (
   // has none: every role detects
   wire [1:0] m_own = i2c ? line_cfg[{lb, 3'd4} +: 2] : line_cfg[{la, 3'd4} +: 2];
   wire       live  = !init;
-  wire       running = dut.running, s0 = dut.s0, tick = dut.tick;
-  wire       detects = running && (se0 || ((i2c || sel) && (role == 2'd2 || m_own != role)));
+  wire       s0    = run && !dut.started && !ph;          // the first own cycle after RUN rises
+  wire       dstop = dut.dbg_h;                           // a debug stop: `now` and the detector freeze
+  wire       runs  = run && dut.started && !dut.halt_r && !dstop;
+  wire       tick  = runs && !(dut.start && dut.stop_op);   // `now` stops at the HALT's own cycle (§4.1)
+  always @(*) assume (!(dut.halt_r && dstop));              // formal/fetch proves it (H10)
+  wire       detects = runs && (se0 || ((i2c || sel) && (role == 2'd2 || m_own != role)));
   wire       a = dut.sync_s[pa], a_q = dut.sync_p[pa], b = dut.sync_s[pb], b_q = dut.sync_p[pb];
 
   // a candidate at cycle c: an edge of bus_a, on I2C while bus_b read 1 now and a cycle ago; on SE0
@@ -100,7 +107,7 @@ module bus_formal (
   wire [8:0] age    = conf_p ? {1'b0, pn} + {1'b0, E} : {1'b0, E};   // now - (c - EDGE_LAT), up to 255 + 3
   always @(posedge clk) begin
     if (!live || soft_reset || !run || s0) pv <= 1'b0;
-    else begin
+    else if (!dstop) begin
       if (!detects || (pv && !holds) || conf_p) pv <= 1'b0;
       else if (pv) pn <= pn + 8'd1;
       if (cand && !conf_c) begin pv <= 1'b1; pn <= 8'd1; plvl <= a; end
@@ -148,6 +155,8 @@ module bus_formal (
 `endif
 `else
   // ---------------------------------------------------------------- reach checks
+  reg froze = 1'b0;                                     // the pending candidate has been through a debug stop
+  always @(posedge clk) froze <= live && pv && !(runs && cand) && (froze || dstop);
   // Each asserts that a case never happens and must fail: the free pins and program reach it.
   always @(*) begin
     if (live) begin
@@ -165,6 +174,9 @@ module bus_formal (
 `endif
 `ifdef REACH_DROP
       assert (!(pv && !holds && detects && cf >= 8'd2));  // a window that fails
+`endif
+`ifdef REACH_FROZEN
+      assert (!(conf_p && froze));                      // a candidate confirmed after a debug stop in its window
 `endif
 `ifdef REACH_SE0
       assert (!(conf_p && stop && se0 && cf >= 8'd2));  // an SE0 confirmed after a window of 2 or more

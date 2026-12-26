@@ -102,6 +102,9 @@ module fetch_formal (
 
 `ifdef GUIDED
   always @(*) assume (!abort && !chip.u_eng0.busy && !chip.u_eng0.pop_wait && chip.u_eng0.skip == 11'd0);
+`ifdef REACH_RERUN
+  always @(*) if (start && !halt_ex) assume (stop_op);   // the program is a HALT at once
+`endif
 `endif
 
   // ---------------------------------------------------------------- the reference
@@ -174,6 +177,8 @@ module fetch_formal (
       if (chip.u_eng0.halt_r) assert (!chip.u_eng0.abort_pend);
       // H9: an abort drops the prefetch, and only its own fetch, after the hang wait, refills it
       if (chip.u_eng0.abort_pend) assert (!chip.u_eng0.pf_valid);
+      // H10: the program's own HALT and a debug stop exclude each other (formal/bus assumes it)
+      assert (!(chip.u_eng0.halt_r && chip.u_eng0.dbg_h));
       // H5: a valid prefetch was fetched since the last start
       if (chip.u_eng0.pf_valid || chip.u_eng0.fetch_d) assert (fresh);
     end
