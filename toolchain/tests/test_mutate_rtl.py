@@ -218,6 +218,7 @@ def test_the_formal_stage_runs_the_proofs_that_read_the_target():
     folders = {f.parent.name for f in (REPO / "formal").glob("*/*.sby")}
     assert folders == set(mr.FORMAL) | set(mr.FORMAL_LEFT_OUT) and not set(mr.FORMAL) & set(mr.FORMAL_LEFT_OUT)
     for folder, (sby, tasks) in mr.FORMAL.items():
+        assert [f.name for f in (REPO / "formal" / folder).glob("*.sby")] == [sby], folder
         text = (REPO / "formal" / folder / sby).read_text(encoding="utf-8")
         lines = re.search(r"\[tasks\]\n(.*?)\n\[", text, re.S).group(1).split("\n")
         listed = {ln.split()[0]: ln.split() for ln in lines if ln.strip()}   # a task and the groups it is in
