@@ -9,7 +9,7 @@
 // TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc;
 // PUSH/POP and src/dst FIFO; the bus detector (I2C, SELECT), COND START/STOP,
 // bus exits and gated lines; FZ with no fuzz unit (isa §4.6); CRC (crc_unit below, if CRC = 1).
-// PROF isn't built and halts as ILLEGAL; the SE0 bus [P] runs no detector.
+// PROF, if PROF is not 0 (else it halts as ILLEGAL); the SE0 bus [P] runs no detector.
 //
 // Fetch and issue (isa §4.0): own cycles are those with ph == E. An
 // instruction starts only on an own cycle, presents its successor's address in
@@ -32,7 +32,8 @@ module engine #(
     parameter [2:0] DEBUG = 0,        // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
     parameter E  = 0,                 // engine index: own cycles are ph == E
     parameter FZ = 0,                 // 1: a fuzz unit is attached (engine 0 only; isa §4.6)
-    parameter CRC = 0                 // 1: built with the CRC unit (isa §4.4); 0: CRC is ILLEGAL
+    parameter CRC = 0,                // 1: built with the CRC unit (isa §4.4); 0: CRC is ILLEGAL
+    parameter PROF = 0                // not 0: built with PROF (isa §4.8; the variants: project.v); 0: PROF is ILLEGAL
 ) (
     input  wire         clk,
     input  wire         rst_n,
@@ -53,6 +54,8 @@ module engine #(
     // table, so each engine takes 48 wires, not the whole table. PROF0 is IDLE.
     output wire [2:0]   prof_idx,
     input  wire [47:0]  prof_sh,      // PROF[prof_idx], for prof_idx 1..7
+    output wire         prof_we,      // PROF (isa §4.8): the top sets profile 7 from prof_v this cycle
+    output wire [15:0]  prof_v,
     input  wire [8:0]   abort_pc,
     input  wire [15:0]  bus_cfg,      // {BUS_CONFIRM, b[2:0], a[2:0], BUS_KIND} (architecture §4)
     input  wire [68:0]  crc_cfg,      // the CRC configuration, as crc_unit takes it (project.v)
@@ -123,11 +126,12 @@ module engine #(
   localparam [4:0] OP_NOP = 5'd0, OP_COND = 5'd1, OP_HOLD = 5'd2, OP_XFER = 5'd3, OP_LI = 5'd4,
                    OP_ALU = 5'd5, OP_BR = 5'd6, OP_ROLE_IF = 5'd7, OP_PUSH = 5'd8, OP_POP = 5'd9,
                    OP_MARK = 5'd10,
-                   OP_RAW = 5'd11, OP_HALT = 5'd12, OP_CRC = 5'd13, OP_FZ = 5'd14;
+                   OP_RAW = 5'd11, OP_HALT = 5'd12, OP_CRC = 5'd13, OP_FZ = 5'd14, OP_PROF = 5'd15;
   localparam [3:0] RAW_SET = 4'd0, RAW_REL = 4'd1, RAW_GET = 4'd2, RAW_DELAY = 4'd3,
                    RAW_JPIN = 4'd4, RAW_EVT = 4'd5;
   localparam [3:0] BR_ALWAYS = 4'd0, BR_Z = 4'd1, BR_NZ = 4'd2, BR_TO = 4'd3, BR_ROLE = 4'd4;
   localparam [3:0] FZ_NEXT = 4'd0, FZ_TOK = 4'd1, FZ_END = 4'd2;
+  localparam [3:0] PROF_OWN = 4'd7;
   localparam [3:0] CRC_GET = 4'd2;   // RESET 0, FEED 1 (decoded in crc_unit)
   // FZ totals (isa §4.6) as skip counts: U x (1 + skip) cycles
   localparam [10:0] FZ_NEXT_SKIP = 11'd23, FZ_END_SKIP = 11'd19;   // 48, 40
@@ -277,9 +281,10 @@ module engine #(
   // (fz.next, fz.end); on engine 1 FZ is ILLEGAL
   wire fz      = (op == OP_FZ) && (E == 0) && (sub <= FZ_END);
   wire crc     = (CRC != 0) && (op == OP_CRC) && (sub <= CRC_GET);
+  wire prof7   = (PROF != 0) && (op == OP_PROF) && (sub == PROF_OWN);
   wire untimed = (op == OP_NOP || op == OP_LI || (op == OP_ALU && sub <= 4'd9) ||
                   (op == OP_BR && sub <= BR_ROLE) || op == OP_ROLE_IF || op == OP_MARK ||
-                  (op == OP_RAW && sub <= RAW_EVT) || op == OP_HALT || op == OP_PUSH || op == OP_POP || fz || crc);
+                  (op == OP_RAW && sub <= RAW_EVT) || op == OP_HALT || op == OP_PUSH || op == OP_POP || fz || crc || prof7);
   wire illegal = ~(untimed | (timed & t_ok));
   wire stop_op = (op == OP_HALT) | illegal;
 
@@ -448,9 +453,8 @@ module engine #(
   reg         s_srcfifo, s_fwait;      // src = FIFO; still waiting for the word
   reg  signed [23:0] slot_age, samp_age;
 
-  // Profile 7 is per-engine (isa §1), initialised from the shared PROF7 at RUN and then written
-  // only by PROF, which isn't built (it halts as ILLEGAL): until it is, it always equals PROF7,
-  // so it comes from the shared table like the others. Restore the private copy with PROF.
+  // Profile 7 is per-engine (isa §1) once PROF is built: the top keeps it, in PROF7's place in the
+  // table's mux, so this path is the same with and without it.
   // A step reads its profile from the table all through it, by index: pf's until it starts, then
   // the one it latched (s_pi). The tables don't change while an engine runs. Only the window add,
   // a cycle after the step's last bit (when the next step may be starting), keeps s_min and s_max.
@@ -1136,6 +1140,21 @@ module engine #(
   end else begin : g_nocrc
     assign crc_get = 16'h0;
   end endgenerate
+  // PROF (isa §4.8): it starts in cycle t, and profile 7 is written at the end of t+1, before the
+  // earliest start of the next step. ra still reads the same in t+1 (as for crc_unit). The engines share
+  // the arithmetic, engine e's turn being ph != e: a start's t+1 always is, a DBG_EXEC's may wait a cycle.
+  generate if (PROF != 0) begin : g_prof
+    reg pend;
+    always @(posedge clk or negedge rst_n)
+      if (!rst_n) pend <= 1'b0;
+      else        pend <= ~soft_reset & ((act & prof7) | (pend & own));
+    assign prof_we = pend & ~own;
+    assign prof_v  = a;
+  end else begin : g_noprof
+    assign prof_we = 1'b0;
+    assign prof_v  = 16'h0;
+  end endgenerate
+
   // untimed register writes (LI, ALU, RAW GET/EVT, POP, FZ NEXT/END, CRC GET) also land one cycle
   // after the start
   wire        u_wr = act & ((op == OP_LI) | (op == OP_ALU && sub <= 4'd9) |

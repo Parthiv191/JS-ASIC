@@ -17,6 +17,9 @@ ifeq ($(and $(CODEC),$(DBG)),)
 $(error no CODEC or DEBUG value in $(SRC_DIR)/project.v)
 endif
 export CODEC DBG
+# PROF=0 to 4: the PROF prototype (project.v), its default off
+PROF ?= $(shell sed -nE 's/^ *parameter PROF = ([0-4]);.*/\1/p' $(SRC_DIR)/project.v)
+export PROF
 
 # PDK behavioural models of the SRAM macro (simulation only, see sram/README.md)
 SRAM_MODELS = $(PWD)/sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
@@ -50,9 +53,9 @@ export CUT
 endif
 
 # CODEC and DBG, each value in its own build
-SIM_BUILD				:= $(SIM_BUILD)-codec$(CODEC)-dbg$(DBG)
-VERILOG_SOURCES += $(PWD)/codec.v $(PWD)/debug.v
-COMPILE_ARGS    += -s codec -DCODEC=$(CODEC) -s debug -DDBG=$(DBG)
+SIM_BUILD				:= $(SIM_BUILD)-codec$(CODEC)-dbg$(DBG)-prof$(PROF)
+VERILOG_SOURCES += $(PWD)/codec.v $(PWD)/debug.v $(PWD)/prof.v
+COMPILE_ARGS    += -s codec -DCODEC=$(CODEC) -s debug -DDBG=$(DBG) -s prof -DPROF=$(PROF)
 
 else
 
@@ -85,7 +88,7 @@ COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring capture,$(CUT)),,
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(comma)test_fz$(comma)test_fuzz$(comma)test_fuzz_gl$(comma)test_host_path)
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec$(comma)test_accept_codec
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
-COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_debug$(comma)test_chaos$(comma)test_inv
+COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_debug$(comma)test_prof$(comma)test_chaos$(comma)test_inv
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

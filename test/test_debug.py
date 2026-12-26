@@ -9,6 +9,8 @@ The model has no debug commands, so the expected values here come from the spec:
 architecture §5's rule that a resume costs one fetch slot (2 cycles of the engine's time). Every check
 goes through the host port and the pins."""
 
+import os
+
 import cocotb
 from cocotb.triggers import ClockCycles
 
@@ -26,6 +28,7 @@ from test_crc import CUT as NO_CRC, RESET as CRC_RESET
 
 BREAK, STEP, EXEC = bool(DBG & 1), bool(DBG & 2), bool(DBG & 4)
 DBG_HALT, DBG_STEP = 0x0008, 0x0009
+PROF_BUILT = os.environ.get("PROF", "0") != "0"
 E_BREAK, E_EXEC = 0x10, 0x20
 ENABLE = 1 << 15
 RESUME = 2             # a resume's refetch, in the engine's time (architecture §5)
@@ -477,7 +480,7 @@ async def test_step_both_engines(dut):
 
 
 def everything():
-    """A program with every kind of instruction but FZ (which needs the fuzz unit) and PROF (not built).
+    """A program with every kind of instruction but FZ (which needs the fuzz unit) and PROF (a prototype, off).
     Role 0; L0 is its push-pull line, L1 a shared open-drain line, L2 the other party's.
     Returns the program and the pcs it runs, in order."""
     p0, p1 = Owner.P0, Owner.P1
@@ -824,7 +827,8 @@ async def test_exec_ignores_the_rest(dut, eng):
              Instr(Op.XFER, owner=Owner.P0, line=0, prof=0, operand=xfer_operand(1, Src.ZERO, Dst.FIFO))]
     branches = [br(BrCond.ALWAYS, n), br(BrCond.Z, n, ra=7), br(BrCond.ROLE, n, ra=1),
                 Instr(Op.ROLE_IF, operand=role_if_operand(0b010, 3)), raw(RawOp.JPIN, 2, operand=1 << 11 | n)]
-    illegal = [20 << 27 | 1 << 24, Instr(Op.ALU, rd=1, ra=1, sub=12, operand=1), raw(9, rd=1), Instr(Op.PROF, sub=7)]
+    illegal = [20 << 27 | 1 << 24, Instr(Op.ALU, rd=1, ra=1, sub=12, operand=1), raw(9, rd=1), Instr(Op.PROF, sub=6)] + \
+        ([] if PROF_BUILT else [Instr(Op.PROF, sub=7)])
     await host.write(DBG_HALT, [1 << eng])
     await host.write(RUN, [1 << eng])
     await stopped_at(host, 1, eng)

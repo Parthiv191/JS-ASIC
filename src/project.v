@@ -32,6 +32,12 @@ module tt_um_prot_emu_SAP (
   parameter CODEC = 1;      // the CODEC lanes (isa §4.10) and the SE0 detector (§4.7); 0: their LANE bits and
                             // bus_kind 3 do nothing
   parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
+  // PROF (isa §4.8), a prototype, off: 0: ILLEGAL, and both engines read the shared PROF7.
+  // 1: as the spec reads: the shared PROF7 and a copy per engine, loaded while its RUN bit is 0.
+  // 2: a copy per engine and no shared PROF7: the host writes both, and a RUN keeps them, as it does r0-r7.
+  // 3: one PROF7, which either engine's PROF writes for both.
+  // 4: only nom is per engine, as in 2; min and max stay the host's, in the shared PROF7. No PROF_SHIFT.
+  parameter PROF = 0;
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
   parameter [2:0] DEBUG = 7;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
@@ -182,6 +188,9 @@ module tt_um_prot_emu_SAP (
   reg         mem2_mode;      // MEM2_MODE: 0 the fuzz unit, 1 the capture writer (architecture §3)
   reg  [5:0]  cap_ctrl;       // CAP_CTRL: {Δt shift[3:0], engine, enable}
   reg  [63:0] line_cfg;       // LINE[0..7]
+  reg  [3:0]   prof_s;        // PROF_SHIFT (0x57), with PROF
+  wire [47:0]  prof_new;      // PROF's {max, nom, min}, for the engine whose turn it is
+  wire [1:0]   prof_wr;       // engine e writes it this cycle
   reg  [383:0] prof_all;      // PROF[0..7], 6 bytes each (min, nom, max LE); PROF0 is ignored
   reg  [127:0] lane_all;      // LANE[0..3], 4 bytes each
   reg  [8:0]   abort_pc;
@@ -305,6 +314,7 @@ module tt_um_prot_emu_SAP (
       e1_tx_lo      <= 8'h00;
       for (k = 0; k < 8; k = k + 1) line_cfg[8*k +: 8] <= 8'h68 + k[7:0];  // released OD
       prof_all      <= 384'h0;
+      prof_s        <= 4'd0;
       lane_all      <= 128'h0;
       abort_pc      <= 9'd0;
       bus_cfg       <= 16'h0;
@@ -361,7 +371,9 @@ module tt_um_prot_emu_SAP (
         else if (off == 8'h54)              bus_cfg[1:0]  <= hwdata[1:0];
         else if (off == 8'h55)              bus_cfg[7:2]  <= hwdata[5:0];
         else if (off == 8'h56)              bus_cfg[15:8] <= hwdata;
+        else if (PROF != 0 && PROF != 4 && off == 8'h57) prof_s        <= hwdata[3:0];
       end
+      if (PROF == 3 && |prof_wr) prof_all[383:336] <= prof_new;
       if (ewr) begin
         case (off)
           8'h00: e0_role    <= hwdata[1:0];
@@ -397,8 +409,10 @@ module tt_um_prot_emu_SAP (
   // each engine's selected shared profile, muxed here next to the table (PROF[1..7])
   wire [2:0]  e0_prof_idx, e1_prof_idx;
   reg  [47:0] e0_prof_sh, e1_prof_sh;
+  wire [47:0] e0_p7, e1_p7;  // profile 7, each engine's own with PROF
   function [47:0] prof_of;   // PROF[i], i = 1..7 (0, IDLE, is handled in the engine)
-    input [2:0] i;
+    input [2:0]  i;
+    input [47:0] p7;
     case (i)
       3'd1: prof_of = prof_all[95:48];
       3'd2: prof_of = prof_all[143:96];
@@ -406,13 +420,58 @@ module tt_um_prot_emu_SAP (
       3'd4: prof_of = prof_all[239:192];
       3'd5: prof_of = prof_all[287:240];
       3'd6: prof_of = prof_all[335:288];
-      default: prof_of = prof_all[383:336];
+      default: prof_of = p7;
     endcase
   endfunction
-  always @(prof_all or e0_prof_idx or e1_prof_idx) begin   // @* misses what a function reads: prof_all
-    e0_prof_sh = prof_of(e0_prof_idx);
-    e1_prof_sh = prof_of(e1_prof_idx);
+  always @(prof_all or e0_prof_idx or e1_prof_idx or e0_p7 or e1_p7) begin   // @* misses what a function reads: prof_all
+    e0_prof_sh = prof_of(e0_prof_idx, e0_p7);
+    e1_prof_sh = prof_of(e1_prof_idx, e1_p7);
   end
+
+  // PROF's arithmetic (isa §4.8), one for both engines: engine 0's turn is ph = 1
+  wire [15:0] e0_prof_v, e1_prof_v;
+  generate if (PROF != 0) begin : g_prof
+    wire [15:0] ra  = ph ? e0_prof_v : e1_prof_v;
+    wire [15:0] v   = {ra[15:1], ra[0] | ~|ra};          // max(ra, 1)
+    wire [15:0] d   = v >> prof_s;                        // PROF 4 uses v alone
+    wire [16:0] up  = {1'b0, v} + {1'b0, d};
+    wire        top = up[16] | &up[15:0];                 // past 0xFFFE
+    assign prof_new = {top ? 16'hFFFE : up[15:0], v, v - d};
+  end else begin : g_noprof
+    assign prof_new = 48'h0;
+  end
+  if (PROF == 1 || PROF == 2) begin : g_own
+    reg [95:0] p7;            // {engine 1's, engine 0's}
+    integer    pe, pb;
+    always @(posedge clk or negedge rst_n_sync)
+      if (!rst_n_sync) p7 <= 96'h0;
+      else
+        for (pe = 0; pe < 2; pe = pe + 1)
+          if (prof_wr[pe])                      p7[48*pe +: 48] <= prof_new;
+          else if (PROF == 1) begin if (!run_eff[pe]) p7[48*pe +: 48] <= prof_all[383:336]; end
+          else if (hwr && in_table && !any_running)
+            for (pb = 0; pb < 6; pb = pb + 1)
+              if (off == 8'h2A + pb[7:0]) p7[48*pe + 8*pb +: 8] <= hwdata;
+    assign e0_p7 = p7[47:0];
+    assign e1_p7 = p7[95:48];
+  end else if (PROF == 4) begin : g_nom
+    reg [31:0] n7;            // {engine 1's, engine 0's}
+    integer    ne;
+    always @(posedge clk or negedge rst_n_sync)
+      if (!rst_n_sync) n7 <= 32'h0;
+      else
+        for (ne = 0; ne < 2; ne = ne + 1)
+          if (prof_wr[ne]) n7[16*ne +: 16] <= prof_new[31:16];
+          else if (hwr && in_table && !any_running) begin
+            if (off == 8'h2C) n7[16*ne +: 8]     <= hwdata;
+            if (off == 8'h2D) n7[16*ne + 8 +: 8] <= hwdata;
+          end
+    assign e0_p7 = {prof_all[383:368], n7[15:0],  prof_all[351:336]};
+    assign e1_p7 = {prof_all[383:368], n7[31:16], prof_all[351:336]};
+  end else begin : g_shared
+    assign e0_p7 = prof_all[383:336];
+    assign e1_p7 = prof_all[383:336];
+  end endgenerate
 
   // the CRC configuration as the engines' crc_unit takes it, worked out once here: it only changes
   // while no engine runs
@@ -431,13 +490,14 @@ module tt_um_prot_emu_SAP (
   wire [68:0] crc_cfg  = {crc_lsb, crc_sh, crc_mask, crc_xorout & crc_mask,
                           crc_lsb ? crc_rev(crc_init, crc_sh) : crc_init & crc_mask, crc_rev(crc_poly, crc_sh)};
 
-  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC)) u_eng0 (
+  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(0), .FZ(FUZZ), .CRC(CRC), .PROF(PROF)) u_eng0 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[0]), .soft_reset(soft_reset0), .dbg_halt(dbg_halt[0]),
       .dbg_step(dbg_step[0]), .dbg_exec(dbg_exec[0]), .dbg_word(dbg_word), .exec_no(exec_no[0]),
       .brk(e0_brk), .brk_hit(e0_brk_hit),
       .role(e0_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
+      .prof_idx(e0_prof_idx), .prof_sh(e0_prof_sh), .prof_we(prof_wr[0]), .prof_v(e0_prof_v),
+      .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
       .fetch(e0_fetch), .fetch_addr(e0_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e0_low), .drv_high(e0_high),
       .reg_sel(e0_reg_sel), .reg_we(e0_reg_we), .reg_wdata({hwdata, e0_reg_lo}),
@@ -454,13 +514,14 @@ module tt_um_prot_emu_SAP (
       .fz_armed(fz_armed), .fz_byte(fz_byte), .fz_res_v(fz_res_v), .fz_res(fz_res)
   );
 
-  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(1), .CRC(CRC)) u_eng1 (
+  engine #(.DEBUG(DEBUG), .CODEC(CODEC), .E(1), .CRC(CRC), .PROF(PROF)) u_eng1 (
       .clk(clk), .rst_n(rst_n_sync), .ph(ph), .run(run_eff[1]), .soft_reset(soft_reset1), .dbg_halt(dbg_halt[1]),
       .dbg_step(dbg_step[1]), .dbg_exec(dbg_exec[1]), .dbg_word(dbg_word), .exec_no(exec_no[1]),
       .brk(e1_brk), .brk_hit(e1_brk_hit),
       .role(e1_role), .line_cfg(line_cfg), .pin_in(pin_in),
       .lane_cfg({lane_all[119:96], lane_all[87:64], lane_all[55:32], lane_all[23:0]}),
-      .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
+      .prof_idx(e1_prof_idx), .prof_sh(e1_prof_sh), .prof_we(prof_wr[1]), .prof_v(e1_prof_v),
+      .abort_pc(abort_pc), .bus_cfg(bus_cfg), .crc_cfg(crc_cfg),
       .fetch(e1_fetch), .fetch_addr(e1_fetch_addr), .sram_dout(col1_dout),
       .drv_low(e1_low), .drv_high(e1_high),
       .reg_sel(e1_reg_sel), .reg_we(e1_reg_we), .reg_wdata({hwdata, e1_reg_lo}),
