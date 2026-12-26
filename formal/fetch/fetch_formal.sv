@@ -91,8 +91,9 @@ module fetch_formal (
       if (chip.u_eng0.fetch_d) assert (chip.u_col1.u_pm.u_sram.q_hit == (fpc == A));
       if (chip.u_eng0.fetch_d && fpc == A) assert (chip.u_col1.u_pm.u_sram.q_v == V);
       if (chip.u_eng0.fetch_d) assert (!wr_a);
-      // H2: a valid prefetch of A holds bit B of A's word, unless A was written since its fetch
-      if (chip.u_eng0.pf_valid && fpc == A && !wr_a) assert (pf[B] == V);
+      // H2: a valid prefetch of A in a running engine holds bit B of A's word, unless A was written since its
+      // fetch (DBG_EXEC loads pf in a stopped one; a resume or a RUN drops it)
+      if (chip.u_eng0.pf_valid && chip.u_eng0.running && fpc == A && !wr_a) assert (pf[B] == V);
       if (chip.u_eng0.pf_valid) assert (!chip.u_eng0.fetch_d);
       // H3: A written since the fetch means the engine isn't running (a restart goes through s0)
       if (chip.u_eng0.pf_valid && wr_a) assert (!chip.u_eng0.running);

@@ -1,4 +1,4 @@
-"""CODEC lanes (isa §4.10) and the SE0 bus (§4.7), on a chip built with them (`make CODEC=1`). Without them only
+"""CODEC lanes (isa §4.10) and the SE0 bus (§4.7), on a chip built with them. Without them (`make CODEC=0`) only
 test_lanes_off and test_se0_off run: the CODEC fields of a lane and an SE0 bus do nothing.
 
 `Code` is the reference, written from isa §4.10 and not from the RTL or the model: it looks for a due
