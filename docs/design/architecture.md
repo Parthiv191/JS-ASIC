@@ -406,6 +406,40 @@ versions repair antennas after detailed routing; 3.1.0 does it in a step of its 
 limits are cumulative; the seed needs an option LibreLane doesn't pass. Precheck has no antenna rule, so the sign-off
 gate is the only check.
 
+**Standalone boot, REPORT and PROF, prototyped and left out** (12-26; branches `devops/par-plus` and `devops/par-prof`,
+each block behind a parameter that is off, against the RTL with CODEC and debug on). Synthesis and quick placement at the
+slow corner, 25 ns, not routed. Four runs each with the cell numbering shifted; PROF's base has eight:
+
+| Block | Cells, µm² over its base (mean) | Flops | Utilisation (inferred) | Worst slack against its base's, mean |
+|---|---|---|---|---|
+| standalone boot (§6) | +4.5K | +54 | +0.4 to +0.7 points | 4.87 against 4.58 ns: no measurable cost |
+| REPORT (§7) | +8.1K | +65 | +0.8 to +1.3 points | 4.49 against 4.58 ns: no measurable cost |
+| PROF (isa §4.8), as specified | +12.2K | +102 | +1.0 to +1.9 points | 3.63 against 4.35 ns, with the SRAMs at old positions: unresolved |
+| PROF, only `nom` private to each engine | +2.2K | +18 | +0.2 to +0.3 points | 4.05 against 4.35 ns, likewise |
+
+"No measurable cost" means within the spread of four placements (1.3 ns for the base). The last layout is only 0.22 ns
+over its gate, so any of these needs its own layout. PROF's base is four runs of the old RTL and four with PROF off.
+
+- **REPORT: skip, on cost.** It may take over a point of utilisation, and chip-spec §4 cuts it early. What we give up: a
+  log longer than 512 records, and output with no host. Today the host reads the first 512 records, once capture stops.
+  The prototype holds one finding at a time and drops the rest: at 115200 baud a line takes 0.78 ms, so a fast SPI
+  campaign would lose about a third of its findings, or most of them on a device that hangs often (estimate, from the
+  model). At `REPORT_DIV` 16 only the hanging device loses any.
+- **PROF: skip.** No library protocol needs it. SENT's tick is unknown until the run (±25 %), and its receiver already
+  scales by the measured sync in software. For a UART at an unknown rate, today's chip can receive in three ways, all
+  passing in RTL simulation: a software receiver from 28.3 cycles a bit up (one of six runs failed at 27.4), a branch to
+  one of seven host-written profiles, or a halt while the host writes the profile. The first compiles only with the
+  timing checks off, the second is raw words, and sending at a measured rate is untested. Only PROF follows an arbitrary
+  rate with no host between about 16 and 28 cycles a bit (1.4 to 2.5 Mbaud).
+- **Standalone boot: not in this chip, unless verification wants it.** It is the cheapest complete block and shows no
+  slack cost in placement, but it has no layout. It needs a loader model, co-sim, FPGA and proof work, and answers to
+  nine gaps in §6 (the prototype has a working reading for each). The demo board's MCU can do the same job, once the
+  host software is ported to it. One gap is a safety one: a corrupt image can set GPIO override, and the pins stay driven
+  after its CRC fails. Holding the override off until the CRC passes fixes that. The block could also merge switched off
+  (plan §8).
+- **To update if these stand:** chip-spec §1 to §5, `demo.md` row 14, `info.md`, and bus-fuzzer §2 and §5.
+  `REPORT_DIV`'s default of 434 is 115200 baud at 50 MHz; at 40 MHz it is 347.
+
 ## 10. Open
 
 | Item | Decide by |
