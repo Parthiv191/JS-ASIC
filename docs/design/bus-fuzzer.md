@@ -692,3 +692,94 @@ file whose SHA-256 is not the registered one. `--development` runs any file on u
 
 It changes §3's draw sequence, so verification would have to agree. The model, `test_fuzz.py` and
 `formal/fuzz_budget` would all need to follow it.
+
+### 9.7 Results (2026-12-26, run at 856b7e2)
+
+**Build it: no. The claim holds.** Four of §9.4's five conditions are met. The fifth is not: on two devices the
+mixed fuzzer is more than 2 times slower than blind random. So by the rule fixed before the run, we don't
+build it.
+
+**The change made after the devices were opened decided both answers.** §9.5 let in five devices that were too
+long for our own limit. Both losses to blind random are among those five, and so are two of the ten wins.
+With the five excluded, as they first were, all five conditions would be met (build it), and the claim would
+fail, with 8 wins of 16. The change was made and pushed before any arm ran.
+
+- **What we may write** (§9.4's third row): on these 16 unseen devices, in the model, a variant that the chip
+  does not have beat both feedback off and blind random on 10, showed no difference on 4 and lost on 2. It is
+  not built, because on two devices it was more than 2 times slower than blind random. §8's result stands
+  for the chip's unit, and this was the second design tried.
+- **Against today's learning** it wins 13 and loses none, at 2.43 times its speed (geometric mean).
+- **Against feedback off** it wins 15 and loses none.
+- **The two losses** are `clock_chip_auto_increment_decoy` (0.26 of blind random's speed) and
+  `stepper_driver_stall_ladder` (0.39). On both it is still faster than today's learning.
+- **`power_chip_fuse_key`** is no evidence: no arm found it in any run.
+- **The device author's predictions** (`heldout/NOTES_mixed.md`, written before the run, not part of the test): all 8
+  devices expected to beat blind random did, and so did 2 of the 8 expected not to.
+- **Two lines below look alike.** "Beats today's learning on more devices than it loses to" is a build condition.
+  "Beats today's learning alone" also needs wins on more than half of all the devices.
+- **Another variant needs new devices** (§9.5). These 16 are spent.
+
+The devices are in `toolchain/emu/fuzz/heldout/devices_mixed.json`, and the runs in `runs_mixed.csv` beside it (SHA-256
+`d27431ce6b2dbf78581a9e4aa987aa72bd7cd64beafd5312b8dd457c13015c06`). This is everything the command printed:
+
+Fixtures: devices_mixed.json, SHA-256 e33d2fb7cea28eedef2896651cce3ebfea6722bad6144dc34c753427a11ad438. Budget: 30000 iterations a run.
+Seeds: aa19 497d 2e62 332a 95d2 c8df ce5b e8e5 5f35 ea59 6efa b0b5 cd6b 952f 588a 785f 81ea 50b6 c05f 7be1 f577 1a68 bdcf bb13 b2d6 cc03 ad4e 9a0c 0cdb d3d0 78e4 4c43 235d eed2 9713 c3ad a959 4b80 9851 88be
+
+Speed: the baseline's mean iterations to the find over mixed's, each run counted up to the budget. The outcome rests on p, Holm-adjusted over all 48 tests.
+
+| Device | vs today's learning | speed | p | vs feedback off | speed | p | vs blind random | speed | p |
+|---|---|---|---|---|---|---|---|---|---|
+| display_page_test_pattern | wins | 2.07 | 0.048 | wins | 23.79 | 8.7e-11 | wins | 4.71 | 0.00016 |
+| fram_bank_window | wins | 6.43 | 3e-05 | wins | 31.59 | 8.7e-11 | wins | 22.19 | 1.4e-10 |
+| motor_driver_shadow_registers | no difference | 1.24 | 1 | wins | 3.59 | 8.7e-11 | wins | 3.17 | 1.7e-08 |
+| battery_gauge_access_ladder | wins | 3.17 | 1.2e-06 | wins | 5.38 | 8.7e-11 | wins | 5.38 | 8.7e-11 |
+| gnss_receiver_half_checked_frame | wins | 1.89 | 5.1e-10 | wins | 1.92 | 5.1e-10 | wins | 1.92 | 5.1e-10 |
+| temperature_sensor_busy_window | wins | 2.78 | 3.4e-05 | wins | 94.62 | 8.7e-11 | wins | 3.01 | 0.021 |
+| eeprom_locked_page_write | wins | 2.11 | 7e-05 | wins | 38.02 | 8.7e-11 | wins | 24.10 | 8.7e-11 |
+| bootloader_password_compare | wins | 1.85 | 4.7e-05 | wins | 3.12 | 8.7e-11 | wins | 3.12 | 8.7e-11 |
+| secure_element_retry_backoff | wins | 2.53 | 2.1e-09 | wins | 3.26 | 1.4e-10 | wins | 3.26 | 1.4e-10 |
+| pressure_sensor_partial_decode | wins | 14.33 | 1e-08 | wins | 12.15 | 4.7e-08 | no difference | 0.89 | 1 |
+| serial_flash_wake_signature | no difference | 1.16 | 0.14 | wins | 1.19 | 0.033 | no difference | 1.02 | 1 |
+| touch_controller_vendor_report | wins | 2.40 | 1.9e-09 | wins | 2.40 | 1.9e-09 | no difference | 1.06 | 1 |
+| power_chip_fuse_key | no difference | 1.00 | 1 | no difference | 1.00 | 1 | no difference | 1.00 | 1 |
+| clock_chip_auto_increment_decoy | wins | 3.30 | 0.017 | wins | 9.15 | 1.1e-08 | loses | 0.26 | 0.00034 |
+| stepper_driver_stall_ladder | wins | 1.34 | 0.012 | wins | 1.39 | 0.0011 | loses | 0.39 | 0.00033 |
+| radio_false_progress_calibration | wins | 1.28 | 0.048 | wins | 1.45 | 4.2e-05 | wins | 1.45 | 4.2e-05 |
+
+Runs that found the planted state (of 40) and the median iterations to it, as mixed / today's learning / feedback off / blind random. The last column checks the blind random arm against its exact expectation.
+
+| Device | Found | Median iterations | Random: hits, expected (p) |
+|---|---|---|---|
+| display_page_test_pattern | 40 / 40 / 40 / 40 | 204.5 / 421.5 / 5754.5 / 917 | 1196, 1172 (0.49) |
+| fram_bank_window | 40 / 38 / 0 / 21 | 704.5 / 3750 / >30000 / 29550 | 25, 27.25 (0.76) |
+| motor_driver_shadow_registers | 40 / 39 / 0 / 10 | 7856 / 10520.5 / >30000 / >30000 | 11, 12.47 (0.82) |
+| battery_gauge_access_ladder | 40 / 30 / 0 / 0 | 3745.5 / 17515 / >30000 / >30000 | 0, 0.004165 (1) |
+| gnss_receiver_half_checked_frame | 37 / 2 / 0 / 0 | 13858 / >30000 / >30000 / >30000 | 0, 0.003353 (1) |
+| temperature_sensor_busy_window | 40 / 40 / 34 / 40 | 140 / 340.5 / 12448 / 282 | 2354, 2325 (0.56) |
+| eeprom_locked_page_write | 40 / 40 / 0 / 26 | 726.5 / 1372 / >30000 / 21548.5 | 40, 36.62 (0.62) |
+| bootloader_password_compare | 40 / 32 / 0 / 0 | 8770 / 18282 / >30000 / >30000 | 0, 0.0008349 (1) |
+| secure_element_retry_backoff | 39 / 22 / 0 / 0 | 6171.5 / 27020.5 / >30000 / >30000 | 0, 0.07153 (1) |
+| pressure_sensor_partial_decode | 40 / 40 / 40 / 40 | 330.5 / 5333.5 / 4304 / 376.5 | 2345, 2344 (0.98) |
+| serial_flash_wake_signature | 14 / 4 / 3 / 15 | >30000 / >30000 / >30000 / >30000 | 21, 18.31 (0.59) |
+| touch_controller_vendor_report | 35 / 0 / 0 / 35 | 9317 / >30000 / >30000 / 9861.5 | 105, 109.9 (0.69) |
+| power_chip_fuse_key | 0 / 0 / 0 / 0 | >30000 / >30000 / >30000 / >30000 | 0, 0.07153 (1) |
+| clock_chip_auto_increment_decoy | 40 / 36 / 23 / 40 | 2301 / 3829 / 26234.5 / 447.5 | 1681, 1686 (0.92) |
+| stepper_driver_stall_ladder | 16 / 3 / 1 / 37 | >30000 / >30000 / >30000 / 5091.5 | 129, 132.9 (0.78) |
+| radio_false_progress_calibration | 20 / 11 / 0 / 0 | >30000 / >30000 / >30000 / >30000 | 0, 0.2129 (1) |
+
+Excluded: 0 of 16. 
+
+- met: beats today's learning on more devices than it loses to, by the sign test
+- met: loses to today's learning on no device
+- met: keeps more than 0.8 of today's speed (pooled 2.43, p = 3.1e-05)
+- met: beats feedback off on more devices than it loses to, by the sign test
+- NOT MET: is more than 2 times slower than blind random on no device (clock_chip_auto_increment_decoy, stepper_driver_stall_ladder)
+
+**Build it: NO.**
+
+- **Mixed beats both feedback off and blind random (the claim): HOLDS** (10 wins, 4 no difference, 2 loses, 0 excluded).
+- **Mixed beats today's learning alone: HOLDS** (13 wins, 3 no difference, 0 loses, 0 excluded).
+- **Mixed beats feedback off alone: HOLDS** (15 wins, 1 no difference, 0 loses, 0 excluded).
+- **Mixed beats blind random alone: HOLDS** (10 wins, 4 no difference, 2 loses, 0 excluded).
+
+(9173 s)
