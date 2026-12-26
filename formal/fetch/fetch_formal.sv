@@ -33,6 +33,21 @@ module fetch_formal (
       CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
+`ifdef REACH_REFUSED     // the same with a DBG_EXEC of HALT, which the engine refuses
+  localparam integer SLOTS = 22;
+  localparam [9*SLOTS-1:0] SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
+      CS, 9'h00, 9'h20, 9'h20, 9'h00, 9'h00, 9'h00, 9'h60,
+      CS, 9'h00, 9'h00, 9'h08, 9'h00};
+`endif
+`ifdef REACH_RERUN       // RUN, and the program halts; DBG_EXEC of LI r1, 5; RUN = 0; RUN = 1
+  localparam integer SLOTS = 22;
+  localparam [9*SLOTS-1:0] SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
+      CS, 9'h00, 9'h00, 9'h04, 9'h00,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01};
+`endif
 `ifdef REACH_REWRITE     // RUN and, 64 clk later, DBG_HALT; column 1's word 2; DBG_HALT = 0
   localparam integer SLOTS = 22;
   localparam [9*SLOTS-1:0] SCRIPT = {
@@ -180,15 +195,18 @@ module fetch_formal (
     end
   end
   // what the debugger did since the last start, with the engine stopped before the word at A
-  reg  execd = 1'b0, rewritten = 1'b0, stepped = 1'b0, broke = 1'b0;
+  reg  execd = 1'b0, refused = 1'b0, rewritten = 1'b0, stepped = 1'b0, broke = 1'b0, halt_ex = 1'b0;
   wire at_a = chip.u_eng0.dbg_h && fpc == A;
   always @(posedge clk) begin
-    if (!live || s0 || start) begin execd <= 1'b0; rewritten <= 1'b0; broke <= 1'b0; end
+    if (!live || s0 || start) begin execd <= 1'b0; refused <= 1'b0; rewritten <= 1'b0; broke <= 1'b0; end
     else begin
       if (at_a && chip.u_eng0.ex && pf[B] != V) execd <= 1'b1;    // ran a word that isn't A's
+      if (at_a && chip.exec_no[0] && pf[B] != V) refused <= 1'b1;  // refused one
       if (at_a && wr_now && chip.u_col1.u_pm.u_sram.A_DIN[B] != V) rewritten <= 1'b1;  // changed A's word
       if (at_a && chip.u_eng0.brk_hit) broke <= 1'b1;             // a breakpoint on A stopped it
     end
+    if (!live || start) halt_ex <= 1'b0;
+    else if (chip.u_eng0.halt_r && chip.u_eng0.ex) halt_ex <= 1'b1;   // a DBG_EXEC after the program's own HALT
     if (!live || s0) stepped <= 1'b0;
     else if (start) stepped <= chip.u_eng0.go && chip.dbg_halt[0] && fpc == A;  // DBG_STEP ran A's word
   end
@@ -211,6 +229,12 @@ module fetch_formal (
 `endif
 `ifdef REACH_EXEC
       assert (!(start && execd && fpc == A));               // DBG_EXEC, a resume, then A's refetched word
+`endif
+`ifdef REACH_REFUSED
+      assert (!(start && refused && fpc == A));             // the same after a DBG_EXEC the engine refused
+`endif
+`ifdef REACH_RERUN
+      assert (!(start && halt_ex && fpc == A));             // HALT, DBG_EXEC, RUN 0 -> 1, then the word at 0
 `endif
 `ifdef REACH_REWRITE
       assert (!(start && rewritten && fpc == A));           // the host's new word at A runs after the resume

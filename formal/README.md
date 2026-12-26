@@ -157,12 +157,14 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   step timing and the branches stay free, so each trace is still one of `prove`'s chip:
   - `reach_exec`: stopped before the word at A, the engine runs a DBG_EXEC word that differs from it,
     then DBG_HALT clears and the refetched word at A starts;
+  - `reach_refused`: the same with a word the engine refuses;
+  - `reach_rerun`: after the program's own HALT and a DBG_EXEC, RUN 0 → 1 starts the word at 0;
   - `reach_rewrite`: the host changes the word at A while the engine is stopped before it, and the new
     word starts after the resume;
   - `reach_step`: halted before its first instruction, DBG_STEP runs that one and stops again;
   - `reach_break`: a breakpoint on A stops the engine, and the resume starts A.
-- **Not shown by any task:** DBG_EXEC on an engine stopped by HALT, a DBG_EXEC the engine refuses, and
-  RUN 0 → 1 after a DBG_EXEC. Nothing about engine 1's fetch is proven.
+
+  Every task here follows engine 0. Engine 1's fetch isn't proven.
 - **Planted bugs.** With the helper invariants left out (`NO_HELPERS`), so that only F1–F3 count,
   each of these four fails the property named:
   - the prefetch register loading a clk early (F2);
@@ -171,8 +173,7 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   - a fetch on the other phase (F1);
   - RUN starting at address 1 (F3).
 
-  With `GUIDED` and a script but no `REACH`, F1–F3 are checked along the debugger's trace. They hold,
-  and each of these two fails there:
+  Two more, in the resume, fail the property named at the start that `reach_exec`'s trace ends on:
   - a resume that keeps the prefetch and doesn't fetch again, so DBG_EXEC's word runs (F2);
   - a resume that fetches the next word instead (F3).
 
@@ -301,7 +302,7 @@ sby -f fetch.sby               # about a minute
 sby -f bus.sby                 # under a minute
 sby -f host_fifo.sby           # no counterexample in 50 min of PDR; the proof doesn't converge (stop it)
 sby -f fuzz_budget.sby        # under a minute; needs no slang (YoWASP's yowasp-sby runs it too)
-sby -f letgo_halt.sby         # seconds (from letgo_halt/); needs no slang either
+sby -f letgo_halt.sby         # seconds (from letgo_halt/); only cover_dbg needs slang
 ./check.sh                     # every proof and reach task (host_fifo's reach tasks only)
 ```
 
