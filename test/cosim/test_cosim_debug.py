@@ -19,7 +19,7 @@ from emu.cosim import Replay, replay
 from emu.desc import Description
 from emu.image import BusCfg, Image
 from emu.isa import (F_IRQ, INF, AluOp, BrCond, BusKind, CondKind, CrcOp, FzOp, Instr, Op, Owner, RawOp, Role, cond_operand,
-                     encode, reserved, xfer_operand)
+                     encode, xfer_operand)
 from emu.model.system import DebugOp, EngineSpec
 
 HALT, STEP, BREAK, EXEC, LOAD, CHECK = DebugOp.HALT, DebugOp.STEP, DebugOp.BREAK, DebugOp.EXEC, DebugOp.LOAD, DebugOp.CHECK
@@ -190,7 +190,6 @@ async def test_halt_in_a_stall(dut):
     img = inside_img("pop")
     s = Script(img)
     t = s.add(HALT, 1)
-    rep = None
     word_at = s.free + 340
     s.free += 400
     s.add(HALT, 0)
@@ -308,6 +307,25 @@ async def test_break_moved(dut, eng):
     await cosim(dut, rep, rep.trace.engines[0].role)
 
 
+@cocotb.test(skip=SKIP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_break_high(dut, eng):
+    """A breakpoint past pc 255 stops the engine there, not at the pc with the same low byte."""
+    d = desc("high")
+    d.line("l", owner="a", idle=1)
+    for _ in range(300):
+        d.alu("add", "r1", "r1", 1)
+    d.halt()
+    img = compile_desc(d)
+    s = Script(img, (BREAK, 260, eng))
+    s.free += 500
+    s.add(HALT, 0)
+    rep = play(img, eng, s)
+    et = mine(rep, eng)
+    assert [pc for _, pc in et.stops] == [259] and et.halted, et.stops
+    await cosim(dut, rep, rep.trace.engines[0].role)
+
+
 # ---------------------------------------------------------------- DBG_STEP
 def every_img():
     """One of each instruction, but FZ, for the engine that plays b."""
@@ -386,20 +404,24 @@ async def test_step_session(dut, eng):
 
 @cocotb.test(skip=SKIP)
 async def test_step_both(dut):
-    """One DBG_STEP write steps both engines, or the one it names."""
-    img = loop_img(8)
+    """One DBG_STEP write steps both engines, or the one it names; one that runs is refused without the other."""
+    img = loop_img()
     s = Script(img, (HALT, 3))
     for v in (3, 3, 1, 2, 3, 2):
         s.add(STEP, v)
+    s.add(HALT, 2)
+    s.add(CHECK, None)
+    s.add(STEP, 3)       # engine 0 runs: host_err, and engine 1 steps all the same
+    s.add(CHECK, None)
     rep = play(img, 1, s)
-    assert [len(et.starts) for et in rep.trace.engines] == [4, 5]
+    assert len(rep.trace.engines[1].starts) == 6 and rep.trace.engines[0].halted and rep.trace.errs_read == [False, True]
     await cosim(dut, rep, B)
 
 
 # ---------------------------------------------------------------- DBG_EXEC
 def exec_words(eng):
     """Every kind of instruction DBG_EXEC runs, on the lines of `every_img`."""
-    return [word(Op.LI, rd=1, ra=0, sub=0, operand=0x55), add(1, 3), word(Op.NOP), word(Op.PUSH, ra=1),
+    return [word(Op.LI, rd=1, ra=0, sub=0, operand=0x55), add(1, 3), word(Op.NOP), *[word(Op.PUSH, ra=1)] * 8,   # the last finds RX full
             word(Op.POP, rd=2), word(Op.MARK, operand=5), word(Op.MARK, operand=6, flags=F_IRQ),
             raw(RawOp.SET, 0, operand=0), raw(RawOp.GET, 0, rd=3), raw(RawOp.REL, 0), raw(RawOp.GET, 0, rd=4),
             raw(RawOp.SET, 1, operand=0), raw(RawOp.EVT, rd=5, operand=0x3F),
@@ -543,8 +565,8 @@ async def test_letgo(dut, case, eng):
 
 
 # ---------------------------------------------------------------- the bus detector
-def bus_img(confirm):
-    """a makes an I2C START 360 ticks in; b loops, then reads the event register. The bus goes in after
+def bus_img(confirm, kind=BusKind.I2C):
+    """a makes a START 360 ticks in (SDA falls, or CS on SELECT); b loops, then reads the event register. The bus goes in after
     the compiler, which wants a START to be a step."""
     d = desc("bus")
     scl = d.line("scl", "od", owner="a", idle=1)
@@ -562,27 +584,100 @@ def bus_img(confirm):
         d.raw_delay(100)
         d.raw_evt("r2", 0)
     d.halt()
-    return replace(compile_desc(d, check_timing=False), bus=BusCfg(BusKind.I2C, sda.index, scl.index, confirm))
+    return replace(compile_desc(d, check_timing=False), bus=BusCfg(kind, sda.index, scl.index, confirm))
 
 
 @cocotb.test(skip=SKIP)
-@cocotb.parametrize(case=["pending", "missed"], eng=ENGINES)
+@cocotb.parametrize(case=["pending", "select", "missed"], eng=ENGINES)
 async def test_detector(dut, case, eng):
     """The START/STOP detector freezes with the engine (isa §4.0). `pending`: the stop comes in a START's
-    confirm window, whose count goes on after the resume. `missed`: the START's edge comes during the
+    confirm window, whose count goes on after the resume; `select`: on that bus. `missed`: the START's edge comes during the
     stop, and is never seen."""
-    img = bus_img(confirm=120)
+    img = bus_img(120, BusKind.SELECT if case == "select" else BusKind.I2C)
     s = Script(img)
-    s.add(HALT, 1 << eng, gap=130 if case == "pending" else 40)
+    s.add(HALT, 1 << eng, gap=40 if case == "missed" else 130)
     s.add(HALT, 0)
     rep = play(img, eng, s, role=B)
     et = mine(rep, eng)
     fall, (a, b) = rep.trace.wire_edges[1][0], et.frozen[0]
-    if case == "pending":
+    if case != "missed":
         assert fall + 3 < a < fall + 120 and [k for _, k in et.bus_events] == ["START"], (fall, et.frozen)
         assert et.cycle_tick[et.bus_events[0][0]] > b
     else:
         assert a < fall < b and not et.bus_events, (fall, et.frozen, et.bus_events)
+    await cosim(dut, rep, rep.trace.engines[0].role)
+
+
+@cocotb.test(skip=SKIP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_anchor(dut, eng):
+    """A stop between a START's confirmation and the COND START that takes it: the anchor is where it was in
+    the engine's time (isa §4.0, §4.7), so `tb` and MEAS are too."""
+    d = desc("anchor")
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=8)
+    p = d.profile("P", nom=40, min=0, max=INF)
+    with d.only("b"):
+        d.raw_delay(1200)
+    d.cond("start", owner="a", prof=p, meas="r1")
+    d.hold(cs, 0, owner="a", prof=p)
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    s = Script(img)
+    s.add(HALT, 1 << eng)
+    s.add(HALT, 0, gap=900)
+    rep, free = play(img, eng, s, role=B), mine(play(img, eng, Script(img), role=B), eng)
+    et = mine(rep, eng)
+    assert et.stops and et.cycle_tick[et.bus_events[0][0]] < et.frozen[0][0] and et.regs == free.regs and et.regs[1], (et.frozen, et.bus_events)
+    await cosim(dut, rep, rep.trace.engines[0].role)
+
+
+@cocotb.test(skip=SKIP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_timeout_kept(dut, eng):
+    """A stop between a COND that timed out and its BR TO: the timeout flag stays, and the branch is taken."""
+    d = desc("to")
+    x = d.line("x", owner="a", idle=1)
+    with d.only("a"):
+        d.raw_delay(900)
+    d.cond("fall", x, owner="a", prof=d.profile("P", nom=20, min=0, max=20))
+    with d.only("b"):
+        d.br("t", cond="to")
+        d.li("r1", 1)
+        d.label("t")
+    d.li("r2", 1)
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    at = next(pc for pc, ins in enumerate(img.instrs()) if ins.op == Op.BR)
+    s = Script(img, (BREAK, at, eng))
+    s.add(HALT, 0)
+    rep = play(img, eng, s, role=B)
+    et = mine(rep, eng)
+    assert "TIMEOUT" in kinds(et) and len(et.stops) == 1 and et.halted and et.regs[1:3] == [0, 1], (et.stops, et.regs)
+    await cosim(dut, rep, rep.trace.engines[0].role)
+
+
+@cocotb.test(skip=SKIP)
+@cocotb.parametrize(eng=ENGINES)
+async def test_window_kept(dut, eng):
+    """A stop between a followed HOLD and the CHK'd XFER after it: the window added up since the anchor stays
+    (isa §4.1), so an edge inside it, early in the engine's time by the stop's length, is no violation."""
+    d = desc("window")
+    x = d.line("x", owner="a", idle=1)
+    d.cond("fall", x, owner="a", prof=d.profile("F", nom=200, min=0, max=INF))
+    p = d.profile("H", nom=900, min=300, max=1500)
+    d.hold(x, 0, owner="a", prof=p)
+    d.xfer(1, d.lane("X", x), owner="a", prof=p, src="ones", dst="r1", check=True)
+    d.halt()
+    img = compile_desc(d, check_timing=False)
+    s = Script(img, (BREAK, 2, eng))
+    s.free += 700
+    s.add(HALT, 0)
+    rep = play(img, eng, s, role=B)
+    et = mine(rep, eng)
+    (a, b), = et.frozen
+    fall, rise = rep.trace.wire_edges[0][:2]
+    assert b < rise and 300 < rise - fall - (b - a) < 900 - 100 and et.regs[1] == 1 and not et.events, (et.frozen, et.events)
     await cosim(dut, rep, rep.trace.engines[0].role)
 
 

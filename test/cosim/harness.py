@@ -66,8 +66,8 @@ DBG_HALT, DBG_STEP, E_BREAK, E_EXEC = 0x08, 0x09, 0x10, 0x20   # architecture §
 
 # From a debugger write's landing to the tick of its model `Debug` (the spec gives neither): BREAK_PC is
 # compared through a flop, so a start sees it a cycle later than DBG_HALT; DBG_EXEC's instruction acts two
-# cycles after the word's last byte. Every debug run checks both, by where the engine stops and by the
-# cycle of the instruction's effect.
+# cycles after the word's last byte. A DBG_EXEC'd register write or drive checks EXEC_LAT. Only a break whose
+# write lands at the start it stops checks BREAK_LAT: test_break_moved, one side on each engine.
 BREAK_LAT, EXEC_LAT = 1, 2
 
 # The gaps (clk) between the RXDATA reads of a polling host, in turn, so its reads meet the
