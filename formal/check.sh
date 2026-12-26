@@ -1,25 +1,6 @@
 #!/usr/bin/env bash
-# Every formal proof and reach task (README.md). Needs sby, yosys with the slang plugin, yices and
-# yosys-abc on PATH (the OSS CAD Suite). Exits non-zero if any task's result isn't the expected one;
-# the logs go to a temporary folder, named at the end.
-set -u
-cd "$(dirname "$0")"
-logs=$(mktemp -d)
-fail=0
-run() {   # folder, sby file, tasks...
-  local dir=$1 file=$2; shift 2
-  ( cd "$dir" && rm -rf ./*_prove* ./*_reach_* && sby -f "$file" "$@" > "$logs/$dir.log" 2>&1 )
-  local rc=$?
-  echo "$dir: $(grep -c 'DONE (PASS\|DONE (FAIL, rc=0)' "$logs/$dir.log") tasks as expected, exit $rc"
-  [ $rc -eq 0 ] || fail=1
-}
-run host_spi host_spi.sby
-run bus bus.sby
-run fetch fetch.sby prove prove_off reach_a reach_abort reach_branch reach_run \
-  reach_exec reach_refused reach_rerun reach_rewrite reach_step reach_break   # reach_host: open (README)
-run host_fifo host_fifo.sby reach_word reach_empty reach_stream reach_tx reach_full
-run fuzz_budget fuzz_budget.sby
-run letgo_halt letgo_halt.sby
-run uart_txn uart_txn.sby
-echo "logs: $logs"
-exit $fail
+# TRIAL (not for merge): the detector bug's trace on today's RTL, then the by-hand drift tasks
+cd "$(dirname "$0")"; logs=$(mktemp -d); export MAKEFLAGS=-j1
+( cd bus && sed 's/bmc_real: read_slang --allow-use-before-declare/& -D NO_HELPERS/' bus.sby > tr.sby && sby -f tr.sby bmc_real > "$logs/bmc_real.log" 2>&1; echo "bmc_real exit $?"; grep -E "DONE|failed assert" "$logs/bmc_real.log" | cut -c1-200; cp tr_bmc_real/engine_0/trace.vcd "$logs/bmc_real.vcd" )
+( cd uart_txn && s=$(date +%s) && MAKEFLAGS=-j4 timeout 2450 sby -f uart_drift.sby > "$logs/drift.log" 2>&1; echo "drift exit $? $(( $(date +%s) - s )) s"
+  grep -E "DONE|ERROR|failed assert|Elapsed clock|asserted in" "$logs/drift.log" | cut -c1-200; grep -E "engine_0: +[0-9]+ \+" "$logs/drift.log" | tail -4 | cut -c1-160 )
