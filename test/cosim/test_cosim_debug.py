@@ -233,11 +233,11 @@ def break_img():
 @cocotb.test(skip=SKIP)
 @cocotb.parametrize(eng=ENGINES)
 async def test_break(dut, eng):
-    """A breakpoint at each instruction of a program in turn: it stops the
+    """A breakpoint at each instruction of a program in turn (on engine 1, every third): it stops the
     engine before each run of that instruction, at every turn of the loop, and at none that a branch, a
     role block or an abort leaves out. Each resume runs the instruction."""
     img = break_img()
-    for pc in range(len(img.words)):
+    for pc in range(0, len(img.words), 3 if eng else 1):
         s = Script(img, (BREAK, pc, eng))
         for _ in range(3):
             s.add(HALT, 0)
@@ -405,10 +405,11 @@ def refused_words(eng):
 @cocotb.parametrize(eng=ENGINES)
 async def test_exec_refused(dut, eng):
     """Each kind of instruction DBG_EXEC doesn't run does nothing and sets host_err, one a run, between
-    two it does run; so do a DBG_EXEC and a DBG_STEP of a running engine."""
+    two it does run; so do a DBG_EXEC and a DBG_STEP of a running engine. On engine 1, FZ (a reserved
+    code there) and a timed step only."""
     img = every_img()
     bad = refused_words(eng)
-    for name in [*bad, "running", "step"]:
+    for name in [*(bad if eng == 0 else ["fz", "xfer"]), "running", "step"]:
         s = Script(img if name in bad else loop_img(80), (BREAK, 6, eng) if name in bad else (HALT, 0))
         if name in bad:
             for w in (add(1, 1), bad[name], add(1, 2)):

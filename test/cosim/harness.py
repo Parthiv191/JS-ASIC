@@ -190,7 +190,7 @@ def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
             fail(f"EVT {g:#04x}, the model {w:#04x},", t)
 
 
-def _check_build(dut) -> None:
+def _check_build(dut, debug: bool = False) -> None:
     """COSIM_GATES must match the build: a stale COSIM_GATES=1 on RTL would skip the trace. So must
     COSIM_CODEC, on RTL (the netlist has no parameters left)."""
     rtl = hasattr(dut.user_project, "u_eng0")
@@ -200,6 +200,9 @@ def _check_build(dut) -> None:
     if rtl and int(dut.user_project.CODEC.value) != int(CODEC):
         raise RuntimeError(f"COSIM_CODEC={int(CODEC)}, but the RTL has CODEC={int(dut.user_project.CODEC.value)}: "
                            "run make CODEC=0 or 1, which sets both")
+    if debug and rtl and int(dut.user_project.DEBUG.value) != 7:
+        raise RuntimeError(f"the debugger's writes need every debug command, but the RTL has "
+                           f"DEBUG={int(dut.user_project.DEBUG.value)}")
 
 
 def _check_halts(mon: Monitor, rep: Replay, c: int) -> None:
@@ -498,7 +501,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     (its first `tx_kept` words of `rep.tx`, which aren't written again) and IRQ_ID
     (`irq_id_kept`). The harness stops the engines and clears VIOL and IRQ, as a host would.
     One engine on the chip, RTL only."""
-    _check_build(dut)
+    _check_build(dut, bool(rep.debug))
     both = rep.engine1 is not None
     if poll_rx and both:
         raise ValueError("poll_rx: one engine at a time")
