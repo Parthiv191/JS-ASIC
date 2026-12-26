@@ -14,7 +14,7 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
 | Folder | Shipped | Off | Debug commands |
 |---|---|---|---|
 | `fetch/` | `prove`, every reach task | `prove_off` | free: the free host sends them in any order |
-| `bus/` | `prove`, `bmc_real`, every reach task | `prove_off` | free: the detector must be right whatever the debugger does |
+| `bus/` | `prove`, `bmc_real`, every reach task | `prove_off` | free. `prove` lets a debug stop come at any time; `bmc_real` makes the stops with the real commands, for 16 cycles from reset |
 | `letgo_halt/` | `prove_e0`, `prove_e1`, `cover`, `cover_dbg` | `prove_off_e0`, `prove_off_e1` | free: the claim is about a stopped engine |
 | `uart_txn/` | `bmc`, `bmc_e1`, `bmc_pin5`, `reach` | `bmc_off` | none stops an engine, as a halt breaks the frame that U2 and U3 follow. What a running engine must ignore is free: a stray DBG_STEP, DBG_EXEC's word, and a BREAK_PC that is disabled, or enabled past the program (address 256 up) |
 | `host_fifo/` | every task | none | free, and engine 0's pushes and pops are free too, DBG_EXEC's among them |
@@ -23,8 +23,8 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
 | Block | Proves | Status |
 |---|---|---|
 | `host_spi/` | `src/host_spi.v` against a model of the host frame (architecture §4). Each SCK rise the host makes in a frame reaches host_spi as one rise with the host's MOSI bit, so the reference reads the bytes the host sent. Each `wr` carries its byte and address (auto-increment or pair). `rd` pulses where the frame says, and in a read `addr` holds the next byte to fetch from its `rd` through the byte (project.v decodes it 4 clk after `rd`). `sent` pulses after each read byte's last bit, with its `sent_addr`. `tx_valid` and `tx_addr` name the byte shifting out. MISO, on every cycle of a frame, is 0 through CMD, ADDR and the dummy byte, then carries each read byte's bits. `frame_end` follows CS | proven (12-02) |
-| `fetch/` | Engine 0's fetch (isa §4.0) on the whole chip: column 1, its port shared with the host (`mem_port` in project.v), and the prefetch register. **F1:** engine 0 reads column 1 only on its own cycles (`ph` = 0). **F2:** every instruction starts with the word column 1 holds at its pc. **F3:** no instruction is skipped or repeated: each start's pc is 0 after RUN, `abort_pc` after an abort, or else the successor the last instruction presented, and a word is fetched between any two starts. This holds for every step timing and branch outcome, and with the host reading column 1 while the engine runs | proven (12-02) |
-| `bus/` | Engine 0's bus detector (isa §4.7) against a reference written from §4.7's table, for I2C, SELECT and SE0 in every role. **B1:** the START and STOP flags are set in exactly the cycles the reference confirms. A candidate is an edge of `bus_a`, on I2C only while `bus_b` read 1 now and a cycle ago. It is confirmed when its window holds for the next `bus_confirm` cycles (I2C: `bus_b` stays 1; SELECT: `bus_a` keeps its level; SE0: both lines stay 0). A new edge replaces it, except in its confirm cycle. The master line's owner doesn't detect; SE0, whose candidate is the first cycle with both lines 0, has none. With CODEC = 0 `bus_kind` 3 sets nothing. A debug stop freezes the detector (isa §4.0): a pending candidate keeps its count through it, and an edge during it isn't seen. HALT, ILLEGAL and RUN 0 end it. **B2:** each anchor is the confirmed candidate's cycle less EDGE_LAT, as an age that clamps at 2^22 | proven (12-02) |
+| `fetch/` | Engine 0's fetch (isa §4.0) on the whole chip: column 1, its port shared with the host (`mem_port` in project.v), and the prefetch register. **F1:** engine 0 reads column 1 only on its own cycles (`ph` = 0). **F2:** every instruction starts with the word column 1 holds at its pc. **F3:** no instruction is skipped or repeated: each start's pc is 0 after RUN, `abort_pc` after an abort, or else the successor the last instruction presented, and a word is fetched between any two starts. This holds for every step timing and branch outcome, and with the host reading column 1 while the engine runs | proven (12-02; 12-26 for both builds) |
+| `bus/` | Engine 0's bus detector (isa §4.7) against a reference written from §4.7's table, for I2C, SELECT and SE0 in every role. **B1:** the START and STOP flags are set in exactly the cycles the reference confirms. A candidate is an edge of `bus_a`, on I2C only while `bus_b` read 1 now and a cycle ago. It is confirmed when its window holds for the next `bus_confirm` cycles (I2C: `bus_b` stays 1; SELECT: `bus_a` keeps its level; SE0: both lines stay 0). A new edge replaces it, except in its confirm cycle. The master line's owner doesn't detect; SE0, whose candidate is the first cycle with both lines 0, has none. With CODEC = 0 `bus_kind` 3 sets nothing. A debug stop freezes the detector (isa §4.0): a pending candidate keeps its count through it, and an edge during it isn't seen. HALT, ILLEGAL and RUN 0 end it. **B2:** each anchor is the confirmed candidate's cycle less EDGE_LAT, as an age that clamps at 2^22 | proven (12-26, both builds, with the detector's debug-stop fix in `src/engine.v`) |
 | `host_fifo/` | The host port's FIFO paths, TXDATA and RXDATA (architecture §4), on the whole chip: `src/project.v` with `host_spi.v` and `engine.v`. **RXDATA:** RX pops only as a high byte finishes, and the word it pops is the word the host got, low byte and high byte. A read that pops nothing returned 0, and RX had no word for its low byte when that was fetched. RX keeps its order. **TXDATA:** only an accepted high-byte write pushes, and it pushes {that byte, the last low byte written}. A high-byte write while TX is full sets `host_err`. TX keeps its order | #83 fixed the RXDATA race, and #108 the snapshot that outlived its frame (below): on `main` since 12-04, PDR finds no counterexample in 50 minutes (to frame 148) and every reach task fails as it must. The unbounded proof needs helper invariants |
 | `fuzz_budget/` | The fuzz unit's FZ op costs (bus-fuzzer §3, §7.2 #16), from every state the unit can be idle in: `fz.next` gives its rd by cycle 47 of its 48 and is idle by 48; `fz.end` gives its rd by 39 of its 40 and is idle by 41 (cycles counted from the op's start, as `test_fuzz.py`'s `budget_probe` counts them). A hang's save is idle by 18 from the abort, which bus-fuzzer §7.2 #17's legal-path argument rests on. The slowest paths are exact: `fz.next` rd at 32 and idle at 47 (1 cycle to spare), `fz.end` rd at 9 and idle at 24, the hang 18 | proven (12-10), BMC from any idle state |
 | `letgo_halt/` | DBG_HALT and the OD let-go tracker (decisions 12-10, 12-11): engine 0 (and engine 1, without the fuzz unit) alone, every input free. **L1:** a let-go entry (`lg_rq`) never lands in a DBG_HALT-frozen cycle, so the tracker's freeze needs no case for one. Covers reach an entry and a halt with a let-go still held. | Passes (k-induction, seconds); in `check.sh` |
@@ -84,16 +84,17 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
 ### bus
 **What is assumed.**
 - **The pins, the program, RUN, SOFT_RESET and every debug input are free.**
-- **The tables start anywhere and change only while the engine isn't running and no candidate is
-  pending:** the role, LINE[0..7], and the bus's kind, lines and confirm count. Architecture §4 also
-  lets the host write them in a debug stop with a candidate pending; no rule says what that does.
+- **The tables start anywhere.** LINE and the bus's kind, lines and confirm count change on any cycle
+  the engine isn't running, a debug stop with a candidate pending included. The role changes on any
+  cycle, since `project.v` doesn't refuse a ROLE write while the engine runs.
 - **The time base is free.** `bus.sby` cuts four registers and nets out of `engine.v`: `started`,
   `halt_r` (a HALT or ILLEGAL), `dbg_h` (a debug stop) and `start`. The fetch and execute logic then
   drops out, and the detector must be right for any run, halt, debug stop and RUN pattern. The
-  reference reads the four and derives from isa what each means for `now` and the detector. It
+  reference reads the four, and `stop_op` (the decode of a HALT or a reserved code), and derives from isa what each means for `now` and the detector. It
   assumes that `halt_r` and `dbg_h` exclude each other, which formal/fetch proves (H10).
 - **`bmc_real` cuts nothing.** The whole engine runs any program under its real debug commands for 16
-  cycles from reset, against the same reference, and that assumption is asserted.
+  cycles from reset, against the same reference, and that assumption is asserted. The
+  lanes, profiles and `abort_pc` are tied to 0, and the TX FIFO stays empty.
 - **What the detector reads** is each pin through its synchronizer, and the same a cycle earlier
   (`sync_p`, which #83 preloads at RUN, so a level from before RUN makes no edge). Both keep sampling
   in a debug stop, so a level that changed during one makes no edge at the resume.
@@ -110,7 +111,7 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   - a window that fails;
   - a candidate confirmed after a debug stop inside its window;
   - an SE0 confirmed after a window of 2 or more cycles.
-- **Planted bugs.** With the helper invariants left out, so that only B1 and B2 count, PDR finds a
+- **Planted bugs.** With the helper invariants left out, so that only B1 and B2 count, a bounded run from reset finds a
   trace for each of these six within 9 cycles:
   - I2C without the "`bus_b` read 1 a cycle ago" check;
   - a confirm one cycle early;
@@ -181,6 +182,8 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   - `reach_break`: a breakpoint stops a running program before the word at A, and the resume starts it.
 
   Every task here follows engine 0. Engine 1's fetch isn't proven.
+- **What F3 doesn't check.** It takes the successor from the RTL's own `next_pc`, not from isa: with
+  `pc + 1` planted as `pc + 2`, `prove` still passes. The simulations check that value.
 - **Planted bugs.** With the helper invariants left out (`NO_HELPERS`), so that only F1–F3 count,
   each of these four fails the property named:
   - the prefetch register loading a clk early (F2);
@@ -315,7 +318,7 @@ block's folder:
 sby -f host_spi.sby            # every task; exit 0 when each ends as expected (a few minutes)
 sby -f host_spi.sby prove      # one task
 sby -f fetch.sby               # about 7 minutes, but stop reach_host (below)
-sby -f bus.sby                 # under a minute
+sby -f bus.sby                 # about a minute
 sby -f host_fifo.sby           # no counterexample in 50 min of PDR; the proof doesn't converge (stop it)
 sby -f fuzz_budget.sby        # under a minute; needs no slang (YoWASP's yowasp-sby runs it too)
 sby -f letgo_halt.sby         # seconds (from letgo_halt/); only cover_dbg needs slang
@@ -334,3 +337,6 @@ column 1, then its start at A). That one was found in seconds on 12-02; since #9
 host's column 1 reads while an engine runs (they still take the port, and lose), PDR has found
 no trace in 47 minutes (to frame 96). Open: whether the case is still reachable, and if not,
 which case the task should name now.
+
+A cut in `project.v` (CODEC or DEBUG off) also needs fetch's guided tasks taken out of `check.sh`, and the
+engine folders' parameters changed.

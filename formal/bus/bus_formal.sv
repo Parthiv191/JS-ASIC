@@ -4,8 +4,8 @@
 // table, on engine.v alone, built as the chip builds it (CODEC = 1 brings the SE0 detector). -D OFF
 // builds it with CODEC = 0 and DEBUG = 0, where bus_kind 3 must run no detector.
 // - The pins are free, and so are the program (sram_dout), RUN, SOFT_RESET and every debug input.
-// - The tables start anywhere and change only while the engine isn't running and no candidate is
-//   pending: the role, LINE[0..7] and the bus's kind, lines and confirm count.
+// - The tables start anywhere. LINE[0..7] and the bus's kind, lines and confirm count change on any
+//   cycle the engine isn't running; the role on any cycle, as project.v takes a ROLE write at any time.
 // - The time base is what the engine is doing: stopped by RUN, in its first own cycle (s0), running,
 //   ended by a HALT or ILLEGAL (halt_r), or stopped by the debugger (dbg_h: DBG_HALT, a breakpoint or
 //   the end of a DBG_STEP). bus.sby frees `started`, `halt_r`, `dbg_h` and `start`, so the fetch and
@@ -37,7 +37,7 @@ module bus_formal (
   reg init = 1'b1;
   always @(posedge clk) init <= 1'b0;
 
-  // the tables: any start, and any change while the engine isn't running and no candidate is pending
+  // the tables: any start, any change while the engine isn't running, and the role at any time
   reg [1:0]  role;
   reg [63:0] line_cfg;
   reg [15:0] bus_cfg;

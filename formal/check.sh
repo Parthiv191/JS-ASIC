@@ -10,7 +10,7 @@ run() {   # folder, sby file, tasks...
   local dir=$1 file=$2; shift 2
   ( cd "$dir" && rm -rf ./*_prove* ./*_reach_* && sby -f "$file" "$@" > "$logs/$dir.log" 2>&1 )
   local rc=$?
-  echo "$dir: $(grep -c 'DONE (PASS\|DONE (FAIL, rc=0)' "$logs/$dir.log") tasks as expected, exit $rc"
+  echo "$dir: $(grep -c 'DONE (.*, rc=0)' "$logs/$dir.log") tasks as expected, exit $rc"
   [ $rc -eq 0 ] || fail=1
 }
 run host_spi host_spi.sby
