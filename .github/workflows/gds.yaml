@@ -186,7 +186,7 @@ jobs:
           all=$(make -s --eval "modules: ; @echo \$(COCOTB_TEST_MODULES)" modules)
           case "$all" in *,test_inv) ;; *) echo "::error::test_inv is not last in test/Makefile's list ($all)"; exit 1 ;; esac
           make GATES=yes PDK_ROOT=/home/runner/pdk COCOTB_TEST_MODULES="${all%,test_inv},shard,test_inv"
-          python -m cocotb_tools.check_results results.xml
+          python check_results.py results.xml
 
       - name: Upload waveform and test results
         if: always()
@@ -260,7 +260,7 @@ jobs:
           cd test/cosim
           all=$(make -s --eval "modules: ; @echo \$(COCOTB_TEST_MODULES)" modules)
           make GATES=yes PDK_ROOT=/home/runner/pdk GL_NETLIST="$(ls "$GITHUB_WORKSPACE"/tt_submission/*.v)" COCOTB_TEST_MODULES="$all,shard"
-          python -m cocotb_tools.check_results results.xml
+          python ../check_results.py results.xml
 
       - name: Upload results
         if: always()

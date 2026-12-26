@@ -42,7 +42,7 @@ Set up `.venv` with the setup line in the [README](../README.md). Then, from thi
 export PATH=$PWD/../.venv/bin:$PATH
 make -B COCOTB_TEST_MODULES=test,test_inv   # one suite, then the invariant check
 make -B                                     # every suite
-python -m cocotb_tools.check_results results.xml   # make exits 0 even when a test fails
+python check_results.py results.xml         # make exits 0 even when a test fails or none ran
 make -B SIM=verilator EXTRA_ARGS=--timing   # Verilator needs --timing for the models' delays
 ```
 
