@@ -31,10 +31,10 @@ pytestmark = pytest.mark.skipif(EXE is None and not os.environ.get("SIGROK_CLI")
 @functools.cache
 def _decoders_version() -> tuple[int, ...]:
     if EXE is None:
-        return (0,)
+        return (99,)
     out = subprocess.run([EXE, "--version"], capture_output=True, text=True).stdout
     m = re.search(r"libsigrokdecode (\d+)\.(\d+)\.(\d+)", out)
-    return tuple(int(x) for x in m.groups()) if m else (0,)
+    return tuple(int(x) for x in m.groups()) if m else (99,)     # unreadable: run the tests and fail, don't skip
 
 
 def needs_newer(why: str):

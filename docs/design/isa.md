@@ -448,7 +448,7 @@ program sees.
 |---|---|---|---|
 | I2C | `edge(bus_a)` while `bus_b` read 1 now and in the previous cycle | `bus_b` stays 1 | fall = START, rise = STOP |
 | SELECT | `edge(bus_a)` | `bus_a` keeps its new level | fall = START (CS active), rise = STOP |
-| SE0 | `bus_a` and `bus_b` both 0 (first cycle) | both stay 0 (default 33 = 1 bit) | STOP (end of packet), once per SE0: one that outlasts its cleared flag doesn't STOP again |
+| SE0 | `bus_a` and `bus_b` both 0 (first cycle) | both stay 0 (the default, 33, is 1 bit at 50 MHz; at 40 MHz a low-speed bit is 27 cycles) | STOP (end of packet), once per SE0: one that outlasts its cleared flag doesn't STOP again |
 
   - On confirmation (the end of cycle `c + bus_confirm`): set the flag, and its own anchor
     (`start_e` or `stop_e`) `:= c − EDGE_LAT`. The flag is visible from the next cycle.

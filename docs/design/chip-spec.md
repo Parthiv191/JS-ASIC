@@ -36,7 +36,7 @@ Roles: P0 = party 0 (e.g. the controller), P1 = party 1 (e.g. the target), MON =
 | Mode | What happens |
 |---|---|
 | Hosted | a host (the TT demo board's RP2350, or a PC through the Basys 3 bridge) loads programs, sets roles and moves data |
-| Standalone (Plus, not built) | at power-up it would boot from an external SPI flash (with a CRC check), runs, and reports on a UART text pin (`architecture.md` §6–7) |
+| Standalone (Plus, not built) | at power-up it would boot from an external SPI flash (with a CRC check), run, and report on a UART text pin (`architecture.md` §6–7) |
 | Test | TESTMODE strap and the debug registers for bring-up (`architecture.md` §2, §5) |
 
 One protocol runs at a time.
@@ -46,7 +46,7 @@ One protocol runs at a time.
 | Tier | Contents | Rule |
 |---|---|---|
 | **Core (never cut)** | 2 engines + the ISA core; UART; SPI with CS (SELECT bus); I2C (START/STOP, let-go, readback, owner-side stretching, lead blocks, `BR ROLE`); MEASURE L1; capture log; host SPI; DBG_HALT + readback, SCRATCH, TESTMODE, LOOPBACK, GPIO override; verification (model co-sim, GL test, formal on small blocks) | must pass on the FPGA before Plus RTL starts. The fuzz unit's RTL (Novel) may start before (12-02) |
-| **Novel** | on-chip fuzz unit | **On the chip.** The Dec 15 gate passed: Core on the FPGA, and learning beating the baseline in the model. With its Verilog parameter at 0 the host-driven fuzzer runs the same algorithm |
+| **Novel** | on-chip fuzz unit | **On the chip.** The Dec 15 gate passed: Core on the FPGA, and learning beating the baseline in the model. With its Verilog parameter at 0, FZ ops only take their cycles, and the host would have to run the algorithm; that software isn't written |
 | **Plus** | CRC unit; the CODEC lane (isa §4.10) and the SE0 bus kind; DBG_STEP, DBG_EXEC, BREAK_PC; standalone boot + REPORT; MEASURE L2 (`PROF`, autobaud) | **On the chip:** the CRC units (#214), the CODEC lane, SE0, DBG_STEP, DBG_EXEC and BREAK_PC (#232). Not built: `PROF` (MEASURE L2), standalone boot and REPORT |
 | **Stretch** | low-speed USB on the CODEC lane (a line encoder/decoder) and the SE0 bus kind (USB's end-of-packet: both lines low; isa §4.7, §4.10): a sniffer first, then a device answering | the lane is on the chip (#232). The library's `usb_ls` sends and follows data packets; a device that answers isn't built |
 | **Later (no v1 hardware)** | clock divider (signals > 1.6 ms per profile), SWITCHED push-pull (PP) lines (full-speed SWD, USB device), WAIT_ANY/CHOICE, ARB, a 3-line TAP lane | reserved in the encoding |

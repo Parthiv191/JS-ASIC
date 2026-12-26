@@ -248,7 +248,7 @@ removes them because nothing loads them. All are valid in the clk cycle of their
 
 ## 6. Standalone mode (Plus)
 
-**Not built.** The chip ignores `BOOT` and flash MISO, and holds the flash pins and REPORT at their idle levels.
+**Not built.** Outside the pad test, the chip ignores `BOOT` and flash MISO, and holds the flash pins and REPORT at their idle levels.
 This section is the design, should it be built.
 
 1. **Strap.** If `BOOT` (ui_in[4]) is high when reset releases, the boot controller drives the

@@ -311,6 +311,6 @@ cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages dire
   `$setuphold`, which Icarus 12 doesn't drive (even with `-gspecify`). CI uses TT's Icarus 13.
   To run gate level on Icarus 12, point `PDK_ROOT` at a copy whose `sg13cmos5l_stdcell.v` has its
   `wire delayed_…;` lines removed and `delayed_` deleted everywhere else.
-- Check the result with `python -m cocotb_tools.check_results results.xml` (`make` exits 0 even
-  when tests fail). devOps wires both runs into CI: RTL next to `test/`, and gate level after
+- Check the result with `python ../check_results.py results.xml` (`make` passes a run where no
+  test ran). devOps wires both runs into CI: RTL next to `test/`, and gate level after
   `gl_test` copies the netlist.
