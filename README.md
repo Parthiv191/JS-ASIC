@@ -17,52 +17,78 @@ Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
 | One description runs in every role (controller, target, monitor) | [isa.md](docs/design/isa.md), [toolchain/emu/protocols/](toolchain/emu/protocols) | toolchain tests (below) |
 | The RTL matches the model on every pin, every cycle, both engines | [test/cosim/README.md](test/cosim/README.md) | co-sim (below) |
 | The tests would catch a planted bug | [verification.md](docs/design/verification.md) (RTL and model mutation rounds) | mutation testing (below) |
-| Small blocks proved (host SPI, fetch, bus detector, host FIFOs, fuzz budgets, let-go under DBG_HALT) | [formal/README.md](formal/README.md) | `formal/check.sh` (SymbiYosys, OSS CAD Suite) |
+| Small blocks proved (host SPI, fetch, bus detector, host FIFOs, fuzz budgets, let-go under DBG_HALT), and a whole UART transaction | [formal/README.md](formal/README.md) | `formal/check.sh` (SymbiYosys, OSS CAD Suite) |
 | It runs on an FPGA against a real microcontroller, 100 times in a row | [verification.md](docs/design/verification.md) §4, [demo.md](docs/demo.md) | `host/bringup.py` on a Basys 3 ([fpga/README.md](fpga/README.md)) |
-| The library's wire decodes in a tool we didn't write (sigrok: 27 of 29 protocols) | `toolchain/tests/test_sigrok.py` | toolchain tests, with `sigrok-cli` installed |
-| The fuzzer's feedback helps on devices it wasn't tuned on, but it doesn't beat blind random in general | [bus-fuzzer.md](docs/design/bus-fuzzer.md) §8, test fixed before the run | `cd toolchain && python -m emu.fuzz.evaluate emu/fuzz/heldout/devices.json --csv runs.csv` |
-| Hardens at 8x4 for 40 MHz, precheck and gate-level clean | the `gds` workflow on every `main` commit | GitHub Actions |
+| The library's wire decodes in a tool we didn't write (sigrok: 28 of 30 protocols) | `toolchain/tests/test_sigrok.py` | toolchain tests, with a `sigrok-cli` nightly (0.8.0-git, from [sigrok.org](https://sigrok.org/wiki/Downloads); set `SIGROK_CLI` to it). Without `sigrok-cli` they skip, and Ubuntu 24.04's 0.7.2 is too old to check nine of the protocols |
+| The fuzzer's feedback helps on devices it wasn't tuned on, but it doesn't beat blind random in general | [bus-fuzzer.md](docs/design/bus-fuzzer.md) §8, test fixed before the run | `(cd toolchain && ../.venv/bin/python -m emu.fuzz.evaluate emu/fuzz/heldout/devices.json --csv runs.csv)` |
+| Hardens at 8x4 for 40 MHz, precheck and gate-level clean | the `gds` workflow on every `main` commit, and the [layout in 3D](https://parthiv191.github.io/JS-ASIC/) | GitHub Actions |
 
-Setup: Python 3.11 or newer and Icarus Verilog, then
-`python3 -m venv .venv && .venv/bin/pip install -e "./toolchain[dev]" -r test/requirements.txt`.
+## Run it
+
+You need git, make, Icarus Verilog and Python 3.11, 3.12 or 3.13. cocotb 2.0.1 doesn't install on 3.14.
+On Ubuntu: `sudo apt install git make iverilog python3-venv` (on an ARM machine, `g++ python3-dev` too).
+On macOS: `brew install icarus-verilog python@3.13`, and use `python3.13` in the setup line.
 
 ```sh
-# Compiler, model and analyses
-cd toolchain && PYTHONPATH=. ../.venv/bin/python -m pytest -q
-# RTL unit tests (make exits 0 even when a test fails, so check the results)
-cd test && PATH=$PWD/../.venv/bin:$PATH make && ../.venv/bin/python -m cocotb_tools.check_results results.xml
-# Co-sim, model against RTL, cycle by cycle (one test: COCOTB_TEST_FILTER='test_cosim.test_uart_protocol\b')
-cd test/cosim && PATH=$PWD/../../.venv/bin:$PATH make WAVES=0
-# RTL mutation testing: a sample of 50 planted bugs in the engine
-cd toolchain && PYTHONPATH="tests:." ../.venv/bin/python -m emu.mutate_rtl src/engine.v --sample 50 --workers 4
+git clone https://github.com/Parthiv191/JS-ASIC && cd JS-ASIC
+python3 -m venv .venv && .venv/bin/pip install -e "./toolchain[dev]" -r test/requirements.txt
+```
+
+**First look (a few seconds).** One UART description runs on the model as sender, receiver and monitor:
+
+```sh
+.venv/bin/python - <<'EOF'
+from emu.protocols import get, run_roles
+uart = get("uart").build(bit_cycles=347)    # 115200 baud at 40 MHz
+tx, rx, mon = run_roles(uart, (0, 1, 2), {"tx": [0x4A, 0x53]}).engines
+print("rx", [hex(w) for w in rx.rx], "monitor", [hex(w) for w in mon.rx], "violations", rx.events + mon.events)
+EOF
+```
+
+It prints `rx ['0x4a', '0x53'] monitor ['0x4a', '0x53'] violations []`.
+
+**Your own protocol.** [Write a protocol](docs/writing-a-protocol.md) takes one that isn't in the library, from the wire to the RTL.
+
+**The checks.** Run each line from the repo root. The times are from GitHub's runners.
+
+```sh
+# Compiler, model and analyses (about 20 min; one file: add tests/test_spi.py)
+(cd toolchain && ../.venv/bin/python -m pytest)
+# RTL unit tests (about an hour; one suite: add COCOTB_TEST_MODULES=test,test_inv)
+# make exits 0 even when a test fails, so the second command checks the results
+(cd test && PATH=$PWD/../.venv/bin:$PATH make && ../.venv/bin/python -m cocotb_tools.check_results results.xml)
+# Co-sim, model against RTL, cycle by cycle (about 50 min; one test: add COCOTB_TEST_FILTER=test_cosim.test_uart_protocol)
+(cd test/cosim && PATH=$PWD/../../.venv/bin:$PATH make WAVES=0 && ../../.venv/bin/python -m cocotb_tools.check_results results.xml)
+# RTL mutation testing: a sample of 50 planted bugs in the engine (4 workers need about 16 GB of memory; use fewer on a smaller machine)
+(cd toolchain && PATH=$PWD/../.venv/bin:$PATH PYTHONPATH="tests:." ../.venv/bin/python -m emu.mutate_rtl src/engine.v --sample 50 --workers 4)
 ```
 
 On Windows, the `PYTHONPATH` separator is `;`.
 
-## Status (2026-12-23)
+## Status (2026-12-26)
 
 - **Milestones:** M1, the first end-to-end chip, met 12-05 (`m1-first-chip`). M2, Core on the
   FPGA, met 12-15 (`m2-core`), and the Dec 15 gate passed: the learning fuzz unit is in the
   submitted build. Improvement rounds are running; we submit by Jan 17
   ([chip-spec §4](docs/design/chip-spec.md), [plan](docs/plan.md)).
 - **On the chip:** both engines, with timed steps, FIFOs, clocked lanes (CPOL/CPHA, duplex, clock
-  stretching), the I2C and chip-select bus detector, and gated lines. Also a CRC unit in each engine, the capture log,
-  DBG_HALT with readback, LOOPBACK, TESTMODE and GPIO override, and the on-chip learning fuzz unit.
-  CI hardens every `main` commit at 8x4 for 40 MHz (59.8% utilisation, 0 slew, cap or antenna
-  violations) and passes precheck, gate level and gate-level co-sim. Built and tested but switched
-  off until they pass a layout: the CODEC lanes for low-speed USB (NRZI, bit stuffing) and three debug commands
-  (BREAK_PC, DBG_STEP, DBG_EXEC).
-- **Toolchain:** the compiler and reference model at ISA v1, and a library of 29 protocols, each in
+  stretching), the I2C and chip-select bus detector, and gated lines. Also the CODEC lanes for low-speed USB (NRZI,
+  bit stuffing), a CRC unit in each engine, the capture log, DBG_HALT with readback, a breakpoint, single step and
+  run-one-instruction, LOOPBACK, TESTMODE and GPIO override, and the on-chip learning fuzz unit.
+  CI hardens every `main` commit at 8x4 for 40 MHz (61.7% utilisation, +1.46 ns setup at the slow corner, 0 slew,
+  cap or antenna violations) and passes precheck, gate level and gate-level co-sim.
+- **Toolchain:** the compiler and reference model at ISA v1, and a library of 30 protocols, each in
   every role from one description: UART, SPI, I2C, PS/2, 1-Wire, DMX512, LIN, JTAG, MDIO, WS2812,
   HD44780, Wiegand, NEC, RC-5 and Sony SIRC infrared, SWD, Microwire, DALI, I2S, HDMI-CEC, J1850 VPW,
-  S/PDIF, MIDI, SPI NOR flash, quadrature, servo PWM, S.BUS, SENT and EM4100.
+  S/PDIF, MIDI, SPI NOR flash, quadrature, servo PWM, S.BUS, SENT, EM4100
+  and low-speed USB data packets (a host sends, the others follow).
 - **Verification:** co-sim against the model on every pin, every cycle, with both engines; random
   programs and a rule cross-check; formal proofs (host SPI, fetch, bus detector, host FIFOs,
   and a whole UART transaction for every byte);
   mutation testing; oracles written apart from the repo. 100 bugs caught so far
   ([verification.md](docs/design/verification.md) §5).
-- **FPGA (Basys 3):** bring-up layers 2–6, LOOPBACK on every library protocol both ways (100 in a
-  row), 1,000 random programs and 200 fuzz programs, all against the model. Against an Arduino
+- **FPGA (Basys 3):** bring-up layers 2–6; LOOPBACK both ways on UART, SPI and I2C (100 in a
+  row) and on 8 more library protocols; 1,000 random programs and 200 fuzz programs, all against the model. Against an Arduino
   Mega: UART both ways, SPI as controller and target, the monitor on UART and SPI, pulse widths
   to the clock, 100 in a row each. A whole fuzz campaign runs on the chip with no host in the loop
   (~24,500 iterations a second) and matches the model cell for cell.
@@ -78,7 +104,10 @@ On Windows, the `PYTHONPATH` separator is `;`.
 | `src/` | Verilog (`project.v` top level, `host_spi.v`, `prog_mem.v` SRAM wrapper), LibreLane config, custom PDN script |
 | `test/` | cocotb tests, RTL and gate-level ([test/README.md](test/README.md)) |
 | `flow/` | blackbox of the SRAM macro for the lint step |
-| `toolchain/` | Python ISA, compiler and reference model ([toolchain/README.md](toolchain/README.md)) |
+| `toolchain/` | Python ISA, compiler, reference model and protocol library ([toolchain/README.md](toolchain/README.md)) |
+| `host/`, `fpga/` | the PC software that drives the chip, and the Basys 3 build it runs on ([fpga/README.md](fpga/README.md)) |
+| `formal/` | SymbiYosys proofs ([formal/README.md](formal/README.md)) |
+| `docs/writing-a-protocol.md` | how to write, compile and run a new protocol |
 | `docs/design/` | the design docs: chip spec, architecture, the ISA v1 contract, the bus fuzzer, the decision log ([index](docs/design/README.md)) |
 | `docs/plan.md`, `docs/challenge.md` | the schedule; what the challenge requires and where we meet it |
 | `docs/superpowers/plans/` | the first task plan, superseded by `docs/plan.md`; its task designs are still referenced |
@@ -88,7 +117,7 @@ On Windows, the `PYTHONPATH` separator is `;`.
 The GitHub actions build the ASIC files with
 [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/), run the
 precheck and the gate-level tests, and publish the
-[results page](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part).
+[layout viewer](https://parthiv191.github.io/JS-ASIC/).
 
 - [FAQ](https://tinytapeout.com/faq/)
 - [Digital design lessons](https://tinytapeout.com/digital_design/)

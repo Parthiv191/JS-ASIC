@@ -14,8 +14,8 @@ program runs in any role: controller, target or monitor. That is **role switchin
   bus, or one side and a monitor.
 - **An on-chip learning bus fuzzer** mutates what the chip sends and keeps the inputs that make a
   device respond in new ways. It runs whole campaigns at bus speed with no host in the loop.
-- **29 protocols** are in the library today, from UART, SPI and I2C to SWD, HDMI-CEC, S/PDIF,
-  SENT and infrared remotes. None of them has protocol logic on the chip.
+- **30 protocols** are in the library today, from UART, SPI and I2C to SWD, HDMI-CEC, S/PDIF,
+  SENT, infrared remotes and low-speed USB packets. None of them has protocol logic on the chip.
 
 Scope and limits: `design/chip-spec.md`.
 
@@ -26,9 +26,9 @@ The brief puts flexibility first: can the chip run protocols it wasn't designed 
 | The brief asks | Our answer | Detail |
 |---|---|---|
 | Reprogrammable after fabrication | programs and tables load over host SPI; nothing protocol-specific is in silicon | `design/architecture.md` §4 |
-| General purpose | a cycle-level timing ISA with no protocol logic. The only helpers are generic: a START/STOP and chip-select detector, and a CRC unit | `design/isa.md` |
+| General purpose | a cycle-level timing ISA with no protocol logic. The only helpers are generic: a START/STOP and chip-select detector, a CRC unit, and a line coder (NRZI, bit stuffing) | `design/isa.md` |
 | UART, SPI, I2C | all three in every role from one description each, on the FPGA in both directions under LOOPBACK | §9 |
-| Protocols it wasn't designed for | 26 more in the library, each in every role: from PS/2, 1-Wire, JTAG and LIN to SWD, DALI, HDMI-CEC, J1850, I2S and S/PDIF. 27 of the 29 are decoded by sigrok, which we didn't write; the first 11, and two since, are also checked against senders and decoders by agents that never saw our code. A blind trial on fixed hardware is next (`blind-trial.md`) | §4, §6 |
+| Protocols it wasn't designed for | 27 more in the library, each in every role: from PS/2, 1-Wire, JTAG and LIN to SWD, DALI, HDMI-CEC, J1850, I2S, S/PDIF and low-speed USB packets. 28 of the 30 are decoded by sigrok, which we didn't write; the first 11, and two since, are also checked against senders and decoders by agents that never saw our code. A blind trial on fixed hardware is next (`blind-trial.md`) | §4, §6 |
 | Novelty | role switching; an on-chip learning fuzzer; compiler-checked timing rules | §4, §5 |
 | Verification | the model and the RTL are two independent readings of one spec, compared every pin, every cycle; twelve layers in all; 100 defects found and fixed before silicon | §6 |
 
@@ -138,7 +138,7 @@ disagree, the spec is fixed or one side is, and the ruling goes in `design/decis
 |---|---|---|
 | Model and cross-role tests | every protocol's roles talk to each other at ±2% clock drift | 3 |
 | Rule coverage | every ISA rule and event kind has a test; the code raises exactly the rules the ISA names | 1 |
-| Co-sim | the RTL against the model on every pin, every cycle, plus registers, FIFOs and status: every library protocol with both engines on the chip at RTL, and a subset at gate level | 10 |
+| Co-sim | the RTL against the model on every pin, every cycle, plus registers, FIFOs and status: every library protocol in every role at RTL, 11 of them with both engines on the chip, and a subset at gate level | 10 |
 | Constrained-random programs | thousands of generated programs per family (lines, I2C bus, lead blocks, CHK/RESYNC, the fuzzer), shrunk on failure | 11 |
 | Rule cross-check | no program the compiler accepts breaks a timing rule on the model | 1 |
 | Formal (SymbiYosys) | host SPI against a model of the frame; engine 0's fetch; the bus detector against isa §4.7's table; the host FIFO paths; the fuzz unit's cycle budgets; a whole UART transaction on three engines, for every byte | 5 |
@@ -147,7 +147,7 @@ disagree, the spec is fixed or one side is, and the ruling goes in `design/decis
 | Mutation testing | plant a bug in the model or a check: a test must fail | 9 |
 | Fresh-context reviews | reviewers with no history read each change | 39 |
 | Held-out oracles | senders and decoders for the first 11 protocols, Wiegand and NEC, written from the standards and real drivers by agents with no access to the repo; run both ways | 5 |
-| Outside decoder (sigrok) | 27 of the 29 library protocols, run on the model and decoded by sigrok | — |
+| Outside decoder (sigrok) | 28 of the 30 library protocols, run on the model and decoded by sigrok | — |
 
 With 8 found outside these layers, that's **100 defects, 16 of them in the chip's RTL or flow**, all fixed before silicon
 (`design/verification.md` §5). Most were in the compiler's timing rules, because the model and
@@ -164,11 +164,11 @@ From `design/architecture.md` §9–10 and the hardware PRs:
 | Item | Value |
 |---|---|
 | Die | 8x4 tiles, two `RM_IHPSG13_1P_512x32` SRAM macros at the right edge (in the middle they walled off Metal3, the only horizontal routing layer) |
-| Utilisation | 59.8% with both engines, capture, the fuzz unit and both CRC units (#223) |
-| Slow corner (1.08 V, 125 °C) | setup +4.27 ns at 25 ns |
-| Fast corner | hold +0.084 ns |
+| Utilisation | 61.7% with both engines, capture, the fuzz unit, both CRC units, the CODEC lanes and the debug commands (#232) |
+| Slow corner (1.08 V, 125 °C) | setup +1.46 ns at 25 ns |
+| Fast corner | hold +0.060 ns |
 | DRC, LVS, antenna, slew, cap | 0; every layout run fails if one appears |
-| IR drop | 9.97 mV worst at the typical corner; every VPWR and VGND shape connected |
+| IR drop | 9.97 mV worst at the typical corner, in the layout with the CODEC and debug commands off (run 51870721979); every VPWR and VGND shape connected |
 | Flow | Tiny Tapeout's `ttihp27a` actions (LibreLane 3.1.0rc1), pinned, with timing-driven placement |
 
 **Why 40 MHz.** One engine missed 50 MHz by 2.76 ns at the slow corner (#36). The clock comes
@@ -213,8 +213,8 @@ From chip-spec §5–6 and the library's stated limits:
   I2C fast mode, UART to ~2.9 Mbaud; MDIO's 2.5 MHz with no margin.
 - **Some receivers don't resynchronise mid-session** (LIN, 1-Wire, HD44780). 1-Wire would need a
   "wait for a level" step, which the ISA doesn't have, to tell a reset from a long write-0.
-- **No low-speed USB on the chip yet, and no Ethernet.** The line coder USB needs (NRZI, bit stuffing) is in the RTL,
-  switched off until a layout and co-sim pass with it on. 10 Mbit Ethernet is out of reach at 40 MHz: half a bit
+- **Low-speed USB is data packets only, and there is no Ethernet.** The library sends and follows them, but tokens, handshakes
+  and a device's answer aren't built, and none has run on real USB hardware. 10 Mbit Ethernet is out of reach at 40 MHz: half a bit
   is 2 clocks.
 - **Fixed message shapes on some open-drain buses** (DALI, HDMI-CEC, J1850): a program can't branch
   on what it reads there, so the message length is chosen when the program is built.
