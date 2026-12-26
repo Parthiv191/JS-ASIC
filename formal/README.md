@@ -177,7 +177,7 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   - `reach_rewrite`: the host changes the word at A while the engine is stopped before it, and the new
     word starts after the resume;
   - `reach_step`: halted before its first instruction, DBG_STEP runs that one and stops again;
-  - `reach_break`: a breakpoint on A stops the engine, and the resume starts A.
+  - `reach_break`: a breakpoint stops a running program before the word at A, and the resume starts it.
 
   Every task here follows engine 0. Engine 1's fetch isn't proven.
 - **Planted bugs.** With the helper invariants left out (`NO_HELPERS`), so that only F1–F3 count,

@@ -27,15 +27,18 @@ module fetch_formal (
   // one of `prove`'s chip. A slot is 16 clk: a byte, MSB first with SCK at clk/2, or CS high.
 `ifdef GUIDED
   localparam [8:0] CS = 9'h100;
-`ifdef REACH_EXEC        // RUN and, 64 clk later, DBG_HALT; DBG_EXEC of LI r1, 5; DBG_HALT = 0
+  // DBG_HALT before RUN stops the engine before its first instruction, which keeps the search short
+`ifdef REACH_EXEC        // DBG_HALT; RUN; DBG_EXEC of LI r1, 5; DBG_HALT = 0
   localparam SCRIPT = {
-      CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
       CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
 `ifdef REACH_REFUSED     // the same with a DBG_EXEC of HALT, which the engine refuses
   localparam SCRIPT = {
-      CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
       CS, 9'h00, 9'h20, 9'h20, 9'h00, 9'h00, 9'h00, 9'h60,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
@@ -46,19 +49,20 @@ module fetch_formal (
       CS, 9'h00, 9'h00, 9'h04, 9'h00,
       CS, 9'h00, 9'h00, 9'h04, 9'h01};
 `endif
-`ifdef REACH_REWRITE     // RUN and, 64 clk later, DBG_HALT; column 1's word 2; DBG_HALT = 0
+`ifdef REACH_REWRITE     // DBG_HALT; RUN; column 1's word 0; DBG_HALT = 0
   localparam SCRIPT = {
-      CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
-      CS, 9'h00, 9'h10, 9'h08, 9'hA0, 9'h00, 9'h00, 9'h21,
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h10, 9'h00, 9'hA0, 9'h00, 9'h00, 9'h21,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
-`ifdef REACH_STEP        // DBG_HALT, then RUN, so the engine halts before its first instruction; DBG_STEP
+`ifdef REACH_STEP        // DBG_HALT; RUN; DBG_STEP
   localparam SCRIPT = {
       CS, 9'h00, 9'h00, 9'h08, 9'h01,
       CS, 9'h00, 9'h00, 9'h04, 9'h01,
       CS, 9'h00, 9'h00, 9'h09, 9'h01};
 `endif
-`ifdef REACH_BREAK       // BREAK_PC = 2, enabled; RUN; DBG_HALT = 0
+`ifdef REACH_BREAK       // BREAK_PC = 2, enabled; RUN; the program gets there; DBG_HALT = 0
   localparam SCRIPT = {
       CS, 9'h00, 9'h20, 9'h10, 9'h02, 9'h80,
       CS, 9'h00, 9'h00, 9'h04, 9'h01,
