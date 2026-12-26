@@ -153,8 +153,9 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   - a branch is taken;
   - the first start after RUN rises is at A.
 - **Guided reach tasks** show what the debug commands do. Their traces take about 300 steps, too deep
-  for a search over free pins, so the harness sends the host's frames (`GUIDED`). The program, the
-  step timing and the branches stay free, so each trace is still one of `prove`'s chip:
+  for a search over free pins, so the harness sends the host's frames (`GUIDED`) and makes every
+  instruction take 2 cycles. The program and its branches stay free. That is one choice of what `prove`
+  leaves free, so each trace is still one of `prove`'s chip:
   - `reach_exec`: stopped before the word at A, the engine runs a DBG_EXEC word that differs from it,
     then DBG_HALT clears and the refetched word at A starts;
   - `reach_refused`: the same with a word the engine refuses;

@@ -22,53 +22,49 @@ module fetch_formal (
   always @(posedge clk) init <= 1'b0;
 
   // GUIDED: the debug reach tasks need a trace of about 300 steps, too deep for a search over a free
-  // host, so the harness sends their frames. The rest stays free, so it is still a trace of `prove`'s
-  // chip. A slot is 16 clk: a byte, MSB first with SCK at clk/2, or CS high.
+  // host, so the harness sends their frames, and below it makes every instruction take 2 cycles. The
+  // program and its branches stay free. Each is one choice of what `prove` leaves free, so the trace is
+  // one of `prove`'s chip. A slot is 16 clk: a byte, MSB first with SCK at clk/2, or CS high.
 `ifdef GUIDED
   localparam [8:0] CS = 9'h100;
 `ifdef REACH_EXEC        // RUN and, 64 clk later, DBG_HALT; DBG_EXEC of LI r1, 5; DBG_HALT = 0
-  localparam integer SLOTS = 22;
-  localparam [9*SLOTS-1:0] SCRIPT = {
+  localparam SCRIPT = {
       CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
       CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
 `ifdef REACH_REFUSED     // the same with a DBG_EXEC of HALT, which the engine refuses
-  localparam integer SLOTS = 22;
-  localparam [9*SLOTS-1:0] SCRIPT = {
+  localparam SCRIPT = {
       CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
       CS, 9'h00, 9'h20, 9'h20, 9'h00, 9'h00, 9'h00, 9'h60,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
 `ifdef REACH_RERUN       // RUN, and the program halts; DBG_EXEC of LI r1, 5; RUN = 0; RUN = 1
-  localparam integer SLOTS = 22;
-  localparam [9*SLOTS-1:0] SCRIPT = {
+  localparam SCRIPT = {
       CS, 9'h00, 9'h00, 9'h04, 9'h01,
       CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
       CS, 9'h00, 9'h00, 9'h04, 9'h00,
       CS, 9'h00, 9'h00, 9'h04, 9'h01};
 `endif
 `ifdef REACH_REWRITE     // RUN and, 64 clk later, DBG_HALT; column 1's word 2; DBG_HALT = 0
-  localparam integer SLOTS = 22;
-  localparam [9*SLOTS-1:0] SCRIPT = {
+  localparam SCRIPT = {
       CS, 9'h00, 9'h00, 9'h04, 9'h01, 9'h00, 9'h00, 9'h00, 9'h01,
       CS, 9'h00, 9'h10, 9'h08, 9'hA0, 9'h00, 9'h00, 9'h21,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
 `ifdef REACH_STEP        // DBG_HALT, then RUN, so the engine halts before its first instruction; DBG_STEP
-  localparam integer SLOTS = 15;
-  localparam [9*SLOTS-1:0] SCRIPT = {
+  localparam SCRIPT = {
       CS, 9'h00, 9'h00, 9'h08, 9'h01,
       CS, 9'h00, 9'h00, 9'h04, 9'h01,
       CS, 9'h00, 9'h00, 9'h09, 9'h01};
 `endif
 `ifdef REACH_BREAK       // BREAK_PC = 2, enabled; RUN; DBG_HALT = 0
-  localparam integer SLOTS = 16;
-  localparam [9*SLOTS-1:0] SCRIPT = {
+  localparam SCRIPT = {
       CS, 9'h00, 9'h20, 9'h10, 9'h02, 9'h80,
       CS, 9'h00, 9'h00, 9'h04, 9'h01,
       CS, 9'h00, 9'h00, 9'h08, 9'h00};
 `endif
+  localparam integer SLOTS = $bits(SCRIPT) / 9;
   reg  [8:0] t = 9'd0;
   always @(posedge clk) t <= t + 9'd1;
   wire [8:0] slot = (t[8:4] < SLOTS) ? SCRIPT[9 * (SLOTS - 1 - t[8:4]) +: 9] : CS;
@@ -103,6 +99,10 @@ module fetch_formal (
   // an abort comes from a timed step: one in flight (busy), or one starting (a bus exit may come
   // in its start cycle); never from an untimed instruction, a HALT or a cycle with no instruction
   always @(*) if (abort) assume (chip.u_eng0.running && (chip.u_eng0.busy || chip.u_eng0.st));
+
+`ifdef GUIDED
+  always @(*) assume (!abort && !chip.u_eng0.busy && !chip.u_eng0.pop_wait && chip.u_eng0.skip == 11'd0);
+`endif
 
   // ---------------------------------------------------------------- the reference
   // The pc the next instruction must have: 0 after RUN rises (s0), abort_pc after an abort,
