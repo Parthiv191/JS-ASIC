@@ -33,6 +33,7 @@ RDY_MAX = 4          # the controller's RDY timeout, as a multiple of nom
 LEAK_RDY_MAX = 1024  # the RDY timeout of a device with delays
 ARM_MARK = 1         # the MARK that stands for fz.next: tokens count from here
 MAX_TICKS = 40_000
+MODEL_DEPTH = 4096   # words: a branch target's 12 bits. The device is emulated, so the chip's 512 don't bind it
 
 
 @dataclass(frozen=True)
@@ -223,7 +224,7 @@ class Target:
         self.dev = dev
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            self.image = compile_desc(dev.build(ppm), check_timing=not dev.delay)
+            self.image = compile_desc(dev.build(ppm), check_timing=not dev.delay, prog_depth=MODEL_DEPTH)
         self.cache: dict[tuple[int, ...], Observation] = {}
         self.runs = 0
 
