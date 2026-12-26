@@ -402,9 +402,9 @@ debug comes out first, then CODEC, as in chip-spec §4's cut order.
 
 The worst path starts at `pf_li` again. Yosys also changed (0.71 to 0.72), so the netlists differ slightly. Both
 versions repair antennas after detailed routing; 3.1.0 does it in a step of its own, which fixed 5 violations in
-11 min and left none. The net nearest its limit is at 197.7 of 200. `DRT_ANTENNA_REPAIR_MARGIN` and `DRT_SEED`
-(`src/config.json`) change nothing here: OpenROAD applies the margin only to per-layer limits, and this PDK's metal
-limits are cumulative; the seed needs an option LibreLane doesn't pass. Precheck has no antenna rule, so the sign-off
+11 min and left none. The net nearest its limit is at 197.7 of 200. That run set `DRT_ANTENNA_REPAIR_MARGIN`
+and `DRT_SEED`; both are gone since, as neither did anything here: OpenROAD applies the margin only to per-layer limits,
+and this PDK's metal limits are cumulative; the seed needs an option LibreLane doesn't pass. Precheck has no antenna rule, so the sign-off
 gate is the only check.
 
 ## 10. Open

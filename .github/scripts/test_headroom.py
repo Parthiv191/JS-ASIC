@@ -17,7 +17,7 @@ ZERO = {"design__lvs_error__count": "LVS errors", "design__lvs_unmatched_device_
         "antenna__violating__pins": "pins with antenna violations"}
 SUPPLY = [(net, f"u_col{c}.u_pm.u_sram", pin) for c in (1, 2)
           for net, pin in (("VPWR", "VDD!"), ("VPWR", "VDDARRAY!"), ("VGND", "VSS!"))]
-RESOLVED = {"PDK_ROOT": "/none", "PDK": "ihp-sg13cmos5l", "meta": {"librelane_version": "3.1.0rc1"},
+RESOLVED = {"PDK_ROOT": "/none", "PDK": "ihp-sg13cmos5l", "meta": {"librelane_version": "3.1.0"},
             "STA_CORNERS": ["typ"], "DEFAULT_CORNER": "typ", "DRT_OPT_ITERS": 64, "CELL_LEFS": [],
             "MACROS": None, "RUN_LVS": True, "RUN_MAGIC_DRC": False}
 LVS, IR = "66-netgen-lvs/reports/lvs.netgen.rpt", "58-openroad-irdropreport"
