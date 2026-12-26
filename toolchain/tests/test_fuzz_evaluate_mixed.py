@@ -89,3 +89,18 @@ def test_the_command_refuses_an_unregistered_file_and_labels_a_development_run(t
     out = capsys.readouterr().out
     assert not {int(r["seed"], 0) for r in rows} & set(em.paired_seeds())
     assert "DEVELOPMENT RUN" in out and "Excluded: 1 of 2. b: length 9" in out and "Build it: NO" in out
+
+
+def test_the_committed_runs_give_the_report_in_9_7():
+    held = em.Path(em.__file__).with_name("heldout")
+    assert hashlib.sha256((held / "devices_mixed.json").read_bytes()).hexdigest() == em.FIXTURES_SHA256
+    results = {}
+    for r in csv.DictReader((held / "runs_mixed.csv").open()):
+        results.setdefault(r["device"], {}).setdefault(r["arm"], []).append(
+            Report(r["device"], int(r["seed"], 0), r["arm"] == em.TODAY, int(r["budget"]),
+                   int(r["found"]) if r["found"] else None, int(r["coverage"]), hits=int(r["hits"])))
+    devices = {d.name: d for d in ev.load_fixtures(held / "devices_mixed.json")}
+    assert list(results) == list(devices)
+    assert all([r.seed for r in rs] == em.paired_seeds() for arms in results.values() for rs in arms.values())
+    doc = (em.Path(__file__).parents[2] / "docs/design/bus-fuzzer.md").read_text()
+    assert em.report(results, devices, {}) in doc

@@ -12,6 +12,9 @@ program-visible, so changes to them need the verification role's OK.
 - 2026-12-22: §8 tests the learning claim on 12 devices written by someone who had not seen the
   fuzzer. "Learning beats both baselines" does not hold. It beats feedback off, but not blind random (§8.6).
 - 2026-12-26: §9 fixes the test of a variant that mixes in random messages, before any run. Model only.
+- 2026-12-26: §9.7 has the result. The variant is not built: on two of 16 unseen devices it was more than 2
+  times slower than blind random. In the model, it beat feedback off and blind random on 10 of the 16. §8's
+  result stands for the chip.
 
 ## 1. Idea
 
@@ -507,7 +510,7 @@ Runs that found the planted state (of 20), the median iterations to it, and the 
 trails blind random (16 runs against 20, median 15010.5 against 1852.5). So at least part
 of the loss seems to come from what both arms share (the mutator, its all-zero start message and the LFSR),
 not from learning. A likely reason, not tested, is that the mutator stays near the messages it starts from. Mixing in some blind random messages could help on such devices. That would be a new
-design, and it would need new unseen devices to test it.
+design, and it would need new unseen devices to test it. §9 tested such a design.
 
 ## 9. A fuzzer that mixes in random messages (pre-registered 2026-12-26)
 
@@ -675,6 +678,8 @@ for one win against today's learning. The claim keeps the strict rule.
 - **What had been seen when this was written:** the devices' names, message lengths, numbers of states and
   paths, how many paths reach the planted state, program lengths and compile messages. The independent check
   also read the state tables, to compare the model with them. Nobody had seen an arm's result.
+  Added after the run: the session that made the change also knew how many devices were in each difficulty and
+  hint class.
 - These devices are spent after the run. Another variant needs new ones.
 
 Run it with `cd toolchain && python -m emu.fuzz.evaluate_mixed <fixtures> --csv <runs.csv>`. It refuses a
@@ -701,20 +706,33 @@ build it.
 
 **The change made after the devices were opened decided both answers.** §9.5 let in five devices that were too
 long for our own limit. Both losses to blind random are among those five, and so are two of the ten wins.
-With the five excluded, as they first were, all five conditions would be met (build it), and the claim would
-fail, with 8 wins of 16. The change was made and pushed before any arm ran.
+With the five excluded, as they would have been, all five conditions would be met (build it), and the claim
+would fail, with 8 wins and no loss of 16. The plan pushed before the file was opened already said that such a
+limit of our own tools is fixed. The change was pushed before any arm ran, but whoever made it had seen the
+devices' names, and one of them says "decoy".
 
 - **What we may write** (§9.4's third row): on these 16 unseen devices, in the model, a variant that the chip
   does not have beat both feedback off and blind random on 10, showed no difference on 4 and lost on 2. It is
   not built, because on two devices it was more than 2 times slower than blind random. §8's result stands
   for the chip's unit, and this was the second design tried.
-- **Against today's learning** it wins 13 and loses none, at 2.43 times its speed (geometric mean).
+- **The claim holds by the smallest margin.** With 2 losses it needs 10 wins, and it has 10 (sign test,
+  p = 0.039). One win fewer and it would fail. The weakest of the ten is `temperature_sensor_busy_window`
+  (p = 0.021 against blind random).
+- **Against today's learning** it wins 13 and loses none, at 2.43 times its speed (geometric mean over the 15
+  devices that either arm found).
 - **Against feedback off** it wins 15 and loses none.
-- **The two losses** are `clock_chip_auto_increment_decoy` (0.26 of blind random's speed) and
-  `stepper_driver_stall_ladder` (0.39). On both it is still faster than today's learning.
+- **The two losses** are `clock_chip_auto_increment_decoy` (0.26 of blind random's speed, so 3.8 times slower)
+  and `stepper_driver_stall_ladder` (0.39, 2.6 times slower). The second is probably worse than that: mixed
+  found it in 16 of 40 runs and blind random in 37, and a run without a find counts as only 30 000. Condition
+  5's tests give p = 0.014 and 0.0074, without a correction for 16 tests, as §9.3 fixed. The losses themselves
+  hold after correction. So §9.1's second expectation, no device more than 2 times slower, was wrong. On both
+  devices mixed is still faster than today's learning.
 - **`power_chip_fuse_key`** is no evidence: no arm found it in any run.
-- **The device author's predictions** (`heldout/NOTES_mixed.md`, written before the run, not part of the test): all 8
-  devices expected to beat blind random did, and so did 2 of the 8 expected not to.
+- **The device author's predictions** (`heldout/NOTES_mixed.md`, written before the run, not part of the test)
+  were about any search guided by feedback. Counted by this section's outcomes, all 8 devices expected to beat
+  blind random did, and so did 2 of the 8 expected not to. By §8.5's median rule, 12 of 15 were right, and
+  `power_chip_fuse_key` is no evidence. The author had not seen this design, but knew from a commit title that
+  the claim had failed on the first 12 devices, and had read §8.2.
 - **Two lines below look alike.** "Beats today's learning on more devices than it loses to" is a build condition.
   "Beats today's learning alone" also needs wins on more than half of all the devices.
 - **Another variant needs new devices** (§9.5). These 16 are spent.
