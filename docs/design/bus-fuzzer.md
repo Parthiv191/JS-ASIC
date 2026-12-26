@@ -548,9 +548,14 @@ then second. "Hint" devices are those where today's learning beats blind random.
 | **... and a random tail, 12 in 16 (frozen)** | **1.46 / 1.91** | **2.79 / 3.11** | **0.74 / 0.67** |
 | ... and a random tail always, no other mutation | 1.05 / not run | 2.84 / not run | 0.76 / not run |
 
-So we expect the design to be faster than today's on both kinds, and still about 1.5 times slower than
-blind random where nothing gives a hint. The worst development device was 3.2 times slower. The design narrows
+So we expect the design to be faster than today's on both kinds on average, and still about 1.5 times
+slower than blind random where nothing gives a hint. The worst development device was 3.2 times slower. The design narrows
 the loss, and does not remove it.
+
+Learning also got slower on some devices: 9 of the 44 that count in the first set, and 4 of the 87 in the
+second. Most of them today's learning solves within 3 000 iterations. The worst (mean iterations, today's
+to mixed): `dev_noisy_silent_0` 1 191 to 4 593, `dev_noisy_map_0` 405 to 1 183, `dev_one_gate_1` 58 to 157,
+`valA_end_graded_0` 1 894 to 3 838, and §8's `sensor_register_map_debug_bank` 806 to 1 547.
 
 ### 9.1 Hypothesis
 On devices of §8's kind, the mixed fuzzer reaches the planted state in fewer iterations than today's
@@ -610,7 +615,8 @@ sets each, seen before this rule was fixed):
 | Today's learning, as its own variant | 12 | 0% | 3% |
 | Today's learning, as its own variant | 16 | 0% | 0% |
 
-Condition 5 stops most of the failed builds. An earlier draft asked for no loss at all to blind random
+These rates may be too kind: more of the first set's devices are slower than with today's learning, and
+one such loss stops a build. Condition 5 stops most of the failed builds. An earlier draft asked for no loss at all to blind random
 and allowed a build in 18% of sets. We replaced it with the 2 times limit, because a loss of about 1.5
 times is already expected where nothing gives a hint. The claim keeps the strict rule.
 
@@ -629,7 +635,7 @@ file whose SHA-256 is not the registered one. `--development` runs any file on u
 
 | Item | Estimate | From |
 |---|---|---|
-| Area | +1.8K µm² (+3.3% of the unit), about 240 NAND2s: 53 005 to 54 778 µm² | Yosys on a scratch sketch of `fuzz.v`, not simulated or laid out |
+| Area | +1.8K µm² (+3.3% of the unit), about 240 NAND2s: 53 005 to 54 778 µm² | Yosys on a scratch sketch of `fuzz.v`, not simulated or laid out. The sketch tests one bit (a share of 8 in 16), and 12 in 16 needs one more gate |
 | Flops | +1 (406 to 407): "this message is random" | the same |
 | `fz.next` | stays below its worst case (47 of 48 cycles): the copy writes the random bytes, and the four point ops and the donor's reads are skipped | counted from the states, not proven |
 | Changes | the decision in `S_PAR`, the cut in `S_ST2` (reusing `sp_q`), draws during `S_CP` and a byte multiplexer on its write data, no energy decay after a random message | the sketch |
