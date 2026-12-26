@@ -170,11 +170,6 @@
 
   "//": "Fail on global-route overflow (the template allows it, which hides congestion; architecture 9).",
   "GRT_ALLOW_CONGESTION": 0,
-  "//": "LibreLane 3.1.0 always repairs antennas after detailed routing, and at its 10% margin one net near the",
-  "//": "limit routes the whole chip again. 0 repairs real violations only, and 42 is 3.1.0rc1's router seed.",
-  "DRT_ANTENNA_REPAIR_MARGIN": 0,
-  "DRT_SEED": 42,
-
   "//": "JS-ASIC: global-route derating 0.2 (LibreLane default 0.3). With engine 0, run 42765965907",
   "//": "overflowed 13 tracks (1-2 per gcell, Metal3, inside the engine's register-file wiring) at",
   "//": "14% routing usage; OpenROAD suggested <= 16%. Re-run locally on that run's post-CTS odb:",

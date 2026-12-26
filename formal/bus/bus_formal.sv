@@ -119,6 +119,7 @@ module bus_formal (
   // helper invariants: the RTL's pending candidate is the reference's
   always @(*) begin
     if (live) begin
+      assert (!dut.dbg_h);                 // no debug stop with these ties: the detector freezes in one (isa §4.0)
       assert (dut.cand_v == pv);
       if (pv) assert (dut.cand_n == pn && dut.cand_lvl == plvl && dut.cand_stop == plvl);
       if (pv) assert (pn >= 8'd1 && pn <= cf);

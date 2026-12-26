@@ -35,7 +35,7 @@ jobs:
         run: |
           cd test/cosim
           make
-          python -m cocotb_tools.check_results results.xml
+          python ../check_results.py results.xml
           python - <<'EOF'
           import sys, xml.etree.ElementTree as E
           t = [c for c in E.parse("results.xml").iter("testcase") if c.get("name") == "test_time_clamp"]
@@ -76,7 +76,7 @@ jobs:
           echo "COSIM_SEED_BASE=$base" | tee -a "$GITHUB_STEP_SUMMARY"
           cd test/cosim
           COSIM_SEED_BASE=$base make
-          python -m cocotb_tools.check_results results.xml
+          python ../check_results.py results.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4

@@ -9,7 +9,7 @@
 // TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc;
 // PUSH/POP and src/dst FIFO; the bus detector (I2C, SELECT), COND START/STOP,
 // bus exits and gated lines; FZ with no fuzz unit (isa §4.6); CRC (crc_unit below, if CRC = 1).
-// PROF isn't built and halts as ILLEGAL; the SE0 bus [P] runs no detector.
+// PROF isn't built and halts as ILLEGAL; the SE0 bus runs a detector only with CODEC = 1.
 //
 // Fetch and issue (isa §4.0): own cycles are those with ph == E. An
 // instruction starts only on an own cycle, presents its successor's address in
@@ -267,7 +267,7 @@ module engine #(
   // Reserved codes halt as ILLEGAL in the start cycle (isa §3): step owner 3, profile >= 8,
   // line >= 8, lane >= 4, src 4-7, dst 1 and 3-7, ALU sub 10-15, BR 5-15, RAW 6-15,
   // CRC 3-15 (every CRC op without the unit), FZ 3-15.
-  // The SE0 bus [P] runs a detector only with CODEC = 1.
+  // The SE0 bus runs a detector only with CODEC = 1.
   wire t_ok    = (t_prof[3] == 1'b0) && (t_owner != 2'd3) &&
                  (op == OP_COND ? (t_line[3] == 1'b0) :
                   op == OP_HOLD ? (t_line[3] == 1'b0) :
@@ -1568,9 +1568,10 @@ module engine #(
         for (ri = 0; ri < 8; ri = ri + 1)
           if (gate_cl && gated_pins[ri]) begin drv_low[ri] <= 1'b0; drv_high[ri] <= 1'b0; end
 
-        // the bus detector: the pending candidate first, then a new edge replaces it
-        if (!detects || (cand_v && !cand_ok) || conf_old) cand_v <= 1'b0;
-        if (cand_v && cand_n != 8'hFF) cand_n <= cand_n + 8'd1;
+        // the bus detector: the pending candidate first, then a new edge replaces it. A debug stop
+        // freezes it (isa §4.0): the window goes on from where it was, and an edge in the stop is missed
+        if (!dbg_h && (!detects || (cand_v && !cand_ok) || conf_old)) cand_v <= 1'b0;
+        if (!dbg_h && cand_v && cand_n != 8'hFF) cand_n <= cand_n + 8'd1;
         if (cand_new && !conf_new) begin
           cand_v <= 1'b1; cand_stop <= b_a; cand_lvl <= b_a; cand_n <= 8'd1;
         end
