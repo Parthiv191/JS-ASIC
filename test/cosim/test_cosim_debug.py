@@ -282,8 +282,9 @@ async def test_break_passed(dut, eng):
 @cocotb.test(skip=SKIP)
 @cocotb.parametrize(eng=ENGINES)
 async def test_break_moved(dut, eng):
-    """Breakpoints set, moved and turned off while the engine runs and while it is stopped; the other
-    engine has one of its own, on the same instruction."""
+    """Breakpoints set, moved and turned off while the engine runs and while it is stopped, one of them moved
+    onto an instruction that runs between the write's two bytes; the other engine has one of its own, on the
+    same instruction."""
     img = loop_img()
     s = Script(img, (BREAK, 5, 1 - eng)) if eng else Script(img)
     s.add(BREAK, 3, eng)
@@ -293,11 +294,17 @@ async def test_break_moved(dut, eng):
     s.add(HALT, 0)
     s.add(BREAK, 6, eng, gap=11)
     s.add(HALT, 0)
+    s.add(BREAK, 7, eng)          # on the HALT, far off, then to 3 while the loop runs over it
+    s.add(HALT, 0)
+    on = s.add(BREAK, 3, eng)
+    s.add(HALT, 0)
     s.add(BREAK, None, eng)
     s.add(HALT, 0)
     rep = play(img, eng, s)
     et = mine(rep, eng)
-    assert [pc for _, pc in et.stops][:2] == [2, 6] and len(et.stops) >= 3 and et.halted, et.stops
+    assert [pc for _, pc in et.stops][:2] == [2, 6] and len(et.stops) >= 4 and et.halted, et.stops
+    # it passed 3 while the write had turned the breakpoint off, between its two bytes
+    assert any(pc == 3 and on - 60 < et.cycle_tick[now] < on for pc, now in et.starts)
     await cosim(dut, rep, rep.trace.engines[0].role)
 
 
