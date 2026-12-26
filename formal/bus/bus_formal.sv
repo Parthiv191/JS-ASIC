@@ -1,10 +1,12 @@
 `default_nettype none
 
 // Formal properties of engine 0's bus detector (isa §4.7) against a reference written from §4.7's
-// table, on engine.v alone.
-// - The pins are free, and so are the program (sram_dout), RUN and SOFT_RESET.
-// - The tables are held constants that start anywhere: the role, LINE[0..7] and the bus's kind,
-//   lines and confirm count (the host writes them only while stopped).
+// table, on engine.v alone, built as the chip builds it (CODEC = 1 brings the SE0 detector). -D OFF
+// builds it with CODEC = 0 and DEBUG = 0, where bus_kind 3 must run no detector.
+// - The pins are free, and so are the program (sram_dout), RUN, SOFT_RESET and every debug input.
+// - The tables start anywhere and change only while the engine isn't running, as the host may write
+//   them then, under a DBG_HALT or a breakpoint too: the role, LINE[0..7] and the bus's kind, lines
+//   and confirm count.
 // - bus.sby frees s0, `running` and `tick`, so the fetch and execute logic drops out, and the
 //   detector must be right for any run, halt and RUN pattern. The reference reads them too: they
 //   are the time base, not the detector.
@@ -16,16 +18,28 @@ module bus_formal (
     input wire [7:0]  pin_in,
     input wire        run_in,
     input wire        soft_reset,
-    input wire [31:0] sram_dout
+    input wire [31:0] sram_dout,
+    input wire        dbg_halt, dbg_step, dbg_exec,
+    input wire [31:0] dbg_word,
+    input wire [9:0]  brk,
+    input wire [1:0]  role_in,      // what the host writes into the tables
+    input wire [63:0] line_in,
+    input wire [15:0] bus_in
 );
+`ifdef OFF
+  localparam CODEC = 0, DEBUG = 0;
+`else
+  localparam CODEC = 1, DEBUG = 7;
+`endif
   reg init = 1'b1;
   always @(posedge clk) init <= 1'b0;
 
-  // held constants that start anywhere
+  // the tables: any start, and any change while the engine isn't running
   reg [1:0]  role;
   reg [63:0] line_cfg;
   reg [15:0] bus_cfg;
-  always @(posedge clk) begin role <= role; line_cfg <= line_cfg; bus_cfg <= bus_cfg; end
+  always @(posedge clk)
+    if (!dut.running) begin role <= role_in; line_cfg <= line_in; bus_cfg <= bus_in; end
 
   // the phase bit, and RUN taking effect on a ph = 0 cycle (project.v)
   reg ph = 1'b0, run = 1'b0;
@@ -36,8 +50,10 @@ module bus_formal (
 
   wire [8:0] fetch_addr;
   wire [7:0] drv_low, drv_high, evt_unused;
-  engine #(.E(0)) dut (
-      .clk(clk), .rst_n(!init), .ph(ph), .run(run), .soft_reset(soft_reset), .dbg_halt(1'b0), .role(role),
+  engine #(.E(0), .CODEC(CODEC), .DEBUG(DEBUG), .FZ(1), .CRC(1)) dut (
+      .clk(clk), .rst_n(!init), .ph(ph), .run(run), .soft_reset(soft_reset), .role(role),
+      .dbg_halt(dbg_halt), .dbg_step(dbg_step), .dbg_exec(dbg_exec), .dbg_word(dbg_word), .exec_no(),
+      .brk(brk), .brk_hit(),
       .line_cfg(line_cfg), .lane_cfg(96'h0), .prof_idx(), .prof_sh(48'h0), .abort_pc(9'd0), .bus_cfg(bus_cfg), .crc_cfg(69'h0),
       .pin_in(pin_in), .fetch(), .fetch_addr(fetch_addr), .sram_dout(sram_dout),
       .drv_low(drv_low), .drv_high(drv_high), .reg_sel(3'd0), .reg_we(1'b0), .reg_wdata(16'h0),
@@ -54,29 +70,33 @@ module bus_formal (
   wire [1:0] kind = bus_cfg[1:0];
   wire [2:0] la = bus_cfg[4:2], lb = bus_cfg[7:5];
   wire [7:0] cf = bus_cfg[15:8];
-  wire       i2c = kind == 2'd1, sel = kind == 2'd2;
+  wire       i2c = kind == 2'd1, sel = kind == 2'd2, se0 = CODEC != 0 && kind == 2'd3;
   wire [2:0] pa = line_cfg[{la, 3'd0} +: 3], pb = line_cfg[{lb, 3'd0} +: 3];
-  // the master line is bus_b (SCL) for I2C and bus_a (CS) for SELECT; its owner doesn't detect
+  // the master line is bus_b (SCL) for I2C and bus_a (CS) for SELECT; its owner doesn't detect. SE0
+  // has none: every role detects
   wire [1:0] m_own = i2c ? line_cfg[{lb, 3'd4} +: 2] : line_cfg[{la, 3'd4} +: 2];
   wire       live  = !init;
   wire       running = dut.running, s0 = dut.s0, tick = dut.tick;
-  wire       detects = running && (i2c || sel) && (role == 2'd2 || m_own != role);
+  wire       detects = running && (se0 || ((i2c || sel) && (role == 2'd2 || m_own != role)));
   wire       a = dut.sync_s[pa], a_q = dut.sync_p[pa], b = dut.sync_s[pb], b_q = dut.sync_p[pb];
 
-  // a candidate at cycle c: an edge of bus_a; on I2C while bus_b read 1 now and a cycle ago
-  wire       cand = detects && a != a_q && (!i2c || (b && b_q));
+  // a candidate at cycle c: an edge of bus_a, on I2C while bus_b read 1 now and a cycle ago; on SE0
+  // the first cycle with both lines 0
+  wire       both0 = !a && !b, both0_q = !a_q && !b_q;
+  wire       cand = detects && (se0 ? both0 && !both0_q : a != a_q && (!i2c || (b && b_q)));
   // the pending candidate: n = cycles since c, its new level, and whether it is a rise (STOP)
   reg        pv = 1'b0;
   reg  [7:0] pn;
   reg        plvl;
-  // its window holds this cycle: I2C, bus_b stays 1; SELECT, bus_a keeps its new level
-  wire       holds = i2c ? b : a == plvl;
+  // its window holds this cycle: I2C, bus_b stays 1; SELECT, bus_a keeps its new level; SE0, both
+  // lines stay 0
+  wire       holds = se0 ? both0 : i2c ? b : a == plvl;
   // confirmed at the end of cycle c + confirm; in that cycle a window that held is confirmed
   // first, then a new edge is the candidate
   wire       conf_p = detects && pv && holds && pn == cf;
   wire       conf_c = cand && cf == 8'd0;
   wire       conf   = conf_p || conf_c;
-  wire       stop   = conf_p ? plvl : a;          // rise = STOP, fall = START
+  wire       stop   = se0 || (conf_p ? plvl : a);   // rise = STOP, fall = START; an SE0 is a STOP
   wire [8:0] age    = conf_p ? {1'b0, pn} + {1'b0, E} : {1'b0, E};   // now - (c - EDGE_LAT), up to 255 + 3
   always @(posedge clk) begin
     if (!live || soft_reset || !run || s0) pv <= 1'b0;
@@ -145,6 +165,9 @@ module bus_formal (
 `endif
 `ifdef REACH_DROP
       assert (!(pv && !holds && detects && cf >= 8'd2));  // a window that fails
+`endif
+`ifdef REACH_SE0
+      assert (!(conf_p && stop && se0 && cf >= 8'd2));  // an SE0 confirmed after a window of 2 or more
 `endif
     end
   end
