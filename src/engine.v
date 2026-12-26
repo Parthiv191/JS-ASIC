@@ -1569,8 +1569,8 @@ module engine #(
           if (gate_cl && gated_pins[ri]) begin drv_low[ri] <= 1'b0; drv_high[ri] <= 1'b0; end
 
         // the bus detector: the pending candidate first, then a new edge replaces it
-        if (!detects || (cand_v && !cand_ok) || conf_old) cand_v <= 1'b0;
-        if (cand_v && cand_n != 8'hFF) cand_n <= cand_n + 8'd1;
+        if (!dbg_h && (!detects || (cand_v && !cand_ok) || conf_old)) cand_v <= 1'b0;
+        if (!dbg_h && cand_v && cand_n != 8'hFF) cand_n <= cand_n + 8'd1;
         if (cand_new && !conf_new) begin
           cand_v <= 1'b1; cand_stop <= b_a; cand_lvl <= b_a; cand_n <= 8'd1;
         end
