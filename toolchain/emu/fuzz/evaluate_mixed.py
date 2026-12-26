@@ -27,7 +27,7 @@ from .devices import TableDevice, Target
 from .mixed import MixedUnit
 from .unit import FuzzConfig
 
-FIXTURES_SHA256 = ""   # §9.2's blank: fill it in, in both places, before the run
+FIXTURES_SHA256 = "e33d2fb7cea28eedef2896651cce3ebfea6722bad6144dc34c753427a11ad438"   # §9.2, filled in before the run
 MIXED, TODAY, OFF, RAND = ARMS = ("mixed", "today's learning", "feedback off", "blind random")
 BASELINES = (TODAY, OFF, RAND)
 WIN, NONE, LOSS = OUTCOMES = ("wins", "no difference", "loses")

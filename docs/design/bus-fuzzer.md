@@ -559,14 +559,15 @@ to mixed): `dev_noisy_silent_0` 1 191 to 4 593, `dev_noisy_map_0` 405 to 1 183, 
 
 ### 9.1 Hypothesis
 On devices of §8's kind, the mixed fuzzer reaches the planted state in fewer iterations than today's
-learning on more devices than it is slower on. It is nowhere more than 2 times slower than blind random.
+learning on more devices than it is slower on. We also expect no device to show it more than 2 times
+slower than blind random.
 The null hypothesis, per device and baseline, is §8.1's.
 
 ### 9.2 Design
 
 | Item | Fixed value |
 |---|---|
-| Fixtures | `TableDevice`s in `heldout/devices.json`'s format, by an author who had not seen this design. File: `____`, SHA-256 `____`, devices: `____`. All three blanks, and `FIXTURES_SHA256` in `evaluate_mixed.py`, are filled in one commit before the run. When this was committed, the variant's author knew only that the file had 16 devices |
+| Fixtures | `TableDevice`s in `heldout/devices.json`'s format, by an author who had not seen this design. File: `heldout/devices_mixed.json` (committed with the results), SHA-256 `e33d2fb7cea28eedef2896651cce3ebfea6722bad6144dc34c753427a11ad438`, devices: 16. These, and `FIXTURES_SHA256` in `evaluate_mixed.py`, were filled in one commit before the run. When this was committed, the variant's author knew only that the file had 16 devices |
 | Arm 1, mixed | `MixedUnit` as frozen, otherwise §8.2's arm 1: 32 slots, a 4096-bit bitmap, the ring, one all-zero start message |
 | Arm 2, today's learning | §8.2's arm 1 |
 | Arm 3, feedback off | §8.2's arm 2 |
@@ -598,12 +599,28 @@ A win and a loss against one baseline are §8.4's: adjusted p ≤ 0.05, and for 
 4. It beats feedback off on more devices than it loses to, by the same sign test.
 5. No device shows it to be more than 2 times slower than blind random.
 
+Condition 5 can stop a build, but meeting it does not show that the slowdown is below 2 times. On
+made-up geometric times, one device with a true slowdown of 3 times is flagged in 17 to 34% of samples,
+and one of 4 times in 38 to 78%.
+
 "Build it" means that the design has earned its RTL work. Area, timing and verification's agreement
 still decide whether it ships (§9.6).
 
 **The claim** "it beats feedback off and blind random on most devices" is judged by §8.4's rule, unchanged,
 and reported whatever the build answer is. Each baseline alone is reported as secondary. If the claim
 fails, the docs may not say that the fuzzer beats blind random, even if we build it.
+
+For 16 fixtures the claim needs 9 wins with at most 1 loss, 10 with 2, or 12 with 3. Its tests use this
+section's 40 pairs and its Holm family, which also holds the tests against today's learning.
+
+| Result | What we may write |
+|---|---|
+| Build, and the claim holds | On these unseen devices, in the model, the mixed fuzzer beat feedback off and blind random on most, and beat today's learning on more than it lost to |
+| Build, but the claim fails | It beat today's learning and feedback off on more devices than it lost to. We did not show that it beats blind random on most devices |
+| No build, but the claim holds | The claim, for a model variant that the chip does not have, together with the conditions that failed |
+| Neither | It did not pass, with the conditions that failed |
+
+In every case §8's result stands for the chip's unit, and we say that this was the second design tried.
 
 **What the rule does on development data** (sets of devices and seeds resampled from the second set, 100
 sets each, seen before this rule was fixed):
@@ -616,16 +633,27 @@ sets each, seen before this rule was fixed):
 | Today's learning, as its own variant | 16 | 0% | 0% |
 
 These rates may be too kind: more of the first set's devices are slower than with today's learning, and
-one such loss stops a build. Condition 5 stops most of the failed builds. An earlier draft asked for no loss at all to blind random
-and allowed a build in 18% of sets. We replaced it with the 2 times limit, because a loss of about 1.5
-times is already expected where nothing gives a hint. The claim keeps the strict rule.
+one such loss stops a build. Condition 5 stops most of the failed builds. An earlier draft had two conditions against
+blind random: lose to it on no device (met in 22% of sets of 12), and beat it on more devices than it
+loses to, by the sign test (met in 30%). It allowed a build in 18% of sets. After seeing that, we
+dropped both and put the 2 times limit in their place, because a loss of about 1.5 times is already
+expected where nothing gives a hint. The same change made condition 1 stricter: the draft asked only
+for one win against today's learning. The claim keeps the strict rule.
 
 ### 9.5 Exclusions, and what happens afterwards
 - **Exclusions are §8.5's:** the same five reasons, none of which depends on an arm's result. An excluded
   fixture is named and counts as not won. No run is excluded.
 - **Reporting:** the whole printed output comes into this section as §9.7, and the CSV is committed.
+- **If the command stops** (a crash, a kill or a reboot), the same commit is run again from the start,
+  whatever the partial CSV shows. The runs are deterministic, so a restart gives the same numbers. If the
+  model itself fails, or the harness check voids the run, there is no verdict. The fix is listed here, with
+  the results already seen.
+- **Before the arms run,** each device is compiled and each of its distinct paths is run once on the model.
+  That shows no arm's result. A limit of our own tools found there is fixed and listed here first.
 - **Changes after this commit** to the design, the arms or the rules are listed here with the reason, and
-  whether results had been seen. None so far.
+  whether results had been seen. One, on 12-26, before the devices were opened: an independent check asked for
+  §9.4's full account of the earlier draft and its table of what we may write, condition 5's limits, and the
+  two rules above. No arm, seed, test or threshold changed.
 - These devices are spent after the run. Another variant needs new ones.
 
 Run it with `cd toolchain && python -m emu.fuzz.evaluate_mixed <fixtures> --csv <runs.csv>`. It refuses a
