@@ -374,17 +374,19 @@ before DBG_EXEC reported what it refuses (2 more flops): BREAK_PC +2.3 to +3.3K,
 +1.0K, DBG_EXEC +1.5 to +2.7K.
 
 **CODEC and debug, finished layouts** (runs 51828155210, 51864915908 and 51864913315; the rest of the
-RTL and the flow are the same). One layout each, and placement alone can move the slack by up to 1 ns:
+RTL and the flow are the same). One layout each; in the quick placements above, cell numbering alone moved the slack by up to 1 ns:
 
 | | Both off | CODEC on | Both on | Gate |
 |---|---|---|---|---|
 | Utilisation | 59.8 % | 61.2 % | 61.7 % | |
 | Worst setup slack, slow corner | +4.27 ns | +3.10 ns | +1.46 ns | +1.00 ns |
 | Worst hold slack, fast corner | +0.084 ns | +0.080 ns | +0.060 ns | +0.02 ns |
-| Slew or load nearest its limit | 79 % | 49 % | 92 % | 100 % |
+| SRAM pin nearest its slew or load limit, slow corner | 79 % | 49 % | 53 % | 100 % |
 
-With both on, the worst path runs from engine 0's prefetch register (`pf_li`) to its register-write
-stage (`wq_val`).
+With both on, the worst paths run from engine 0's prefetch register (`pf_li`) to its register-write
+stage (`wq_val`) and, 0.0001 ns behind, to its pin drives (`e0_high`). The design's worst slew
+(`wire12904`) is at 92 % of its limit. 61.7 % is over the 60 % target above; we keep both blocks because
+this layout routed with no violation. If a later one doesn't, debug comes out first, then CODEC (chip-spec §4).
 
 ## 10. Open
 
