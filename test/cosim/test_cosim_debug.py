@@ -413,6 +413,8 @@ async def test_exec(dut, eng, where):
     for w in words:
         s.add(EXEC, w, eng)
     s.add(HALT, 0)
+    if where == "halt":
+        s.add(STEP, 1 << eng)     # it is halted with its DBG_HALT bit 0: nothing to run, and no error
     rep = play(img, eng, s, role=B, tx=[0xBEEF, 0xCAFE])
     et = mine(rep, eng)
     assert et.halted and not rep.trace.host_err and et.regs[2] == 0xCAFE and et.tx_left == 0, (et.regs, et.events)
