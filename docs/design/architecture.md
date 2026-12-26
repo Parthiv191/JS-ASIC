@@ -248,6 +248,9 @@ removes them because nothing loads them. All are valid in the clk cycle of their
 
 ## 6. Standalone mode (Plus)
 
+**Not built.** The chip ignores `BOOT` and flash MISO, and holds the flash pins and REPORT at their idle levels.
+This section is the design, should it be built.
+
 1. **Strap.** If `BOOT` (ui_in[4]) is high when reset releases, the boot controller drives the
    flash pins at **SCK = clk/8**.
    - Each MISO bit is sampled from the synchronizer **5 clk after the SCK fall that launched
@@ -281,7 +284,7 @@ removes them because nothing loads them. All are valid in the clk cycle of their
 - **The writer** builds the records of `isa.md` §7 for the engine chosen by `CAP_CTRL.engine`
   and writes them to column 2 (`MEM2_MODE` = 1). The Δt unit is a prescaler, not a barrel
   shift.
-- **REPORT** (Plus) streams records as text, 8 hex digits + `\n`.
+- **REPORT** (Plus, not built) streams records as text, 8 hex digits + `\n`.
   - At 115200 that's ~1,280 records/s; REPORT_DIV goes down to 16 (~3 Mbaud).
   - The 512-record buffer absorbs bursts. 400 kHz I2C makes ~40K records/s and fills it in
     ~13 ms, so use the host for long captures.
