@@ -332,16 +332,17 @@ on `uio`, which makes a self-contained bring-up rig.
 | RTL timing rules: 24-bit age counters (one compare per check); registered window thresholds; no multipliers; the abort decision registered; CRC 8 bits/cycle; a pipelined host read mux; a register at every block boundary. Estimated worst path: COND do `max(now, tb + nom)` ≈ 11–14 ns. | the Nov 5 hardware review |
 | CODEC lanes and SE0 (isa §4.10, §4.7; `CODEC` in `src/project.v`, on): "a stuff is due" is one flop, set by the slot before it, so whether a slot runs and whether it is late never wait for the lane lookup | placed estimates at 40 MHz: +70 flops, +9K µm² (+2 % of cell area); worst slack 2.3–5.2 ns (mean 3.9) in 7 builds with them, 3.5–4.8 ns (mean 4.1) in 4 without. The worst paths run from an engine's `busy` flop through the start decision, and the lanes share their last gates, where an XFER completes. Keeping the lane's level and NRZI bit in the step's own flops after its start cycle was no better (1.9–3.7 ns, 3 builds). On the chip since 12-26, with the debug commands: the layout's numbers are below |
 
-**First-harden checks** (devOps). The SRAM trial had almost no logic, so these are still open:
+**First-harden checks** (devOps). The SRAM trial had almost no logic, so these waited for the full chip. The congestion and
+IR drop numbers are from the layout of 12-26 with the CODEC and the debug commands off (run 51870721979):
 
-| Check | How |
+| Check | Result |
 |---|---|
-| **Routing congestion** from the macro power bridges | the downward VDD!/VSS! bridges take up to ~50% of Metal4 across ~65% of the 6x4 die width (re-check on 8x4). Count the bridge shapes in the DEF. If congested, end the downward bridges a few rows below the halo and re-run check_power_grid. |
+| **Routing congestion** from the macro power bridges | done: 8x4 routes with 0 DRC errors, and Metal3 peaks at 56.4 % of its global-route capacity. The margin is thin: 43 of 64 detailed-route rounds |
 | Fail on global-route overflow | done: `src/config.json` sets `GRT_ALLOW_CONGESTION = 0` (the template's 1 let overflow pass silently) |
 | Placement blockages | the strip above the macros: done, a soft blockage (`PL_SOFT_OBSTRUCTIONS`, 12-14). Its cells reached the chip only through the strip's ends, and the last global route, run after the last repair, sent one net 1.8 mm around a macro (#148). Still open: the ~13 µm sliver between the macros and the right-edge sliver |
-| **IR drop** | one VPWR/VGND pin pair at x ≈ 368 feeds the right two-thirds of the 6x4 die, and more of the wider 8x4 die. Run OpenROAD's power-grid analysis (PSM) with realistic activity. If needed, promote the full-height straps left of macro 1 to pins (verify how TT connects power). |
+| **IR drop** | done: worst 9.97 mV (VPWR) and 9.37 mV (VGND), static, at the typical corner. The other corners and switching peaks aren't covered. One VPWR/VGND pin pair at x ≈ 368 feeds more than the right two-thirds of the die |
 
-**Area estimate**, at the flop-memory trial's ~49 µm² per flop-bit and 15.6 µm²/cell +20%:
+**Area estimate, made before the RTL** (the measured layouts are at the end of this section), at the flop-memory trial's ~49 µm² per flop-bit and 15.6 µm²/cell +20%:
 
 | Block | Area |
 |---|---|
@@ -352,10 +353,10 @@ on `uio`, which makes a self-contained bring-up rig.
 | host + regs + boot + capture + REPORT + debug | ~55K |
 | **total** | **~550K (~46% of 8x4; was ~61% of 6x4)** |
 
-8x4 puts it under the 60% target, but the estimate is rough, so the first engine synthesis is still
-the gate. Levers, in order, if it comes in over:
-1. CODEC out.
-2. PROF out.
+The estimate was low: the finished chip takes 61.7 %, over the 60 % target. Levers, in order, if a later
+change doesn't route:
+1. Plus debug out (`DEBUG = 0`).
+2. CODEC out (`CODEC = 0`).
 3. 16 fuzz slots.
 4. Fewer readable registers.
 5. 2 lanes instead of 4 (this limits JTAG).
