@@ -7,7 +7,7 @@ comma := ,
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v host_spi.v engine.v prog_mem.v capture.v fuzz.v
+PROJECT_SOURCES = project.v host_spi.v engine.v prog_mem.v capture.v fuzz.v boot.v
 # The optional blocks of the chip under test, as project.v (and so the netlist) has them by default:
 # CODEC=0 or 1, the CODEC lanes; DBG=0 to 7, the Plus debug commands (project.v's DEBUG, a bit each: 1
 # BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC). The tests read both, and fail if the chip disagrees
@@ -17,6 +17,9 @@ ifeq ($(and $(CODEC),$(DBG)),)
 $(error no CODEC or DEBUG value in $(SRC_DIR)/project.v)
 endif
 export CODEC DBG
+# BOOT=1: standalone boot (project.v's BOOT), off by default; test_boot.py runs only there
+BOOT ?= 0
+export BOOT
 
 # PDK behavioural models of the SRAM macro (simulation only, see sram/README.md)
 SRAM_MODELS = $(PWD)/sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram/RM_IHPSG13_1P_core_behavioral_bm_bist.v
@@ -50,9 +53,9 @@ export CUT
 endif
 
 # CODEC and DBG, each value in its own build
-SIM_BUILD				:= $(SIM_BUILD)-codec$(CODEC)-dbg$(DBG)
-VERILOG_SOURCES += $(PWD)/codec.v $(PWD)/debug.v
-COMPILE_ARGS    += -s codec -DCODEC=$(CODEC) -s debug -DDBG=$(DBG)
+SIM_BUILD				:= $(SIM_BUILD)-codec$(CODEC)-dbg$(DBG)-boot$(BOOT)
+VERILOG_SOURCES += $(PWD)/codec.v $(PWD)/debug.v $(PWD)/plus.v
+COMPILE_ARGS    += -s codec -DCODEC=$(CODEC) -s debug -DDBG=$(DBG) -s plus -DBOOT=$(BOOT)
 
 else
 
@@ -86,6 +89,8 @@ COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(c
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec$(comma)test_accept_codec
 # the random host frames, then test_inv last: it fails if any testbench invariant (tb.v) fired
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_debug$(comma)test_chaos$(comma)test_inv
+
+COCOTB_TEST_MODULES := $(if $(filter 1,$(BOOT)),test_boot$(comma))$(COCOTB_TEST_MODULES)
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

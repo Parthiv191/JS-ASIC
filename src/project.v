@@ -32,6 +32,7 @@ module tt_um_prot_emu_SAP (
   parameter CODEC = 1;      // the CODEC lanes (isa §4.10) and the SE0 detector (§4.7); 0: their LANE bits and
                             // bus_kind 3 do nothing
   parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
+  parameter BOOT = 0;       // standalone boot from an SPI flash (boot.v, architecture §6); 0: the BOOT strap does nothing
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
   parameter [2:0] DEBUG = 7;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
@@ -84,6 +85,7 @@ module tt_um_prot_emu_SAP (
   // ---- Straps: sampled once, when the synchronizers hold post-reset values ----
   reg [1:0] strap_wait;
   reg       straps_done, testmode;
+  wire      boot_start = ~straps_done & (strap_wait == 2'd2) & ui_s[4] & ~ui_s[7];   // TESTMODE wins
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) begin
       strap_wait  <= 2'd0;
@@ -111,9 +113,15 @@ module tt_um_prot_emu_SAP (
   wire        hwr, hrd, hframe_end, miso, htx_valid, hsent;
   wire [15:0] htx_addr, hsent_addr;
 
+  // the boot controller (architecture §6) drives host_spi in the host's place while it owns it
+  wire boot_own, boot_sck, boot_mosi, boot_cs, boot_busy, boot_fail, boot_err, boot_blink, boot_hwr, boot_msg_v;
+  wire [2:0] boot_msg;
+  wire fl_sck, fl_cs_n, fl_mosi;
+
   host_spi u_spi (
       .clk(clk), .rst_n(rst_n_sync),
-      .sck(ui_s[0]), .mosi(ui_s[1]), .cs(~ui_s[2]),
+      .sck(boot_own ? boot_sck : ui_s[0]), .mosi(boot_own ? boot_mosi : ui_s[1]),
+      .cs(boot_own ? boot_cs : ~ui_s[2]),
       .rdata(hrdata), .miso(miso),
       .addr(haddr), .wr(hwr), .wdata(hwdata), .rd(hrd), .frame_end(hframe_end),
       .tx_addr(htx_addr), .tx_valid(htx_valid), .sent(hsent), .sent_addr(hsent_addr)
@@ -132,6 +140,22 @@ module tt_um_prot_emu_SAP (
   wire       gwr      = hwr & in_glob;
   wire       ewr      = hwr & in_eng0;
   wire       ewr1     = hwr & in_eng1;
+
+  generate if (BOOT) begin : g_boot
+    boot u_boot (
+        .clk(clk), .rst_n(rst_n_sync), .start(boot_start), .miso(ui_s[3]),
+        .h_sck(ui_s[0]), .h_mosi(ui_s[1]), .h_cs_n(ui_s[2]),
+        .own(boot_own), .b_sck(boot_sck), .b_mosi(boot_mosi), .b_cs(boot_cs),
+        .addr(haddr), .in_sram(in_col1 | in_col2),
+        .busy(boot_busy), .fail(boot_fail), .err(boot_err), .blink(boot_blink), .h_wr(boot_hwr),
+        .msg_v(boot_msg_v), .msg(boot_msg), .f_sck(fl_sck), .f_cs_n(fl_cs_n), .f_mosi(fl_mosi)
+    );
+  end else begin : g_noboot
+    assign boot_own = 1'b0; assign boot_sck = 1'b0; assign boot_mosi = 1'b0; assign boot_cs = 1'b0;
+    assign boot_busy = 1'b0; assign boot_fail = 1'b0; assign boot_err = 1'b0; assign boot_blink = 1'b0;
+    assign boot_hwr = 1'b0; assign boot_msg_v = 1'b0; assign boot_msg = 3'd0;
+    assign fl_sck = 1'b0; assign fl_cs_n = 1'b1; assign fl_mosi = 1'b0;
+  end endgenerate
 
   // ---- Engine 0 ----
   wire        e0_running, e0_halted, e0_irq, e0_fetch;
@@ -272,7 +296,8 @@ module tt_um_prot_emu_SAP (
                 (e0_tx_push & (e0_tx_count == 3'd4)) |   // TX full: the word is dropped
                 (e1_tx_push & (e1_tx_count == 3'd4)) |
                 (gwr & (off == 8'h04) & fz_clearing) |   // RUN during FZ_CTRL.clear (architecture §3)
-                (hsent & tx_lost);   // a refused read byte (hlost) has shifted out
+                (hsent & tx_lost) |  // a refused read byte (hlost) has shifted out
+                boot_hwr;            // the host's write frame during boot
 
   // Table writes use one constant byte position per address (smaller than a variable part-select).
   // LANE writes needed it first: the gds flow's synthesis built the
@@ -314,9 +339,10 @@ module tt_um_prot_emu_SAP (
       crc_init      <= 16'h0;
       crc_xorout    <= 16'h0;
     end else begin
-      if (ph) run_eff <= run;   // the next cycle has ph = 0
+      if (ph) run_eff <= run & {2{~boot_busy}};   // the next cycle has ph = 0; boot holds RUN back
       if (soft_reset0) begin run[0] <= 1'b0; run_eff[0] <= 1'b0; end
       if (soft_reset1) begin run[1] <= 1'b0; run_eff[1] <= 1'b0; end
+      if (boot_fail) run <= 2'b00;   // a failed image never runs
       if (refuse | dbg_refuse) host_err <= 1'b1;
       if (gwr) begin
         case (off)
@@ -526,9 +552,8 @@ module tt_um_prot_emu_SAP (
   end endgenerate
   assign mem2_busy = cap_busy | (~mem2_mode & (fz_busy | (fz_on & e0_running)));
 
-  // No boot controller yet (Plus), so boot is always done and never fails.
   wire [7:0] status = {2'b00, loopback, testmode, mem2_busy,
-                       host_err, 1'b0 /* boot_err */, 1'b1 /* boot_done */};
+                       host_err, boot_err, ~boot_busy /* boot_done */};
 
   // ---- SRAM host port: bytes collect into a word, which commits on its 4th byte ----
   reg  [23:0] wbuf;
@@ -733,7 +758,7 @@ module tt_um_prot_emu_SAP (
   reg [7:0] uo_q;
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) uo_q <= 8'b0101_0000;
-    else             uo_q <= {e0_running | e1_running, 1'b1, 1'b0, 1'b1, 1'b0,
+    else             uo_q <= {e0_running | e1_running | boot_blink, 1'b1, fl_mosi, fl_cs_n, fl_sck,
                                   |e0_viol | |e1_viol, e0_irq | e1_irq | fz_irq, miso};
   end
 
@@ -744,7 +769,7 @@ module tt_um_prot_emu_SAP (
   assign uio_out = tm_drive ? ui_s  : ~drv_low;
   assign uio_oe  = tm_drive ? 8'hFF : drv_oe & {8{~loopback}};
 
-  wire _unused = &{ena, ui_s[5:3], 1'b0};
+  wire _unused = &{ena, ui_s[5:3], boot_msg_v, boot_msg, 1'b0};
 
 endmodule
 
