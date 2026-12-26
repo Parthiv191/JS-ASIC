@@ -440,6 +440,36 @@ over its gate, so any of these needs its own layout. PROF's base is four runs of
 - **To update if these stand:** chip-spec §1 to §5, `demo.md` row 14, `info.md`, and bus-fuzzer §2 and §5.
   `REPORT_DIV`'s default of 434 is 115200 baud at 50 MHz; at 40 MHz it is 347.
 
+**Timing margin on the slowest path** (12-26). With CODEC and debug on, every routed layout's worst path starts at
+engine 0's prefetch bits `pf_li` or `pf_pi`. The gate is +1.00 ns, slow corner, 25 ns:
+
+| Routed layout | Worst setup, ns | With `pf_li` and `pf_pi` cut: the most a fix there can win |
+|---|---|---|
+| 12-22 trial (run 51169394083) | +2.27 | +3.39 |
+| #232 | +1.46 | +2.19 |
+| #233 (LibreLane 3.1.0) | +1.22 | +2.25 |
+| #235 (3.1.0, the detector fix) | +4.07 | +4.22 |
+
+- **A layout repeats.** 279 CI layouts of 77 combinations of code and settings: no combination has two setup results.
+  So #235's +4.07 ns stays while its hardware files do.
+- **Any hardware change redraws it.** #235's two-line fix is not on this path, and setup moved by 2.85 ns. One layout can't
+  prove or disprove a timing fix.
+- **The fix, parked** (44ff94b on `devops/par-timing`). Synthesis merges the two "copies" `pf_li` and `pf_pi` with `pf`
+  in spite of `(* keep *)`. A kept module makes them real, with 10 more flops. Proven equivalent; RTL tests, co-sim and
+  `formal/` pass. Not routed.
+- **Its gain is an estimate:** +1.1 ns on average (four pairs, +0.2 to +1.6), or +0.7 without the fitted wire factor. It
+  costs 0.4 points of utilisation. Taking it now would swap a known +4.07 ns for a new draw near +3.5 ns.
+- **The chance that a later change lands under +1.00 ns with this start:** about 10 % without the fix (5 to 25 %) and 1 to 3 %
+  with it. An estimate from few points. None of 48 distinct routed results since 12-04 was under the gate.
+- **When to use it:** a layout meant for `main` is under +1.00 ns and starts at `pf_li` or `pf_pi`. First re-time that layout
+  with those flops cut. At +1.00 ns or more, add 44ff94b and run one layout; below that it can't be enough. Also add it
+  from the start to a hardware change that has time for only one layout before the submission.
+- **Beyond it:** the path is 48 to 52 cells deep, and isa §4.0 and §4.1 put the pin decision in the start cycle. The lane
+  lookup can be restructured without changing a cycle: work out all four lanes' lines from the tables, then let `pf_li`
+  pick. Estimate: 0 to +1.5 ns, 2 to 3K µm², no flops. Not built.
+- **The clock tree gets a 7th level above 448 clusters** of at most 8 flops, about 130 more buffers. The chip has 3,575
+  flops, and 3,585 always exceed it. 3,575 did in 2 of 4 runs of one variant, so any new block is likely to.
+
 ## 10. Open
 
 | Item | Decide by |
