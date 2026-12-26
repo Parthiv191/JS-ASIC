@@ -19,8 +19,8 @@ reach_se0
 ~bmc_real: mode prove
 bmc_real: mode bmc
 bmc_real: depth 16
-prove: depth 4
-prove_off: depth 4
+prove: depth 8
+prove_off: depth 8
 reach_start: expect fail
 reach_stop: expect fail
 reach_window: expect fail
