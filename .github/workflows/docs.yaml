@@ -19,7 +19,7 @@ jobs:
       - uses: ./.github/actions/apt-retry
 
       - name: Build docs
-        uses: TinyTapeout/tt-gds-action/docs@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
+        uses: TinyTapeout/tt-gds-action/docs@cb8b42247b1281559588339aa31dc0229e10a273  # the ttihp27a tag, 12-23: LibreLane 3.1.0, PDK e73adb40
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
           pdk: ihp-sg13cmos5l  # the action defaults to sky130A, so info.yaml was checked against sky130's tile list
