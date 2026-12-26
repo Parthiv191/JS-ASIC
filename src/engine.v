@@ -169,9 +169,13 @@ module engine #(
 
   // ---- fetch and the prefetch register ----
   reg  [31:0] pf;
-  (* keep *) reg [2:0] pf_pi;      // a copy of pf[19:17] that only drives the profile index
-  (* keep *) reg [1:0] pf_li;      // a copy of pf[22:21] that only drives the lane mux
+  wire [2:0]  pf_pi;                // a copy of pf[19:17] that only drives the profile index
+  wire [1:0]  pf_li;                // a copy of pf[22:21] that only drives the lane lookup, far from pf's other loads
   reg         pf_valid, fetch_d, drop_d;
+  // pf's next value: every arriving word (only pf_valid depends on an abort dropping it), or DBG_EXEC's. pf and
+  // its copies load this one net, so a copy's only pull towards pf is its D, and the placer can put it by its loads.
+  wire [31:0] pf_nx = soft_reset ? pf : fetch_d ? sram_dout : (DEBUG[2] && dbg_exec) ? dbg_word : pf;
+  pf_copy u_pf_copy (.clk(clk), .rst_n(rst_n), .d({pf_nx[22:21], pf_nx[19:17]}), .q({pf_li, pf_pi}));
   reg  [8:0]  fpc;                  // address of the last fetch = pc of the word in pf
   reg  [10:0] skip;                 // own cycles still to wait (RAW DELAY, FZ)
   reg         busy;                 // a timed step is running (after its start cycle)
@@ -551,10 +555,10 @@ module engine #(
   // sees START (and no STOP, which would complete it). From flops and decode only, so it is known
   // before the step acts: the step block then runs the exit instead of the step, and nothing the
   // step would do this cycle can happen. It also gates the pops (tx_pop, the fuzz unit's pop_q),
-  // not take, which selects c_v on the drive path.
+  // not take.
   wire        c_bstep   = (c_kind == K_COND) & c_bus & ~c_do;   // a followed COND START/STOP
   wire        bus_x     = c_abort & ((~c_bstep & (evt[0] | evt[1])) | (c_bstep & c_level & evt[0] & ~evt[1]));
-  wire [15:0] c_v     = take ? tx_head : sel ? st_v : s_v;
+  wire [15:0] c_v     = take_late ? tx_head : sel ? st_v : s_v;   // st_v has the start cycle's word: no lane lookup
   wire [15:0] c_rx    = sel ? 16'h0 : s_rx;
   wire [3:0]  c_k     = sel ? 4'd0 : s_k;
   wire [4:0]  c_j     = sel ? 5'd0 : s_j;
@@ -1277,8 +1281,6 @@ module engine #(
       started  <= 1'b0;
       halt_r   <= 1'b0;
       pf       <= 32'h0;   // NOP
-      pf_pi    <= 3'd0;
-      pf_li    <= 2'd0;
       pf_valid <= 1'b0;
       fetch_d  <= 1'b0;
       drop_d   <= 1'b0;
@@ -1364,16 +1366,7 @@ module engine #(
       fetch_d <= fetch;
       drop_d  <= fetch & abort_now;
       if (fetch) fpc <= fetch_addr;
-      // pf loads every arriving word; only pf_valid depends on an abort dropping it
-      if (fetch_d) begin
-        pf       <= sram_dout;
-        pf_pi    <= sram_dout[19:17];
-        pf_li    <= sram_dout[22:21];
-      end else if (DEBUG[2] && dbg_exec) begin   // the copies too, or they stop being copies: 10 flops
-        pf       <= dbg_word;
-        pf_pi    <= dbg_word[19:17];
-        pf_li    <= dbg_word[22:21];
-      end
+      pf <= pf_nx;
       if (fetch_d && !drop_d && !abort_now) pf_valid <= 1'b1;
 
       if (!run) begin
@@ -1837,4 +1830,22 @@ module crc_unit (
       m1    <= full ? 3'd7 : n1[2:0];
     end
   end
+endmodule
+
+// The prefetch register's second copy of its lane and profile fields, so those lookups have flops near them.
+// Synthesis merges equal flops, and `keep` on their nets doesn't stop it (the three layouts checked on 12-26 had one
+// flop per pf bit). It doesn't merge across a kept module, so the hardened build (TECH_CELLS) keeps this one. No
+// parameters: LibreLane takes a kept module named $paramod... for an unmapped cell and stops.
+`ifdef TECH_CELLS
+(* keep_hierarchy *)
+`endif
+module pf_copy (
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire [4:0] d,
+    output reg  [4:0] q
+);
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) q <= 5'd0;
+    else        q <= d;
 endmodule
