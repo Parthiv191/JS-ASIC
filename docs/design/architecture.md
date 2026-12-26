@@ -386,7 +386,8 @@ RTL and the flow are the same). One layout each; in the quick placements above, 
 With both on, the worst paths run from engine 0's prefetch register (`pf_li`) to its register-write
 stage (`wq_val`) and, 0.0001 ns behind, to its pin drives (`e0_high`). The design's worst slew
 (`wire12904`) is at 92 % of its limit. 61.7 % is over the 60 % target above; we keep both blocks because
-this layout routed with no violation. If a later one doesn't, debug comes out first, then CODEC (chip-spec §4).
+this layout routed with no violation. If a later one doesn't, debug comes out first, then CODEC:
+chip-spec §4's cut order, which replaces the lever list above.
 
 ## 10. Open
 
