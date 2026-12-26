@@ -24,9 +24,10 @@ module capture (
     input  wire        rec,       // a DATA, MEAS or MARK record
     input  wire [3:0]  rtype,
     input  wire [15:0] rval,
-    output wire        we,        // write wdata at word `count` this cycle
+    input  wire        pop,       // REPORT has taken the oldest record (report.v)
+    output wire        we,        // write wdata this cycle, `count` words past the oldest record
     output wire [31:0] wdata,
-    output reg  [9:0]  count,     // CAP_COUNT: records written (0-512)
+    output reg  [9:0]  count,     // CAP_COUNT: records in column 2 (0-512); without REPORT, all it was given
     output reg  [15:0] lost,      // CAP_LOST, saturating
     output wire        busy       // STATUS.mem2_busy: capturing, or a record still queued
 );
@@ -106,7 +107,7 @@ module capture (
         count <= 10'd0;
         lost  <= 16'h0;
       end else begin
-        if (we) count <= count + 10'd1;
+        if (we != pop) count <= pop ? count - 10'd1 : count + 10'd1;
         lost <= lost_n[16] ? 16'hFFFF : lost_n[15:0];
       end
       // p := this cycle when a record is queued (or at start), so the next cycle has t - p = 1

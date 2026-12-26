@@ -21,6 +21,7 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
 | `test_debug.py` | the Plus debug commands (architecture §5); in a build without some of them (`make DBG=<bits>`), that the ones left out do nothing |
 | `test_boot.py` | standalone boot (architecture §6) from a flash model; only in a build with it (`make BOOT=1`) |
+| `test_report.py` | REPORT's text (architecture §7), read back by a UART receiver; only in a build with it (`make REPORT=1`) |
 | `test_chaos.py` | random host activity during a run |
 | `test_inv.py` | runs last: fails if any `tb.v` invariant fired |
 

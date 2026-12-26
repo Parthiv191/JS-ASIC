@@ -33,8 +33,10 @@ module tt_um_prot_emu_SAP (
                             // bus_kind 3 do nothing
   parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
   parameter BOOT = 0;       // standalone boot from an SPI flash (boot.v, architecture §6); 0: the BOOT strap does nothing
+  parameter REPORT = 0;     // text on uo_out[6]: records, findings and the boot result (report.v, architecture §7)
   localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
+  localparam [8:0] FL_WORD = (SLOTS == 16) ? 9'h094 : 9'h118;   // the findings ring in column 2 (fuzz.v)
   parameter [2:0] DEBUG = 7;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
 
   // ---- Reset: async assert, sync release (2 flops) ----
@@ -156,6 +158,11 @@ module tt_um_prot_emu_SAP (
     assign boot_hwr = 1'b0; assign boot_msg_v = 1'b0; assign boot_msg = 3'd0;
     assign fl_sck = 1'b0; assign fl_cs_n = 1'b1; assign fl_mosi = 1'b0;
   end endgenerate
+
+  // REPORT (architecture §7), below
+  wire        rep_en, rep_rd, rep_pop, rep_busy, rep_tx;
+  wire [8:0]  rep_rp;
+  wire [11:0] rep_div;
 
   // ---- Engine 0 ----
   wire        e0_running, e0_halted, e0_irq, e0_fetch;
@@ -507,6 +514,7 @@ module tt_um_prot_emu_SAP (
   // enable restarts it from word 0. Column 2's host access is refused (writes) or reads 0 while
   // it is busy.
   wire        cap_we;
+  wire        cap_start = gwr & (off == 8'h10) & hwdata[0];
   wire [31:0] cap_wdata;
   wire [9:0]  cap_count;
   wire [15:0] cap_lost;
@@ -514,7 +522,7 @@ module tt_um_prot_emu_SAP (
     wire e = cap_ctrl[1];
     capture u_cap (
         .clk(clk), .rst_n(rst_n_sync),
-        .start(gwr & (off == 8'h10) & hwdata[0]), .on(cap_ctrl[0] & mem2_mode), .shift(cap_ctrl[5:2]),
+        .start(cap_start), .on(cap_ctrl[0] & mem2_mode), .shift(cap_ctrl[5:2]), .pop(rep_pop),
         .bus(e ? e1_cap_bus : e0_cap_bus), .stop(e ? e1_cap_stop : e0_cap_stop),
         .se0((CODEC != 0) & (bus_cfg[1:0] == 2'd3)),
         .ev(e ? e1_cap_ev : e0_cap_ev), .pc(e ? e1_cap_pc : e0_cap_pc),
@@ -550,7 +558,7 @@ module tt_um_prot_emu_SAP (
     assign fz_irq = 1'b0; assign fz_busy = 1'b0; assign fz_clearing = 1'b0; assign fz_on = 1'b0;
     assign fz_en = 1'b0; assign fz_we = 1'b0; assign fz_addr = 9'd0; assign fz_wd = 32'h0; assign fz_be = 4'h0;
   end endgenerate
-  assign mem2_busy = cap_busy | (~mem2_mode & (fz_busy | (fz_on & e0_running)));
+  assign mem2_busy = cap_busy | rep_busy | (~mem2_mode & (fz_busy | (fz_on & e0_running)));
 
   wire [7:0] status = {2'b00, loopback, testmode, mem2_busy,
                        host_err, boot_err, ~boot_busy /* boot_done */};
@@ -598,11 +606,34 @@ module tt_um_prot_emu_SAP (
   col2_port u_col2 (
       .clk(clk), .rst_n(rst_n_sync),
       .u_en(fz_en), .u_we(fz_we), .u_addr(fz_addr), .u_wdata(fz_wd), .u_be(fz_be),
-      .c_we(cap_we), .c_addr(cap_count[8:0]), .c_wdata(cap_wdata),
-      .h_en(((commit | hrd) & in_col2) | stage_rd), .h_we(commit),
-      .h_addr(stage_rd ? fz_stage : haddr[10:2]), .h_wdata(mem_wdata),
+      .c_we(cap_we), .c_addr(rep_rp + cap_count[8:0]), .c_wdata(cap_wdata),
+      .h_en(((commit | (hrd & ~rep_busy)) & in_col2) | stage_rd | rep_rd), .h_we(commit),
+      .h_addr(rep_rd ? rep_rp : stage_rd ? fz_stage : haddr[10:2]), .h_wdata(mem_wdata),
       .rdata_q(col2_q), .lost_q(col2_lost), .dout(col2_dout)
   );
+
+  // ---- REPORT (architecture §7) ----
+  // report.v takes a finding as the fuzz unit writes it to its ring in column 2 (a wipe writes kind 0), with its
+  // fields where isa §7's record type 5 has them.
+  generate if (REPORT) begin : g_rep
+    reg         en;
+    wire        fnd_v = fz_en & fz_we & (fz_addr[8:1] == FL_WORD[8:1]) & (fz_wd[25:24] != 2'd0);
+    wire [15:0] fnd_d = {fz_wd[8:0], fz_wd[20:16], fz_wd[25:24] - 2'd1};
+    always @(posedge clk or negedge rst_n_sync)
+      if (!rst_n_sync)              en <= 1'b0;
+      else if (gwr && off == 8'h10) en <= hwdata[6];
+    assign rep_en = en;
+    report u_rep (
+        .clk(clk), .rst_n(rst_n_sync), .en(en), .cap_mode(mem2_mode),
+        .div_wr0(gwr & (off == 8'h16)), .div_wr1(gwr & (off == 8'h17)), .hwdata(hwdata), .div(rep_div),
+        .msg_v(boot_msg_v), .msg(boot_msg), .fnd_v(fnd_v), .fnd_d(fnd_d),
+        .start(cap_start), .some(cap_count != 10'd0), .rp(rep_rp), .rd(rep_rd), .lost(col2_lost), .word(col2_q),
+        .pop(rep_pop), .busy(rep_busy), .tx(rep_tx)
+    );
+  end else begin : g_norep
+    assign rep_en = 1'b0; assign rep_rd = 1'b0; assign rep_pop = 1'b0; assign rep_busy = 1'b0;
+    assign rep_tx = 1'b1; assign rep_rp = 9'd0; assign rep_div = 12'd0;
+  end endgenerate
 
   // ---- Read path (architecture §4: a multicycle path) ----
   // A read is captured 4 cycles after `hrd` (the SRAM needs 3), and the frame gives it >= 60.
@@ -731,11 +762,13 @@ module tt_um_prot_emu_SAP (
             8'h06:   hrdata <= {5'b0, fz_irq, e1_irq, e0_irq};
             8'h0A:   hrdata <= {7'b0, mem2_mode};
             8'h0B:   hrdata <= {6'b0, loopback, gpio_override};
-            8'h10:   hrdata <= CAPTURE ? {2'b0, cap_ctrl} : 8'h00;
+            8'h10:   hrdata <= {1'b0, rep_en, CAPTURE ? cap_ctrl : 6'h00};
             8'h12:   hrdata <= cap_count[7:0];
             8'h14:   hrdata <= cap_lost[7:0];
             8'h0C:   hrdata <= uio_s;    // PINS: the synchronized pins
             8'h0D:   hrdata <= drv_oe;   // PIN_OE: what the chip drives, before LOOPBACK
+            8'h16:   hrdata <= rep_div[7:0];
+            8'h17:   hrdata <= {4'h0, rep_div[11:8]};
             8'h1A:   hrdata <= SIZES[7:0];
             8'h1B:   hrdata <= SIZES[15:8];
             8'h1C:   hrdata <= SIZES[23:16];
@@ -758,7 +791,7 @@ module tt_um_prot_emu_SAP (
   reg [7:0] uo_q;
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) uo_q <= 8'b0101_0000;
-    else             uo_q <= {e0_running | e1_running | boot_blink, 1'b1, fl_mosi, fl_cs_n, fl_sck,
+    else             uo_q <= {e0_running | e1_running | boot_blink, rep_tx, fl_mosi, fl_cs_n, fl_sck,
                                   |e0_viol | |e1_viol, e0_irq | e1_irq | fz_irq, miso};
   end
 
