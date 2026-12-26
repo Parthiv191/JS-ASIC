@@ -389,6 +389,23 @@ stage (`wq_val`) and, 0.0001 ns behind, to its pin drives (`e0_high`). The desig
 this layout routed with no violation. If a later one doesn't, debug comes out first, then CODEC:
 chip-spec §4's cut order, which replaces the lever list above.
 
+**The same RTL on LibreLane 3.1.0** (the `ttihp27a` tag of 12-23; run 51903531565, against 3.1.0rc1's 51864913315):
+
+| | 3.1.0rc1 | 3.1.0 | Gate |
+|---|---|---|---|
+| Utilisation | 61.7 % | 61.5 % | |
+| Worst setup slack, slow corner | +1.46 ns | +1.22 ns | +1.00 ns |
+| Worst hold slack, fast corner | +0.060 ns | +0.085 ns | +0.02 ns |
+| Worst IR drop, VPWR, typical corner | 9.11 mV | 10.01 mV | |
+| Detailed routing with its antenna repair / the whole gds job | 153 / 186 min | 119 / 149 min | 330 min |
+
+The worst path starts at `pf_li` again. Yosys also changed (0.71 to 0.72), so the netlists differ slightly. Both
+versions repair antennas after detailed routing; 3.1.0 does it in a step of its own, which fixed 5 violations in
+11 min and left none. The net nearest its limit is at 197.7 of 200. `DRT_ANTENNA_REPAIR_MARGIN` and `DRT_SEED`
+(`src/config.json`) change nothing here: OpenROAD applies the margin only to per-layer limits, and this PDK's metal
+limits are cumulative; the seed needs an option LibreLane doesn't pass. Precheck has no antenna rule, so the sign-off
+gate is the only check.
+
 ## 10. Open
 
 | Item | Decide by |

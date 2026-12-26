@@ -27,4 +27,4 @@ RUN umask 022 && \
     chmod 755 /usr/local/bin
 
 # Install LibreLane
-RUN /ttsetup/venv/bin/pip install librelane==3.1.0rc1
+RUN /ttsetup/venv/bin/pip install librelane==3.1.0
