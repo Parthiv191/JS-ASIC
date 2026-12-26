@@ -240,12 +240,13 @@ removes them because nothing loads them. All are valid in the clk cycle of their
 | `tr_br`, `tr_taken` | 1 + 1 | pulse: a conditional decision (BR Z/NZ/TO/ROLE, RAW JPIN, ROLE_IF), in the instruction's start cycle; whether it left the fall-through path (ROLE_IF: skipped) | `Branch(pc, taken, cycle)` |
 | `tr_sample`, `tr_line` | 1 + 3 | pulse: a follower samples a line; which line | `Sample(pc, line, cycle)` |
 | `tr_sample2`, `tr_line2` | 1 + 3 | pulse: in the same cycle, a duplex engine that follows both data lines (MON) samples `data2`; which line. `tr_sample`/`tr_line` keep the first followed line | the second `Sample` of that cycle |
-| `tr_halted` | 1 | level: the engine has halted (HALT or ILLEGAL) | `halt_cycle` |
+| `tr_halted` | 1 | level: the engine has halted (HALT, ILLEGAL or a debug stop) | `halt_cycle`, `stops` |
 
 - **What the co-sim compares, per engine:** every pulse with `(tr_pc, tr_now)` and its fields,
   in order, against the model's records. Times are compared modulo 2^24.
-- **Not compared:** debug halt, step and exec (not cycle-exact, §4.0), and anything after the
-  first mismatch.
+- Debug stops, steps, breakpoints and DBG_EXEC too, tick by tick (`test_cosim_debug.py`): the model
+  takes the host's writes in the ticks they land in.
+- **Not compared:** anything after the first mismatch.
 
 ## 6. Standalone mode (Plus)
 
