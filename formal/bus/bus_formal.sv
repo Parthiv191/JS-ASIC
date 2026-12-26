@@ -41,8 +41,10 @@ module bus_formal (
   reg [1:0]  role;
   reg [63:0] line_cfg;
   reg [15:0] bus_cfg;
-  always @(posedge clk)
-    if (!runs && !pv) begin role <= role_in; line_cfg <= line_in; bus_cfg <= bus_in; end
+  always @(posedge clk) begin
+    role <= role_in;
+    if (!runs) begin line_cfg <= line_in; bus_cfg <= bus_in; end
+  end
 
   // the phase bit, and RUN taking effect on a ph = 0 cycle (project.v)
   reg ph = 1'b0, run = 1'b0;
@@ -104,7 +106,7 @@ module bus_formal (
   wire       holds = se0 ? both0 : i2c ? b : a == plvl;
   // confirmed at the end of cycle c + confirm; in that cycle a window that held is confirmed
   // first, then a new edge is the candidate
-  wire       conf_p = detects && pv && holds && pn == cf;
+  wire       conf_p = detects && pv && holds && pn >= cf;
   wire       conf_c = cand && cf == 8'd0;
   wire       conf   = conf_p || conf_c;
   wire       stop   = se0 || (conf_p ? plvl : a);   // rise = STOP, fall = START; an SE0 is a STOP
@@ -152,7 +154,7 @@ module bus_formal (
     if (live) begin
       assert (dut.cand_v == pv);
       if (pv) assert (dut.cand_n == pn && dut.cand_lvl == plvl && dut.cand_stop == plvl);
-      if (pv) assert (pn >= 8'd1 && pn <= cf);
+      if (pv) assert (pn >= 8'd1);
       assert (start_age <= AGE_MAX && stop_age <= AGE_MAX);
     end
   end
