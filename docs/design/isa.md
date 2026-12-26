@@ -27,7 +27,7 @@ built: the model and the RTL halt on it as ILLEGAL (§3) until it is. The model 
 | `U` | 2 | cycles per untimed instruction (§4.0). There is no clock divider in v1. |
 | Registers | 8 × 16 bit | `r0..r7`. They keep their values across RUN; reset and SOFT_RESET clear them. The host can write them while the engine is stopped or halted (architecture §4). |
 | Lines | 8, shared table | logical `L0..L7`, mapped to pins by `LINE.pin` (`architecture.md` §4) |
-| Profiles | 8 built (field allows 16), one table shared by both engines; **profile 7 is per-engine**: initialised from the shared PROF7 at RUN, then written only by `PROF` | `(min, nom, max)`, 16-bit cycles (max 1.3 ms at 50 MHz); entry 0 = `IDLE` = `(0, 0, INF)` |
+| Profiles | 8 built (field allows 16), one table shared by both engines; **profile 7 is per-engine**: initialised from the shared PROF7 at RUN, then written only by `PROF` | `(min, nom, max)`, 16-bit cycles (max 1.6 ms at 40 MHz); entry 0 = `IDLE` = `(0, 0, INF)` |
 | Lanes | 4 built (field allows 16), shared table | §2 |
 | Program | 512 words, one image shared by both engines | branch targets are 12-bit (JPIN 11-bit) |
 | FIFOs | TX 4, RX 8 (16-bit words) | the model must use these depths |
@@ -75,11 +75,11 @@ The chip reports its sizes (architecture §4). The compiler rejects images that 
 | `data2` | 3 + valid | second data line: duplex on a clocked lane, or the complement with the CODEC |
 | `stretch` | 1 | the clock owner waits for `clk` to really rise (§4.3); `clk` must be OD |
 | `ldelay` | 4 | data launch/release delay after the launching clock edge, in cycles (§4.3); I2C uses ~300 ns |
-| `nrzi`, `stuff_n`, `d2_comp` | 1 + 3 + 1 | CODEC for USB-LS **[P]** (§4.10) |
+| `nrzi`, `stuff_n`, `d2_comp` | 1 + 3 + 1 | CODEC for USB-LS (§4.10) |
 
 - **Image header:**
   - lines, lanes, profiles, `abort_pc`, CRC config, `prof_shift` (default 4);
-  - the bus: `bus_kind` (`NONE 0`, `I2C 1`, `SELECT 2`, `SE0 3` [P]), `bus_a`, `bus_b` (lines),
+  - the bus: `bus_kind` (`NONE 0`, `I2C 1`, `SELECT 2`, `SE0 3`), `bus_a`, `bus_b` (lines),
     `bus_confirm` (cycles; default 15 for I2C, 1 for SELECT, 33 for SE0);
   - `tolerance_ppm` (compiler only).
 - **Shared vs per-engine:** both engines run one image, so the header tables are one shared
@@ -139,7 +139,7 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
   - Engines started by one RUN write are therefore 1 clk apart, engine 1 behind. The model runs
     engine `e` with phase offset `e`.
 - There is no clock divider in v1: an engine cycle is a clk cycle, and `now` counts them. Slow
-  signals (> 1.3 ms per profile) are a Later-tier feature.
+  signals (> 1.6 ms per profile) are a Later-tier feature.
 - **Fetch.**
   - An instruction may **start only on an own cycle**.
   - In its start cycle it presents its successor's address: `pc+1`, or the target that
@@ -448,7 +448,7 @@ program sees.
 |---|---|---|---|
 | I2C | `edge(bus_a)` while `bus_b` read 1 now and in the previous cycle | `bus_b` stays 1 | fall = START, rise = STOP |
 | SELECT | `edge(bus_a)` | `bus_a` keeps its new level | fall = START (CS active), rise = STOP |
-| SE0 [P] | `bus_a` and `bus_b` both 0 (first cycle) | both stay 0 (default 33 = 1 bit) | STOP (end of packet), once per SE0: one that outlasts its cleared flag doesn't STOP again |
+| SE0 | `bus_a` and `bus_b` both 0 (first cycle) | both stay 0 (default 33 = 1 bit) | STOP (end of packet), once per SE0: one that outlasts its cleared flag doesn't STOP again |
 
   - On confirmation (the end of cycle `c + bus_confirm`): set the flag, and its own anchor
     (`start_e` or `stop_e`) `:= c − EDGE_LAT`. The flag is visible from the next cycle.
@@ -486,7 +486,7 @@ program sees.
   sends ONES and logs UNDERRUN. Guidance: a target should use `src = FIFO`, not POP + register,
   so a slow host can't desync it.
 
-### 4.10 CODEC lanes **[P]** (USB-LS; Plus, behind a parameter, chip-spec §4)
+### 4.10 CODEC lanes (USB-LS; Plus, behind a parameter, chip-spec §4)
 Model status: in the model and the compiler, with the SE0 detector and the T1 credit below. After
 an XFER on a CODEC lane the compiler knows neither line's level (`R2-edge`): with NRZI or stuffing
 the last level isn't the last bit. A CODEC lane is an unclocked lane (§4.3) with `nrzi`, `stuff_n ≠ 0` or `d2_comp`, on PP

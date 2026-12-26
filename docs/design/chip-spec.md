@@ -1,6 +1,6 @@
 # Chip spec: what the chip does
 
-Status: v1 (updated 2026-11-09), owner: verification role. Hardware: `architecture.md`. Instructions:
+Status: v1 (updated 2026-12-26), owner: verification role. Hardware: `architecture.md`. Instructions:
 `isa.md`. Why: `decisions.md`.
 
 ## 1. Purpose and challenge fit
@@ -46,10 +46,10 @@ One protocol runs at a time.
 | Tier | Contents | Rule |
 |---|---|---|
 | **Core (never cut)** | 2 engines + the ISA core; UART; SPI with CS (SELECT bus); I2C (START/STOP, let-go, readback, owner-side stretching, lead blocks, `BR ROLE`); MEASURE L1; capture log; host SPI; DBG_HALT + readback, SCRATCH, TESTMODE, LOOPBACK, GPIO override; verification (model co-sim, GL test, formal on small blocks) | must pass on the FPGA before Plus RTL starts. The fuzz unit's RTL (Novel) may start before (12-02) |
-| **Novel** | on-chip fuzz unit | **A priority (12-02).** Its RTL starts now, behind its Verilog parameter, and Plus gives way to it for area (the cut order below). **The gate decides whether the submitted build enables it:** Core passes on the FPGA by Dec 15, and the model shows learning beats the baseline. Otherwise the parameter is off and the host-driven fuzzer ships (same algorithm). |
-| **Plus** | CRC unit; the CODEC lane (isa §4.10) and the SE0 bus kind; DBG_STEP, DBG_EXEC, BREAK_PC; standalone boot + REPORT; MEASURE L2 (`PROF`, autobaud) | after Core is verified, in that order (12-21). The CODEC lane goes in only if the model, compiler and co-sim for it (plan C0b) and devOps's area and timing verdict land before the RTL freeze; otherwise it stays Stretch |
-| **Stretch** | low-speed USB on the CODEC lane (a line encoder/decoder) and the SE0 bus kind (USB's end-of-packet: both lines low; isa §4.7, §4.10): a sniffer first, then a device answering | the lane ships enabled only after a green gds and co-sim; the protocol work is firmware |
-| **Later (no v1 hardware)** | clock divider (signals > 1.3 ms per profile), SWITCHED push-pull (PP) lines (full-speed SWD, USB device), WAIT_ANY/CHOICE, ARB, a 3-line TAP lane | reserved in the encoding |
+| **Novel** | on-chip fuzz unit | **On the chip.** The Dec 15 gate passed: Core on the FPGA, and learning beating the baseline in the model. With its Verilog parameter at 0 the host-driven fuzzer runs the same algorithm |
+| **Plus** | CRC unit; the CODEC lane (isa §4.10) and the SE0 bus kind; DBG_STEP, DBG_EXEC, BREAK_PC; standalone boot + REPORT; MEASURE L2 (`PROF`, autobaud) | **On the chip:** the CRC units (#214), the CODEC lane, SE0, DBG_STEP, DBG_EXEC and BREAK_PC (#232). Not built: `PROF` (MEASURE L2), standalone boot and REPORT |
+| **Stretch** | low-speed USB on the CODEC lane (a line encoder/decoder) and the SE0 bus kind (USB's end-of-packet: both lines low; isa §4.7, §4.10): a sniffer first, then a device answering | the lane is on the chip (#232). The library's `usb_ls` sends and follows data packets; a device that answers isn't built |
+| **Later (no v1 hardware)** | clock divider (signals > 1.6 ms per profile), SWITCHED push-pull (PP) lines (full-speed SWD, USB device), WAIT_ANY/CHOICE, ARB, a 3-line TAP lane | reserved in the encoding |
 
 **Cut order if behind:** Stretch → PROF → standalone/REPORT → Plus debug → CODEC lane → CRC →
 fuzz-unit RTL (host-driven fuzzing stays) → never Core. A cut CODEC lane leaves USB-LS as a
@@ -82,7 +82,7 @@ answer).
 | UART 8N1 | tx, rx, mon (autobaud in Plus) | ~635 baud to ~2.9 Mbaud (bit ≥ 14 cycles, isa §6 rule T1). Back-to-back frames need bit ≥ 19 cycles (~2.1 Mbaud, isa §6 rule T5-watch). At ≤ 1% drift, ~4 Mbaud. 115200 baud is 347 cycles. |
 | SPI modes 0–3 | controller, target, mon; CS framing via SELECT | Controller: H ≥ 2 by rule; the real limit is the device. Target mode 3: H ≥ 6 (3.33 MHz) with one `BR ROLE` between bytes. Target mode 0: H ≥ 7 unrolled, ≥ 9 with a branch loop (~2.2 MHz). |
 | I2C | controller, target, mon; repeated START, NACK, mid-byte STOP, address match | 100 kHz (H = 200). Fast mode at H = 52 (≤ 385 kHz); with stretch tracking and a 300 ns rise time, the real rate is ~345 kHz. Data hold ~300 ns (`ldelay` 12). In Fast mode the repeated-START path allows at most ~1 instruction before `abort_pc`'s COND. **As target the chip doesn't stretch** (UNDERRUN sends 0xFF). |
-| Paper-checked (Later tier) | PS/2 host/MON, JTAG controller, SWD (open-drain, ≤ ~1 MHz), 1-Wire | fit the ISA (protocol review, 11-05) |
+| The rest of the library, 27 protocols | every role | `toolchain/emu/protocols/`: each file's header gives its own limits, its `SPEC.space` the settings that compile |
 
 H = a clock half-period, in engine cycles.
 
@@ -99,14 +99,13 @@ H = a clock half-period, in engine cycles.
 | Clock | 40 MHz (sign-off clock, decided 11-11) |
 | Engines | 2, identical, any role |
 | Program memory | 512 instructions, shared, interleaved fetch |
-| Fuzzer / capture memory | 2 KB SRAM: 32 corpus slots + 8K-bit bitmap, or 512 capture records |
+| Fuzzer / capture memory | 2 KB SRAM: 32 corpus slots + 4K-bit bitmap, or 512 capture records |
 | Per engine | 8 registers, profile 7, TX FIFO 4, RX FIFO 8 |
 | Shared by both engines | 8 profiles, 4 lanes, 8 lines, CRC and bus config |
-| Area | ~46% of the 8x4 core (estimate, architecture §9) |
+| Area | 61.7 % of the 8x4 core, routed (architecture §9) |
 
 ## 8. Open
 
 | Item | Notes |
 |---|---|
-| Real engine area | first engine synthesis (devOps) |
 | TT demo-board specifics | pad voltage, pin conflicts (architecture §8) |

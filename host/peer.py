@@ -82,7 +82,10 @@ class Peer:
 
     @classmethod
     def open(cls, device: str, baud: int = BAUD, boot: float = 3.0, echo=None) -> "Peer":
-        import serial  # pyserial; only needed for a real port
+        try:
+            import serial  # only needed for a real port
+        except ImportError:
+            raise SystemExit("a real port needs pyserial: pip install pyserial") from None
         port = serial.Serial()
         port.port, port.baudrate, port.timeout = device, baud, 0.05
         port.dtr = False          # where the driver allows it, opening doesn't reset an Uno or Mega

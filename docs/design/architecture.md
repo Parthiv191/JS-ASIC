@@ -2,8 +2,7 @@
 
 Status: v1 (updated 2026-11-10), owner: verification role (§9: devOps role). What the chip is for: `chip-spec.md`.
 Instructions: `isa.md`. Why: `decisions.md`. Process: IHP CMOS5L via Tiny Tapeout, 8x4 tiles
-(core ~1.2M µm², scaled from 6x4's ~902K; the first 8x4 harden gives the exact figure), 40 MHz
-target. Tier tags (Core/Plus/…) as in chip-spec §4.
+at 40 MHz. Tier tags (Core/Plus/…) as in chip-spec §4.
 
 ## 1. Blocks
 
@@ -257,7 +256,7 @@ removes them because nothing loads them. All are valid in the clk cycle of their
    - Margin at 40 MHz (flash SCK 5 MHz), with TT's ~10 ns pad round-trip estimate: ~2 clk
      setup and ~5 clk hold, and setup still holds with pads 4x slower (challenge §5).
 2. **Wake the flash.**
-   - Wait 2^16 clk (~1.3 ms).
+   - Wait 2^16 clk (~1.6 ms).
    - `0xAB` (release power-down), wait 256 clk.
    - `0x66 0x99` (reset), wait 2048 clk.
 3. **Read** with `0x03 000000`.

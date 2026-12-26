@@ -46,7 +46,10 @@ class Chip:
 
     @classmethod
     def open(cls, device: str, baud: int = 1_000_000, timeout: float = 2.0) -> "Chip":
-        import serial  # pyserial; only needed for a real port
+        try:
+            import serial  # only needed for a real port
+        except ImportError:
+            raise SystemExit("a real port needs pyserial: pip install pyserial") from None
         return cls(Bridge(serial.Serial(device, baud, timeout=timeout)))
 
     # ---- host SPI frames ----
