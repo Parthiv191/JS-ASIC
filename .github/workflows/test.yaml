@@ -21,17 +21,21 @@ jobs:
 
       - uses: ./.github/actions/sim-setup
 
-      # every suite in test/Makefile except test_fuzz, which runs in the test_fuzz job below
+      # every suite in test/Makefile except test_fuzz and test_codec, which run in the jobs of their names
       - name: Run tests
         shell: bash
         run: |
           set -euo pipefail
           cd test
           all=$(make -s --eval "modules: ; @echo \$(COCOTB_TEST_MODULES)" modules)
-          rest=$(echo "$all" | tr , '\n' | grep -vx test_fuzz | paste -sd, -)
-          if [ "$rest" = "$all" ]; then
-            echo "::error::test_fuzz is not in test/Makefile's list ($all): update the test_fuzz job"; exit 1
-          fi
+          rest=$all
+          for own in test_fuzz test_codec; do
+            less=$(echo "$rest" | tr , '\n' | grep -vx $own | paste -sd, -)
+            if [ "$less" = "$rest" ]; then
+              echo "::error::$own is not in test/Makefile's list ($all): update its job"; exit 1
+            fi
+            rest=$less
+          done
           echo "suites: $rest"
           make COCOTB_TEST_MODULES="$rest"
           # make will return success even if the tests fail, so check results.xml for failed tests
@@ -129,8 +133,8 @@ jobs:
           name: test16-results-${{ matrix.shard }}
           path: test/results16.xml
 
-  # the chip built with the CODEC lanes and the SE0 detector (isa §4.10, §4.7), which project.v
-  # leaves out: their own suite, and the engine's suites, which must not notice them
+  # the CODEC lanes and the SE0 detector (isa §4.10, §4.7): their own suite, then the chip without them
+  # and without the debug commands, the cut chip-spec §4 allows, on the engine's suites
   codec:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -143,13 +147,20 @@ jobs:
       - name: CODEC lanes
         run: |
           cd test
-          make CODEC=1 COCOTB_TEST_MODULES=test_codec,test_accept_codec,test_crc,test_accept_crc,test_timed,test_clocked,test_bus,test_fifo,test_capture,test_inv
+          make COCOTB_TEST_MODULES=test_codec,test_inv
           python -m cocotb_tools.check_results results.xml
+
+      - name: Without the CODEC lanes and the debug commands
+        if: always()
+        run: |
+          cd test
+          make CODEC=0 DBG=0 COCOTB_TEST_MODULES=test_codec,test_accept_codec,test_debug,test_crc,test_accept_crc,test_timed,test_clocked,test_bus,test_fifo,test_capture,test_inv COCOTB_RESULTS_FILE=results-off.xml
+          python -m cocotb_tools.check_results results-off.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
         with:
-          paths: test/results.xml
+          paths: test/results*.xml
         if: always()
 
       - name: upload waveform and test results
@@ -159,7 +170,7 @@ jobs:
           name: codec-results
           path: |
             test/tb.fst
-            test/results.xml
+            test/results*.xml
 
   # verification's co-sim (test/cosim/README.md): the model against the RTL's trace, pins and
   # registers. Its own job, so neither suite eats the other's 60 minutes (#115)
@@ -175,7 +186,7 @@ jobs:
       - name: Co-sim
         run: |
           cd test/cosim
-          make
+          make COCOTB_TEST_MODULES=test_cosim
           python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary
@@ -191,8 +202,7 @@ jobs:
           name: cosim-results
           path: test/cosim/results.xml
 
-  # co-sim of the CODEC lanes, on a build with them (plan A31). Beside cosim, whose default build skips
-  # these tests: #227 and #228 each passed, and with both merged main's cosim skipped the test they broke
+  # co-sim of the CODEC lanes (plan A31), then of a chip without them. Beside cosim, to stay inside its 60 minutes
   cosim_codec:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -205,7 +215,7 @@ jobs:
       - name: Co-sim, CODEC lanes
         run: |
           cd test/cosim
-          make CODEC=1 COCOTB_TEST_MODULES=test_cosim_codec
+          make COCOTB_TEST_MODULES=test_cosim_codec
           python -m cocotb_tools.check_results results.xml
           # a build without the lanes skips these and would pass the line above
           python - <<'PY'
@@ -216,10 +226,17 @@ jobs:
           raise SystemExit(ran == 0)
           PY
 
+      - name: Co-sim, a chip without the CODEC lanes
+        if: always()
+        run: |
+          cd test/cosim
+          make CODEC=0 COCOTB_RESULTS_FILE=results-off.xml
+          python -m cocotb_tools.check_results results-off.xml
+
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
         with:
-          paths: test/cosim/results.xml
+          paths: test/cosim/results*.xml
         if: always()
 
       - name: upload test results
@@ -227,10 +244,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: cosim-codec-results
-          path: test/cosim/results.xml
+          path: test/cosim/results*.xml
 
-  # the chip with the Plus debug commands (project.v's DEBUG, off by default); the suites with the
-  # DBG_HALT tests run on it too. Then each command alone
+  # the chip without the Plus debug commands (project.v's DEBUG), on their suite and the ones with the
+  # DBG_HALT tests; the test job runs those with all three. Then each command alone
   debug:
     runs-on: ubuntu-24.04
     timeout-minutes: 90   # four builds: about 40 min on a slow machine, and runners vary by 2x
@@ -240,11 +257,11 @@ jobs:
 
       - uses: ./.github/actions/sim-setup
 
-      - name: With the debug commands
+      - name: Without the debug commands
         run: |
           cd test
-          make DBG=7 COCOTB_TEST_MODULES=test_debug,test_crc,test_engine,test_engine1,test_host_regs,test_chaos,test_inv COCOTB_RESULTS_FILE=results-debug7.xml
-          python -m cocotb_tools.check_results results-debug7.xml
+          make DBG=0 COCOTB_TEST_MODULES=test_debug,test_crc,test_engine,test_engine1,test_host_regs,test_chaos,test_inv COCOTB_RESULTS_FILE=results-debug0.xml
+          python -m cocotb_tools.check_results results-debug0.xml
 
       - name: With each command alone
         if: always()

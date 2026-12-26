@@ -1,9 +1,9 @@
 """The Plus debug commands (architecture §4, §5): BREAK_PC (0x2010 + 0x100·e), DBG_STEP (0x0009)
 and DBG_EXEC (0x2020 + 0x100·e, 4 bytes).
 
-They are off by default (project.v's DEBUG). `make DBG=<bits>` builds the chip with them, a bit each:
-1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC. A command that isn't built must do nothing at all, which
-test_unbuilt_is_inert checks in every build, the default one too.
+`make DBG=<bits>` builds the chip with some of them, a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
+(project.v's DEBUG by default). A command that isn't built must do nothing at all, which
+test_unbuilt_is_inert checks in every build.
 
 The model has no debug commands, so the expected values here come from the spec: isa §4.0's costs, and
 architecture §5's rule that a resume costs one fetch slot (2 cycles of the engine's time). Every check

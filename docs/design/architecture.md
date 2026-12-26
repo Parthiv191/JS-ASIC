@@ -327,10 +327,10 @@ on `uio`, which makes a self-contained bring-up rig.
 | ≥ ~20 µm between a macro and the edge its VDDARRAY! bridges run to | run 41975804926 (the power-grid check failed, error PSM-0069) |
 | Macro signal pins are on the bottom edge. Logic goes below the macros; the TT pins are top-left. | LEF |
 | One client per macro, with its flops next to it; `A_DOUT` drives only flops | run 41975807753 (slew/cap) |
-| Buffer nets > 120 µm (`DESIGN_REPAIR_MAX_WIRE_LENGTH`) | run 41980432163 |
+| Buffer nets over 250 µm after placement (`DESIGN_REPAIR_MAX_WIRE_LENGTH`), and over 220 µm after global routing (`GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH`) | at 120, wire buffers took ~31K µm² (local run aBC); at 250 after routing, a 265 µm net failed the antenna check, and 220 fixed it (#223) |
 | No flop memories > ~32 words | the flop-memory trial: 128 words ≈ 200K µm², hitting the 2 h CI limit |
 | RTL timing rules: 24-bit age counters (one compare per check); registered window thresholds; no multipliers; the abort decision registered; CRC 8 bits/cycle; a pipelined host read mux; a register at every block boundary. Estimated worst path: COND do `max(now, tb + nom)` ≈ 11–14 ns. | the Nov 5 hardware review |
-| CODEC lanes and SE0 (isa §4.10, §4.7; `CODEC` in `src/project.v`, off): "a stuff is due" is one flop, set by the slot before it, so whether a slot runs and whether it is late never wait for the lane lookup | placed estimates at 40 MHz: +70 flops, +9K µm² (+2 % of cell area); worst slack 2.3–5.2 ns (mean 3.9) in 7 builds with them, 3.5–4.8 ns (mean 4.1) in 4 without. The worst paths run from an engine's `busy` flop through the start decision, and the lanes share their last gates, where an XFER completes. Keeping the lane's level and NRZI bit in the step's own flops after its start cycle was no better (1.9–3.7 ns, 3 builds). Not hardened yet, so sign-off timing is open |
+| CODEC lanes and SE0 (isa §4.10, §4.7; `CODEC` in `src/project.v`, on): "a stuff is due" is one flop, set by the slot before it, so whether a slot runs and whether it is late never wait for the lane lookup | placed estimates at 40 MHz: +70 flops, +9K µm² (+2 % of cell area); worst slack 2.3–5.2 ns (mean 3.9) in 7 builds with them, 3.5–4.8 ns (mean 4.1) in 4 without. The worst paths run from an engine's `busy` flop through the start decision, and the lanes share their last gates, where an XFER completes. Keeping the lane's level and NRZI bit in the step's own flops after its start cycle was no better (1.9–3.7 ns, 3 builds). On the chip since 12-26, with the debug commands: the layout's numbers are below |
 
 **First-harden checks** (devOps). The SRAM trial had almost no logic, so these are still open:
 
@@ -360,7 +360,7 @@ the gate. Levers, in order, if it comes in over:
 4. Fewer readable registers.
 5. 2 lanes instead of 4 (this limits JTAG).
 
-**Plus debug, measured** (`DEBUG` in `project.v`, a bit per command, 0 by default). Synthesis and
+**Plus debug, measured** (`DEBUG` in `project.v`, a bit per command, all on by default). Synthesis and
 quick placement at the slow corner, 25 ns, not routed, with the CRC unit in. Three runs each, the same
 RTL with the tool's cell numbering shifted, because that alone moves the slack by up to 1 ns:
 
@@ -372,6 +372,19 @@ RTL with the tool's cell numbering shifted, because that alone moves the slack b
 All three cost 0.5 to 1.7 ns of slack. Each command alone, measured before the CRC unit came in and
 before DBG_EXEC reported what it refuses (2 more flops): BREAK_PC +2.3 to +3.3K, DBG_STEP +0.6 to
 +1.0K, DBG_EXEC +1.5 to +2.7K.
+
+**CODEC and debug, finished layouts** (runs 51828155210, 51864915908 and 51864913315; the rest of the
+RTL and the flow are the same). One layout each, and placement alone can move the slack by up to 1 ns:
+
+| | Both off | CODEC on | Both on | Gate |
+|---|---|---|---|---|
+| Utilisation | 59.8 % | 61.2 % | 61.7 % | |
+| Worst setup slack, slow corner | +4.27 ns | +3.10 ns | +1.46 ns | +1.00 ns |
+| Worst hold slack, fast corner | +0.084 ns | +0.080 ns | +0.060 ns | +0.02 ns |
+| Slew or load nearest its limit | 79 % | 49 % | 92 % | 100 % |
+
+With both on, the worst path runs from engine 0's prefetch register (`pf_li`) to its register-write
+stage (`wq_val`).
 
 ## 10. Open
 

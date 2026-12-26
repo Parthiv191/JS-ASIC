@@ -3,7 +3,7 @@
 Each case loads a random program (emu/gen) on both engines with LOOPBACK, starts them, and then
 sends random host frames at random times: RUN stops and starts, DBG_HALT, SOFT_RESET, FIFO pushes
 and pops, VIOL clears, register writes, mode switches and reads, and in a build with the Plus debug
-commands (make DBG=7) those too. There is no model for this, so the
+commands (make's DBG) those too. There is no model for this, so the
 oracle is the invariant checker in tb.v: a case fails if any invariant fired during it. The case
 number is the seed; CHAOS=<n> sets how many run, CHAOS_FROM=<k> where they start."""
 

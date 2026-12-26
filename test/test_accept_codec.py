@@ -6,8 +6,7 @@ compared three ways: every uio pin in every clk, the trace port (architecture §
 events with their cycles; RTL only), and the host's registers and RX FIFO.
 
 The tests expect a CODEC. Without one they fail, unless the build says it left it out: test/Makefile
-sets CODEC=0 for the default build, whose project.v leaves the lanes out, and CODEC=1 when asked for
-them. isa gives a chip without CODEC lanes nothing to report, so test_codec_declared then only checks
+sets CODEC to project.v's value, or to the one asked for (`make CODEC=0`). isa gives a chip without CODEC lanes nothing to report, so test_codec_declared then only checks
 that an NRZI lane doesn't encode."""
 
 import os
