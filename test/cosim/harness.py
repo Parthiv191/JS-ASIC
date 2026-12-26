@@ -17,11 +17,13 @@ sys.path.insert(0, str(HERE.parents[1] / "toolchain"))
 import cocotb  # noqa: E402
 from cocotb.triggers import ClockCycles, RisingEdge  # noqa: E402
 
-from chip import (E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_IRQ_ID, E_NOW, E_PC, E_ROLE, E_RXDATA, E_TB,  # noqa: E402
-                  E_TXDATA, E_VIOL, ENG0, IRQ, LOOPBACK, PIN_CTRL, RUN, Host, eng_read, get_reg, reset)
-from emu.cosim import (ACT_FROM, MASK24, Mismatch, PinMismatch, Replay, act, compare, compare_pins, cut,  # noqa: E402
+from chip import (E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_ROLE, E_RUNNING,  # noqa: E402
+                  E_RXDATA, E_STATUS, E_TB, E_TXDATA, E_VIOL, ENG0, ERR_CLR, IRQ, LOOPBACK, PIN_CTRL, RUN, STATUS, STATUS_HOST_ERR,
+                  Host, eng_read, get_reg, host_err, reset)
+from emu.cosim import (ACT_FROM, HOST_BYTE, MASK24, Mismatch, PinMismatch, Replay, act, compare, compare_pins, cut,  # noqa: E402
                        expected, pins, status)
 from emu.isa import FZ_END_CYCLES, FZ_NEXT_CYCLES, NUM_REGS, TIME_CLAMP, FzOp, Op, Role, decode  # noqa: E402
+from emu.model.system import Debug, DebugOp  # noqa: E402
 
 from monitor import Monitor  # noqa: E402
 
@@ -29,6 +31,8 @@ GATES = os.environ.get("COSIM_GATES") == "1"
 # the chip has the CODEC lanes: co-sim's `make CODEC=1` sets COSIM_CODEC; test/'s Makefile, whose
 # test_codec.py runs co-sim through this harness, exports CODEC
 CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
+# the chip has every debug command (architecture §5, project.v's DEBUG); test/'s Makefile exports DBG
+DEBUG = os.environ.get("COSIM_DEBUG", os.environ.get("DBG")) == "7"
 
 # Rising edges from the Monitor's start (just before the RUN write) to the edge that ends s0 (the
 # cycle with now = 0). It depends on chip.py's SPI timing and the RTL's RUN path; every RTL run
@@ -47,6 +51,24 @@ STOP_MIN = RUN_S0 + RUN_RET + (RUN_S0 + RUN_RET) % 2
 # chip.py's SPI timing; every RTL run checks the push cycles.
 TX_PUSH_LAT = 324
 TX_WRITE_CLK = 334
+
+# A write of n data bytes, one frame: its byte k (from 0) lands (its register loads at the end of that
+# cycle) `land(k)` clk after the frame starts, and the frame takes write_clk(n) clk with its CS-high gap
+def land(k: int) -> int:
+    return HOST_BYTE * (4 + k) + 4
+
+
+def write_clk(n: int) -> int:
+    return HOST_BYTE * (3 + n) + 14
+
+
+DBG_HALT, DBG_STEP, E_BREAK, E_EXEC = 0x08, 0x09, 0x10, 0x20   # architecture §4
+
+# From a debugger write's landing to the tick of its model `Debug` (the spec gives neither): BREAK_PC is
+# compared through a flop, so a start sees it a cycle later than DBG_HALT; DBG_EXEC's instruction acts two
+# cycles after the word's last byte. Every debug run checks both, by where the engine stops and by the
+# cycle of the instruction's effect.
+BREAK_LAT, EXEC_LAT = 1, 2
 
 # The gaps (clk) between the RXDATA reads of a polling host, in turn, so its reads meet the
 # engine's pushes at many phases. A read is one pair-mode word: about 400 clk with chip.py's host.
@@ -140,15 +162,13 @@ def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
     end of the cycle (a stop lands them in its first stopped cycle). From RUN's first cycle (tick 0;
     engine 1's NOW is the tick less 1, isa §4.0, so tick 1 for it)."""
     et = rep.trace.engines[rep.engine if c == 0 else rep.engine1]
-    h = et.halt_cycle
 
     def fail(what: str, t: int) -> None:
-        pc = next((p for p, n in reversed(et.starts) if n <= t - c - 1), 0)   # set in its last cycle
+        pc = next((p for p, n in reversed(et.starts) if n < et.now_at(t)), 0)   # set in its last cycle
         raise CosimMismatch(f"{'engine 1: ' if c else ''}{what} at tick {t} (a RUN stop there would show "
                             f"it), in the instruction that started last:\n" + "\n".join(_source(rep, {pc})))
     for t, w, g in _walk(et.tbs, mon.tbs if c == 0 else mon.tbs1, upto, c):
-        now = t - c
-        w = tb_seen(w, now if h is None else min(now, h))
+        w = tb_seen(w, et.now_at(t))
         if w != g:
             fail(f"TB {g:#x}, the model {w:#x},", t)
     # fz.next and fz.end write rd := 0 in their start cycle and the unit's result by their last
@@ -158,7 +178,8 @@ def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
         ins = decode(rep.image.words[pc])
         if ins.op == Op.FZ and ins.sub in (FzOp.NEXT, FzOp.END):
             cost = FZ_NEXT_CYCLES if ins.sub == FzOp.NEXT else FZ_END_CYCLES
-            fz.append((now + c + 1, now + c + cost, ins.rd))
+            tick = et.cycle_tick[now]
+            fz.append((tick + 1, tick + cost, ins.rd))
     for t, w, g in _walk(et.reg_log, mon.regs if c == 0 else mon.regs1, upto, c, [e for _, e, _ in fz]):
         bad = [i for i in range(len(w)) if w[i] != g[i]
                and not (g[i] == 0 and any(s <= t < e and rd == i for s, e, rd in fz))]
@@ -170,7 +191,7 @@ def _check_state(mon: Monitor, rep: Replay, upto: int, c: int = 0) -> None:
             fail(f"EVT {g:#04x}, the model {w:#04x},", t)
 
 
-def _check_build(dut) -> None:
+def _check_build(dut, debug: bool = False) -> None:
     """COSIM_GATES must match the build: a stale COSIM_GATES=1 on RTL would skip the trace. So must
     COSIM_CODEC, on RTL (the netlist has no parameters left)."""
     rtl = hasattr(dut.user_project, "u_eng0")
@@ -180,6 +201,131 @@ def _check_build(dut) -> None:
     if rtl and int(dut.user_project.CODEC.value) != int(CODEC):
         raise RuntimeError(f"COSIM_CODEC={int(CODEC)}, but the RTL has CODEC={int(dut.user_project.CODEC.value)}: "
                            "run make CODEC=0 or 1, which sets both")
+    if debug and rtl and int(dut.user_project.DEBUG.value) != 7:
+        raise RuntimeError(f"the debugger's writes need every debug command, but the RTL has "
+                           f"DEBUG={int(dut.user_project.DEBUG.value)}")
+
+
+def _check_halts(mon: Monitor, rep: Replay, c: int) -> None:
+    """Engine `c` reads halted (HALT, ILLEGAL or stopped for the debugger) in exactly the ticks the model
+    is: the pulses carry the engine's time, which a stop freezes, so they don't show when it ends."""
+    et = rep.trace.engines[rep.chip[c]]
+    want = [(0, 0)]
+    for a, b in et.frozen:
+        want += [(a, 1), (b, 0)]
+    if et.halt_cycle is not None:
+        want.append((et.cycle_tick[et.halt_cycle] + 1, 1))
+    elif et.stopped:
+        want.pop()
+    got = [h for h in mon.halts[c] if h[0] <= rep.trace.ticks]
+    if got != want:
+        k = next((k for k, (w, g) in enumerate(zip(want, got)) if w != g), min(len(want), len(got)))
+        raise CosimMismatch(f"engine {c}: halted differs, (tick, level) at change {k}: expected "
+                            f"{want[k:k + 3]}, observed {got[k:k + 3]}")
+
+
+def frames(op: DebugOp, value, engine: int, image) -> tuple[list[tuple[int, bytes | None]], int]:
+    """The host's frames for one debugger command on a chip that holds `image`, and the clk from the start of
+    the first to the tick of the model's `Debug`. A frame is a write, (address, bytes), or with None for the
+    bytes a read of one byte."""
+    base, lat = ENG0 + 0x100 * engine, 0
+    if op in (DebugOp.HALT, DebugOp.STEP):
+        out = [(DBG_HALT if op == DebugOp.HALT else DBG_STEP, bytes([value]))]
+    elif op == DebugOp.BREAK:   # to turn it off, the high byte alone
+        out, lat = [(base + E_BREAK + 1, b"\0") if value is None
+                    else (base + E_BREAK, (1 << 15 | value).to_bytes(2, "little"))], BREAK_LAT
+    elif op == DebugOp.EXEC:
+        out, lat = [(base + E_EXEC, value.to_bytes(4, "little"))], EXEC_LAT
+    elif op == DebugOp.CHECK:
+        out = [(STATUS, None), (ERR_CLR, b"\1")]
+    else:
+        out = changed(image, value)
+    return out, duration(out[:-1]) + land(len(out[-1][1]) - 1) + lat
+
+
+def duration(fs) -> int:
+    return sum(write_clk(2 if data is None else len(data)) for _, data in fs)   # a read: a dummy byte, then its byte
+
+
+def _debug_writes(rep: Replay) -> list[tuple[int, list[tuple[int, bytes | None]]]]:
+    """Each debugger write during the run: the tick its first frame starts, and its frames."""
+    out, image = [], rep.image
+    for d in (d for d in rep.debug if d.tick > 0):
+        fs, lat = frames(d.op, d.value, d.engine, image)
+        out.append((d.tick - lat, fs))
+        image = d.value if d.op == DebugOp.LOAD else image
+    return out
+
+
+class Script:
+    """A debugger's writes for `replay(debug=script.out)`, each starting `gap` clk after the one before it
+    ends. `before`: DBG_HALT and BREAK_PC, (op, value, engine) each, written before RUN."""
+
+    def __init__(self, image, *before):
+        self.image, self.free = image, RUN_RET + 1   # the first tick a write can start in
+        self.out = [Debug(0, *b) for b in before]
+
+    def add(self, op: DebugOp, value, engine: int = 0, gap: int = 0) -> int:
+        """Returns its tick."""
+        fs, lat = frames(op, value, engine, self.image)
+        start = self.free + gap
+        self.out.append(Debug(start + lat, op, value, engine))
+        self.free = start + duration(fs)
+        if op == DebugOp.LOAD:
+            self.image = value
+        return start + lat
+
+
+def changed(old, new) -> list[tuple[int, bytes]]:
+    """The host writes that turn image `old` into `new`, each from its first to its last changed word."""
+    out = []
+    for (addr, a), (_, b) in zip(old.host_writes(), new.host_writes()):
+        if len(a) != len(b):
+            raise ValueError("a table write under DBG_HALT: the program's length must stay")
+        diff = [k for k in range(len(a)) if a[k] != b[k]]
+        if diff:
+            lo, hi = diff[0] & ~3, min(len(b), (diff[-1] | 3) + 1)
+            out.append((addr + lo, bytes(b[lo:hi])))
+    return out
+
+
+def check_debug(rep: Replay) -> None:
+    """A write of several bytes acts byte by byte. An engine that stops or goes on between the bytes of a
+    DBG_EXEC, or while the tables are being written, isn't modelled."""
+    for d, (start, _) in zip([d for d in rep.debug if d.tick > 0], _debug_writes(rep)):
+        if d.op not in (DebugOp.EXEC, DebugOp.LOAD):
+            continue
+        for e in [d.engine] if d.op == DebugOp.EXEC else range(len(rep.chip)):
+            et = rep.trace.engines[rep.chip[e]]
+            h = None if et.halt_cycle is None else et.cycle_tick[et.halt_cycle]
+            on = {(h is not None and t > h) or any(a <= t < b for a, b in et.frozen)
+                  or (et.stopped and t >= rep.trace.ticks) for t in range(start + land(0), d.tick + 1)}
+            if len(on) != 1:
+                raise ValueError(f"engine {e} stops or goes on within the {d.op.value} write at tick {d.tick}")
+
+
+async def _check_debug_state(host, rep: Replay) -> None:
+    """What a debugger reads after the run: host_err, DBG_HALT, and per engine running, halted and, of
+    one that is halted, PC, NOW and TB (architecture §4, §5)."""
+    errs = []
+
+    def check(what: str, got: int, want: int) -> None:
+        if got != want:
+            errs.append(f"{what} {got:#x}, the model {want:#x}")
+    ets = [rep.trace.engines[i] for i in rep.chip]
+    check("host_err", await host_err(host), rep.trace.host_err)
+    check("DBG_HALT", (await host.read(DBG_HALT, 1))[0], sum(et.dbg_halt << c for c, et in enumerate(ets)))
+    for c, et in enumerate(ets):
+        halted = et.halted or et.stopped
+        check(f"engine {c}: STATUS", await eng_read(host, E_STATUS, 1, c) & (E_RUNNING | E_HALTED),
+              E_HALTED if halted else E_RUNNING)
+        if halted:
+            now = et.now_at(rep.trace.ticks)
+            check(f"engine {c}: PC", await eng_read(host, E_PC, 2, c), et.starts[-1][0] if et.starts else 0)
+            check(f"engine {c}: NOW", await eng_read(host, E_NOW, 3, c), now & MASK24)
+            check(f"engine {c}: TB", await eng_read(host, E_TB, 3, c), tb_seen(et.tbs[-1][1], now))
+    if errs:
+        raise CosimMismatch("what the debugger reads after the run differs:\n  " + "\n  ".join(errs))
 
 
 async def _poll(dut, host: Host, got: list[int], stop: list[bool]) -> None:
@@ -359,7 +505,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     (its first `tx_kept` words of `rep.tx`, which aren't written again) and IRQ_ID
     (`irq_id_kept`). The harness stops the engines and clears VIOL and IRQ, as a host would.
     One engine on the chip, RTL only."""
-    _check_build(dut)
+    _check_build(dut, bool(rep.debug))
     both = rep.engine1 is not None
     if poll_rx and both:
         raise ValueError("poll_rx: one engine at a time")
@@ -371,6 +517,14 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     if not rep.settled and stop_at is None:
         raise ValueError("the model run never went quiescent (replay(settle=False)): the host must stop it, stop_at")
     starts = [t - 1 - TX_PUSH_LAT for t, _ in rep.late]
+    if rep.debug and (poll_rx or stop_at is not None or not fresh or 16 * Host(dut).half != HOST_BYTE):
+        raise ValueError("the debugger's writes: no polling, no RUN stop, after a reset, at the host's usual SCK")
+    check_debug(rep)
+    writes = _debug_writes(rep)
+    plan = sorted([(s, TX_WRITE_CLK) for s in starts] + [(s, duration(fs)) for s, fs in writes])
+    late = next((b[0] - a[0] - a[1] for a, b in zip([(0, RUN_RET + 1)] + plan, plan) if b[0] - a[0] < a[1]), None)
+    if writes and late is not None:
+        raise ValueError(f"the debugger's writes: one starts {-late} clk before the last one ends")
     if rep.late and (both or loopback or poll_rx):
         raise ValueError("late host words: one engine, no LOOPBACK, no polling")
     gap = next((b - a for a, b in zip(starts, starts[1:]) if b - a < TX_WRITE_CLK), None)
@@ -401,6 +555,9 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
             await host.write(ENG0 + 0x100 * c + E_TXDATA, [b for w in words for b in (w & 0xFF, w >> 8)], pair=True)
     if loopback:
         await host.write(PIN_CTRL, [LOOPBACK])
+    for d in (d for d in rep.debug if d.tick <= 0):
+        for addr, data in frames(d.op, d.value, d.engine, rep.image)[0]:
+            await host.write(addr, data)
     ets = [rep.trace.engines[i] for i in rep.chip]
     if poll_rx and any(e.kind == "OVERFLOW" for e in ets[0].events):
         raise ValueError("poll_rx: the model's RX overflows, which a polling host would prevent")
@@ -410,8 +567,20 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         else:
             while int(dut.user_project.ph.value) != PH0[0]:
                 await RisingEdge(dut.clk)
-    mon = Monitor(dut, stim, RUN_S0, GATES, sample2=sample2, both=both)
+    mon = Monitor(dut, stim, RUN_S0, GATES, sample2=sample2, both=both,
+                  now_at=[et.now_at for et in ets] if rep.debug else None)
     pushing: list = []
+
+    errs_read: list[bool] = []
+
+    async def send(fs):
+        for addr, data in fs:
+            if data is None:
+                errs_read.append(bool((await host.read(addr, 1))[0] & STATUS_HOST_ERR))
+            else:
+                await host.write(addr, data)
+    for start, fs in writes:
+        mon.hooks.setdefault(start, []).append(lambda f=fs: pushing.append(cocotb.start_soon(send(f))))
     for start, (_, w) in zip(starts, rep.late):
         mon.hooks.setdefault(start, []).append(lambda w=w: pushing.append(
             cocotb.start_soon(host.write(ENG0 + E_TXDATA, [w & 0xFF, w >> 8], pair=True))))
@@ -441,6 +610,8 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     _check_alignment(mon)
     if not GATES:
         for c in range(len(ets)):
+            if rep.debug:
+                _check_halts(mon, rep, c)
             _check_state(mon, rep, rep.trace.ticks, c)
         for c, exp in enumerate((rep.expected, rep.expected1)[:len(ets)]):
             m = compare(exp, mon.pulses_of[c])
@@ -489,6 +660,10 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
                 raise CosimMismatch(f"{who}RX FIFO after the run: expected {[hex(w) for w in et.rx[pops:]]}, "
                                     f"observed {[hex(w) for w in got]}")
     await _check_status(dut, host, rep, fuzz_irq, irq_id_kept)
+    if rep.debug:
+        if errs_read != rep.trace.errs_read:
+            raise CosimMismatch(f"host_err as the debugger read it during the run: {errs_read}, the model {rep.trace.errs_read}")
+        await _check_debug_state(host, rep)
     if after_run is not None:
         bad = await after_run(host)
         if bad:

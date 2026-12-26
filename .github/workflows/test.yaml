@@ -230,7 +230,7 @@ jobs:
         if: always()
         run: |
           cd test/cosim
-          make CODEC=0 COCOTB_RESULTS_FILE=results-off.xml
+          make CODEC=0 COCOTB_TEST_MODULES=test_cosim,test_cosim_codec COCOTB_RESULTS_FILE=results-off.xml
           python -m cocotb_tools.check_results results-off.xml
 
       - name: Test Summary
@@ -245,6 +245,42 @@ jobs:
         with:
           name: cosim-codec-results
           path: test/cosim/results*.xml
+
+  # co-sim of the debug commands: DBG_HALT, BREAK_PC, DBG_STEP and DBG_EXEC during a run, tick by tick
+  cosim_debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - uses: ./.github/actions/sim-setup
+
+      - name: Co-sim, debug commands
+        run: |
+          cd test/cosim
+          make COCOTB_TEST_MODULES=test_cosim_debug
+          python -m cocotb_tools.check_results results.xml
+          # a build without the commands skips every case and would pass the line above
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          ran = sum(t.find("skipped") is None for t in ET.parse("results.xml").iter("testcase"))
+          print(f"{ran} debug cases ran")
+          raise SystemExit(ran == 0)
+          PY
+
+      - name: Test Summary
+        uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
+        with:
+          paths: test/cosim/results.xml
+        if: always()
+
+      - name: upload test results
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: cosim-debug-results
+          path: test/cosim/results.xml
 
   # the chip without the Plus debug commands (project.v's DEBUG), on their suite and the ones with the
   # DBG_HALT tests; the test job runs those with all three. Then each command alone, and all three
