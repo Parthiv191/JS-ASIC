@@ -654,14 +654,27 @@ for one win against today's learning. The claim keeps the strict rule.
   whether results had been seen. One, on 12-26, before the devices were opened: an independent check asked for
   §9.4's full account of the earlier draft and its table of what we may write, condition 5's limits, and the
   two rules above. No arm, seed, test or threshold changed.
-- **A second change, on 12-26, after the devices were opened and before any arm ran on them.** The check above
-  found that five of the 16 would be excluded for our own limit: `motor_driver_shadow_registers`,
-  `eeprom_locked_page_write`, `touch_controller_vendor_report`, `clock_chip_auto_increment_decoy` and
-  `stepper_driver_stall_ladder`. Each state is code in the generated device program, and theirs came to 579 to
-  1227 words, over the chip's 512. The device is emulated, so that limit doesn't bind it: `devices.py` now
-  compiles devices for 4096 words, all a branch target can address. We had seen the devices' names, their
-  numbers of paths and the exclusion messages, and no arm's result. The programs of the other 11, of §8's
-  devices and of §6.1's four are unchanged, bit for bit. These five could not run as firmware on the chip.
+- **A second change, on 12-26, after the devices were opened and before any arm ran on them.** The run of every
+  path, above, starts by compiling each device, and five of the 16 would have been excluded for our own limit:
+  `motor_driver_shadow_registers`, `eeprom_locked_page_write`, `touch_controller_vendor_report`,
+  `clock_chip_auto_increment_decoy` and `stepper_driver_stall_ladder`. Each state is code in the generated
+  device program, and theirs came to 579 to 1227 words, over the chip's 512. The device is emulated, so that
+  limit doesn't bind it: `devices.py` now compiles devices for 4096 words, all a branch target can address.
+  One limit stays, and none of the 16 reaches it: the code for one message byte is at most 511 words. The
+  programs of the other 11, of §8's devices and of §6.1's four are unchanged, bit for bit. The five programs,
+  as generated, don't fit the chip, so for them the result is about the model only.
+- **What the second change does to the rules.** No arm, seed, test or threshold changed. All 16 devices now
+  run, so the Holm family is §9.3's 48 tests, not 33. An excluded device counts as not won, so the change can
+  help the claim. A loss on one of the five can also stop a build.
+- **Not every path is run once, for two devices.** `touch_controller_vendor_report` has 435 625 paths and
+  `stepper_driver_stall_ladder` 376 539. For these two we ran every step instead (a position in the message,
+  the device's state there, and the rule byte that matched, or none), from several random histories, and
+  3 000 random paths each. An independent check compared the instructions both engines ran, cycle by cycle. A
+  step's were the same whatever came before it, so every path is a chain of steps already run. Added up over
+  the state table, the longest path takes 2 635 and 3 477 ticks, against the model's limit of 40 000.
+- **What had been seen when this was written:** the devices' names, message lengths, numbers of states and
+  paths, how many paths reach the planted state, program lengths and compile messages. The independent check
+  also read the state tables, to compare the model with them. Nobody had seen an arm's result.
 - These devices are spent after the run. Another variant needs new ones.
 
 Run it with `cd toolchain && python -m emu.fuzz.evaluate_mixed <fixtures> --csv <runs.csv>`. It refuses a
