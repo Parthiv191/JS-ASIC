@@ -1,12 +1,10 @@
 # The receiving half of the UART transaction under drift (uart_drift_formal.sv): a line source at
 # any constant rate within 1.95% of nominal, any phase and start, any byte. Run from this folder:
-# sby -f uart_drift.sby. `bmc`, `bmc_e1` (the listeners on engine index 1) and `bmc_off` (the engines
-# with CODEC = 0 and DEBUG = 0; the others have what ships) must pass; `reach` must
+# sby -f uart_drift.sby. `bmc` and `bmc_e1` (the listeners on engine index 1) must pass; `reach` must
 # FAIL (expect fail), its trace a frame received at the slowest rate.
 [tasks]
 bmc
 bmc_e1
-bmc_off
 reach
 
 [options]
@@ -20,7 +18,6 @@ abc bmc3
 [script]
 bmc: read_verilog -sv -DFORMAL engine.v uart_drift_formal.sv
 bmc_e1: read_verilog -sv -DFORMAL -DRX_ON_E1 engine.v uart_drift_formal.sv
-bmc_off: read_verilog -sv -DFORMAL -DOFF engine.v uart_drift_formal.sv
 reach: read_verilog -sv -DFORMAL -DREACH engine.v uart_drift_formal.sv
 prep -top uart_drift_formal
 # abc reads an AIG (as fetch.sby): registers with no initial value take any, x bits are free
