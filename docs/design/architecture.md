@@ -397,11 +397,81 @@ chip-spec §4's cut order, which replaces the lever list above.
 | Worst setup slack, slow corner | +1.46 ns | +1.22 ns | +1.00 ns |
 | Worst hold slack, fast corner | +0.060 ns | +0.085 ns | +0.02 ns |
 | Worst IR drop, VPWR, typical corner | 9.11 mV | 10.01 mV | |
-| Detailed routing / the whole gds job | 153 / 186 min | 108 / 149 min | 330 min |
+| Detailed routing with its antenna repair / the whole gds job | 153 / 186 min | 119 / 149 min | 330 min |
 
-The worst path starts at `pf_li` again. 3.1.0 always repairs antennas after detailed routing. With its margin at 0
-it repaired the 5 real violations in 11 min and left none. At the default 10 % it also repairs nets that pass but are near the
-limit, and each repair routes the chip again (`DRT_ANTENNA_REPAIR_MARGIN` in `src/config.json`).
+The worst path starts at `pf_li` again. Yosys also changed (0.71 to 0.72), so the netlists differ slightly. Both
+versions repair antennas after detailed routing; 3.1.0 does it in a step of its own, which fixed 5 violations in
+11 min and left none. The net nearest its limit is at 197.7 of 200. `DRT_ANTENNA_REPAIR_MARGIN` and `DRT_SEED`
+(`src/config.json`) change nothing here: OpenROAD applies the margin only to per-layer limits, and this PDK's metal
+limits are cumulative; the seed needs an option LibreLane doesn't pass. Precheck has no antenna rule, so the sign-off
+gate is the only check.
+
+**Standalone boot, REPORT and PROF, prototyped and left out** (12-26; branches `devops/par-plus` and `devops/par-prof`,
+each block behind a parameter that is off, against the RTL with CODEC and debug on). Synthesis and quick placement at the
+slow corner, 25 ns, not routed. Four runs each with the cell numbering shifted; PROF's base has eight:
+
+| Block | Cells, µm² over its base (mean) | Flops | Utilisation (inferred) | Worst slack against its base's, mean |
+|---|---|---|---|---|
+| standalone boot (§6) | +4.5K | +54 | +0.4 to +0.7 points | 4.87 against 4.58 ns: no measurable cost |
+| REPORT (§7) | +8.1K | +65 | +0.8 to +1.3 points | 4.49 against 4.58 ns: no measurable cost |
+| PROF (isa §4.8), as specified | +12.2K | +102 | +1.0 to +1.9 points | 3.63 against 4.35 ns, with the SRAMs at old positions: unresolved |
+| PROF, only `nom` private to each engine | +2.2K | +18 | +0.2 to +0.3 points | 4.05 against 4.35 ns, likewise |
+
+"No measurable cost" means within the spread of four placements (1.3 ns for the base). The last layout is only 0.22 ns
+over its gate, so any of these needs its own layout. PROF's base is four runs of the old RTL and four with PROF off.
+
+- **REPORT: skip, on cost.** It may take over a point of utilisation, and chip-spec §4 cuts it early. What we give up: a
+  log longer than 512 records, and output with no host. Today the host reads the first 512 records, once capture stops.
+  The prototype holds one finding at a time and drops the rest: at 115200 baud a line takes 0.78 ms, so a fast SPI
+  campaign would lose about a third of its findings, or most of them on a device that hangs often (estimate, from the
+  model). At `REPORT_DIV` 16 only the hanging device loses any.
+- **PROF: skip.** No library protocol needs it. SENT's tick is unknown until the run (±25 %), and its receiver already
+  scales by the measured sync in software. For a UART at an unknown rate, today's chip can receive in three ways, all
+  passing in RTL simulation: a software receiver from 28.3 cycles a bit up (one of six runs failed at 27.4), a branch to
+  one of seven host-written profiles, or a halt while the host writes the profile. The first compiles only with the
+  timing checks off, the second is raw words, and sending at a measured rate is untested. Only PROF follows an arbitrary
+  rate with no host between about 16 and 28 cycles a bit (1.4 to 2.5 Mbaud).
+- **Standalone boot: not in this chip, unless verification wants it.** It is the cheapest complete block and shows no
+  slack cost in placement, but it has no layout. It needs a loader model, co-sim, FPGA and proof work, and answers to
+  nine gaps in §6 (the prototype has a working reading for each). The demo board's MCU can do the same job, once the
+  host software is ported to it. One gap is a safety one: a corrupt image can set GPIO override, and the pins stay driven
+  after its CRC fails. Holding the override off until the CRC passes fixes that. The block could also merge switched off
+  (plan §8).
+- **To update if these stand:** chip-spec §1 to §5, `demo.md` row 14, `info.md`, and bus-fuzzer §2 and §5.
+  `REPORT_DIV`'s default of 434 is 115200 baud at 50 MHz; at 40 MHz it is 347.
+
+**Timing margin on the slowest path** (12-26). With CODEC and debug on, every routed layout's worst path starts at
+engine 0's prefetch bits `pf_li` or `pf_pi`. The gate is +1.00 ns, slow corner, 25 ns:
+
+| Routed layout | Worst setup, ns | With `pf_li` and `pf_pi` cut: the most a fix there can win |
+|---|---|---|
+| 12-22 trial (run 51169394083) | +2.27 | +3.39 |
+| #232 | +1.46 | +2.19 |
+| #233 (LibreLane 3.1.0) | +1.22 | +2.25 |
+| #235 (3.1.0, the detector fix) | +4.07 | +4.22 |
+
+- **A layout repeats.** Of 279 CI layouts since 12-02, 255 could be matched to their code and settings: 77 combinations.
+  36 of them ran more than once (214 layouts), and none gave two setup results.
+  So #235's +4.07 ns stays while its hardware files do.
+- **A change to the logic or the flow usually redraws it.** #235's two-line fix is not on this path, and setup moved by
+  2.86 ns. One layout can't prove or disprove a timing fix.
+- **The fix, parked** (44ff94b on `devops/par-timing`). Synthesis merges the two "copies" `pf_li` and `pf_pi` with
+  `pf` in spite of `(* keep *)`. A kept module makes them real, with 10 more flops. It also takes the lane lookup off
+  the FIFO data path. Proven equivalent; RTL tests, co-sim and `formal/` pass. Not routed.
+- **Its gain is an estimate:** +1.1 ns on average (four pairs, +0.2 to +1.6), or +0.7 without the fitted wire factor. It
+  costs 0.4 points of utilisation. Taking it now would swap a known +4.07 ns for a new draw near +3.5 ns.
+- **The chance that a later change lands under +1.00 ns with this start:** about 10 % without the fix (5 to 25 %) and 1 to 3 %
+  with it. An estimate from few points. None of 48 distinct routed results since 12-04 was under the gate.
+- **When to use it:** a layout meant for `main` is under +1.00 ns and starts at `pf_li` or `pf_pi`. First re-time that
+  layout with those flops cut. At +1.00 ns or more, add 44ff94b and run one layout; below that it can't be enough on
+  that placement. Also add it from the start to a hardware change that has time for only one layout before the
+  submission.
+- **Beyond it:** the routed worst paths have 33 to 41 logic cells, 56 to 74 with buffers and inverters, and isa §4.0
+  and §4.1 put the pin decision in the start cycle. The lane lookup can be restructured without changing a cycle: work
+  out all four lanes' lines from the tables, then let `pf_li` pick. Estimate: 0 to +1.5 ns, 2 to 3K µm², no flops. Not
+  built.
+- **The clock tree gets a 7th level above 448 clusters** of at most 8 flops, about 130 more buffers. The chip has 3,575
+  flops, and 3,585 always exceed it. 3,575 did in 2 of 4 runs of one variant, so any new block is likely to.
 
 ## 10. Open
 
