@@ -1,6 +1,6 @@
 # Learning bus fuzzer ("AFL for wires")
 
-Status: design (2026-11-05), owner: devOps role. The FZ ops' semantics and cycle costs (§3) are
+Status: built and on the chip (`src/fuzz.v`, §7). The design is from 2026-11-05. Owner: devOps role. The FZ ops' semantics and cycle costs (§3) are
 program-visible, so changes to them need the verification role's OK.
 - Storage is on SRAM column 2, and the fingerprint has its own CRC unit.
 - Hang inputs are saved and pinned at the abort; costs are totals; determinism rules are added.
@@ -43,7 +43,7 @@ Requirements: `MEM2_MODE = 0` (column 2 belongs to the fuzz unit), and a complet
 | Mutator | – | Applied while the seed is copied into staging: at most one structural op (DELETE, DUP, or SPLICE = a tail from another slot), then 1–4 point ops (FLIP one bit, INTERESTING 0x00 0x01 0x7F 0x80 0xFF, ADD ±1..4, random byte). Positions only where the host's per-byte mask (32 bits) allows. |
 | Staging | 32 B, flops | an exact copy of what was sent; `XFER src=FZ` reads it byte by byte |
 | Fingerprint | its **own** CRC-16 (CCITT poly, init 0xFFFF), 8 bits per cycle. It's fed by a 4-entry data-token queue and an 11-bit per-iteration **event mask** | it doesn't use the engine's CRC unit, so program `CRC FEED`s never collide with tokens |
-| Coverage bitmap | 8192 bits in SRAM (host-set 1K–8K) | indexed by `fingerprint mod size`, test-and-set |
+| Coverage bitmap | 4096 bits in SRAM (host-set 1K–4K; the first design had 8192, §7.2 #1) | indexed by `fingerprint mod size`, test-and-set |
 | Findings log | 2 entries × 32 bits, plus FINDINGS_COUNT | kind (new / hang / hang not saved), slot, iteration. Each finding raises the IRQ and is printed on REPORT (`architecture.md` §7), so 2 entries are enough. |
 
 ### 2.1 Storage
@@ -54,7 +54,7 @@ one cycle later). Its layout passed precheck and the GL test on 6x4 (run 4199481
 | Region | Size | Notes |
 |---|---|---|
 | Corpus | 32 × 32 B = 1 KB | 8 words per slot |
-| Bitmap | 8192 bits = 1 KB | lost fingerprints ≈ n/2m (n = distinct behaviours, m = bitmap bits): ~0.6% at n = 100 |
+| Bitmap | 4096 bits = 512 B | lost fingerprints ≈ n/2m (n = distinct behaviours, m = bitmap bits): ~1.2% at n = 100 |
 
 Why 32 slots: the metadata and the lowest-energy comparator tree are flops and grow with the
 slot count. 32 matches the model, where the learning experiments run.
@@ -201,10 +201,10 @@ loop:  reset prefix                      ; device to a known state (steps, or RA
 
 1. **Model:** `toolchain/emu/fuzz/` plus the `FZ` ops, against emulated devices with planted
    hidden behaviour. Measure learning against a no-feedback baseline. Done for the unit and the
-   devices (results below); the `FZ` ops in the engine are the verification role's next step.
+   devices (results below), and for the `FZ` ops in the engine and the compiler (#57).
 2. **Host-driven:** the same algorithm with the host doing the scheduling, on the Basys 3. This
-   is the fallback if stage 3 is cut (`chip-spec.md` §4).
-3. **RTL:** the fuzz unit in Verilog, diffed draw-for-draw against the model.
+   is the fallback if stage 3 is cut (`chip-spec.md` §4). Not needed: stage 3 is on the chip.
+3. **RTL:** the fuzz unit in Verilog, diffed draw-for-draw against the model. Done (§7).
 
 ### 6.1 Stage 1 results (2026-11-11)
 
