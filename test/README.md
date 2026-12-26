@@ -9,7 +9,7 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test.py` | bring-up layers 1-4 (architecture §5) through the pins: TESTMODE and pads, host SPI, GPIO override and LOOPBACK, SRAM through the host |
 | `test_engine.py`, `test_engine1.py` | layers 5 and 6: engine 0 running a program from column 1; engine 1 and LOOPBACK between the engines |
 | `test_timed.py`, `test_clocked.py` | timed steps (isa §4.1-4.3) and clocked XFER, with their violations |
-| `test_bus.py` | the bus (isa §4.7): the detector, COND START/STOP, bus exits, gated lines |
+| `test_bus.py` | the bus (isa §4.7): the detector, also across a debug stop, COND START/STOP, bus exits, gated lines |
 | `test_codec.py` | the CODEC lanes (isa §4.10) and the SE0 bus (§4.7) directed and against the model; in a build without them (`make CODEC=0`), that their bits do nothing |
 | `test_accept_codec.py` | the CODEC lanes and the SE0 bus again, written from the spec before its author saw the hardware or the model (`accept_ref.py`: the programs, their references, and which statement each asks; `python accept_model.py` runs them on the Python model). The Makefile's `CODEC` says whether the chip has the lanes, and the test fails if it disagrees |
 | `test_fifo.py` | the FIFOs (isa §1, §4.9): PUSH, POP, XFER to and from a FIFO, TXDATA and RXDATA |
