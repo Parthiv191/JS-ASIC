@@ -11,6 +11,7 @@ program-visible, so changes to them need the verification role's OK.
   drawn slot: about 2× faster to every planted finding (§7.3).
 - 2026-12-22: §8 tests the learning claim on 12 devices written by someone who had not seen the
   fuzzer. "Learning beats both baselines" does not hold. It beats feedback off, but not blind random (§8.6).
+- 2026-12-26: §9 fixes the test of a variant that mixes in random messages, before any run. Model only.
 
 ## 1. Idea
 
@@ -507,3 +508,132 @@ trails blind random (16 runs against 20, median 15010.5 against 1852.5). So at l
 of the loss seems to come from what both arms share (the mutator, its all-zero start message and the LFSR),
 not from learning. A likely reason, not tested, is that the mutator stays near the messages it starts from. Mixing in some blind random messages could help on such devices. That would be a new
 design, and it would need new unseen devices to test it.
+
+## 9. A fuzzer that mixes in random messages (pre-registered 2026-12-26)
+
+§9.1 to §9.5 were committed before any run on the new devices. The design was frozen first (5012574). The
+code is `toolchain/emu/fuzz/mixed.py` and `evaluate_mixed.py`. This is a model experiment: the chip runs
+§3's unit, `unit.py` is unchanged, and no program sees a difference.
+
+**The cause of §8's loss, measured on `silent_vendor_pair_aliased`** (feedback off, 20 development seeds,
+30 000 iterations). The mutator repeats messages near its start message. Its messages cover 4 424
+different first two bytes, and blind random's cover 24 063. It hits the planted state 35 times in
+600 000 messages, and blind random 270 times. The LFSR is not the cause: true random draws in its place
+give 33 hits and 4 436 pairs. Another start message doesn't help either (39 hits).
+
+**The design.** After §3's step 1, the draw of step 2 also decides, by its bits 5:2, how to go on:
+
+| Case | The message |
+|---|---|
+| The pick landed on an empty slot | every byte is random. Nothing learned means few slots filled, so the share of these is highest when there is nothing to learn from |
+| Otherwise, bits 5:2 below 12 (12 times in 16) | one draw gives a cut `pos(d)`. The parent's bytes below it stay, and the rest are random |
+| Otherwise | §3's steps 2 to 4, unchanged |
+
+Random bytes take two draws per 4 bytes: the LFSR's 32 bits after them, low byte first. A masked byte
+keeps the value the pick gave it. In wire mode the length stays the pick's. A random message that finds
+nothing new costs its parent no energy.
+
+**Development results. These are not evidence:** the design was chosen on these devices. The first set is
+§6.1's four devices, §8's twelve, and 29 written by the variant's author (100 seeds). The second is 87
+more that the same author's generator made (91 seeds). Each cell is a geometric mean of speeds, first set
+then second. "Hint" devices are those where today's learning beats blind random.
+
+| Design | Against today's, hint devices | Against today's, the others | Against blind random, the others |
+|---|---|---|---|
+| Today's learning | 1 / 1 | 1 / 1 | 0.27 / 0.21 |
+| A fixed share of whole random messages, 1 in 4 | 0.89 / not run | 1.71 / not run | 0.46 / not run |
+| A share that grows from 0 to 1 in 2 while nothing new is found | 0.86 / not run | 1.89 / not run | 0.50 / not run |
+| Random on an empty slot only | 1.11 / 1.09 | 2.48 / 2.52 | 0.66 / 0.54 |
+| ... and a random tail, 8 in 16 | 1.40 / 1.69 | 2.73 / 2.94 | 0.73 / 0.63 |
+| **... and a random tail, 12 in 16 (frozen)** | **1.46 / 1.91** | **2.79 / 3.11** | **0.74 / 0.67** |
+| ... and a random tail always, no other mutation | 1.05 / not run | 2.84 / not run | 0.76 / not run |
+
+So we expect the design to be faster than today's on both kinds, and still about 1.5 times slower than
+blind random where nothing gives a hint. The worst development device was 3.2 times slower. The design narrows
+the loss, and does not remove it.
+
+### 9.1 Hypothesis
+On devices of §8's kind, the mixed fuzzer reaches the planted state in fewer iterations than today's
+learning on more devices than it is slower on. It is nowhere more than 2 times slower than blind random.
+The null hypothesis, per device and baseline, is §8.1's.
+
+### 9.2 Design
+
+| Item | Fixed value |
+|---|---|
+| Fixtures | `TableDevice`s in `heldout/devices.json`'s format, by an author who had not seen this design. File: `____`, SHA-256 `____`, devices: `____`. All three blanks, and `FIXTURES_SHA256` in `evaluate_mixed.py`, are filled in one commit before the run. When this was committed, the variant's author knew only that the file had 16 devices |
+| Arm 1, mixed | `MixedUnit` as frozen, otherwise §8.2's arm 1: 32 slots, a 4096-bit bitmap, the ring, one all-zero start message |
+| Arm 2, today's learning | §8.2's arm 1 |
+| Arm 3, feedback off | §8.2's arm 2 |
+| Arm 4, blind random | §8.2's arm 3 |
+| Seeds | 40 per arm, the same for every device: `aa19 497d 2e62 332a 95d2 c8df ce5b e8e5 5f35 ea59 6efa b0b5 cd6b 952f 588a 785f 81ea 50b6 c05f 7be1 f577 1a68 bdcf bb13 b2d6 cc03 ad4e 9a0c 0cdb d3d0 78e4 4c43 235d eed2 9713 c3ad a959 4b80 9851 88be` (hex). They are drawn as §8.2's, from SHA-256(`JS-ASIC mixed seed:<i>`), skipping also §8.2's seeds and the 192 used in development |
+| Pairs | run `i` of each arm has seed `i` |
+| Budget | 30 000 iterations per run. No early stop, and no added seeds |
+
+### 9.3 Outcome and statistics
+
+| Item | Choice |
+|---|---|
+| Primary outcome, test | §8.3's: iterations to the planted state, and the exact paired Prentice-Wilcoxon test, two-sided, on 40 pairs |
+| Multiple tests | Holm at 5% over one family: every device that runs, against all three baselines (48 tests for 16 devices) |
+| Speed | the baseline's mean iterations over mixed's, each run counted up to its find or the budget |
+| Pooled speed against today's | the geometric mean over the devices that either of the two arms found in at least 4 of 40 runs. An exact one-sided sign-flip test over the devices, at 5%, asks if it is above 0.8 |
+| Too slow against blind random | per device, the same paired test against blind random's times doubled (past the budget: censored), at 5%. It has **no** correction for multiple tests, because a false alarm here can only stop a build |
+| Harness check | §8.3's, on the random arm's 1 200 000 messages per device. If it fails, the run is void |
+
+### 9.4 Decision rule
+A win and a loss against one baseline are §8.4's: adjusted p ≤ 0.05, and for a win a speed above 1.
+
+**We build it only if all five hold.** If any one fails, we don't build it, and the chip keeps §3's unit:
+
+1. It beats today's learning on more devices than it loses to, by an exact two-sided sign test at 5% (at
+   least 6 wins with no loss).
+2. It loses to today's learning on no device.
+3. The pooled speed against today's learning is above 0.8, by the test above.
+4. It beats feedback off on more devices than it loses to, by the same sign test.
+5. No device shows it to be more than 2 times slower than blind random.
+
+"Build it" means that the design has earned its RTL work. Area, timing and verification's agreement
+still decide whether it ships (§9.6).
+
+**The claim** "it beats feedback off and blind random on most devices" is judged by §8.4's rule, unchanged,
+and reported whatever the build answer is. Each baseline alone is reported as secondary. If the claim
+fails, the docs may not say that the fuzzer beats blind random, even if we build it.
+
+**What the rule does on development data** (sets of devices and seeds resampled from the second set, 100
+sets each, seen before this rule was fixed):
+
+| Variant | Devices | Build | The claim holds |
+|---|---|---|---|
+| Mixed | 12 | 66% | 26% |
+| Mixed | 16 | 62% | 45% |
+| Today's learning, as its own variant | 12 | 0% | 3% |
+| Today's learning, as its own variant | 16 | 0% | 0% |
+
+Condition 5 stops most of the failed builds. An earlier draft asked for no loss at all to blind random
+and allowed a build in 18% of sets. We replaced it with the 2 times limit, because a loss of about 1.5
+times is already expected where nothing gives a hint. The claim keeps the strict rule.
+
+### 9.5 Exclusions, and what happens afterwards
+- **Exclusions are §8.5's:** the same five reasons, none of which depends on an arm's result. An excluded
+  fixture is named and counts as not won. No run is excluded.
+- **Reporting:** the whole printed output comes into this section as §9.7, and the CSV is committed.
+- **Changes after this commit** to the design, the arms or the rules are listed here with the reason, and
+  whether results had been seen. None so far.
+- These devices are spent after the run. Another variant needs new ones.
+
+Run it with `cd toolchain && python -m emu.fuzz.evaluate_mixed <fixtures> --csv <runs.csv>`. It refuses a
+file whose SHA-256 is not the registered one. `--development` runs any file on used seeds.
+
+### 9.6 What the RTL would cost (an estimate)
+
+| Item | Estimate | From |
+|---|---|---|
+| Area | +1.8K µm² (+3.3% of the unit), about 240 NAND2s: 53 005 to 54 778 µm² | Yosys on a scratch sketch of `fuzz.v`, not simulated or laid out |
+| Flops | +1 (406 to 407): "this message is random" | the same |
+| `fz.next` | stays below its worst case (47 of 48 cycles): the copy writes the random bytes, and the four point ops and the donor's reads are skipped | counted from the states, not proven |
+| Changes | the decision in `S_PAR`, the cut in `S_ST2` (reusing `sp_q`), draws during `S_CP` and a byte multiplexer on its write data, no energy decay after a random message | the sketch |
+| Risk | the LFSR's next state would reach column 2's write data in one cycle. No timing run yet | reading |
+
+It changes §3's draw sequence, so verification would have to agree. The model, `test_fuzz.py` and
+`formal/fuzz_budget` would all need to follow it.
