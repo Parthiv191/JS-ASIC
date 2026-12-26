@@ -163,8 +163,8 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
     starts 2 cycles later. That is a cost of 3 or 4, plus `FZ_HANG_CYCLES` for a fatal abort while the
     fuzz unit is armed (`bus-fuzzer.md`). Bus exits never add it.
 - **Debug halt** stops the engine at an instruction boundary: `now`, `tb` and the detector
-  freeze. Resuming refetches the PC; a word in flight is dropped. What a resume
-  and a step cost is in architecture §5.
+  freeze. Resuming refetches the PC; a word in flight is dropped. Architecture
+  §5 has what a resume and a step cost.
 
 ### 4.1 Time and the timeline
 - **Inputs.** Synchronized inputs are sampled every engine cycle. `edge(L)` means the value
