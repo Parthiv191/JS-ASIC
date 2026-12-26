@@ -191,6 +191,44 @@ jobs:
           name: cosim-results
           path: test/cosim/results.xml
 
+  # co-sim of the CODEC lanes, on a build with them (plan A31). Beside cosim, whose default build skips
+  # these tests: #227 and #228 each passed, and with both merged main's cosim skipped the test they broke
+  cosim_codec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - uses: ./.github/actions/sim-setup
+
+      - name: Co-sim, CODEC lanes
+        run: |
+          cd test/cosim
+          make CODEC=1 COCOTB_TEST_MODULES=test_cosim_codec
+          python -m cocotb_tools.check_results results.xml
+          # a build without the lanes skips these and would pass the line above
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          ran = sum("random_codec_program" in t.get("name") and t.find("skipped") is None
+                    for t in ET.parse("results.xml").iter("testcase"))
+          print(f"{ran} random CODEC programs ran")
+          raise SystemExit(ran == 0)
+          PY
+
+      - name: Test Summary
+        uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
+        with:
+          paths: test/cosim/results.xml
+        if: always()
+
+      - name: upload test results
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: cosim-codec-results
+          path: test/cosim/results.xml
+
   # the chip with the Plus debug commands (project.v's DEBUG, off by default); the suites with the
   # DBG_HALT tests run on it too. Then each command alone
   debug:
