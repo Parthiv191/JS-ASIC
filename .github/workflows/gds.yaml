@@ -77,7 +77,7 @@ jobs:
     # its own 64-iteration limit; GitHub's ceiling is 360
     timeout-minutes: 330
     env:
-      PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0rc1 resolves (see 'Fetch the PDK')
+      PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0 resolves (see 'Fetch the PDK')
     steps:
       - name: checkout repo
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -99,7 +99,7 @@ jobs:
           echo "::warning::PDK prefetch failed 5 times; LibreLane will try itself"
 
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
+        uses: TinyTapeout/tt-gds-action@cb8b42247b1281559588339aa31dc0229e10a273  # the ttihp27a tag, 12-23: LibreLane 3.1.0, PDK e73adb40
         with:
           pdk: ihp-sg13cmos5l
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd  # tt-support-tools main, 12-10: the shuttle repo's tt submodule, whose precheck judges the submission
@@ -136,7 +136,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Run Tiny Tapeout Precheck
-        uses: TinyTapeout/tt-gds-action/precheck@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
+        uses: TinyTapeout/tt-gds-action/precheck@cb8b42247b1281559588339aa31dc0229e10a273  # the ttihp27a tag, 12-23: LibreLane 3.1.0, PDK e73adb40
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
@@ -279,7 +279,7 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@715292c32fb10dbb8efe8e4378e66828e6977c05  # the ttihp27a tag, 12-08: LibreLane 3.1.0rc1, PDK e73adb40
+      - uses: TinyTapeout/tt-gds-action/viewer@cb8b42247b1281559588339aa31dc0229e10a273  # the ttihp27a tag, 12-23: LibreLane 3.1.0, PDK e73adb40
 
   # records that this hardware tree passed the whole chain, for the changes job's skip above
   gds_pass:
