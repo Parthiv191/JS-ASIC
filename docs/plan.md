@@ -60,7 +60,7 @@ Each risk names the role that decides it and the date it's decided by.
 
 | # | Risk | Effect | Mitigation | Decides | By |
 |---|---|---|---|---|---|
-| 2 | Timing at 40 MHz: slow corner +4.27 ns, fast hold +0.084 ns on `main` (#223) | hold is the tighter margin; its gate is +0.02 ns | the sign-off table in every layout run | devOps | each PR |
+| 2 | Timing at 40 MHz: slow corner +1.46 ns (gate +1.00), fast hold +0.060 ns (gate +0.02) (#232) | both margins are thin | the sign-off table in every layout run | devOps | each PR |
 | 4 | `cosim` isn't a required check (#120). A red co-sim no longer blocks a merge | an RTL change could merge past a co-sim failure | add `cosim` (and `formal`) to `main`'s required checks; needs a repo admin | repo owner | Dec 23* |
 | 5 | **SRAM power method.** The brief's FAQ says a custom `pdn_cfg.tcl` still needs ExtendPowerStripes; ours draws the connections itself. LVS and the connectivity report are clean | TT could ask for a change late | question to TT drafted (challenge Q4) | the team's humans send it | Dec 28* |
 | 6 | **Late RTL.** With no freeze date, a block can land close to Jan 17 | no time for a second layout if one fails | §8: a block not on and green by Jan 12 ships switched off | devOps, verification | Jan 12* |

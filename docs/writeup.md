@@ -168,7 +168,7 @@ From `design/architecture.md` §9–10 and the hardware PRs:
 | Slow corner (1.08 V, 125 °C) | setup +1.46 ns at 25 ns |
 | Fast corner | hold +0.060 ns |
 | DRC, LVS, antenna, slew, cap | 0; every layout run fails if one appears |
-| IR drop | 9.97 mV worst at the typical corner, in the layout with the CODEC and debug commands off (run 51870721979); every VPWR and VGND shape connected |
+| IR drop | 9.11 mV worst at the typical corner; every VPWR and VGND shape connected |
 | Flow | Tiny Tapeout's `ttihp27a` actions (LibreLane 3.1.0rc1), pinned, with timing-driven placement |
 
 **Why 40 MHz.** One engine missed 50 MHz by 2.76 ns at the slow corner (#36). The clock comes

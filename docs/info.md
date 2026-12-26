@@ -29,7 +29,7 @@ owner-labelled description. The same program runs in any role: controller, targe
   and register readback, a breakpoint, single step, and running one instruction from the host.
 - **Line coding** for low-speed USB: NRZI, bit stuffing, the complement on D−, and the end of packet.
 - **Not built:** standalone boot from SPI flash with a text report. Its pins (`ui[3]`, `ui[4]`, `uo[3]` to `uo[6]`)
-  are reserved: the chip ignores the inputs and holds the outputs at their idle levels.
+  are reserved: outside the pad test, the chip ignores the inputs and holds the outputs at their idle levels.
 
 Full design: `docs/design/` in the repository (chip spec, architecture, ISA).
 

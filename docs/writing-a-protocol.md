@@ -96,7 +96,8 @@ while writing this example:
 | `T5-overrun` | the encoder sees the last clock edge 3 clocks late, so it can't act at that same moment | the master's `hold` on `clk` before the encoder's `hold` |
 | `T1-sample` | `half=8` leaves too few clocks to sample in the middle of a bit at 2 % drift | `half` of 10 or more, so 2 MHz at 40 MHz |
 
-`UNDERRUN` from the encoder after its last word is expected: the master started a transfer, and the encoder's host had no word left.
+`UNDERRUN` from the encoder after its last word is expected: it reaches its next `xfer` with no word from its host. It logs this before
+any clock arrives, so give the encoder its words before it gets there.
 
 ## 5. Run it on the RTL
 

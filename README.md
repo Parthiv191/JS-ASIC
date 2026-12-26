@@ -26,7 +26,9 @@ Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
 ## Run it
 
 You need git, make, Icarus Verilog and Python 3.11, 3.12 or 3.13. cocotb 2.0.1 doesn't install on 3.14.
-On Ubuntu: `sudo apt install git make iverilog python3-venv` (on an ARM machine, `g++ python3-dev` too).
+On Ubuntu 24.04: `sudo apt install git make iverilog python3-venv` (on an ARM machine, `g++ python3-dev` too).
+Ubuntu 26.04 has only Python 3.14: install [uv](https://docs.astral.sh/uv/), make the environment with
+`uv venv --seed --python 3.13 .venv`, then run the setup line from `.venv/bin/pip` on.
 On macOS: `brew install icarus-verilog python@3.13`, and use `python3.13` in the setup line.
 
 ```sh
@@ -55,10 +57,10 @@ It prints `rx ['0x4a', '0x53'] monitor ['0x4a', '0x53'] violations []`.
 # Compiler, model and analyses (about 20 min; one file: add tests/test_spi.py)
 (cd toolchain && ../.venv/bin/python -m pytest)
 # RTL unit tests (about an hour; one suite: add COCOTB_TEST_MODULES=test,test_inv)
-# make exits 0 even when a test fails, so the second command checks the results
-(cd test && PATH=$PWD/../.venv/bin:$PATH make && ../.venv/bin/python -m cocotb_tools.check_results results.xml)
+# make passes a run where no test ran, so the second command checks the results
+(cd test && PATH=$PWD/../.venv/bin:$PATH make && ../.venv/bin/python check_results.py results.xml)
 # Co-sim, model against RTL, cycle by cycle (about 50 min; one test: add COCOTB_TEST_FILTER=test_cosim.test_uart_protocol)
-(cd test/cosim && PATH=$PWD/../../.venv/bin:$PATH make WAVES=0 && ../../.venv/bin/python -m cocotb_tools.check_results results.xml)
+(cd test/cosim && PATH=$PWD/../../.venv/bin:$PATH make WAVES=0 && ../../.venv/bin/python ../check_results.py results.xml)
 # RTL mutation testing: a sample of 50 planted bugs in the engine (4 workers need about 16 GB of memory; use fewer on a smaller machine)
 (cd toolchain && PATH=$PWD/../.venv/bin:$PATH PYTHONPATH="tests:." ../.venv/bin/python -m emu.mutate_rtl src/engine.v --sample 50 --workers 4)
 ```
