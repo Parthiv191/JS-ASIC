@@ -89,9 +89,6 @@ module fetch_formal (
   // in its start cycle); never from an untimed instruction, a HALT or a cycle with no instruction
   always @(*) if (abort) assume (chip.u_eng0.running && (chip.u_eng0.busy || chip.u_eng0.st));
 
-`ifdef PIN
-  always @(*) assume (!abort && !chip.u_eng0.busy && !chip.u_eng0.pop_wait && chip.u_eng0.skip == 11'd0);
-`endif
   // ---------------------------------------------------------------- the reference
   // The pc the next instruction must have: 0 after RUN rises (s0), abort_pc after an abort,
   // otherwise the successor the last instruction presented in its start cycle (pc + 1 or its

@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
-# TRIAL (not for merge): how fast each engine finds the guided traces
-cd "$(dirname "$0")"; logs=$(mktemp -d); export MAKEFLAGS=-j1; nproc; free -g | sed -n 2p
-exp() { local n=$1 t=$2 task=$3; ( cd fetch && s=$(date +%s); timeout $t sby -f $n.sby $task > "$logs/$n.$task.log" 2>&1; echo "== $n $task exit $? $(( $(date +%s) - s )) s"
-  grep -E "DONE|ERROR|failed assert" "$logs/$n.$task.log" | cut -c1-200; tail -n 3 "$logs/$n.$task.log" | cut -c1-200 ); }
-sed 's/^guided: abc bmc3/guided: smtbmc yices/' fetch/fetch.sby > fetch/y.sby
-sed 's/^guided: depth 400/guided: depth 400\nguided: skip 200/; s/^guided: abc bmc3/guided: smtbmc yices/' fetch/fetch.sby > fetch/ys.sby
-sed 's/^guided: abc bmc3/guided: abc bmc3 -S 220/' fetch/fetch.sby > fetch/bs.sby
-# the same traces with the step timing pinned (no abort, stall or wait), so only the program is free
-for v in fetch y ys; do sed 's/-D GUIDED/-D GUIDED -D PIN/' fetch/$v.sby > fetch/p$v.sby; done
-exp fetch 300 reach_step & exp y 300 reach_step & exp pfetch 300 reach_step & exp py 300 reach_step & wait
-exp pfetch 300 reach_break & exp pys 300 reach_break & exp pfetch 300 reach_exec & exp pys 300 reach_exec & wait
-exp fetch 200 prove & exp fetch 200 prove_off & wait
-( cd uart_txn; MAKEFLAGS=-j4 timeout 900 sby -f uart_txn.sby > $logs/uart.log 2>&1; grep -E "DONE|ERROR|failed assert|Elapsed clock" $logs/uart.log | cut -c1-200 )
+# Every formal proof and reach task (README.md). Needs sby, yosys with the slang plugin, yices and
+# yosys-abc on PATH (the OSS CAD Suite). Exits non-zero if any task's result isn't the expected one;
+# the logs go to a temporary folder, named at the end.
+set -u
+cd "$(dirname "$0")"
+logs=$(mktemp -d)
+fail=0
+run() {   # folder, sby file, tasks...
+  local dir=$1 file=$2; shift 2
+  ( cd "$dir" && rm -rf ./*_prove* ./*_reach_* && sby -f "$file" "$@" > "$logs/$dir.log" 2>&1 )
+  local rc=$?
+  echo "$dir: $(grep -c 'DONE (PASS\|DONE (FAIL, rc=0)' "$logs/$dir.log") tasks as expected, exit $rc"
+  [ $rc -eq 0 ] || fail=1
+}
+run host_spi host_spi.sby
+run bus bus.sby
+run fetch fetch.sby prove prove_off reach_a reach_abort reach_branch reach_run \
+  reach_exec reach_rewrite reach_step reach_break   # reach_host: open (README)
+run host_fifo host_fifo.sby reach_word reach_empty reach_stream reach_tx reach_full
+run fuzz_budget fuzz_budget.sby
+run letgo_halt letgo_halt.sby
+run uart_txn uart_txn.sby
+echo "logs: $logs"
+exit $fail

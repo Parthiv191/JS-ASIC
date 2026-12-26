@@ -21,6 +21,8 @@ reach_break guided
 proof: depth 8
 guided: mode bmc
 guided: depth 400
+# found in a second; writing the trace takes 2 min more, so remove this line to look at one
+guided: vcd off
 guided: expect fail
 reach_a: expect fail
 reach_abort: expect fail
