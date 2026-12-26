@@ -77,6 +77,7 @@ On Windows, the `PYTHONPATH` separator is `;`.
   run-one-instruction, LOOPBACK, TESTMODE and GPIO override, and the on-chip learning fuzz unit.
   CI hardens every `main` commit at 8x4 for 40 MHz (61.7% utilisation, +1.46 ns setup at the slow corner, 0 slew,
   cap or antenna violations) and passes precheck, gate level and gate-level co-sim.
+- **Not built:** standalone boot from flash. The FLASH, BOOT and REPORT pins do nothing on this chip.
 - **Toolchain:** the compiler and reference model at ISA v1, and a library of 30 protocols, each in
   every role from one description: UART, SPI, I2C, PS/2, 1-Wire, DMX512, LIN, JTAG, MDIO, WS2812,
   HD44780, Wiegand, NEC, RC-5 and Sony SIRC infrared, SWD, Microwire, DALI, I2S, HDMI-CEC, J1850 VPW,

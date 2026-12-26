@@ -28,8 +28,8 @@ owner-labelled description. The same program runs in any role: controller, targe
 - **Debug:** TESTMODE pad test, LOOPBACK (the two engines talk on-chip), GPIO override, DBG_HALT
   and register readback, a breakpoint, single step, and running one instruction from the host.
 - **Line coding** for low-speed USB: NRZI, bit stuffing, the complement on D−, and the end of packet.
-- **Planned, behind build parameters:** standalone boot from SPI flash with a text report on
-  `uo[6]`.
+- **Not built:** standalone boot from SPI flash with a text report. Its pins (`ui[3]`, `ui[4]`, `uo[3]` to `uo[6]`)
+  are reserved: the chip ignores the inputs and holds the outputs at their idle levels.
 
 Full design: `docs/design/` in the repository (chip spec, architecture, ISA).
 
@@ -57,9 +57,6 @@ from a PC through the FPGA's bridge.
   FPGA.
 - **The pads have no pull-ups or pull-downs**, so the board supplies them. The demo board's I/O is 3.3 V.
   - Open-drain protocol lines need pull-ups: 2.2–4.7 kΩ for I2C SDA and SCL.
-  - Drive the straps `ui[4]` (BOOT) and `ui[7]` (TESTMODE) low unless you mean to use them; a floating
-    TESTMODE enters the pad test at reset.
+  - Drive `ui[7]` (TESTMODE) low unless you want the pad test; a floating TESTMODE can enter it at reset.
   - Unused `uio` pins are inputs and may float; nothing reads them.
-- Optional, for standalone mode (planned): an SPI flash on `ui[3]` and `uo[3..5]`, and a
-  USB-UART adapter on `uo[6]` REPORT (115200 baud).
 - The device under test on `uio`: a sensor, EEPROM, SPI flash or microcontroller.
