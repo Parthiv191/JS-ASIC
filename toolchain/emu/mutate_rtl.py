@@ -402,6 +402,7 @@ STAGES = {  # name: (directory under the repo, filter); each runs if the stages 
     "fz": ("test/cosim", _FZ),
     "both": ("test/cosim", _BOTH),
     "codec": ("test/cosim", _CODEC),
+    "debug": ("test/cosim", r"test_cosim_debug\."),   # the debug commands (architecture §5)
     "cosim": ("test/cosim", ""),
     "rtl": ("test", ""),
     "formal": ("formal", ""),   # the proofs and bounded checks that read the target (FORMAL)

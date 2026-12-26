@@ -19,6 +19,9 @@ $(error no CODEC value in $(SRC_DIR)/project.v)
 endif
 export COSIM_CODEC = $(CODEC)
 
+# project.v's debug commands (DEBUG, 7: all of them), so test_cosim_debug.py skips a chip without them
+export COSIM_DEBUG = $(shell sed -nE 's/^ *parameter \[2:0\] DEBUG = ([0-7]);.*/\1/p' $(SRC_DIR)/project.v)
+
 ifneq ($(GATES),yes)
 
 SIM_BUILD        = sim_build/rtl-codec$(CODEC)
@@ -49,6 +52,6 @@ COMPILE_ARGS    += -I$(SRC_DIR)
 VERILOG_SOURCES += $(CURDIR)/../tb.v
 TOPLEVEL = tb
 
-COCOTB_TEST_MODULES ?= test_cosim,test_cosim_codec
+COCOTB_TEST_MODULES ?= test_cosim,test_cosim_codec,test_cosim_debug
 
 include $(shell cocotb-config --makefiles)/Makefile.sim

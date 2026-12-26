@@ -7,13 +7,13 @@ cycle's synchronized inputs. Code between two yields is that cycle's work.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterator
 
 from ..fuzz.unit import FuzzUnit, bucket
 from ..image import Image
 from ..isa import (
-    EDGE_LAT, F_ABORT, F_CHK, F_MSB, F_REG, F_RESYNC, INF, ISSUE, MEAS_MAX, NUM_REGS, QUANT, REG_MASK, RX_DEPTH,
+    EDGE_LAT, F_ABORT, F_CHK, F_IRQ, F_MSB, F_REG, F_RESYNC, INF, ISSUE, MEAS_MAX, NUM_REGS, QUANT, REG_MASK, RX_DEPTH,
     SYNC_LAT, FZ_END_CYCLES, FZ_HANG_CYCLES, FZ_NEXT_CYCLES, FZ_TOK_CYCLES,
     TIME_CLAMP, U, AluOp,
     BrCond, BusKind, CondKind, CrcOp, Dst, FzOp, Instr, Op, Owner, RawOp, Role, Src, decode, li_imm, reg_of, reserved,
@@ -64,6 +64,7 @@ class Event:
     measured: int | None = None
     lo: int | None = None
     hi: int | None = None
+    irq: bool | None = None   # a DBG_EXEC'd MARK's IRQ flag: `pc` names another instruction then
 
     @property
     def violation(self) -> bool:
@@ -131,6 +132,7 @@ class Engine:
         self._cand: tuple[int, int, int] | None = None   # (cycle seen, flag bit, bus_a level)
         # CODEC lanes (isa §4.10): per lane, the last slot's level and the run at it. A chip built
         # without the CODEC runs them as plain unclocked lanes: no NRZI, stuffing or data2
+        self._codec_unit = codec_unit
         self._codec = {i: [0, 0] for i, la in enumerate(image.lanes)
                        if codec_unit and (la.nrzi or la.stuff_n or la.d2_comp)}
         self._codec_reset()
@@ -182,15 +184,29 @@ class Engine:
         self.halted = False
         self.halt_cycle: int | None = None
         self.idle = False
+        # debug (architecture §5): the engine's DBG_HALT bit and BREAK_PC (None: off), and whether it is
+        # stopped for the debugger: at an instruction boundary, its time frozen
+        self.dbg_halt = False
+        self.break_pc: int | None = None
+        self.dbg_stopped = False
+        self.stops: list[tuple[int, int]] = []   # per stop, (NOW, PC) as the host reads them
+        self._stop_cycles = 0                     # cycles since the boundary it stopped at
+        self._broke = False                       # BREAK_PC stopped it
+        self._go = False                          # a resume or a step: the next instruction starts
         self._proc = self._run()
 
     # ------------------------------------------------------------------ clocking
     def cycle(self, wire: list[int]) -> None:
         """Advance one engine cycle with the current (unsynchronized) wire values."""
+        self._pipe.insert(0, list(wire[: len(self.lines)]))
+        self.prev_inp = self.inp
+        self.inp = self._pipe.pop()
         if self.halted:
             self.idle = True   # its last drive (the HALT's release) was on the wire a cycle ago
             return
-        w = list(wire[: len(self.lines)])
+        if self.dbg_stopped:
+            self._stopped_cycle()
+            return
         self.now += 1
         # 24-bit time (isa §4.1): tb and the anchor never trail now by more than 2^22
         floor = self.now - TIME_CLAMP
@@ -198,9 +214,6 @@ class Engine:
         self.anchor = max(self.anchor, floor)
         self.start_e = max(self.start_e, floor)
         self.stop_e = max(self.stop_e, floor)
-        self._pipe.insert(0, w)
-        self.prev_inp = self.inp
-        self.inp = self._pipe.pop()
         self.idle = False
         drv0 = list(self.drv)
         pre = drv0 if self._letgo else None
@@ -222,6 +235,88 @@ class Engine:
             # that halted this cycle never confirms one (it detects nothing more), so it is idle
             # once its HALT's release, if it made one, is on the wire
             self.idle = self.halted and self.drv == drv0
+
+    # ------------------------------------------------------------------ debug (architecture §5)
+    @property
+    def host_now(self) -> int:
+        """NOW as the host reads it: the cycles run (architecture §4), or a HALT's start cycle."""
+        return self.now if self.halted else self.now + 1
+
+    @property
+    def last_pc(self) -> int:
+        """PC as the host reads it: the last instruction that started."""
+        return self.starts[-1][0] if self.starts else 0
+
+    def _stops_here(self) -> bool:
+        """At an instruction boundary: the engine stops before the instruction at `pc`. A break sets the
+        DBG_HALT bit; the instruction a resume or a step refetched starts whatever would stop it."""
+        self._broke = self.break_pc == self.pc
+        if self._go or not (self.dbg_halt or self._broke):
+            return False
+        self.dbg_halt = True
+        return True
+
+    def _stop(self) -> Gen:
+        """Stop at this boundary. The boundary's cycle runs; then cycle() freezes the engine, and comes back
+        here in the second cycle of the resume's fetch slot."""
+        self.dbg_stopped, self._stop_cycles = True, 0
+        self.stops.append((self.host_now, self.last_pc))
+        yield
+        yield
+
+    def _stopped_cycle(self) -> None:
+        """A cycle stopped for the debugger: `now`, `tb`, the detector, the let-go tracker and the drives
+        stay as they were; only the synchronizer runs. A resume or a step refetches the PC in the first
+        own cycle (isa §4.0; the stop was in one), and the instruction starts two cycles later."""
+        self._stop_cycles += 1
+        self.idle = self.dbg_halt and not self._go
+        if not self.idle and self._stop_cycles % 2 == 0:
+            self.dbg_stopped, self._go = False, True
+            self.crc &= self._crc_mask   # isa §4.4: cut to the width at a resume
+
+    def set_dbg_halt(self, bit: bool) -> None:
+        """The host writes the engine's DBG_HALT bit."""
+        if not bit and self.dbg_stopped and self._broke and self._stop_cycles < 2:
+            raise ValueError("DBG_HALT cleared as a break sets it: the spec doesn't say which wins")
+        self.dbg_halt = bit
+        self.idle = False
+
+    def step(self) -> None:
+        """DBG_STEP of a halted engine: one instruction. One that HALT or ILLEGAL halted has none to run."""
+        self._go = self.dbg_stopped
+        self.idle = False
+
+    def execute(self, word: int) -> bool:
+        """DBG_EXEC on a halted engine: the word's effects, in this cycle, at the frozen NOW; the PC, the
+        prefetch and time stay. False: an instruction it doesn't run (host_err)."""
+        ins = _decode(word)
+        if (ins is None or reserved(ins) or ins.op in UNBUILT or (ins.op == Op.CRC and not self.crc_unit)
+                or (ins.op == Op.FZ and self.engine != 0)
+                or ins.op in (Op.COND, Op.HOLD, Op.XFER, Op.BR, Op.ROLE_IF, Op.HALT)
+                or (ins.op == Op.RAW and ins.sub in (RawOp.JPIN, RawOp.DELAY))
+                or (ins.op == Op.POP and not self.tx)):
+            return False
+        kept, drv0, n = (self.pc, self.now, self.fuzz), list(self.drv), len(self.events)
+        self.pc, self.now, self.fuzz = self.last_pc, self.host_now, None   # an FZ op only writes rd := 0
+        self.crc &= self._crc_mask
+        next(getattr(self, f"_op_{ins.op.name.lower()}")(ins))
+        self.pc, self.now, self.fuzz = kept
+        if ins.op == Op.MARK:
+            self.events[n] = replace(self.events[n], irq=bool(ins.flags & F_IRQ))
+        self.idle = self.idle and self.drv == drv0
+        return True
+
+    def load(self, image: Image) -> None:
+        """The host rewrote the program and the tables while no engine ran (architecture §4). The LINE
+        table under DBG_HALT is unspecified (§5), so it stays. A CODEC lane keeps its state."""
+        if image.lines != self.lines or image.bus != self.image.bus:
+            raise ValueError("load: the lines and the bus must stay as they are")
+        self.image = image
+        self.instrs = [_decode(w) for w in image.words]
+        self._crc_mask = (1 << image.crc.width) - 1
+        self._stretch_clocks = {la.clk for la in image.lanes if la.stretch and la.clk is not None}
+        self._codec = {i: self._codec.get(i, [self.lines[la.data].idle, 0]) for i, la in enumerate(image.lanes)
+                       if self._codec_unit and (la.nrzi or la.stuff_n or la.d2_comp)}
 
     def _detect(self) -> bool:
         """The START/STOP detector (isa §4.7), at the end of the cycle, so a flag set now is
@@ -517,6 +612,9 @@ class Engine:
 
     def _loop(self) -> Gen:
         while True:
+            while self._stops_here():
+                yield from self._stop()
+            self._go = False
             if self.pc >= len(self.instrs):
                 yield from self._halt()
             ins = self.instrs[self.pc]
