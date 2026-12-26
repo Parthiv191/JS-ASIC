@@ -654,6 +654,14 @@ for one win against today's learning. The claim keeps the strict rule.
   whether results had been seen. One, on 12-26, before the devices were opened: an independent check asked for
   §9.4's full account of the earlier draft and its table of what we may write, condition 5's limits, and the
   two rules above. No arm, seed, test or threshold changed.
+- **A second change, on 12-26, after the devices were opened and before any arm ran on them.** The check above
+  found that five of the 16 would be excluded for our own limit: `motor_driver_shadow_registers`,
+  `eeprom_locked_page_write`, `touch_controller_vendor_report`, `clock_chip_auto_increment_decoy` and
+  `stepper_driver_stall_ladder`. Each state is code in the generated device program, and theirs came to 579 to
+  1227 words, over the chip's 512. The device is emulated, so that limit doesn't bind it: `devices.py` now
+  compiles devices for 4096 words, all a branch target can address. We had seen the devices' names, their
+  numbers of paths and the exclusion messages, and no arm's result. The programs of the other 11, of §8's
+  devices and of §6.1's four are unchanged, bit for bit. These five could not run as firmware on the chip.
 - These devices are spent after the run. Another variant needs new ones.
 
 Run it with `cd toolchain && python -m emu.fuzz.evaluate_mixed <fixtures> --csv <runs.csv>`. It refuses a
