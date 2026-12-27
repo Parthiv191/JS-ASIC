@@ -27,7 +27,8 @@ def need_codec():
 ROLES = [Role.P0, Role.P1, Role.MON]
 
 
-@cocotb.test(skip=not ON)
+# after test_cosim's tests the chip isn't at power-on, and test_reset_state has checked these flops (the shipped build)
+@cocotb.test(skip=not ON or "test_cosim" in os.environ.get("COCOTB_TEST_MODULES", "").split(","))
 async def test_reset_state_with_the_codec(dut):
     """test_cosim.py's test_reset_state on a build with the CODEC lanes, whose flops the default
     build doesn't have: no X anywhere at power-on (architecture §2). First in the module, at

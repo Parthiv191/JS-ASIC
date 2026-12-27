@@ -2792,6 +2792,7 @@ async def _a30_check(dut, rule, role, expected, before, **kw):
     img = kw.pop("img")
     new, old = _a30_run(img, role, "today", **kw), _a30_run(img, role, "before_216", **kw)
     m = compare(new.expected, old.expected)
+    assert m is not None, "today's model and its rule from before #216 agree: _span is reverted"
     assert (m.expected, m.observed) == (expected, before), str(m)
     if rule == "today":
         await cosim(dut, new, role)
