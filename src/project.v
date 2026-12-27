@@ -526,7 +526,7 @@ module tt_um_prot_emu_SAP (
   end endgenerate
   assign mem2_busy = cap_busy | (~mem2_mode & (fz_busy | (fz_on & e0_running)));
 
-  // No boot controller yet (Plus), so boot is always done and never fails.
+  // v1 has no boot controller (chip-spec §4), so boot is always done and never fails.
   wire [7:0] status = {2'b00, loopback, testmode, mem2_busy,
                        host_err, 1'b0 /* boot_err */, 1'b1 /* boot_done */};
 

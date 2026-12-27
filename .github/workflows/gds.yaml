@@ -221,7 +221,8 @@ jobs:
   cosim_gl:
     needs: gds
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 24-31 min a shard; one took 58 on a runner at half speed (run 52086460026, 12-27)
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
