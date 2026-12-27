@@ -1,0 +1,2561 @@
+device,length,arm,seed,budget,found,hits,coverage
+display_page_test_pattern,3,mixed,0xaa19,30000,202,706,11
+display_page_test_pattern,3,mixed,0x497d,30000,1079,2555,11
+display_page_test_pattern,3,mixed,0x2e62,30000,94,2623,11
+display_page_test_pattern,3,mixed,0x332a,30000,232,2531,11
+display_page_test_pattern,3,mixed,0x95d2,30000,58,719,11
+display_page_test_pattern,3,mixed,0xc8df,30000,200,2621,11
+display_page_test_pattern,3,mixed,0xce5b,30000,448,2558,11
+display_page_test_pattern,3,mixed,0xe8e5,30000,428,2637,11
+display_page_test_pattern,3,mixed,0x5f35,30000,210,2586,11
+display_page_test_pattern,3,mixed,0xea59,30000,174,2545,11
+display_page_test_pattern,3,mixed,0x6efa,30000,66,545,11
+display_page_test_pattern,3,mixed,0xb0b5,30000,216,2450,11
+display_page_test_pattern,3,mixed,0xcd6b,30000,692,2593,11
+display_page_test_pattern,3,mixed,0x952f,30000,145,2654,11
+display_page_test_pattern,3,mixed,0x588a,30000,618,2629,11
+display_page_test_pattern,3,mixed,0x785f,30000,251,736,11
+display_page_test_pattern,3,mixed,0x81ea,30000,297,2669,11
+display_page_test_pattern,3,mixed,0x50b6,30000,30,505,11
+display_page_test_pattern,3,mixed,0xc05f,30000,86,2318,11
+display_page_test_pattern,3,mixed,0x7be1,30000,35,2489,11
+display_page_test_pattern,3,mixed,0xf577,30000,183,787,11
+display_page_test_pattern,3,mixed,0x1a68,30000,255,2589,11
+display_page_test_pattern,3,mixed,0xbdcf,30000,103,2455,11
+display_page_test_pattern,3,mixed,0xbb13,30000,213,2597,11
+display_page_test_pattern,3,mixed,0xb2d6,30000,63,584,11
+display_page_test_pattern,3,mixed,0xcc03,30000,361,2619,11
+display_page_test_pattern,3,mixed,0xad4e,30000,207,2719,11
+display_page_test_pattern,3,mixed,0x9a0c,30000,199,2696,11
+display_page_test_pattern,3,mixed,0x0cdb,30000,216,2621,11
+display_page_test_pattern,3,mixed,0xd3d0,30000,174,2308,11
+display_page_test_pattern,3,mixed,0x78e4,30000,837,2557,11
+display_page_test_pattern,3,mixed,0x4c43,30000,199,490,11
+display_page_test_pattern,3,mixed,0x235d,30000,67,2484,11
+display_page_test_pattern,3,mixed,0xeed2,30000,232,2576,11
+display_page_test_pattern,3,mixed,0x9713,30000,512,2643,11
+display_page_test_pattern,3,mixed,0xc3ad,30000,219,2660,11
+display_page_test_pattern,3,mixed,0xa959,30000,567,2618,11
+display_page_test_pattern,3,mixed,0x4b80,30000,157,2650,11
+display_page_test_pattern,3,mixed,0x9851,30000,82,2445,11
+display_page_test_pattern,3,mixed,0x88be,30000,79,2616,11
+display_page_test_pattern,3,today's learning,0xaa19,30000,314,2999,11
+display_page_test_pattern,3,today's learning,0x497d,30000,100,1812,11
+display_page_test_pattern,3,today's learning,0x2e62,30000,667,2768,11
+display_page_test_pattern,3,today's learning,0x332a,30000,1778,2628,11
+display_page_test_pattern,3,today's learning,0x95d2,30000,1610,2554,11
+display_page_test_pattern,3,today's learning,0xc8df,30000,495,2674,11
+display_page_test_pattern,3,today's learning,0xce5b,30000,402,2851,11
+display_page_test_pattern,3,today's learning,0xe8e5,30000,74,944,11
+display_page_test_pattern,3,today's learning,0x5f35,30000,547,2865,11
+display_page_test_pattern,3,today's learning,0xea59,30000,21,1106,11
+display_page_test_pattern,3,today's learning,0x6efa,30000,430,2823,11
+display_page_test_pattern,3,today's learning,0xb0b5,30000,528,2945,11
+display_page_test_pattern,3,today's learning,0xcd6b,30000,1672,2632,11
+display_page_test_pattern,3,today's learning,0x952f,30000,483,2736,11
+display_page_test_pattern,3,today's learning,0x588a,30000,179,1786,11
+display_page_test_pattern,3,today's learning,0x785f,30000,1550,2689,11
+display_page_test_pattern,3,today's learning,0x81ea,30000,816,2850,11
+display_page_test_pattern,3,today's learning,0x50b6,30000,607,2632,11
+display_page_test_pattern,3,today's learning,0xc05f,30000,92,1775,11
+display_page_test_pattern,3,today's learning,0x7be1,30000,521,2760,11
+display_page_test_pattern,3,today's learning,0xf577,30000,265,2723,11
+display_page_test_pattern,3,today's learning,0x1a68,30000,82,1818,11
+display_page_test_pattern,3,today's learning,0xbdcf,30000,353,2615,11
+display_page_test_pattern,3,today's learning,0xbb13,30000,727,2840,11
+display_page_test_pattern,3,today's learning,0xb2d6,30000,236,2891,11
+display_page_test_pattern,3,today's learning,0xcc03,30000,97,2842,11
+display_page_test_pattern,3,today's learning,0xad4e,30000,108,1674,11
+display_page_test_pattern,3,today's learning,0x9a0c,30000,93,1757,11
+display_page_test_pattern,3,today's learning,0x0cdb,30000,1863,2597,11
+display_page_test_pattern,3,today's learning,0xd3d0,30000,217,2649,11
+display_page_test_pattern,3,today's learning,0x78e4,30000,1055,2662,11
+display_page_test_pattern,3,today's learning,0x4c43,30000,554,2699,11
+display_page_test_pattern,3,today's learning,0x235d,30000,370,2705,11
+display_page_test_pattern,3,today's learning,0xeed2,30000,419,2619,11
+display_page_test_pattern,3,today's learning,0x9713,30000,43,2033,11
+display_page_test_pattern,3,today's learning,0xc3ad,30000,223,2688,11
+display_page_test_pattern,3,today's learning,0xa959,30000,718,2736,11
+display_page_test_pattern,3,today's learning,0x4b80,30000,593,2733,11
+display_page_test_pattern,3,today's learning,0x9851,30000,424,2643,11
+display_page_test_pattern,3,today's learning,0x88be,30000,331,2870,11
+display_page_test_pattern,3,feedback off,0xaa19,30000,15981,1,8
+display_page_test_pattern,3,feedback off,0x497d,30000,7893,3,9
+display_page_test_pattern,3,feedback off,0x2e62,30000,2364,2,8
+display_page_test_pattern,3,feedback off,0x332a,30000,9423,4,9
+display_page_test_pattern,3,feedback off,0x95d2,30000,5893,2,9
+display_page_test_pattern,3,feedback off,0xc8df,30000,8130,2,9
+display_page_test_pattern,3,feedback off,0xce5b,30000,17870,4,9
+display_page_test_pattern,3,feedback off,0xe8e5,30000,1580,4,9
+display_page_test_pattern,3,feedback off,0x5f35,30000,2510,4,10
+display_page_test_pattern,3,feedback off,0xea59,30000,1562,4,9
+display_page_test_pattern,3,feedback off,0x6efa,30000,6814,5,9
+display_page_test_pattern,3,feedback off,0xb0b5,30000,3446,5,9
+display_page_test_pattern,3,feedback off,0xcd6b,30000,7181,4,9
+display_page_test_pattern,3,feedback off,0x952f,30000,6506,3,8
+display_page_test_pattern,3,feedback off,0x588a,30000,1800,3,10
+display_page_test_pattern,3,feedback off,0x785f,30000,13240,2,9
+display_page_test_pattern,3,feedback off,0x81ea,30000,2577,6,9
+display_page_test_pattern,3,feedback off,0x50b6,30000,7344,2,8
+display_page_test_pattern,3,feedback off,0xc05f,30000,6526,2,8
+display_page_test_pattern,3,feedback off,0x7be1,30000,1400,7,9
+display_page_test_pattern,3,feedback off,0xf577,30000,3001,2,9
+display_page_test_pattern,3,feedback off,0x1a68,30000,12892,3,10
+display_page_test_pattern,3,feedback off,0xbdcf,30000,669,7,9
+display_page_test_pattern,3,feedback off,0xbb13,30000,8678,2,8
+display_page_test_pattern,3,feedback off,0xb2d6,30000,5616,2,9
+display_page_test_pattern,3,feedback off,0xcc03,30000,2060,2,8
+display_page_test_pattern,3,feedback off,0xad4e,30000,12707,4,9
+display_page_test_pattern,3,feedback off,0x9a0c,30000,17265,2,9
+display_page_test_pattern,3,feedback off,0x0cdb,30000,9952,5,10
+display_page_test_pattern,3,feedback off,0xd3d0,30000,2004,5,10
+display_page_test_pattern,3,feedback off,0x78e4,30000,1806,5,10
+display_page_test_pattern,3,feedback off,0x4c43,30000,341,5,9
+display_page_test_pattern,3,feedback off,0x235d,30000,1226,8,9
+display_page_test_pattern,3,feedback off,0xeed2,30000,6496,5,9
+display_page_test_pattern,3,feedback off,0x9713,30000,14553,3,9
+display_page_test_pattern,3,feedback off,0xc3ad,30000,3290,6,9
+display_page_test_pattern,3,feedback off,0xa959,30000,3562,6,9
+display_page_test_pattern,3,feedback off,0x4b80,30000,3533,2,8
+display_page_test_pattern,3,feedback off,0x9851,30000,3184,6,9
+display_page_test_pattern,3,feedback off,0x88be,30000,6601,4,10
+display_page_test_pattern,3,blind random,0xaa19,30000,698,29,11
+display_page_test_pattern,3,blind random,0x497d,30000,382,40,10
+display_page_test_pattern,3,blind random,0x2e62,30000,305,24,9
+display_page_test_pattern,3,blind random,0x332a,30000,56,29,10
+display_page_test_pattern,3,blind random,0x95d2,30000,160,36,11
+display_page_test_pattern,3,blind random,0xc8df,30000,702,34,10
+display_page_test_pattern,3,blind random,0xce5b,30000,1025,21,10
+display_page_test_pattern,3,blind random,0xe8e5,30000,286,29,9
+display_page_test_pattern,3,blind random,0x5f35,30000,3180,29,10
+display_page_test_pattern,3,blind random,0xea59,30000,300,28,10
+display_page_test_pattern,3,blind random,0x6efa,30000,1820,33,10
+display_page_test_pattern,3,blind random,0xb0b5,30000,274,25,9
+display_page_test_pattern,3,blind random,0xcd6b,30000,256,28,11
+display_page_test_pattern,3,blind random,0x952f,30000,105,22,11
+display_page_test_pattern,3,blind random,0x588a,30000,1611,17,10
+display_page_test_pattern,3,blind random,0x785f,30000,1370,23,9
+display_page_test_pattern,3,blind random,0x81ea,30000,1271,28,10
+display_page_test_pattern,3,blind random,0x50b6,30000,280,37,10
+display_page_test_pattern,3,blind random,0xc05f,30000,2627,26,11
+display_page_test_pattern,3,blind random,0x7be1,30000,1552,30,11
+display_page_test_pattern,3,blind random,0xf577,30000,7634,26,10
+display_page_test_pattern,3,blind random,0x1a68,30000,881,29,10
+display_page_test_pattern,3,blind random,0xbdcf,30000,1417,39,10
+display_page_test_pattern,3,blind random,0xbb13,30000,1109,33,10
+display_page_test_pattern,3,blind random,0xb2d6,30000,1613,22,10
+display_page_test_pattern,3,blind random,0xcc03,30000,52,38,11
+display_page_test_pattern,3,blind random,0xad4e,30000,953,41,9
+display_page_test_pattern,3,blind random,0x9a0c,30000,1380,31,9
+display_page_test_pattern,3,blind random,0x0cdb,30000,853,29,10
+display_page_test_pattern,3,blind random,0xd3d0,30000,2170,26,10
+display_page_test_pattern,3,blind random,0x78e4,30000,441,39,9
+display_page_test_pattern,3,blind random,0x4c43,30000,2820,25,10
+display_page_test_pattern,3,blind random,0x235d,30000,1630,30,9
+display_page_test_pattern,3,blind random,0xeed2,30000,67,31,10
+display_page_test_pattern,3,blind random,0x9713,30000,362,31,10
+display_page_test_pattern,3,blind random,0xc3ad,30000,3781,32,11
+display_page_test_pattern,3,blind random,0xa959,30000,837,33,10
+display_page_test_pattern,3,blind random,0x4b80,30000,39,29,10
+display_page_test_pattern,3,blind random,0x9851,30000,1875,34,10
+display_page_test_pattern,3,blind random,0x88be,30000,1191,30,10
+fram_bank_window,4,mixed,0xaa19,30000,455,1686,15
+fram_bank_window,4,mixed,0x497d,30000,930,1746,15
+fram_bank_window,4,mixed,0x2e62,30000,1139,1833,15
+fram_bank_window,4,mixed,0x332a,30000,460,128,15
+fram_bank_window,4,mixed,0x95d2,30000,876,1810,15
+fram_bank_window,4,mixed,0xc8df,30000,258,245,15
+fram_bank_window,4,mixed,0xce5b,30000,614,1641,15
+fram_bank_window,4,mixed,0xe8e5,30000,232,230,15
+fram_bank_window,4,mixed,0x5f35,30000,291,1477,15
+fram_bank_window,4,mixed,0xea59,30000,326,1731,15
+fram_bank_window,4,mixed,0x6efa,30000,1117,1877,15
+fram_bank_window,4,mixed,0xb0b5,30000,3218,1629,15
+fram_bank_window,4,mixed,0xcd6b,30000,202,1562,15
+fram_bank_window,4,mixed,0x952f,30000,1052,224,15
+fram_bank_window,4,mixed,0x588a,30000,695,268,15
+fram_bank_window,4,mixed,0x785f,30000,1434,1794,15
+fram_bank_window,4,mixed,0x81ea,30000,1213,1635,15
+fram_bank_window,4,mixed,0x50b6,30000,1361,1827,15
+fram_bank_window,4,mixed,0xc05f,30000,523,517,15
+fram_bank_window,4,mixed,0x7be1,30000,171,184,15
+fram_bank_window,4,mixed,0xf577,30000,95,290,15
+fram_bank_window,4,mixed,0x1a68,30000,2139,1724,15
+fram_bank_window,4,mixed,0xbdcf,30000,683,123,15
+fram_bank_window,4,mixed,0xbb13,30000,160,196,15
+fram_bank_window,4,mixed,0xb2d6,30000,307,1590,15
+fram_bank_window,4,mixed,0xcc03,30000,420,129,15
+fram_bank_window,4,mixed,0xad4e,30000,4106,1570,15
+fram_bank_window,4,mixed,0x9a0c,30000,2626,1630,15
+fram_bank_window,4,mixed,0x0cdb,30000,203,123,15
+fram_bank_window,4,mixed,0xd3d0,30000,2016,1715,15
+fram_bank_window,4,mixed,0x78e4,30000,1526,1817,15
+fram_bank_window,4,mixed,0x4c43,30000,1358,1853,15
+fram_bank_window,4,mixed,0x235d,30000,1233,1622,15
+fram_bank_window,4,mixed,0xeed2,30000,1225,1742,15
+fram_bank_window,4,mixed,0x9713,30000,335,1380,15
+fram_bank_window,4,mixed,0xc3ad,30000,882,268,15
+fram_bank_window,4,mixed,0xa959,30000,714,471,15
+fram_bank_window,4,mixed,0x4b80,30000,429,351,15
+fram_bank_window,4,mixed,0x9851,30000,839,1661,15
+fram_bank_window,4,mixed,0x88be,30000,126,1570,15
+fram_bank_window,4,today's learning,0xaa19,30000,660,1263,15
+fram_bank_window,4,today's learning,0x497d,30000,659,557,15
+fram_bank_window,4,today's learning,0x2e62,30000,4640,1369,15
+fram_bank_window,4,today's learning,0x332a,30000,11952,1018,15
+fram_bank_window,4,today's learning,0x95d2,30000,3211,1569,15
+fram_bank_window,4,today's learning,0xc8df,30000,5733,1376,15
+fram_bank_window,4,today's learning,0xce5b,30000,6155,1369,15
+fram_bank_window,4,today's learning,0xe8e5,30000,1493,1575,15
+fram_bank_window,4,today's learning,0x5f35,30000,2552,1452,15
+fram_bank_window,4,today's learning,0xea59,30000,3332,1371,15
+fram_bank_window,4,today's learning,0x6efa,30000,965,1279,15
+fram_bank_window,4,today's learning,0xb0b5,30000,13749,920,15
+fram_bank_window,4,today's learning,0xcd6b,30000,12277,1007,15
+fram_bank_window,4,today's learning,0x952f,30000,13791,921,15
+fram_bank_window,4,today's learning,0x588a,30000,4059,1364,15
+fram_bank_window,4,today's learning,0x785f,30000,659,1647,15
+fram_bank_window,4,today's learning,0x81ea,30000,2809,1540,15
+fram_bank_window,4,today's learning,0x50b6,30000,955,559,15
+fram_bank_window,4,today's learning,0xc05f,30000,5327,1444,15
+fram_bank_window,4,today's learning,0x7be1,30000,1738,1532,15
+fram_bank_window,4,today's learning,0xf577,30000,5916,1227,15
+fram_bank_window,4,today's learning,0x1a68,30000,1120,458,15
+fram_bank_window,4,today's learning,0xbdcf,30000,1278,812,15
+fram_bank_window,4,today's learning,0xbb13,30000,3441,1611,15
+fram_bank_window,4,today's learning,0xb2d6,30000,9183,1135,15
+fram_bank_window,4,today's learning,0xcc03,30000,8863,1175,15
+fram_bank_window,4,today's learning,0xad4e,30000,1108,1558,15
+fram_bank_window,4,today's learning,0x9a0c,30000,618,1779,15
+fram_bank_window,4,today's learning,0x0cdb,30000,5256,1377,15
+fram_bank_window,4,today's learning,0xd3d0,30000,694,1772,15
+fram_bank_window,4,today's learning,0x78e4,30000,,0,12
+fram_bank_window,4,today's learning,0x4c43,30000,9778,1071,15
+fram_bank_window,4,today's learning,0x235d,30000,1388,1588,15
+fram_bank_window,4,today's learning,0xeed2,30000,2351,1496,15
+fram_bank_window,4,today's learning,0x9713,30000,5223,1395,15
+fram_bank_window,4,today's learning,0xc3ad,30000,12138,965,15
+fram_bank_window,4,today's learning,0xa959,30000,,0,12
+fram_bank_window,4,today's learning,0x4b80,30000,6591,1039,15
+fram_bank_window,4,today's learning,0x9851,30000,2048,1507,15
+fram_bank_window,4,today's learning,0x88be,30000,10653,1103,15
+fram_bank_window,4,feedback off,0xaa19,30000,,0,5
+fram_bank_window,4,feedback off,0x497d,30000,,0,5
+fram_bank_window,4,feedback off,0x2e62,30000,,0,6
+fram_bank_window,4,feedback off,0x332a,30000,,0,5
+fram_bank_window,4,feedback off,0x95d2,30000,,0,6
+fram_bank_window,4,feedback off,0xc8df,30000,,0,6
+fram_bank_window,4,feedback off,0xce5b,30000,,0,5
+fram_bank_window,4,feedback off,0xe8e5,30000,,0,5
+fram_bank_window,4,feedback off,0x5f35,30000,,0,6
+fram_bank_window,4,feedback off,0xea59,30000,,0,7
+fram_bank_window,4,feedback off,0x6efa,30000,,0,6
+fram_bank_window,4,feedback off,0xb0b5,30000,,0,6
+fram_bank_window,4,feedback off,0xcd6b,30000,,0,6
+fram_bank_window,4,feedback off,0x952f,30000,,0,7
+fram_bank_window,4,feedback off,0x588a,30000,,0,6
+fram_bank_window,4,feedback off,0x785f,30000,,0,5
+fram_bank_window,4,feedback off,0x81ea,30000,,0,5
+fram_bank_window,4,feedback off,0x50b6,30000,,0,6
+fram_bank_window,4,feedback off,0xc05f,30000,,0,7
+fram_bank_window,4,feedback off,0x7be1,30000,,0,5
+fram_bank_window,4,feedback off,0xf577,30000,,0,7
+fram_bank_window,4,feedback off,0x1a68,30000,,0,6
+fram_bank_window,4,feedback off,0xbdcf,30000,,0,5
+fram_bank_window,4,feedback off,0xbb13,30000,,0,7
+fram_bank_window,4,feedback off,0xb2d6,30000,,0,6
+fram_bank_window,4,feedback off,0xcc03,30000,,0,6
+fram_bank_window,4,feedback off,0xad4e,30000,,0,6
+fram_bank_window,4,feedback off,0x9a0c,30000,,0,6
+fram_bank_window,4,feedback off,0x0cdb,30000,,0,7
+fram_bank_window,4,feedback off,0xd3d0,30000,,0,6
+fram_bank_window,4,feedback off,0x78e4,30000,,0,7
+fram_bank_window,4,feedback off,0x4c43,30000,,0,7
+fram_bank_window,4,feedback off,0x235d,30000,,0,6
+fram_bank_window,4,feedback off,0xeed2,30000,,0,5
+fram_bank_window,4,feedback off,0x9713,30000,,0,8
+fram_bank_window,4,feedback off,0xc3ad,30000,,0,7
+fram_bank_window,4,feedback off,0xa959,30000,,0,6
+fram_bank_window,4,feedback off,0x4b80,30000,,0,6
+fram_bank_window,4,feedback off,0x9851,30000,,0,6
+fram_bank_window,4,feedback off,0x88be,30000,,0,7
+fram_bank_window,4,blind random,0xaa19,30000,5160,1,12
+fram_bank_window,4,blind random,0x497d,30000,,0,9
+fram_bank_window,4,blind random,0x2e62,30000,,0,10
+fram_bank_window,4,blind random,0x332a,30000,,0,11
+fram_bank_window,4,blind random,0x95d2,30000,29633,1,12
+fram_bank_window,4,blind random,0xc8df,30000,,0,11
+fram_bank_window,4,blind random,0xce5b,30000,,0,10
+fram_bank_window,4,blind random,0xe8e5,30000,,0,12
+fram_bank_window,4,blind random,0x5f35,30000,24041,1,11
+fram_bank_window,4,blind random,0xea59,30000,1287,1,12
+fram_bank_window,4,blind random,0x6efa,30000,,0,11
+fram_bank_window,4,blind random,0xb0b5,30000,10752,1,12
+fram_bank_window,4,blind random,0xcd6b,30000,,0,10
+fram_bank_window,4,blind random,0x952f,30000,,0,11
+fram_bank_window,4,blind random,0x588a,30000,1628,2,13
+fram_bank_window,4,blind random,0x785f,30000,1414,1,13
+fram_bank_window,4,blind random,0x81ea,30000,,0,11
+fram_bank_window,4,blind random,0x50b6,30000,3350,1,11
+fram_bank_window,4,blind random,0xc05f,30000,4335,2,12
+fram_bank_window,4,blind random,0x7be1,30000,,0,11
+fram_bank_window,4,blind random,0xf577,30000,26900,1,12
+fram_bank_window,4,blind random,0x1a68,30000,7746,1,12
+fram_bank_window,4,blind random,0xbdcf,30000,,0,10
+fram_bank_window,4,blind random,0xbb13,30000,,0,11
+fram_bank_window,4,blind random,0xb2d6,30000,9089,2,11
+fram_bank_window,4,blind random,0xcc03,30000,27258,1,12
+fram_bank_window,4,blind random,0xad4e,30000,16003,1,11
+fram_bank_window,4,blind random,0x9a0c,30000,24704,1,12
+fram_bank_window,4,blind random,0x0cdb,30000,,0,11
+fram_bank_window,4,blind random,0xd3d0,30000,,0,10
+fram_bank_window,4,blind random,0x78e4,30000,5896,2,13
+fram_bank_window,4,blind random,0x4c43,30000,,0,10
+fram_bank_window,4,blind random,0x235d,30000,,0,11
+fram_bank_window,4,blind random,0xeed2,30000,,0,11
+fram_bank_window,4,blind random,0x9713,30000,23287,1,12
+fram_bank_window,4,blind random,0xc3ad,30000,12014,1,11
+fram_bank_window,4,blind random,0xa959,30000,,0,12
+fram_bank_window,4,blind random,0x4b80,30000,29467,1,12
+fram_bank_window,4,blind random,0x9851,30000,7326,1,13
+fram_bank_window,4,blind random,0x88be,30000,1800,1,11
+motor_driver_shadow_registers,5,mixed,0xaa19,30000,2838,161,295
+motor_driver_shadow_registers,5,mixed,0x497d,30000,6591,180,310
+motor_driver_shadow_registers,5,mixed,0x2e62,30000,4351,71,329
+motor_driver_shadow_registers,5,mixed,0x332a,30000,4037,83,325
+motor_driver_shadow_registers,5,mixed,0x95d2,30000,8053,156,322
+motor_driver_shadow_registers,5,mixed,0xc8df,30000,7105,307,305
+motor_driver_shadow_registers,5,mixed,0xce5b,30000,3128,321,301
+motor_driver_shadow_registers,5,mixed,0xe8e5,30000,5114,48,300
+motor_driver_shadow_registers,5,mixed,0x5f35,30000,8628,118,298
+motor_driver_shadow_registers,5,mixed,0xea59,30000,28262,110,313
+motor_driver_shadow_registers,5,mixed,0x6efa,30000,9260,304,319
+motor_driver_shadow_registers,5,mixed,0xb0b5,30000,8128,88,341
+motor_driver_shadow_registers,5,mixed,0xcd6b,30000,18463,227,310
+motor_driver_shadow_registers,5,mixed,0x952f,30000,5109,95,314
+motor_driver_shadow_registers,5,mixed,0x588a,30000,10869,149,307
+motor_driver_shadow_registers,5,mixed,0x785f,30000,7659,135,325
+motor_driver_shadow_registers,5,mixed,0x81ea,30000,9829,256,306
+motor_driver_shadow_registers,5,mixed,0x50b6,30000,8760,165,324
+motor_driver_shadow_registers,5,mixed,0xc05f,30000,1780,66,300
+motor_driver_shadow_registers,5,mixed,0x7be1,30000,9609,105,317
+motor_driver_shadow_registers,5,mixed,0xf577,30000,1970,125,310
+motor_driver_shadow_registers,5,mixed,0x1a68,30000,14885,100,317
+motor_driver_shadow_registers,5,mixed,0xbdcf,30000,9066,123,318
+motor_driver_shadow_registers,5,mixed,0xbb13,30000,6862,198,303
+motor_driver_shadow_registers,5,mixed,0xb2d6,30000,10928,60,337
+motor_driver_shadow_registers,5,mixed,0xcc03,30000,14392,183,316
+motor_driver_shadow_registers,5,mixed,0xad4e,30000,5914,38,321
+motor_driver_shadow_registers,5,mixed,0x9a0c,30000,11641,116,318
+motor_driver_shadow_registers,5,mixed,0x0cdb,30000,18480,119,330
+motor_driver_shadow_registers,5,mixed,0xd3d0,30000,983,4,316
+motor_driver_shadow_registers,5,mixed,0x78e4,30000,18673,152,303
+motor_driver_shadow_registers,5,mixed,0x4c43,30000,1291,252,296
+motor_driver_shadow_registers,5,mixed,0x235d,30000,12917,316,320
+motor_driver_shadow_registers,5,mixed,0xeed2,30000,3852,107,303
+motor_driver_shadow_registers,5,mixed,0x9713,30000,3439,289,316
+motor_driver_shadow_registers,5,mixed,0xc3ad,30000,9467,146,316
+motor_driver_shadow_registers,5,mixed,0xa959,30000,3206,163,326
+motor_driver_shadow_registers,5,mixed,0x4b80,30000,12320,171,297
+motor_driver_shadow_registers,5,mixed,0x9851,30000,2654,142,335
+motor_driver_shadow_registers,5,mixed,0x88be,30000,3902,108,332
+motor_driver_shadow_registers,5,today's learning,0xaa19,30000,13527,240,334
+motor_driver_shadow_registers,5,today's learning,0x497d,30000,15825,40,336
+motor_driver_shadow_registers,5,today's learning,0x2e62,30000,10302,121,352
+motor_driver_shadow_registers,5,today's learning,0x332a,30000,10610,89,312
+motor_driver_shadow_registers,5,today's learning,0x95d2,30000,26130,40,344
+motor_driver_shadow_registers,5,today's learning,0xc8df,30000,1132,127,325
+motor_driver_shadow_registers,5,today's learning,0xce5b,30000,14204,35,339
+motor_driver_shadow_registers,5,today's learning,0xe8e5,30000,11628,272,349
+motor_driver_shadow_registers,5,today's learning,0x5f35,30000,25420,158,346
+motor_driver_shadow_registers,5,today's learning,0xea59,30000,13676,26,333
+motor_driver_shadow_registers,5,today's learning,0x6efa,30000,4011,79,365
+motor_driver_shadow_registers,5,today's learning,0xb0b5,30000,1655,65,347
+motor_driver_shadow_registers,5,today's learning,0xcd6b,30000,,0,328
+motor_driver_shadow_registers,5,today's learning,0x952f,30000,21666,389,324
+motor_driver_shadow_registers,5,today's learning,0x588a,30000,19152,60,337
+motor_driver_shadow_registers,5,today's learning,0x785f,30000,15555,153,303
+motor_driver_shadow_registers,5,today's learning,0x81ea,30000,15046,153,344
+motor_driver_shadow_registers,5,today's learning,0x50b6,30000,3253,5,324
+motor_driver_shadow_registers,5,today's learning,0xc05f,30000,11652,106,374
+motor_driver_shadow_registers,5,today's learning,0x7be1,30000,9077,542,370
+motor_driver_shadow_registers,5,today's learning,0xf577,30000,8094,91,351
+motor_driver_shadow_registers,5,today's learning,0x1a68,30000,3692,19,326
+motor_driver_shadow_registers,5,today's learning,0xbdcf,30000,14246,81,330
+motor_driver_shadow_registers,5,today's learning,0xbb13,30000,11161,159,339
+motor_driver_shadow_registers,5,today's learning,0xb2d6,30000,18380,145,342
+motor_driver_shadow_registers,5,today's learning,0xcc03,30000,4567,48,336
+motor_driver_shadow_registers,5,today's learning,0xad4e,30000,6280,69,351
+motor_driver_shadow_registers,5,today's learning,0x9a0c,30000,854,27,329
+motor_driver_shadow_registers,5,today's learning,0x0cdb,30000,2783,49,352
+motor_driver_shadow_registers,5,today's learning,0xd3d0,30000,2922,22,350
+motor_driver_shadow_registers,5,today's learning,0x78e4,30000,717,80,357
+motor_driver_shadow_registers,5,today's learning,0x4c43,30000,11231,20,351
+motor_driver_shadow_registers,5,today's learning,0x235d,30000,1804,117,318
+motor_driver_shadow_registers,5,today's learning,0xeed2,30000,9063,76,350
+motor_driver_shadow_registers,5,today's learning,0x9713,30000,1803,119,354
+motor_driver_shadow_registers,5,today's learning,0xc3ad,30000,10431,64,347
+motor_driver_shadow_registers,5,today's learning,0xa959,30000,1484,84,342
+motor_driver_shadow_registers,5,today's learning,0x4b80,30000,10991,129,340
+motor_driver_shadow_registers,5,today's learning,0x9851,30000,7985,106,360
+motor_driver_shadow_registers,5,today's learning,0x88be,30000,11770,45,329
+motor_driver_shadow_registers,5,feedback off,0xaa19,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0x497d,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0x2e62,30000,,0,34
+motor_driver_shadow_registers,5,feedback off,0x332a,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0x95d2,30000,,0,35
+motor_driver_shadow_registers,5,feedback off,0xc8df,30000,,0,35
+motor_driver_shadow_registers,5,feedback off,0xce5b,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0xe8e5,30000,,0,36
+motor_driver_shadow_registers,5,feedback off,0x5f35,30000,,0,36
+motor_driver_shadow_registers,5,feedback off,0xea59,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0x6efa,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0xb0b5,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0xcd6b,30000,,0,34
+motor_driver_shadow_registers,5,feedback off,0x952f,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0x588a,30000,,0,34
+motor_driver_shadow_registers,5,feedback off,0x785f,30000,,0,36
+motor_driver_shadow_registers,5,feedback off,0x81ea,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0x50b6,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0xc05f,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0x7be1,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0xf577,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0x1a68,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0xbdcf,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0xbb13,30000,,0,38
+motor_driver_shadow_registers,5,feedback off,0xb2d6,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0xcc03,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0xad4e,30000,,0,36
+motor_driver_shadow_registers,5,feedback off,0x9a0c,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0x0cdb,30000,,0,35
+motor_driver_shadow_registers,5,feedback off,0xd3d0,30000,,0,35
+motor_driver_shadow_registers,5,feedback off,0x78e4,30000,,0,34
+motor_driver_shadow_registers,5,feedback off,0x4c43,30000,,0,33
+motor_driver_shadow_registers,5,feedback off,0x235d,30000,,0,34
+motor_driver_shadow_registers,5,feedback off,0xeed2,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0x9713,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0xc3ad,30000,,0,32
+motor_driver_shadow_registers,5,feedback off,0xa959,30000,,0,31
+motor_driver_shadow_registers,5,feedback off,0x4b80,30000,,0,34
+motor_driver_shadow_registers,5,feedback off,0x9851,30000,,0,35
+motor_driver_shadow_registers,5,feedback off,0x88be,30000,,0,35
+motor_driver_shadow_registers,5,blind random,0xaa19,30000,,0,103
+motor_driver_shadow_registers,5,blind random,0x497d,30000,,0,106
+motor_driver_shadow_registers,5,blind random,0x2e62,30000,,0,103
+motor_driver_shadow_registers,5,blind random,0x332a,30000,,0,115
+motor_driver_shadow_registers,5,blind random,0x95d2,30000,,0,105
+motor_driver_shadow_registers,5,blind random,0xc8df,30000,,0,95
+motor_driver_shadow_registers,5,blind random,0xce5b,30000,,0,102
+motor_driver_shadow_registers,5,blind random,0xe8e5,30000,18735,1,107
+motor_driver_shadow_registers,5,blind random,0x5f35,30000,17658,1,120
+motor_driver_shadow_registers,5,blind random,0xea59,30000,,0,102
+motor_driver_shadow_registers,5,blind random,0x6efa,30000,,0,106
+motor_driver_shadow_registers,5,blind random,0xb0b5,30000,,0,108
+motor_driver_shadow_registers,5,blind random,0xcd6b,30000,16669,1,111
+motor_driver_shadow_registers,5,blind random,0x952f,30000,,0,100
+motor_driver_shadow_registers,5,blind random,0x588a,30000,,0,103
+motor_driver_shadow_registers,5,blind random,0x785f,30000,,0,113
+motor_driver_shadow_registers,5,blind random,0x81ea,30000,22047,1,108
+motor_driver_shadow_registers,5,blind random,0x50b6,30000,9000,1,117
+motor_driver_shadow_registers,5,blind random,0xc05f,30000,,0,103
+motor_driver_shadow_registers,5,blind random,0x7be1,30000,,0,97
+motor_driver_shadow_registers,5,blind random,0xf577,30000,,0,123
+motor_driver_shadow_registers,5,blind random,0x1a68,30000,14479,1,101
+motor_driver_shadow_registers,5,blind random,0xbdcf,30000,,0,115
+motor_driver_shadow_registers,5,blind random,0xbb13,30000,,0,113
+motor_driver_shadow_registers,5,blind random,0xb2d6,30000,,0,107
+motor_driver_shadow_registers,5,blind random,0xcc03,30000,,0,96
+motor_driver_shadow_registers,5,blind random,0xad4e,30000,14367,1,110
+motor_driver_shadow_registers,5,blind random,0x9a0c,30000,,0,90
+motor_driver_shadow_registers,5,blind random,0x0cdb,30000,1630,2,122
+motor_driver_shadow_registers,5,blind random,0xd3d0,30000,,0,114
+motor_driver_shadow_registers,5,blind random,0x78e4,30000,,0,106
+motor_driver_shadow_registers,5,blind random,0x4c43,30000,,0,107
+motor_driver_shadow_registers,5,blind random,0x235d,30000,27553,1,119
+motor_driver_shadow_registers,5,blind random,0xeed2,30000,,0,108
+motor_driver_shadow_registers,5,blind random,0x9713,30000,,0,113
+motor_driver_shadow_registers,5,blind random,0xc3ad,30000,,0,98
+motor_driver_shadow_registers,5,blind random,0xa959,30000,,0,99
+motor_driver_shadow_registers,5,blind random,0x4b80,30000,18849,1,100
+motor_driver_shadow_registers,5,blind random,0x9851,30000,,0,124
+motor_driver_shadow_registers,5,blind random,0x88be,30000,,0,115
+battery_gauge_access_ladder,6,mixed,0xaa19,30000,1811,347,56
+battery_gauge_access_ladder,6,mixed,0x497d,30000,2323,316,49
+battery_gauge_access_ladder,6,mixed,0x2e62,30000,3920,418,49
+battery_gauge_access_ladder,6,mixed,0x332a,30000,2507,199,51
+battery_gauge_access_ladder,6,mixed,0x95d2,30000,1493,803,55
+battery_gauge_access_ladder,6,mixed,0xc8df,30000,3750,439,54
+battery_gauge_access_ladder,6,mixed,0xce5b,30000,2588,1033,56
+battery_gauge_access_ladder,6,mixed,0xe8e5,30000,2093,375,56
+battery_gauge_access_ladder,6,mixed,0x5f35,30000,3552,169,49
+battery_gauge_access_ladder,6,mixed,0xea59,30000,4270,609,54
+battery_gauge_access_ladder,6,mixed,0x6efa,30000,3656,242,54
+battery_gauge_access_ladder,6,mixed,0xb0b5,30000,5336,574,56
+battery_gauge_access_ladder,6,mixed,0xcd6b,30000,26319,276,48
+battery_gauge_access_ladder,6,mixed,0x952f,30000,3741,569,56
+battery_gauge_access_ladder,6,mixed,0x588a,30000,1573,290,54
+battery_gauge_access_ladder,6,mixed,0x785f,30000,2398,443,53
+battery_gauge_access_ladder,6,mixed,0x81ea,30000,1662,1086,56
+battery_gauge_access_ladder,6,mixed,0x50b6,30000,5773,6,43
+battery_gauge_access_ladder,6,mixed,0xc05f,30000,3573,44,45
+battery_gauge_access_ladder,6,mixed,0x7be1,30000,5748,28,46
+battery_gauge_access_ladder,6,mixed,0xf577,30000,7778,397,51
+battery_gauge_access_ladder,6,mixed,0x1a68,30000,3785,76,46
+battery_gauge_access_ladder,6,mixed,0xbdcf,30000,4892,69,49
+battery_gauge_access_ladder,6,mixed,0xbb13,30000,9824,186,56
+battery_gauge_access_ladder,6,mixed,0xb2d6,30000,19666,186,47
+battery_gauge_access_ladder,6,mixed,0xcc03,30000,3316,2514,53
+battery_gauge_access_ladder,6,mixed,0xad4e,30000,6427,1218,53
+battery_gauge_access_ladder,6,mixed,0x9a0c,30000,2303,84,50
+battery_gauge_access_ladder,6,mixed,0x0cdb,30000,4523,115,48
+battery_gauge_access_ladder,6,mixed,0xd3d0,30000,3502,435,56
+battery_gauge_access_ladder,6,mixed,0x78e4,30000,3396,5,42
+battery_gauge_access_ladder,6,mixed,0x4c43,30000,23678,82,48
+battery_gauge_access_ladder,6,mixed,0x235d,30000,7331,155,46
+battery_gauge_access_ladder,6,mixed,0xeed2,30000,5427,300,54
+battery_gauge_access_ladder,6,mixed,0x9713,30000,5413,192,55
+battery_gauge_access_ladder,6,mixed,0xc3ad,30000,1967,153,51
+battery_gauge_access_ladder,6,mixed,0xa959,30000,4025,186,48
+battery_gauge_access_ladder,6,mixed,0x4b80,30000,11163,141,48
+battery_gauge_access_ladder,6,mixed,0x9851,30000,3253,209,49
+battery_gauge_access_ladder,6,mixed,0x88be,30000,3366,434,55
+battery_gauge_access_ladder,6,today's learning,0xaa19,30000,21781,347,57
+battery_gauge_access_ladder,6,today's learning,0x497d,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0x2e62,30000,5499,1,41
+battery_gauge_access_ladder,6,today's learning,0x332a,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0x95d2,30000,4662,100,52
+battery_gauge_access_ladder,6,today's learning,0xc8df,30000,23077,277,54
+battery_gauge_access_ladder,6,today's learning,0xce5b,30000,20303,398,52
+battery_gauge_access_ladder,6,today's learning,0xe8e5,30000,15726,605,53
+battery_gauge_access_ladder,6,today's learning,0x5f35,30000,6459,16,47
+battery_gauge_access_ladder,6,today's learning,0xea59,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0x6efa,30000,5855,332,54
+battery_gauge_access_ladder,6,today's learning,0xb0b5,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0xcd6b,30000,4430,1026,57
+battery_gauge_access_ladder,6,today's learning,0x952f,30000,9017,395,55
+battery_gauge_access_ladder,6,today's learning,0x588a,30000,11227,26,44
+battery_gauge_access_ladder,6,today's learning,0x785f,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0x81ea,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0x50b6,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0xc05f,30000,9891,756,54
+battery_gauge_access_ladder,6,today's learning,0x7be1,30000,26832,194,55
+battery_gauge_access_ladder,6,today's learning,0xf577,30000,1111,1230,56
+battery_gauge_access_ladder,6,today's learning,0x1a68,30000,22257,344,52
+battery_gauge_access_ladder,6,today's learning,0xbdcf,30000,,0,41
+battery_gauge_access_ladder,6,today's learning,0xbb13,30000,17978,487,53
+battery_gauge_access_ladder,6,today's learning,0xb2d6,30000,19554,371,54
+battery_gauge_access_ladder,6,today's learning,0xcc03,30000,17052,777,56
+battery_gauge_access_ladder,6,today's learning,0xad4e,30000,18228,983,52
+battery_gauge_access_ladder,6,today's learning,0x9a0c,30000,9535,889,55
+battery_gauge_access_ladder,6,today's learning,0x0cdb,30000,8020,942,55
+battery_gauge_access_ladder,6,today's learning,0xd3d0,30000,29057,57,53
+battery_gauge_access_ladder,6,today's learning,0x78e4,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0x4c43,30000,14042,752,53
+battery_gauge_access_ladder,6,today's learning,0x235d,30000,13721,917,53
+battery_gauge_access_ladder,6,today's learning,0xeed2,30000,8502,1354,56
+battery_gauge_access_ladder,6,today's learning,0x9713,30000,,0,42
+battery_gauge_access_ladder,6,today's learning,0xc3ad,30000,8460,967,56
+battery_gauge_access_ladder,6,today's learning,0xa959,30000,15782,639,54
+battery_gauge_access_ladder,6,today's learning,0x4b80,30000,18126,497,54
+battery_gauge_access_ladder,6,today's learning,0x9851,30000,15614,16,45
+battery_gauge_access_ladder,6,today's learning,0x88be,30000,6478,983,55
+battery_gauge_access_ladder,6,feedback off,0xaa19,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x497d,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x2e62,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x332a,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x95d2,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xc8df,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xce5b,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xe8e5,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x5f35,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xea59,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x6efa,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xb0b5,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xcd6b,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x952f,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x588a,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x785f,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x81ea,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x50b6,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xc05f,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x7be1,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xf577,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x1a68,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xbdcf,30000,,0,8
+battery_gauge_access_ladder,6,feedback off,0xbb13,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xb2d6,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xcc03,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xad4e,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x9a0c,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x0cdb,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xd3d0,30000,,0,8
+battery_gauge_access_ladder,6,feedback off,0x78e4,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x4c43,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x235d,30000,,0,8
+battery_gauge_access_ladder,6,feedback off,0xeed2,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x9713,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0xc3ad,30000,,0,8
+battery_gauge_access_ladder,6,feedback off,0xa959,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x4b80,30000,,0,8
+battery_gauge_access_ladder,6,feedback off,0x9851,30000,,0,7
+battery_gauge_access_ladder,6,feedback off,0x88be,30000,,0,7
+battery_gauge_access_ladder,6,blind random,0xaa19,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0x497d,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0x2e62,30000,,0,11
+battery_gauge_access_ladder,6,blind random,0x332a,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0x95d2,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0xc8df,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0xce5b,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0xe8e5,30000,,0,10
+battery_gauge_access_ladder,6,blind random,0x5f35,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0xea59,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0x6efa,30000,,0,18
+battery_gauge_access_ladder,6,blind random,0xb0b5,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0xcd6b,30000,,0,11
+battery_gauge_access_ladder,6,blind random,0x952f,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0x588a,30000,,0,17
+battery_gauge_access_ladder,6,blind random,0x785f,30000,,0,9
+battery_gauge_access_ladder,6,blind random,0x81ea,30000,,0,9
+battery_gauge_access_ladder,6,blind random,0x50b6,30000,,0,11
+battery_gauge_access_ladder,6,blind random,0xc05f,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0x7be1,30000,,0,11
+battery_gauge_access_ladder,6,blind random,0xf577,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0x1a68,30000,,0,10
+battery_gauge_access_ladder,6,blind random,0xbdcf,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0xbb13,30000,,0,10
+battery_gauge_access_ladder,6,blind random,0xb2d6,30000,,0,10
+battery_gauge_access_ladder,6,blind random,0xcc03,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0xad4e,30000,,0,11
+battery_gauge_access_ladder,6,blind random,0x9a0c,30000,,0,16
+battery_gauge_access_ladder,6,blind random,0x0cdb,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0xd3d0,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0x78e4,30000,,0,17
+battery_gauge_access_ladder,6,blind random,0x4c43,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0x235d,30000,,0,10
+battery_gauge_access_ladder,6,blind random,0xeed2,30000,,0,16
+battery_gauge_access_ladder,6,blind random,0x9713,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0xc3ad,30000,,0,14
+battery_gauge_access_ladder,6,blind random,0xa959,30000,,0,8
+battery_gauge_access_ladder,6,blind random,0x4b80,30000,,0,13
+battery_gauge_access_ladder,6,blind random,0x9851,30000,,0,12
+battery_gauge_access_ladder,6,blind random,0x88be,30000,,0,12
+gnss_receiver_half_checked_frame,6,mixed,0xaa19,30000,5012,2360,13
+gnss_receiver_half_checked_frame,6,mixed,0x497d,30000,19898,662,13
+gnss_receiver_half_checked_frame,6,mixed,0x2e62,30000,1685,2630,13
+gnss_receiver_half_checked_frame,6,mixed,0x332a,30000,,0,1
+gnss_receiver_half_checked_frame,6,mixed,0x95d2,30000,,0,1
+gnss_receiver_half_checked_frame,6,mixed,0xc8df,30000,7266,2227,13
+gnss_receiver_half_checked_frame,6,mixed,0xce5b,30000,23834,602,13
+gnss_receiver_half_checked_frame,6,mixed,0xe8e5,30000,16884,996,13
+gnss_receiver_half_checked_frame,6,mixed,0x5f35,30000,16181,1032,13
+gnss_receiver_half_checked_frame,6,mixed,0xea59,30000,15814,1330,13
+gnss_receiver_half_checked_frame,6,mixed,0x6efa,30000,5339,1612,13
+gnss_receiver_half_checked_frame,6,mixed,0xb0b5,30000,27901,139,13
+gnss_receiver_half_checked_frame,6,mixed,0xcd6b,30000,16245,1337,13
+gnss_receiver_half_checked_frame,6,mixed,0x952f,30000,,0,1
+gnss_receiver_half_checked_frame,6,mixed,0x588a,30000,5306,2530,13
+gnss_receiver_half_checked_frame,6,mixed,0x785f,30000,29767,1,11
+gnss_receiver_half_checked_frame,6,mixed,0x81ea,30000,29743,20,11
+gnss_receiver_half_checked_frame,6,mixed,0x50b6,30000,6587,2341,13
+gnss_receiver_half_checked_frame,6,mixed,0xc05f,30000,19785,964,13
+gnss_receiver_half_checked_frame,6,mixed,0x7be1,30000,17153,971,13
+gnss_receiver_half_checked_frame,6,mixed,0xf577,30000,13313,1685,13
+gnss_receiver_half_checked_frame,6,mixed,0x1a68,30000,9692,1958,13
+gnss_receiver_half_checked_frame,6,mixed,0xbdcf,30000,8914,1406,13
+gnss_receiver_half_checked_frame,6,mixed,0xbb13,30000,9593,2026,13
+gnss_receiver_half_checked_frame,6,mixed,0xb2d6,30000,4646,2310,13
+gnss_receiver_half_checked_frame,6,mixed,0xcc03,30000,9556,1669,13
+gnss_receiver_half_checked_frame,6,mixed,0xad4e,30000,11565,1786,13
+gnss_receiver_half_checked_frame,6,mixed,0x9a0c,30000,8031,2177,13
+gnss_receiver_half_checked_frame,6,mixed,0x0cdb,30000,13958,1458,13
+gnss_receiver_half_checked_frame,6,mixed,0xd3d0,30000,11661,1717,13
+gnss_receiver_half_checked_frame,6,mixed,0x78e4,30000,12103,1604,13
+gnss_receiver_half_checked_frame,6,mixed,0x4c43,30000,13758,1299,13
+gnss_receiver_half_checked_frame,6,mixed,0x235d,30000,29626,17,12
+gnss_receiver_half_checked_frame,6,mixed,0xeed2,30000,12256,1746,13
+gnss_receiver_half_checked_frame,6,mixed,0x9713,30000,8498,2082,13
+gnss_receiver_half_checked_frame,6,mixed,0xc3ad,30000,28951,99,12
+gnss_receiver_half_checked_frame,6,mixed,0xa959,30000,18324,1166,13
+gnss_receiver_half_checked_frame,6,mixed,0x4b80,30000,7595,1390,13
+gnss_receiver_half_checked_frame,6,mixed,0x9851,30000,15722,1358,13
+gnss_receiver_half_checked_frame,6,mixed,0x88be,30000,23688,478,12
+gnss_receiver_half_checked_frame,6,today's learning,0xaa19,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x497d,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x2e62,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x332a,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x95d2,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xc8df,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xce5b,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xe8e5,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x5f35,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xea59,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x6efa,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xb0b5,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xcd6b,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x952f,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x588a,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x785f,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x81ea,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x50b6,30000,26772,145,13
+gnss_receiver_half_checked_frame,6,today's learning,0xc05f,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x7be1,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xf577,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x1a68,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xbdcf,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xbb13,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xb2d6,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xcc03,30000,16953,634,13
+gnss_receiver_half_checked_frame,6,today's learning,0xad4e,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x9a0c,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x0cdb,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xd3d0,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x78e4,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x4c43,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x235d,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xeed2,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x9713,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xc3ad,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0xa959,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x4b80,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x9851,30000,,0,1
+gnss_receiver_half_checked_frame,6,today's learning,0x88be,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xaa19,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x497d,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x2e62,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x332a,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x95d2,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xc8df,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xce5b,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xe8e5,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x5f35,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xea59,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x6efa,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xb0b5,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xcd6b,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x952f,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x588a,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x785f,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x81ea,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x50b6,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xc05f,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x7be1,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xf577,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x1a68,30000,,0,2
+gnss_receiver_half_checked_frame,6,feedback off,0xbdcf,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xbb13,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xb2d6,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xcc03,30000,,0,2
+gnss_receiver_half_checked_frame,6,feedback off,0xad4e,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x9a0c,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x0cdb,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xd3d0,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x78e4,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x4c43,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x235d,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xeed2,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x9713,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xc3ad,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0xa959,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x4b80,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x9851,30000,,0,1
+gnss_receiver_half_checked_frame,6,feedback off,0x88be,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0xaa19,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x497d,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0x2e62,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x332a,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x95d2,30000,,0,5
+gnss_receiver_half_checked_frame,6,blind random,0xc8df,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0xce5b,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0xe8e5,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x5f35,30000,,0,4
+gnss_receiver_half_checked_frame,6,blind random,0xea59,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x6efa,30000,,0,4
+gnss_receiver_half_checked_frame,6,blind random,0xb0b5,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0xcd6b,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x952f,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0x588a,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x785f,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x81ea,30000,,0,4
+gnss_receiver_half_checked_frame,6,blind random,0x50b6,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0xc05f,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x7be1,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0xf577,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x1a68,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0xbdcf,30000,,0,4
+gnss_receiver_half_checked_frame,6,blind random,0xbb13,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0xb2d6,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0xcc03,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0xad4e,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0x9a0c,30000,,0,4
+gnss_receiver_half_checked_frame,6,blind random,0x0cdb,30000,,0,4
+gnss_receiver_half_checked_frame,6,blind random,0xd3d0,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x78e4,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x4c43,30000,,0,5
+gnss_receiver_half_checked_frame,6,blind random,0x235d,30000,,0,5
+gnss_receiver_half_checked_frame,6,blind random,0xeed2,30000,,0,2
+gnss_receiver_half_checked_frame,6,blind random,0x9713,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0xc3ad,30000,,0,1
+gnss_receiver_half_checked_frame,6,blind random,0xa959,30000,,0,5
+gnss_receiver_half_checked_frame,6,blind random,0x4b80,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x9851,30000,,0,3
+gnss_receiver_half_checked_frame,6,blind random,0x88be,30000,,0,4
+temperature_sensor_busy_window,3,mixed,0xaa19,30000,93,959,9
+temperature_sensor_busy_window,3,mixed,0x497d,30000,104,3056,9
+temperature_sensor_busy_window,3,mixed,0x2e62,30000,16,3086,9
+temperature_sensor_busy_window,3,mixed,0x332a,30000,256,4821,9
+temperature_sensor_busy_window,3,mixed,0x95d2,30000,148,5019,9
+temperature_sensor_busy_window,3,mixed,0xc8df,30000,171,4813,9
+temperature_sensor_busy_window,3,mixed,0xce5b,30000,52,1039,9
+temperature_sensor_busy_window,3,mixed,0xe8e5,30000,45,1056,9
+temperature_sensor_busy_window,3,mixed,0x5f35,30000,170,4688,9
+temperature_sensor_busy_window,3,mixed,0xea59,30000,153,3009,9
+temperature_sensor_busy_window,3,mixed,0x6efa,30000,271,5053,9
+temperature_sensor_busy_window,3,mixed,0xb0b5,30000,30,3082,9
+temperature_sensor_busy_window,3,mixed,0xcd6b,30000,33,3044,9
+temperature_sensor_busy_window,3,mixed,0x952f,30000,208,5049,9
+temperature_sensor_busy_window,3,mixed,0x588a,30000,119,4909,9
+temperature_sensor_busy_window,3,mixed,0x785f,30000,26,4876,9
+temperature_sensor_busy_window,3,mixed,0x81ea,30000,209,4554,9
+temperature_sensor_busy_window,3,mixed,0x50b6,30000,121,4880,9
+temperature_sensor_busy_window,3,mixed,0xc05f,30000,110,4999,9
+temperature_sensor_busy_window,3,mixed,0x7be1,30000,421,4980,9
+temperature_sensor_busy_window,3,mixed,0xf577,30000,183,3013,9
+temperature_sensor_busy_window,3,mixed,0x1a68,30000,227,4923,9
+temperature_sensor_busy_window,3,mixed,0xbdcf,30000,285,5089,9
+temperature_sensor_busy_window,3,mixed,0xbb13,30000,212,3212,9
+temperature_sensor_busy_window,3,mixed,0xb2d6,30000,74,2925,9
+temperature_sensor_busy_window,3,mixed,0xcc03,30000,278,5077,9
+temperature_sensor_busy_window,3,mixed,0xad4e,30000,71,4765,9
+temperature_sensor_busy_window,3,mixed,0x9a0c,30000,154,4975,9
+temperature_sensor_busy_window,3,mixed,0x0cdb,30000,175,4861,9
+temperature_sensor_busy_window,3,mixed,0xd3d0,30000,29,2858,9
+temperature_sensor_busy_window,3,mixed,0x78e4,30000,155,3035,9
+temperature_sensor_busy_window,3,mixed,0x4c43,30000,101,3155,9
+temperature_sensor_busy_window,3,mixed,0x235d,30000,49,2847,9
+temperature_sensor_busy_window,3,mixed,0xeed2,30000,108,4819,9
+temperature_sensor_busy_window,3,mixed,0x9713,30000,70,4782,9
+temperature_sensor_busy_window,3,mixed,0xc3ad,30000,150,4969,9
+temperature_sensor_busy_window,3,mixed,0xa959,30000,192,4943,9
+temperature_sensor_busy_window,3,mixed,0x4b80,30000,132,2988,9
+temperature_sensor_busy_window,3,mixed,0x9851,30000,170,4786,9
+temperature_sensor_busy_window,3,mixed,0x88be,30000,114,4784,9
+temperature_sensor_busy_window,3,today's learning,0xaa19,30000,172,2884,9
+temperature_sensor_busy_window,3,today's learning,0x497d,30000,1131,2886,9
+temperature_sensor_busy_window,3,today's learning,0x2e62,30000,415,3001,9
+temperature_sensor_busy_window,3,today's learning,0x332a,30000,355,4086,9
+temperature_sensor_busy_window,3,today's learning,0x95d2,30000,727,3002,9
+temperature_sensor_busy_window,3,today's learning,0xc8df,30000,299,2838,9
+temperature_sensor_busy_window,3,today's learning,0xce5b,30000,242,3045,9
+temperature_sensor_busy_window,3,today's learning,0xe8e5,30000,568,3702,9
+temperature_sensor_busy_window,3,today's learning,0x5f35,30000,702,3267,9
+temperature_sensor_busy_window,3,today's learning,0xea59,30000,123,2125,9
+temperature_sensor_busy_window,3,today's learning,0x6efa,30000,724,3259,9
+temperature_sensor_busy_window,3,today's learning,0xb0b5,30000,917,3352,9
+temperature_sensor_busy_window,3,today's learning,0xcd6b,30000,497,3311,9
+temperature_sensor_busy_window,3,today's learning,0x952f,30000,326,3191,9
+temperature_sensor_busy_window,3,today's learning,0x588a,30000,536,2877,9
+temperature_sensor_busy_window,3,today's learning,0x785f,30000,195,3014,9
+temperature_sensor_busy_window,3,today's learning,0x81ea,30000,308,3264,9
+temperature_sensor_busy_window,3,today's learning,0x50b6,30000,187,3374,9
+temperature_sensor_busy_window,3,today's learning,0xc05f,30000,272,2280,9
+temperature_sensor_busy_window,3,today's learning,0x7be1,30000,124,3151,9
+temperature_sensor_busy_window,3,today's learning,0xf577,30000,480,3412,9
+temperature_sensor_busy_window,3,today's learning,0x1a68,30000,598,3247,9
+temperature_sensor_busy_window,3,today's learning,0xbdcf,30000,100,2060,9
+temperature_sensor_busy_window,3,today's learning,0xbb13,30000,376,2855,9
+temperature_sensor_busy_window,3,today's learning,0xb2d6,30000,150,2929,9
+temperature_sensor_busy_window,3,today's learning,0xcc03,30000,143,3413,9
+temperature_sensor_busy_window,3,today's learning,0xad4e,30000,288,3469,9
+temperature_sensor_busy_window,3,today's learning,0x9a0c,30000,601,3359,9
+temperature_sensor_busy_window,3,today's learning,0x0cdb,30000,366,3375,9
+temperature_sensor_busy_window,3,today's learning,0xd3d0,30000,592,3400,9
+temperature_sensor_busy_window,3,today's learning,0x78e4,30000,223,2965,9
+temperature_sensor_busy_window,3,today's learning,0x4c43,30000,439,2161,9
+temperature_sensor_busy_window,3,today's learning,0x235d,30000,601,3880,9
+temperature_sensor_busy_window,3,today's learning,0xeed2,30000,213,3563,9
+temperature_sensor_busy_window,3,today's learning,0x9713,30000,546,4124,9
+temperature_sensor_busy_window,3,today's learning,0xc3ad,30000,172,3934,9
+temperature_sensor_busy_window,3,today's learning,0xa959,30000,727,2946,9
+temperature_sensor_busy_window,3,today's learning,0x4b80,30000,182,3121,9
+temperature_sensor_busy_window,3,today's learning,0x9851,30000,109,1187,9
+temperature_sensor_busy_window,3,today's learning,0x88be,30000,68,3336,9
+temperature_sensor_busy_window,3,feedback off,0xaa19,30000,10926,4,6
+temperature_sensor_busy_window,3,feedback off,0x497d,30000,4699,3,8
+temperature_sensor_busy_window,3,feedback off,0x2e62,30000,6515,2,5
+temperature_sensor_busy_window,3,feedback off,0x332a,30000,12751,2,6
+temperature_sensor_busy_window,3,feedback off,0x95d2,30000,1060,5,7
+temperature_sensor_busy_window,3,feedback off,0xc8df,30000,364,3,7
+temperature_sensor_busy_window,3,feedback off,0xce5b,30000,,0,5
+temperature_sensor_busy_window,3,feedback off,0xe8e5,30000,19541,2,6
+temperature_sensor_busy_window,3,feedback off,0x5f35,30000,8773,2,6
+temperature_sensor_busy_window,3,feedback off,0xea59,30000,,0,4
+temperature_sensor_busy_window,3,feedback off,0x6efa,30000,2936,2,5
+temperature_sensor_busy_window,3,feedback off,0xb0b5,30000,,0,5
+temperature_sensor_busy_window,3,feedback off,0xcd6b,30000,5440,3,7
+temperature_sensor_busy_window,3,feedback off,0x952f,30000,,0,5
+temperature_sensor_busy_window,3,feedback off,0x588a,30000,4269,1,6
+temperature_sensor_busy_window,3,feedback off,0x785f,30000,16329,1,5
+temperature_sensor_busy_window,3,feedback off,0x81ea,30000,5575,1,6
+temperature_sensor_busy_window,3,feedback off,0x50b6,30000,12145,2,6
+temperature_sensor_busy_window,3,feedback off,0xc05f,30000,20912,2,6
+temperature_sensor_busy_window,3,feedback off,0x7be1,30000,654,4,7
+temperature_sensor_busy_window,3,feedback off,0xf577,30000,20437,2,5
+temperature_sensor_busy_window,3,feedback off,0x1a68,30000,6437,6,8
+temperature_sensor_busy_window,3,feedback off,0xbdcf,30000,18918,4,6
+temperature_sensor_busy_window,3,feedback off,0xbb13,30000,4953,2,5
+temperature_sensor_busy_window,3,feedback off,0xb2d6,30000,20860,2,6
+temperature_sensor_busy_window,3,feedback off,0xcc03,30000,2891,4,7
+temperature_sensor_busy_window,3,feedback off,0xad4e,30000,3909,4,7
+temperature_sensor_busy_window,3,feedback off,0x9a0c,30000,14263,5,8
+temperature_sensor_busy_window,3,feedback off,0x0cdb,30000,19167,2,6
+temperature_sensor_busy_window,3,feedback off,0xd3d0,30000,,0,4
+temperature_sensor_busy_window,3,feedback off,0x78e4,30000,3489,2,6
+temperature_sensor_busy_window,3,feedback off,0x4c43,30000,,0,4
+temperature_sensor_busy_window,3,feedback off,0x235d,30000,27381,1,5
+temperature_sensor_busy_window,3,feedback off,0xeed2,30000,1858,2,6
+temperature_sensor_busy_window,3,feedback off,0x9713,30000,14172,2,6
+temperature_sensor_busy_window,3,feedback off,0xc3ad,30000,17315,1,5
+temperature_sensor_busy_window,3,feedback off,0xa959,30000,20856,1,5
+temperature_sensor_busy_window,3,feedback off,0x4b80,30000,9093,3,7
+temperature_sensor_busy_window,3,feedback off,0x9851,30000,5722,5,8
+temperature_sensor_busy_window,3,feedback off,0x88be,30000,13333,5,7
+temperature_sensor_busy_window,3,blind random,0xaa19,30000,202,62,9
+temperature_sensor_busy_window,3,blind random,0x497d,30000,651,60,9
+temperature_sensor_busy_window,3,blind random,0x2e62,30000,138,68,9
+temperature_sensor_busy_window,3,blind random,0x332a,30000,793,55,9
+temperature_sensor_busy_window,3,blind random,0x95d2,30000,526,50,9
+temperature_sensor_busy_window,3,blind random,0xc8df,30000,677,57,9
+temperature_sensor_busy_window,3,blind random,0xce5b,30000,92,41,9
+temperature_sensor_busy_window,3,blind random,0xe8e5,30000,910,71,9
+temperature_sensor_busy_window,3,blind random,0x5f35,30000,14,69,9
+temperature_sensor_busy_window,3,blind random,0xea59,30000,1875,65,9
+temperature_sensor_busy_window,3,blind random,0x6efa,30000,158,54,9
+temperature_sensor_busy_window,3,blind random,0xb0b5,30000,158,55,9
+temperature_sensor_busy_window,3,blind random,0xcd6b,30000,23,65,9
+temperature_sensor_busy_window,3,blind random,0x952f,30000,375,63,9
+temperature_sensor_busy_window,3,blind random,0x588a,30000,125,64,9
+temperature_sensor_busy_window,3,blind random,0x785f,30000,369,50,9
+temperature_sensor_busy_window,3,blind random,0x81ea,30000,212,59,9
+temperature_sensor_busy_window,3,blind random,0x50b6,30000,514,59,9
+temperature_sensor_busy_window,3,blind random,0xc05f,30000,557,56,9
+temperature_sensor_busy_window,3,blind random,0x7be1,30000,921,48,9
+temperature_sensor_busy_window,3,blind random,0xf577,30000,48,56,9
+temperature_sensor_busy_window,3,blind random,0x1a68,30000,72,67,9
+temperature_sensor_busy_window,3,blind random,0xbdcf,30000,1,54,9
+temperature_sensor_busy_window,3,blind random,0xbb13,30000,304,59,9
+temperature_sensor_busy_window,3,blind random,0xb2d6,30000,38,49,9
+temperature_sensor_busy_window,3,blind random,0xcc03,30000,20,61,9
+temperature_sensor_busy_window,3,blind random,0xad4e,30000,1060,66,9
+temperature_sensor_busy_window,3,blind random,0x9a0c,30000,1122,53,9
+temperature_sensor_busy_window,3,blind random,0x0cdb,30000,95,61,9
+temperature_sensor_busy_window,3,blind random,0xd3d0,30000,350,56,9
+temperature_sensor_busy_window,3,blind random,0x78e4,30000,268,58,9
+temperature_sensor_busy_window,3,blind random,0x4c43,30000,152,50,9
+temperature_sensor_busy_window,3,blind random,0x235d,30000,255,66,9
+temperature_sensor_busy_window,3,blind random,0xeed2,30000,860,67,9
+temperature_sensor_busy_window,3,blind random,0x9713,30000,198,55,9
+temperature_sensor_busy_window,3,blind random,0xc3ad,30000,1149,64,9
+temperature_sensor_busy_window,3,blind random,0xa959,30000,382,67,9
+temperature_sensor_busy_window,3,blind random,0x4b80,30000,1002,45,9
+temperature_sensor_busy_window,3,blind random,0x9851,30000,296,52,9
+temperature_sensor_busy_window,3,blind random,0x88be,30000,162,77,9
+eeprom_locked_page_write,4,mixed,0xaa19,30000,343,876,38
+eeprom_locked_page_write,4,mixed,0x497d,30000,560,1968,38
+eeprom_locked_page_write,4,mixed,0x2e62,30000,577,1114,38
+eeprom_locked_page_write,4,mixed,0x332a,30000,1981,3156,37
+eeprom_locked_page_write,4,mixed,0x95d2,30000,960,1112,37
+eeprom_locked_page_write,4,mixed,0xc8df,30000,1883,5414,36
+eeprom_locked_page_write,4,mixed,0xce5b,30000,635,4158,36
+eeprom_locked_page_write,4,mixed,0xe8e5,30000,929,2101,37
+eeprom_locked_page_write,4,mixed,0x5f35,30000,157,1590,36
+eeprom_locked_page_write,4,mixed,0xea59,30000,798,961,37
+eeprom_locked_page_write,4,mixed,0x6efa,30000,495,974,38
+eeprom_locked_page_write,4,mixed,0xb0b5,30000,1102,999,38
+eeprom_locked_page_write,4,mixed,0xcd6b,30000,1067,2812,38
+eeprom_locked_page_write,4,mixed,0x952f,30000,169,898,38
+eeprom_locked_page_write,4,mixed,0x588a,30000,326,852,36
+eeprom_locked_page_write,4,mixed,0x785f,30000,1780,775,38
+eeprom_locked_page_write,4,mixed,0x81ea,30000,881,850,38
+eeprom_locked_page_write,4,mixed,0x50b6,30000,676,740,38
+eeprom_locked_page_write,4,mixed,0xc05f,30000,291,1155,38
+eeprom_locked_page_write,4,mixed,0x7be1,30000,1096,2975,38
+eeprom_locked_page_write,4,mixed,0xf577,30000,1380,1510,38
+eeprom_locked_page_write,4,mixed,0x1a68,30000,450,981,38
+eeprom_locked_page_write,4,mixed,0xbdcf,30000,1706,1387,38
+eeprom_locked_page_write,4,mixed,0xbb13,30000,963,993,38
+eeprom_locked_page_write,4,mixed,0xb2d6,30000,777,2479,38
+eeprom_locked_page_write,4,mixed,0xcc03,30000,166,3288,37
+eeprom_locked_page_write,4,mixed,0xad4e,30000,1041,855,38
+eeprom_locked_page_write,4,mixed,0x9a0c,30000,56,1680,38
+eeprom_locked_page_write,4,mixed,0x0cdb,30000,628,1716,36
+eeprom_locked_page_write,4,mixed,0xd3d0,30000,38,690,36
+eeprom_locked_page_write,4,mixed,0x78e4,30000,379,809,37
+eeprom_locked_page_write,4,mixed,0x4c43,30000,1172,768,38
+eeprom_locked_page_write,4,mixed,0x235d,30000,540,3288,38
+eeprom_locked_page_write,4,mixed,0xeed2,30000,329,1070,38
+eeprom_locked_page_write,4,mixed,0x9713,30000,875,896,38
+eeprom_locked_page_write,4,mixed,0xc3ad,30000,336,868,38
+eeprom_locked_page_write,4,mixed,0xa959,30000,875,2352,38
+eeprom_locked_page_write,4,mixed,0x4b80,30000,612,813,38
+eeprom_locked_page_write,4,mixed,0x9851,30000,895,967,38
+eeprom_locked_page_write,4,mixed,0x88be,30000,1642,1614,38
+eeprom_locked_page_write,4,today's learning,0xaa19,30000,350,2720,38
+eeprom_locked_page_write,4,today's learning,0x497d,30000,2564,955,38
+eeprom_locked_page_write,4,today's learning,0x2e62,30000,2284,865,38
+eeprom_locked_page_write,4,today's learning,0x332a,30000,406,1293,38
+eeprom_locked_page_write,4,today's learning,0x95d2,30000,1205,2915,37
+eeprom_locked_page_write,4,today's learning,0xc8df,30000,4790,2402,38
+eeprom_locked_page_write,4,today's learning,0xce5b,30000,2155,1993,38
+eeprom_locked_page_write,4,today's learning,0xe8e5,30000,677,1038,38
+eeprom_locked_page_write,4,today's learning,0x5f35,30000,981,1161,38
+eeprom_locked_page_write,4,today's learning,0xea59,30000,3749,894,38
+eeprom_locked_page_write,4,today's learning,0x6efa,30000,2044,2607,38
+eeprom_locked_page_write,4,today's learning,0xb0b5,30000,1301,1224,38
+eeprom_locked_page_write,4,today's learning,0xcd6b,30000,2677,882,38
+eeprom_locked_page_write,4,today's learning,0x952f,30000,1527,2723,38
+eeprom_locked_page_write,4,today's learning,0x588a,30000,2305,1197,38
+eeprom_locked_page_write,4,today's learning,0x785f,30000,1709,2642,38
+eeprom_locked_page_write,4,today's learning,0x81ea,30000,1669,2469,38
+eeprom_locked_page_write,4,today's learning,0x50b6,30000,1177,974,38
+eeprom_locked_page_write,4,today's learning,0xc05f,30000,746,1035,38
+eeprom_locked_page_write,4,today's learning,0x7be1,30000,1937,1349,38
+eeprom_locked_page_write,4,today's learning,0xf577,30000,3484,1043,38
+eeprom_locked_page_write,4,today's learning,0x1a68,30000,1011,1342,38
+eeprom_locked_page_write,4,today's learning,0xbdcf,30000,1540,1771,38
+eeprom_locked_page_write,4,today's learning,0xbb13,30000,912,845,38
+eeprom_locked_page_write,4,today's learning,0xb2d6,30000,389,787,38
+eeprom_locked_page_write,4,today's learning,0xcc03,30000,1617,911,38
+eeprom_locked_page_write,4,today's learning,0xad4e,30000,631,2695,38
+eeprom_locked_page_write,4,today's learning,0x9a0c,30000,1333,631,38
+eeprom_locked_page_write,4,today's learning,0x0cdb,30000,1348,2660,38
+eeprom_locked_page_write,4,today's learning,0xd3d0,30000,1020,823,38
+eeprom_locked_page_write,4,today's learning,0x78e4,30000,891,846,38
+eeprom_locked_page_write,4,today's learning,0x4c43,30000,1472,883,38
+eeprom_locked_page_write,4,today's learning,0x235d,30000,2979,968,38
+eeprom_locked_page_write,4,today's learning,0xeed2,30000,907,1366,38
+eeprom_locked_page_write,4,today's learning,0x9713,30000,1396,1330,38
+eeprom_locked_page_write,4,today's learning,0xc3ad,30000,381,994,38
+eeprom_locked_page_write,4,today's learning,0xa959,30000,1463,1239,38
+eeprom_locked_page_write,4,today's learning,0x4b80,30000,831,686,38
+eeprom_locked_page_write,4,today's learning,0x9851,30000,1044,1275,38
+eeprom_locked_page_write,4,today's learning,0x88be,30000,5713,1521,38
+eeprom_locked_page_write,4,feedback off,0xaa19,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x497d,30000,,0,6
+eeprom_locked_page_write,4,feedback off,0x2e62,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x332a,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x95d2,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xc8df,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xce5b,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xe8e5,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x5f35,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xea59,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x6efa,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xb0b5,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xcd6b,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x952f,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x588a,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x785f,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x81ea,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x50b6,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xc05f,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x7be1,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xf577,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x1a68,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xbdcf,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xbb13,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xb2d6,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xcc03,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xad4e,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x9a0c,30000,,0,6
+eeprom_locked_page_write,4,feedback off,0x0cdb,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xd3d0,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x78e4,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x4c43,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x235d,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xeed2,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x9713,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xc3ad,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0xa959,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x4b80,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x9851,30000,,0,5
+eeprom_locked_page_write,4,feedback off,0x88be,30000,,0,5
+eeprom_locked_page_write,4,blind random,0xaa19,30000,26932,2,9
+eeprom_locked_page_write,4,blind random,0x497d,30000,2538,2,13
+eeprom_locked_page_write,4,blind random,0x2e62,30000,,0,8
+eeprom_locked_page_write,4,blind random,0x332a,30000,21570,1,9
+eeprom_locked_page_write,4,blind random,0x95d2,30000,29755,1,12
+eeprom_locked_page_write,4,blind random,0xc8df,30000,7715,3,8
+eeprom_locked_page_write,4,blind random,0xce5b,30000,21527,1,9
+eeprom_locked_page_write,4,blind random,0xe8e5,30000,4074,1,7
+eeprom_locked_page_write,4,blind random,0x5f35,30000,,0,11
+eeprom_locked_page_write,4,blind random,0xea59,30000,22940,1,8
+eeprom_locked_page_write,4,blind random,0x6efa,30000,,0,9
+eeprom_locked_page_write,4,blind random,0xb0b5,30000,3040,1,9
+eeprom_locked_page_write,4,blind random,0xcd6b,30000,10413,2,7
+eeprom_locked_page_write,4,blind random,0x952f,30000,7597,2,13
+eeprom_locked_page_write,4,blind random,0x588a,30000,,0,11
+eeprom_locked_page_write,4,blind random,0x785f,30000,6044,3,13
+eeprom_locked_page_write,4,blind random,0x81ea,30000,2615,1,11
+eeprom_locked_page_write,4,blind random,0x50b6,30000,13621,1,8
+eeprom_locked_page_write,4,blind random,0xc05f,30000,25250,1,10
+eeprom_locked_page_write,4,blind random,0x7be1,30000,,0,8
+eeprom_locked_page_write,4,blind random,0xf577,30000,12144,2,10
+eeprom_locked_page_write,4,blind random,0x1a68,30000,29457,1,9
+eeprom_locked_page_write,4,blind random,0xbdcf,30000,,0,11
+eeprom_locked_page_write,4,blind random,0xbb13,30000,2976,1,8
+eeprom_locked_page_write,4,blind random,0xb2d6,30000,,0,10
+eeprom_locked_page_write,4,blind random,0xcc03,30000,7549,2,11
+eeprom_locked_page_write,4,blind random,0xad4e,30000,,0,7
+eeprom_locked_page_write,4,blind random,0x9a0c,30000,,0,9
+eeprom_locked_page_write,4,blind random,0x0cdb,30000,11820,1,11
+eeprom_locked_page_write,4,blind random,0xd3d0,30000,3082,1,10
+eeprom_locked_page_write,4,blind random,0x78e4,30000,,0,10
+eeprom_locked_page_write,4,blind random,0x4c43,30000,,0,11
+eeprom_locked_page_write,4,blind random,0x235d,30000,13453,2,10
+eeprom_locked_page_write,4,blind random,0xeed2,30000,,0,11
+eeprom_locked_page_write,4,blind random,0x9713,30000,14071,2,9
+eeprom_locked_page_write,4,blind random,0xc3ad,30000,8844,1,9
+eeprom_locked_page_write,4,blind random,0xa959,30000,20452,1,9
+eeprom_locked_page_write,4,blind random,0x4b80,30000,,0,10
+eeprom_locked_page_write,4,blind random,0x9851,30000,,0,5
+eeprom_locked_page_write,4,blind random,0x88be,30000,11262,3,11
+bootloader_password_compare,6,mixed,0xaa19,30000,2878,2263,18
+bootloader_password_compare,6,mixed,0x497d,30000,8780,1879,18
+bootloader_password_compare,6,mixed,0x2e62,30000,6296,1916,18
+bootloader_password_compare,6,mixed,0x332a,30000,7744,2063,18
+bootloader_password_compare,6,mixed,0x95d2,30000,9520,1459,18
+bootloader_password_compare,6,mixed,0xc8df,30000,12986,1626,18
+bootloader_password_compare,6,mixed,0xce5b,30000,8216,1685,18
+bootloader_password_compare,6,mixed,0xe8e5,30000,8523,1731,18
+bootloader_password_compare,6,mixed,0x5f35,30000,8118,1777,18
+bootloader_password_compare,6,mixed,0xea59,30000,10135,1600,18
+bootloader_password_compare,6,mixed,0x6efa,30000,12131,1437,18
+bootloader_password_compare,6,mixed,0xb0b5,30000,11506,1716,18
+bootloader_password_compare,6,mixed,0xcd6b,30000,3996,2191,18
+bootloader_password_compare,6,mixed,0x952f,30000,6576,1833,18
+bootloader_password_compare,6,mixed,0x588a,30000,12340,1,16
+bootloader_password_compare,6,mixed,0x785f,30000,15284,920,18
+bootloader_password_compare,6,mixed,0x81ea,30000,4052,991,18
+bootloader_password_compare,6,mixed,0x50b6,30000,10644,822,18
+bootloader_password_compare,6,mixed,0xc05f,30000,19415,814,18
+bootloader_password_compare,6,mixed,0x7be1,30000,7436,1942,18
+bootloader_password_compare,6,mixed,0xf577,30000,8171,1628,18
+bootloader_password_compare,6,mixed,0x1a68,30000,12585,1435,18
+bootloader_password_compare,6,mixed,0xbdcf,30000,10187,1487,18
+bootloader_password_compare,6,mixed,0xbb13,30000,9132,1810,18
+bootloader_password_compare,6,mixed,0xb2d6,30000,15204,1299,18
+bootloader_password_compare,6,mixed,0xcc03,30000,8760,1875,18
+bootloader_password_compare,6,mixed,0xad4e,30000,6335,2150,18
+bootloader_password_compare,6,mixed,0x9a0c,30000,15441,999,18
+bootloader_password_compare,6,mixed,0x0cdb,30000,12170,1197,18
+bootloader_password_compare,6,mixed,0xd3d0,30000,4374,1611,18
+bootloader_password_compare,6,mixed,0x78e4,30000,3613,1443,18
+bootloader_password_compare,6,mixed,0x4c43,30000,20676,246,17
+bootloader_password_compare,6,mixed,0x235d,30000,10371,1326,18
+bootloader_password_compare,6,mixed,0xeed2,30000,6477,885,18
+bootloader_password_compare,6,mixed,0x9713,30000,6412,933,18
+bootloader_password_compare,6,mixed,0xc3ad,30000,3203,1630,18
+bootloader_password_compare,6,mixed,0xa959,30000,8685,1809,18
+bootloader_password_compare,6,mixed,0x4b80,30000,10351,1722,18
+bootloader_password_compare,6,mixed,0x9851,30000,5603,1587,18
+bootloader_password_compare,6,mixed,0x88be,30000,20766,481,18
+bootloader_password_compare,6,today's learning,0xaa19,30000,16085,239,18
+bootloader_password_compare,6,today's learning,0x497d,30000,10788,580,18
+bootloader_password_compare,6,today's learning,0x2e62,30000,4062,800,18
+bootloader_password_compare,6,today's learning,0x332a,30000,13666,414,18
+bootloader_password_compare,6,today's learning,0x95d2,30000,7078,710,18
+bootloader_password_compare,6,today's learning,0xc8df,30000,20543,1,16
+bootloader_password_compare,6,today's learning,0xce5b,30000,4561,836,18
+bootloader_password_compare,6,today's learning,0xe8e5,30000,18466,378,18
+bootloader_password_compare,6,today's learning,0x5f35,30000,22065,113,18
+bootloader_password_compare,6,today's learning,0xea59,30000,22729,2,17
+bootloader_password_compare,6,today's learning,0x6efa,30000,19734,52,18
+bootloader_password_compare,6,today's learning,0xb0b5,30000,,0,12
+bootloader_password_compare,6,today's learning,0xcd6b,30000,9857,604,18
+bootloader_password_compare,6,today's learning,0x952f,30000,13871,559,18
+bootloader_password_compare,6,today's learning,0x588a,30000,,0,12
+bootloader_password_compare,6,today's learning,0x785f,30000,,0,12
+bootloader_password_compare,6,today's learning,0x81ea,30000,9281,607,18
+bootloader_password_compare,6,today's learning,0x50b6,30000,28156,29,18
+bootloader_password_compare,6,today's learning,0xc05f,30000,,0,12
+bootloader_password_compare,6,today's learning,0x7be1,30000,27264,62,18
+bootloader_password_compare,6,today's learning,0xf577,30000,18638,383,18
+bootloader_password_compare,6,today's learning,0x1a68,30000,,0,7
+bootloader_password_compare,6,today's learning,0xbdcf,30000,19302,342,18
+bootloader_password_compare,6,today's learning,0xbb13,30000,24907,133,18
+bootloader_password_compare,6,today's learning,0xb2d6,30000,,0,12
+bootloader_password_compare,6,today's learning,0xcc03,30000,18098,2,16
+bootloader_password_compare,6,today's learning,0xad4e,30000,12264,546,18
+bootloader_password_compare,6,today's learning,0x9a0c,30000,19477,329,18
+bootloader_password_compare,6,today's learning,0x0cdb,30000,6444,784,18
+bootloader_password_compare,6,today's learning,0xd3d0,30000,22429,220,18
+bootloader_password_compare,6,today's learning,0x78e4,30000,18040,362,18
+bootloader_password_compare,6,today's learning,0x4c43,30000,,0,12
+bootloader_password_compare,6,today's learning,0x235d,30000,13937,484,18
+bootloader_password_compare,6,today's learning,0xeed2,30000,,0,12
+bootloader_password_compare,6,today's learning,0x9713,30000,5655,765,18
+bootloader_password_compare,6,today's learning,0xc3ad,30000,2917,860,18
+bootloader_password_compare,6,today's learning,0xa959,30000,10395,669,18
+bootloader_password_compare,6,today's learning,0x4b80,30000,11035,589,18
+bootloader_password_compare,6,today's learning,0x9851,30000,14622,458,18
+bootloader_password_compare,6,today's learning,0x88be,30000,6122,757,18
+bootloader_password_compare,6,feedback off,0xaa19,30000,,0,7
+bootloader_password_compare,6,feedback off,0x497d,30000,,0,7
+bootloader_password_compare,6,feedback off,0x2e62,30000,,0,7
+bootloader_password_compare,6,feedback off,0x332a,30000,,0,7
+bootloader_password_compare,6,feedback off,0x95d2,30000,,0,7
+bootloader_password_compare,6,feedback off,0xc8df,30000,,0,7
+bootloader_password_compare,6,feedback off,0xce5b,30000,,0,7
+bootloader_password_compare,6,feedback off,0xe8e5,30000,,0,7
+bootloader_password_compare,6,feedback off,0x5f35,30000,,0,7
+bootloader_password_compare,6,feedback off,0xea59,30000,,0,7
+bootloader_password_compare,6,feedback off,0x6efa,30000,,0,7
+bootloader_password_compare,6,feedback off,0xb0b5,30000,,0,7
+bootloader_password_compare,6,feedback off,0xcd6b,30000,,0,7
+bootloader_password_compare,6,feedback off,0x952f,30000,,0,7
+bootloader_password_compare,6,feedback off,0x588a,30000,,0,7
+bootloader_password_compare,6,feedback off,0x785f,30000,,0,7
+bootloader_password_compare,6,feedback off,0x81ea,30000,,0,7
+bootloader_password_compare,6,feedback off,0x50b6,30000,,0,7
+bootloader_password_compare,6,feedback off,0xc05f,30000,,0,7
+bootloader_password_compare,6,feedback off,0x7be1,30000,,0,7
+bootloader_password_compare,6,feedback off,0xf577,30000,,0,7
+bootloader_password_compare,6,feedback off,0x1a68,30000,,0,7
+bootloader_password_compare,6,feedback off,0xbdcf,30000,,0,7
+bootloader_password_compare,6,feedback off,0xbb13,30000,,0,7
+bootloader_password_compare,6,feedback off,0xb2d6,30000,,0,7
+bootloader_password_compare,6,feedback off,0xcc03,30000,,0,7
+bootloader_password_compare,6,feedback off,0xad4e,30000,,0,7
+bootloader_password_compare,6,feedback off,0x9a0c,30000,,0,7
+bootloader_password_compare,6,feedback off,0x0cdb,30000,,0,7
+bootloader_password_compare,6,feedback off,0xd3d0,30000,,0,7
+bootloader_password_compare,6,feedback off,0x78e4,30000,,0,7
+bootloader_password_compare,6,feedback off,0x4c43,30000,,0,7
+bootloader_password_compare,6,feedback off,0x235d,30000,,0,7
+bootloader_password_compare,6,feedback off,0xeed2,30000,,0,7
+bootloader_password_compare,6,feedback off,0x9713,30000,,0,7
+bootloader_password_compare,6,feedback off,0xc3ad,30000,,0,7
+bootloader_password_compare,6,feedback off,0xa959,30000,,0,7
+bootloader_password_compare,6,feedback off,0x4b80,30000,,0,7
+bootloader_password_compare,6,feedback off,0x9851,30000,,0,7
+bootloader_password_compare,6,feedback off,0x88be,30000,,0,7
+bootloader_password_compare,6,blind random,0xaa19,30000,,0,10
+bootloader_password_compare,6,blind random,0x497d,30000,,0,11
+bootloader_password_compare,6,blind random,0x2e62,30000,,0,9
+bootloader_password_compare,6,blind random,0x332a,30000,,0,8
+bootloader_password_compare,6,blind random,0x95d2,30000,,0,10
+bootloader_password_compare,6,blind random,0xc8df,30000,,0,10
+bootloader_password_compare,6,blind random,0xce5b,30000,,0,9
+bootloader_password_compare,6,blind random,0xe8e5,30000,,0,9
+bootloader_password_compare,6,blind random,0x5f35,30000,,0,10
+bootloader_password_compare,6,blind random,0xea59,30000,,0,9
+bootloader_password_compare,6,blind random,0x6efa,30000,,0,10
+bootloader_password_compare,6,blind random,0xb0b5,30000,,0,11
+bootloader_password_compare,6,blind random,0xcd6b,30000,,0,10
+bootloader_password_compare,6,blind random,0x952f,30000,,0,8
+bootloader_password_compare,6,blind random,0x588a,30000,,0,8
+bootloader_password_compare,6,blind random,0x785f,30000,,0,8
+bootloader_password_compare,6,blind random,0x81ea,30000,,0,9
+bootloader_password_compare,6,blind random,0x50b6,30000,,0,9
+bootloader_password_compare,6,blind random,0xc05f,30000,,0,11
+bootloader_password_compare,6,blind random,0x7be1,30000,,0,10
+bootloader_password_compare,6,blind random,0xf577,30000,,0,10
+bootloader_password_compare,6,blind random,0x1a68,30000,,0,9
+bootloader_password_compare,6,blind random,0xbdcf,30000,,0,7
+bootloader_password_compare,6,blind random,0xbb13,30000,,0,8
+bootloader_password_compare,6,blind random,0xb2d6,30000,,0,8
+bootloader_password_compare,6,blind random,0xcc03,30000,,0,10
+bootloader_password_compare,6,blind random,0xad4e,30000,,0,8
+bootloader_password_compare,6,blind random,0x9a0c,30000,,0,7
+bootloader_password_compare,6,blind random,0x0cdb,30000,,0,10
+bootloader_password_compare,6,blind random,0xd3d0,30000,,0,10
+bootloader_password_compare,6,blind random,0x78e4,30000,,0,10
+bootloader_password_compare,6,blind random,0x4c43,30000,,0,9
+bootloader_password_compare,6,blind random,0x235d,30000,,0,8
+bootloader_password_compare,6,blind random,0xeed2,30000,,0,8
+bootloader_password_compare,6,blind random,0x9713,30000,,0,8
+bootloader_password_compare,6,blind random,0xc3ad,30000,,0,9
+bootloader_password_compare,6,blind random,0xa959,30000,,0,9
+bootloader_password_compare,6,blind random,0x4b80,30000,,0,9
+bootloader_password_compare,6,blind random,0x9851,30000,,0,10
+bootloader_password_compare,6,blind random,0x88be,30000,,0,8
+secure_element_retry_backoff,4,mixed,0xaa19,30000,6608,1180,4
+secure_element_retry_backoff,4,mixed,0x497d,30000,6203,1175,4
+secure_element_retry_backoff,4,mixed,0x2e62,30000,2091,1406,4
+secure_element_retry_backoff,4,mixed,0x332a,30000,6140,1188,4
+secure_element_retry_backoff,4,mixed,0x95d2,30000,8174,1149,4
+secure_element_retry_backoff,4,mixed,0xc8df,30000,17464,628,4
+secure_element_retry_backoff,4,mixed,0xce5b,30000,4525,1259,4
+secure_element_retry_backoff,4,mixed,0xe8e5,30000,5788,1256,4
+secure_element_retry_backoff,4,mixed,0x5f35,30000,3914,1307,4
+secure_element_retry_backoff,4,mixed,0xea59,30000,15286,727,4
+secure_element_retry_backoff,4,mixed,0x6efa,30000,3575,1290,4
+secure_element_retry_backoff,4,mixed,0xb0b5,30000,5974,1195,4
+secure_element_retry_backoff,4,mixed,0xcd6b,30000,10858,978,4
+secure_element_retry_backoff,4,mixed,0x952f,30000,5382,1251,4
+secure_element_retry_backoff,4,mixed,0x588a,30000,6134,1202,4
+secure_element_retry_backoff,4,mixed,0x785f,30000,4658,1299,4
+secure_element_retry_backoff,4,mixed,0x81ea,30000,8639,1015,4
+secure_element_retry_backoff,4,mixed,0x50b6,30000,4758,1249,4
+secure_element_retry_backoff,4,mixed,0xc05f,30000,13095,815,4
+secure_element_retry_backoff,4,mixed,0x7be1,30000,6033,1142,4
+secure_element_retry_backoff,4,mixed,0xf577,30000,3181,1294,4
+secure_element_retry_backoff,4,mixed,0x1a68,30000,6086,1196,4
+secure_element_retry_backoff,4,mixed,0xbdcf,30000,12852,821,4
+secure_element_retry_backoff,4,mixed,0xbb13,30000,17866,596,4
+secure_element_retry_backoff,4,mixed,0xb2d6,30000,3157,1336,4
+secure_element_retry_backoff,4,mixed,0xcc03,30000,15829,673,4
+secure_element_retry_backoff,4,mixed,0xad4e,30000,,0,3
+secure_element_retry_backoff,4,mixed,0x9a0c,30000,3221,1327,4
+secure_element_retry_backoff,4,mixed,0x0cdb,30000,3024,1414,4
+secure_element_retry_backoff,4,mixed,0xd3d0,30000,21945,408,4
+secure_element_retry_backoff,4,mixed,0x78e4,30000,5331,1187,4
+secure_element_retry_backoff,4,mixed,0x4c43,30000,21678,442,4
+secure_element_retry_backoff,4,mixed,0x235d,30000,14355,795,4
+secure_element_retry_backoff,4,mixed,0xeed2,30000,2903,1398,4
+secure_element_retry_backoff,4,mixed,0x9713,30000,11254,919,4
+secure_element_retry_backoff,4,mixed,0xc3ad,30000,19793,491,4
+secure_element_retry_backoff,4,mixed,0xa959,30000,6852,1173,4
+secure_element_retry_backoff,4,mixed,0x4b80,30000,12785,855,4
+secure_element_retry_backoff,4,mixed,0x9851,30000,6459,1132,4
+secure_element_retry_backoff,4,mixed,0x88be,30000,3874,1300,4
+secure_element_retry_backoff,4,today's learning,0xaa19,30000,18046,120,4
+secure_element_retry_backoff,4,today's learning,0x497d,30000,29513,4,4
+secure_element_retry_backoff,4,today's learning,0x2e62,30000,8677,219,4
+secure_element_retry_backoff,4,today's learning,0x332a,30000,19035,129,4
+secure_element_retry_backoff,4,today's learning,0x95d2,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xc8df,30000,17985,148,4
+secure_element_retry_backoff,4,today's learning,0xce5b,30000,,0,2
+secure_element_retry_backoff,4,today's learning,0xe8e5,30000,13723,205,4
+secure_element_retry_backoff,4,today's learning,0x5f35,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xea59,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x6efa,30000,7938,243,4
+secure_element_retry_backoff,4,today's learning,0xb0b5,30000,18096,133,4
+secure_element_retry_backoff,4,today's learning,0xcd6b,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x952f,30000,16669,152,4
+secure_element_retry_backoff,4,today's learning,0x588a,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x785f,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x81ea,30000,,0,2
+secure_element_retry_backoff,4,today's learning,0x50b6,30000,12424,196,4
+secure_element_retry_backoff,4,today's learning,0xc05f,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x7be1,30000,23867,74,4
+secure_element_retry_backoff,4,today's learning,0xf577,30000,22695,88,4
+secure_element_retry_backoff,4,today's learning,0x1a68,30000,15929,133,4
+secure_element_retry_backoff,4,today's learning,0xbdcf,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xbb13,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xb2d6,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xcc03,30000,16060,169,4
+secure_element_retry_backoff,4,today's learning,0xad4e,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x9a0c,30000,21139,112,4
+secure_element_retry_backoff,4,today's learning,0x0cdb,30000,14527,177,4
+secure_element_retry_backoff,4,today's learning,0xd3d0,30000,27908,23,4
+secure_element_retry_backoff,4,today's learning,0x78e4,30000,20974,84,4
+secure_element_retry_backoff,4,today's learning,0x4c43,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x235d,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xeed2,30000,9981,218,4
+secure_element_retry_backoff,4,today's learning,0x9713,30000,,0,2
+secure_element_retry_backoff,4,today's learning,0xc3ad,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0xa959,30000,23333,76,4
+secure_element_retry_backoff,4,today's learning,0x4b80,30000,4786,296,4
+secure_element_retry_backoff,4,today's learning,0x9851,30000,,0,3
+secure_element_retry_backoff,4,today's learning,0x88be,30000,26133,44,4
+secure_element_retry_backoff,4,feedback off,0xaa19,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x497d,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x2e62,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x332a,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x95d2,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xc8df,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xce5b,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xe8e5,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x5f35,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xea59,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x6efa,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xb0b5,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xcd6b,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x952f,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x588a,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x785f,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x81ea,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x50b6,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xc05f,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x7be1,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xf577,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x1a68,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xbdcf,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xbb13,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xb2d6,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xcc03,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xad4e,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x9a0c,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x0cdb,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xd3d0,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x78e4,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x4c43,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x235d,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xeed2,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x9713,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xc3ad,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0xa959,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x4b80,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x9851,30000,,0,2
+secure_element_retry_backoff,4,feedback off,0x88be,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xaa19,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x497d,30000,,0,3
+secure_element_retry_backoff,4,blind random,0x2e62,30000,,0,3
+secure_element_retry_backoff,4,blind random,0x332a,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x95d2,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xc8df,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xce5b,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xe8e5,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x5f35,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xea59,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x6efa,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xb0b5,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xcd6b,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x952f,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x588a,30000,,0,3
+secure_element_retry_backoff,4,blind random,0x785f,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x81ea,30000,,0,3
+secure_element_retry_backoff,4,blind random,0x50b6,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xc05f,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x7be1,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xf577,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x1a68,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xbdcf,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xbb13,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xb2d6,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xcc03,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xad4e,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x9a0c,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x0cdb,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xd3d0,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x78e4,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x4c43,30000,,0,3
+secure_element_retry_backoff,4,blind random,0x235d,30000,,0,2
+secure_element_retry_backoff,4,blind random,0xeed2,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x9713,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xc3ad,30000,,0,3
+secure_element_retry_backoff,4,blind random,0xa959,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x4b80,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x9851,30000,,0,2
+secure_element_retry_backoff,4,blind random,0x88be,30000,,0,2
+pressure_sensor_partial_decode,3,mixed,0xaa19,30000,158,2337,3
+pressure_sensor_partial_decode,3,mixed,0x497d,30000,25,2439,3
+pressure_sensor_partial_decode,3,mixed,0x2e62,30000,2454,2224,3
+pressure_sensor_partial_decode,3,mixed,0x332a,30000,1212,2390,3
+pressure_sensor_partial_decode,3,mixed,0x95d2,30000,57,2486,3
+pressure_sensor_partial_decode,3,mixed,0xc8df,30000,444,2523,3
+pressure_sensor_partial_decode,3,mixed,0xce5b,30000,902,2274,3
+pressure_sensor_partial_decode,3,mixed,0xe8e5,30000,840,2400,3
+pressure_sensor_partial_decode,3,mixed,0x5f35,30000,77,2483,3
+pressure_sensor_partial_decode,3,mixed,0xea59,30000,36,2434,3
+pressure_sensor_partial_decode,3,mixed,0x6efa,30000,122,2397,3
+pressure_sensor_partial_decode,3,mixed,0xb0b5,30000,181,2497,3
+pressure_sensor_partial_decode,3,mixed,0xcd6b,30000,511,2502,3
+pressure_sensor_partial_decode,3,mixed,0x952f,30000,704,2355,3
+pressure_sensor_partial_decode,3,mixed,0x588a,30000,321,2433,3
+pressure_sensor_partial_decode,3,mixed,0x785f,30000,777,2277,3
+pressure_sensor_partial_decode,3,mixed,0x81ea,30000,349,2246,3
+pressure_sensor_partial_decode,3,mixed,0x50b6,30000,1432,2359,3
+pressure_sensor_partial_decode,3,mixed,0xc05f,30000,145,2318,3
+pressure_sensor_partial_decode,3,mixed,0x7be1,30000,436,2401,3
+pressure_sensor_partial_decode,3,mixed,0xf577,30000,93,2423,3
+pressure_sensor_partial_decode,3,mixed,0x1a68,30000,30,2433,3
+pressure_sensor_partial_decode,3,mixed,0xbdcf,30000,21,2406,3
+pressure_sensor_partial_decode,3,mixed,0xbb13,30000,986,2356,3
+pressure_sensor_partial_decode,3,mixed,0xb2d6,30000,1132,2285,3
+pressure_sensor_partial_decode,3,mixed,0xcc03,30000,25,2459,3
+pressure_sensor_partial_decode,3,mixed,0xad4e,30000,412,2438,3
+pressure_sensor_partial_decode,3,mixed,0x9a0c,30000,1286,2390,3
+pressure_sensor_partial_decode,3,mixed,0x0cdb,30000,2357,2245,3
+pressure_sensor_partial_decode,3,mixed,0xd3d0,30000,88,2405,3
+pressure_sensor_partial_decode,3,mixed,0x78e4,30000,252,2311,3
+pressure_sensor_partial_decode,3,mixed,0x4c43,30000,21,2412,3
+pressure_sensor_partial_decode,3,mixed,0x235d,30000,119,2408,3
+pressure_sensor_partial_decode,3,mixed,0xeed2,30000,119,2461,3
+pressure_sensor_partial_decode,3,mixed,0x9713,30000,81,2475,3
+pressure_sensor_partial_decode,3,mixed,0xc3ad,30000,340,2274,3
+pressure_sensor_partial_decode,3,mixed,0xa959,30000,251,2440,3
+pressure_sensor_partial_decode,3,mixed,0x4b80,30000,1015,2262,3
+pressure_sensor_partial_decode,3,mixed,0x9851,30000,881,2254,3
+pressure_sensor_partial_decode,3,mixed,0x88be,30000,1251,2355,3
+pressure_sensor_partial_decode,3,today's learning,0xaa19,30000,9963,1041,3
+pressure_sensor_partial_decode,3,today's learning,0x497d,30000,8809,1141,3
+pressure_sensor_partial_decode,3,today's learning,0x2e62,30000,5767,1326,3
+pressure_sensor_partial_decode,3,today's learning,0x332a,30000,510,1631,3
+pressure_sensor_partial_decode,3,today's learning,0x95d2,30000,3468,1463,3
+pressure_sensor_partial_decode,3,today's learning,0xc8df,30000,1830,1586,3
+pressure_sensor_partial_decode,3,today's learning,0xce5b,30000,10896,1125,3
+pressure_sensor_partial_decode,3,today's learning,0xe8e5,30000,1454,1699,3
+pressure_sensor_partial_decode,3,today's learning,0x5f35,30000,3930,1440,3
+pressure_sensor_partial_decode,3,today's learning,0xea59,30000,23793,345,3
+pressure_sensor_partial_decode,3,today's learning,0x6efa,30000,20430,511,3
+pressure_sensor_partial_decode,3,today's learning,0xb0b5,30000,9756,1159,3
+pressure_sensor_partial_decode,3,today's learning,0xcd6b,30000,2431,1605,3
+pressure_sensor_partial_decode,3,today's learning,0x952f,30000,3172,1535,3
+pressure_sensor_partial_decode,3,today's learning,0x588a,30000,9052,1142,3
+pressure_sensor_partial_decode,3,today's learning,0x785f,30000,21234,461,3
+pressure_sensor_partial_decode,3,today's learning,0x81ea,30000,10623,1081,3
+pressure_sensor_partial_decode,3,today's learning,0x50b6,30000,11792,1031,3
+pressure_sensor_partial_decode,3,today's learning,0xc05f,30000,19156,552,3
+pressure_sensor_partial_decode,3,today's learning,0x7be1,30000,3232,1473,3
+pressure_sensor_partial_decode,3,today's learning,0xf577,30000,966,1622,3
+pressure_sensor_partial_decode,3,today's learning,0x1a68,30000,3224,1448,3
+pressure_sensor_partial_decode,3,today's learning,0xbdcf,30000,10331,1127,3
+pressure_sensor_partial_decode,3,today's learning,0xbb13,30000,10485,1200,3
+pressure_sensor_partial_decode,3,today's learning,0xb2d6,30000,748,1646,3
+pressure_sensor_partial_decode,3,today's learning,0xcc03,30000,6035,1355,3
+pressure_sensor_partial_decode,3,today's learning,0xad4e,30000,10743,1028,3
+pressure_sensor_partial_decode,3,today's learning,0x9a0c,30000,5563,1304,3
+pressure_sensor_partial_decode,3,today's learning,0x0cdb,30000,1079,1682,3
+pressure_sensor_partial_decode,3,today's learning,0xd3d0,30000,3012,1426,3
+pressure_sensor_partial_decode,3,today's learning,0x78e4,30000,4370,1425,3
+pressure_sensor_partial_decode,3,today's learning,0x4c43,30000,5104,1372,3
+pressure_sensor_partial_decode,3,today's learning,0x235d,30000,521,1619,3
+pressure_sensor_partial_decode,3,today's learning,0xeed2,30000,2830,1508,3
+pressure_sensor_partial_decode,3,today's learning,0x9713,30000,4084,1437,3
+pressure_sensor_partial_decode,3,today's learning,0xc3ad,30000,22816,427,3
+pressure_sensor_partial_decode,3,today's learning,0xa959,30000,2449,1747,3
+pressure_sensor_partial_decode,3,today's learning,0x4b80,30000,439,1639,3
+pressure_sensor_partial_decode,3,today's learning,0x9851,30000,23718,378,3
+pressure_sensor_partial_decode,3,today's learning,0x88be,30000,14658,836,3
+pressure_sensor_partial_decode,3,feedback off,0xaa19,30000,10109,7,3
+pressure_sensor_partial_decode,3,feedback off,0x497d,30000,14221,1,2
+pressure_sensor_partial_decode,3,feedback off,0x2e62,30000,2295,5,2
+pressure_sensor_partial_decode,3,feedback off,0x332a,30000,1055,4,3
+pressure_sensor_partial_decode,3,feedback off,0x95d2,30000,3498,6,3
+pressure_sensor_partial_decode,3,feedback off,0xc8df,30000,1221,5,2
+pressure_sensor_partial_decode,3,feedback off,0xce5b,30000,7933,5,3
+pressure_sensor_partial_decode,3,feedback off,0xe8e5,30000,11743,3,2
+pressure_sensor_partial_decode,3,feedback off,0x5f35,30000,2044,6,3
+pressure_sensor_partial_decode,3,feedback off,0xea59,30000,2812,4,3
+pressure_sensor_partial_decode,3,feedback off,0x6efa,30000,6794,2,3
+pressure_sensor_partial_decode,3,feedback off,0xb0b5,30000,5337,4,3
+pressure_sensor_partial_decode,3,feedback off,0xcd6b,30000,12993,3,2
+pressure_sensor_partial_decode,3,feedback off,0x952f,30000,2293,4,3
+pressure_sensor_partial_decode,3,feedback off,0x588a,30000,1329,4,3
+pressure_sensor_partial_decode,3,feedback off,0x785f,30000,515,5,3
+pressure_sensor_partial_decode,3,feedback off,0x81ea,30000,15516,4,3
+pressure_sensor_partial_decode,3,feedback off,0x50b6,30000,1787,4,2
+pressure_sensor_partial_decode,3,feedback off,0xc05f,30000,14402,2,2
+pressure_sensor_partial_decode,3,feedback off,0x7be1,30000,9573,2,2
+pressure_sensor_partial_decode,3,feedback off,0xf577,30000,5155,4,3
+pressure_sensor_partial_decode,3,feedback off,0x1a68,30000,3263,5,3
+pressure_sensor_partial_decode,3,feedback off,0xbdcf,30000,10488,3,3
+pressure_sensor_partial_decode,3,feedback off,0xbb13,30000,8190,4,2
+pressure_sensor_partial_decode,3,feedback off,0xb2d6,30000,4199,1,2
+pressure_sensor_partial_decode,3,feedback off,0xcc03,30000,10538,5,3
+pressure_sensor_partial_decode,3,feedback off,0xad4e,30000,18589,1,2
+pressure_sensor_partial_decode,3,feedback off,0x9a0c,30000,2408,4,3
+pressure_sensor_partial_decode,3,feedback off,0x0cdb,30000,3569,6,3
+pressure_sensor_partial_decode,3,feedback off,0xd3d0,30000,3052,3,2
+pressure_sensor_partial_decode,3,feedback off,0x78e4,30000,4409,7,3
+pressure_sensor_partial_decode,3,feedback off,0x4c43,30000,7010,5,3
+pressure_sensor_partial_decode,3,feedback off,0x235d,30000,2602,7,2
+pressure_sensor_partial_decode,3,feedback off,0xeed2,30000,138,4,3
+pressure_sensor_partial_decode,3,feedback off,0x9713,30000,4148,4,3
+pressure_sensor_partial_decode,3,feedback off,0xc3ad,30000,23102,5,3
+pressure_sensor_partial_decode,3,feedback off,0xa959,30000,14339,4,3
+pressure_sensor_partial_decode,3,feedback off,0x4b80,30000,440,4,3
+pressure_sensor_partial_decode,3,feedback off,0x9851,30000,13136,3,3
+pressure_sensor_partial_decode,3,feedback off,0x88be,30000,335,7,3
+pressure_sensor_partial_decode,3,blind random,0xaa19,30000,233,51,3
+pressure_sensor_partial_decode,3,blind random,0x497d,30000,1059,46,3
+pressure_sensor_partial_decode,3,blind random,0x2e62,30000,1583,50,3
+pressure_sensor_partial_decode,3,blind random,0x332a,30000,134,53,3
+pressure_sensor_partial_decode,3,blind random,0x95d2,30000,112,53,3
+pressure_sensor_partial_decode,3,blind random,0xc8df,30000,571,61,3
+pressure_sensor_partial_decode,3,blind random,0xce5b,30000,382,61,3
+pressure_sensor_partial_decode,3,blind random,0xe8e5,30000,213,54,3
+pressure_sensor_partial_decode,3,blind random,0x5f35,30000,371,67,3
+pressure_sensor_partial_decode,3,blind random,0xea59,30000,151,57,3
+pressure_sensor_partial_decode,3,blind random,0x6efa,30000,294,60,3
+pressure_sensor_partial_decode,3,blind random,0xb0b5,30000,550,45,3
+pressure_sensor_partial_decode,3,blind random,0xcd6b,30000,295,63,3
+pressure_sensor_partial_decode,3,blind random,0x952f,30000,411,67,3
+pressure_sensor_partial_decode,3,blind random,0x588a,30000,1177,60,3
+pressure_sensor_partial_decode,3,blind random,0x785f,30000,226,69,3
+pressure_sensor_partial_decode,3,blind random,0x81ea,30000,95,59,3
+pressure_sensor_partial_decode,3,blind random,0x50b6,30000,809,56,3
+pressure_sensor_partial_decode,3,blind random,0xc05f,30000,402,67,3
+pressure_sensor_partial_decode,3,blind random,0x7be1,30000,628,63,3
+pressure_sensor_partial_decode,3,blind random,0xf577,30000,768,70,3
+pressure_sensor_partial_decode,3,blind random,0x1a68,30000,177,60,3
+pressure_sensor_partial_decode,3,blind random,0xbdcf,30000,93,64,3
+pressure_sensor_partial_decode,3,blind random,0xbb13,30000,101,62,3
+pressure_sensor_partial_decode,3,blind random,0xb2d6,30000,617,69,3
+pressure_sensor_partial_decode,3,blind random,0xcc03,30000,989,59,3
+pressure_sensor_partial_decode,3,blind random,0xad4e,30000,402,68,3
+pressure_sensor_partial_decode,3,blind random,0x9a0c,30000,1038,56,3
+pressure_sensor_partial_decode,3,blind random,0x0cdb,30000,37,62,3
+pressure_sensor_partial_decode,3,blind random,0xd3d0,30000,123,51,3
+pressure_sensor_partial_decode,3,blind random,0x78e4,30000,958,58,3
+pressure_sensor_partial_decode,3,blind random,0x4c43,30000,1268,49,3
+pressure_sensor_partial_decode,3,blind random,0x235d,30000,202,59,3
+pressure_sensor_partial_decode,3,blind random,0xeed2,30000,124,45,3
+pressure_sensor_partial_decode,3,blind random,0x9713,30000,280,58,3
+pressure_sensor_partial_decode,3,blind random,0xc3ad,30000,661,64,3
+pressure_sensor_partial_decode,3,blind random,0xa959,30000,1197,56,3
+pressure_sensor_partial_decode,3,blind random,0x4b80,30000,124,59,3
+pressure_sensor_partial_decode,3,blind random,0x9851,30000,423,56,3
+pressure_sensor_partial_decode,3,blind random,0x88be,30000,268,58,3
+serial_flash_wake_signature,2,mixed,0xaa19,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x497d,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x2e62,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x332a,30000,12814,7,2
+serial_flash_wake_signature,2,mixed,0x95d2,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xc8df,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xce5b,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xe8e5,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x5f35,30000,19577,8,2
+serial_flash_wake_signature,2,mixed,0xea59,30000,3489,9,2
+serial_flash_wake_signature,2,mixed,0x6efa,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xb0b5,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xcd6b,30000,11808,6,2
+serial_flash_wake_signature,2,mixed,0x952f,30000,19945,8,2
+serial_flash_wake_signature,2,mixed,0x588a,30000,2092,27,2
+serial_flash_wake_signature,2,mixed,0x785f,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x81ea,30000,25975,3,2
+serial_flash_wake_signature,2,mixed,0x50b6,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xc05f,30000,1070,15,2
+serial_flash_wake_signature,2,mixed,0x7be1,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xf577,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x1a68,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xbdcf,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xbb13,30000,13883,5,2
+serial_flash_wake_signature,2,mixed,0xb2d6,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xcc03,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xad4e,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x9a0c,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x0cdb,30000,1359,26,2
+serial_flash_wake_signature,2,mixed,0xd3d0,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x78e4,30000,16994,10,2
+serial_flash_wake_signature,2,mixed,0x4c43,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x235d,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xeed2,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x9713,30000,22945,6,2
+serial_flash_wake_signature,2,mixed,0xc3ad,30000,,0,1
+serial_flash_wake_signature,2,mixed,0xa959,30000,23439,4,2
+serial_flash_wake_signature,2,mixed,0x4b80,30000,8881,16,2
+serial_flash_wake_signature,2,mixed,0x9851,30000,,0,1
+serial_flash_wake_signature,2,mixed,0x88be,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xaa19,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x497d,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x2e62,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x332a,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x95d2,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xc8df,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xce5b,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xe8e5,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x5f35,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xea59,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x6efa,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xb0b5,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xcd6b,30000,8105,13,2
+serial_flash_wake_signature,2,today's learning,0x952f,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x588a,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x785f,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x81ea,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x50b6,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xc05f,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x7be1,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xf577,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x1a68,30000,4145,11,2
+serial_flash_wake_signature,2,today's learning,0xbdcf,30000,1918,12,2
+serial_flash_wake_signature,2,today's learning,0xbb13,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xb2d6,30000,21088,6,2
+serial_flash_wake_signature,2,today's learning,0xcc03,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xad4e,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x9a0c,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x0cdb,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xd3d0,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x78e4,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x4c43,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x235d,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xeed2,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x9713,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xc3ad,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0xa959,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x4b80,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x9851,30000,,0,1
+serial_flash_wake_signature,2,today's learning,0x88be,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xaa19,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x497d,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x2e62,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x332a,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x95d2,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xc8df,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xce5b,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xe8e5,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x5f35,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xea59,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x6efa,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xb0b5,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xcd6b,30000,8223,1,2
+serial_flash_wake_signature,2,feedback off,0x952f,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x588a,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x785f,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x81ea,30000,20948,1,2
+serial_flash_wake_signature,2,feedback off,0x50b6,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xc05f,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x7be1,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xf577,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x1a68,30000,4199,1,2
+serial_flash_wake_signature,2,feedback off,0xbdcf,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xbb13,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xb2d6,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xcc03,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xad4e,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x9a0c,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x0cdb,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xd3d0,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x78e4,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x4c43,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x235d,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xeed2,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x9713,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xc3ad,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0xa959,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x4b80,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x9851,30000,,0,1
+serial_flash_wake_signature,2,feedback off,0x88be,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xaa19,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x497d,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x2e62,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x332a,30000,24120,1,2
+serial_flash_wake_signature,2,blind random,0x95d2,30000,4869,2,2
+serial_flash_wake_signature,2,blind random,0xc8df,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xce5b,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xe8e5,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x5f35,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xea59,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x6efa,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xb0b5,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xcd6b,30000,18748,1,2
+serial_flash_wake_signature,2,blind random,0x952f,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x588a,30000,5535,3,2
+serial_flash_wake_signature,2,blind random,0x785f,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x81ea,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x50b6,30000,29753,1,2
+serial_flash_wake_signature,2,blind random,0xc05f,30000,16074,2,2
+serial_flash_wake_signature,2,blind random,0x7be1,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xf577,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x1a68,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xbdcf,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xbb13,30000,28054,1,2
+serial_flash_wake_signature,2,blind random,0xb2d6,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xcc03,30000,21698,3,2
+serial_flash_wake_signature,2,blind random,0xad4e,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x9a0c,30000,1987,1,2
+serial_flash_wake_signature,2,blind random,0x0cdb,30000,7184,1,2
+serial_flash_wake_signature,2,blind random,0xd3d0,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x78e4,30000,13375,1,2
+serial_flash_wake_signature,2,blind random,0x4c43,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x235d,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xeed2,30000,14243,1,2
+serial_flash_wake_signature,2,blind random,0x9713,30000,10468,1,2
+serial_flash_wake_signature,2,blind random,0xc3ad,30000,,0,1
+serial_flash_wake_signature,2,blind random,0xa959,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x4b80,30000,,0,1
+serial_flash_wake_signature,2,blind random,0x9851,30000,13351,1,2
+serial_flash_wake_signature,2,blind random,0x88be,30000,23543,1,2
+touch_controller_vendor_report,5,mixed,0xaa19,30000,2544,3667,4
+touch_controller_vendor_report,5,mixed,0x497d,30000,,0,1
+touch_controller_vendor_report,5,mixed,0x2e62,30000,3103,3658,4
+touch_controller_vendor_report,5,mixed,0x332a,30000,24248,727,4
+touch_controller_vendor_report,5,mixed,0x95d2,30000,11926,2532,4
+touch_controller_vendor_report,5,mixed,0xc8df,30000,15671,1922,4
+touch_controller_vendor_report,5,mixed,0xce5b,30000,1902,3390,4
+touch_controller_vendor_report,5,mixed,0xe8e5,30000,10848,2663,4
+touch_controller_vendor_report,5,mixed,0x5f35,30000,19637,1391,4
+touch_controller_vendor_report,5,mixed,0xea59,30000,,0,1
+touch_controller_vendor_report,5,mixed,0x6efa,30000,15290,2113,4
+touch_controller_vendor_report,5,mixed,0xb0b5,30000,5062,3344,4
+touch_controller_vendor_report,5,mixed,0xcd6b,30000,12371,2429,4
+touch_controller_vendor_report,5,mixed,0x952f,30000,20573,1201,4
+touch_controller_vendor_report,5,mixed,0x588a,30000,4608,3577,4
+touch_controller_vendor_report,5,mixed,0x785f,30000,2660,3607,4
+touch_controller_vendor_report,5,mixed,0x81ea,30000,7040,3200,4
+touch_controller_vendor_report,5,mixed,0x50b6,30000,651,3943,4
+touch_controller_vendor_report,5,mixed,0xc05f,30000,13545,2310,4
+touch_controller_vendor_report,5,mixed,0x7be1,30000,29212,51,3
+touch_controller_vendor_report,5,mixed,0xf577,30000,2606,3767,4
+touch_controller_vendor_report,5,mixed,0x1a68,30000,,0,1
+touch_controller_vendor_report,5,mixed,0xbdcf,30000,,0,1
+touch_controller_vendor_report,5,mixed,0xbb13,30000,7628,3170,4
+touch_controller_vendor_report,5,mixed,0xb2d6,30000,1095,4074,4
+touch_controller_vendor_report,5,mixed,0xcc03,30000,2619,3739,4
+touch_controller_vendor_report,5,mixed,0xad4e,30000,4946,3511,4
+touch_controller_vendor_report,5,mixed,0x9a0c,30000,26220,472,4
+touch_controller_vendor_report,5,mixed,0x0cdb,30000,860,3501,4
+touch_controller_vendor_report,5,mixed,0xd3d0,30000,5904,3145,4
+touch_controller_vendor_report,5,mixed,0x78e4,30000,16191,1957,4
+touch_controller_vendor_report,5,mixed,0x4c43,30000,7786,2978,4
+touch_controller_vendor_report,5,mixed,0x235d,30000,5931,3166,4
+touch_controller_vendor_report,5,mixed,0xeed2,30000,6975,3179,4
+touch_controller_vendor_report,5,mixed,0x9713,30000,23986,781,4
+touch_controller_vendor_report,5,mixed,0xc3ad,30000,11971,2526,4
+touch_controller_vendor_report,5,mixed,0xa959,30000,4451,3395,4
+touch_controller_vendor_report,5,mixed,0x4b80,30000,,0,1
+touch_controller_vendor_report,5,mixed,0x9851,30000,4825,3386,4
+touch_controller_vendor_report,5,mixed,0x88be,30000,14513,2033,4
+touch_controller_vendor_report,5,today's learning,0xaa19,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x497d,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x2e62,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x332a,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x95d2,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xc8df,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xce5b,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xe8e5,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x5f35,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xea59,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x6efa,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xb0b5,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xcd6b,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x952f,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x588a,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x785f,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x81ea,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x50b6,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xc05f,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x7be1,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xf577,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x1a68,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xbdcf,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xbb13,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xb2d6,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xcc03,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xad4e,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x9a0c,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x0cdb,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xd3d0,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x78e4,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x4c43,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x235d,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xeed2,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x9713,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xc3ad,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0xa959,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x4b80,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x9851,30000,,0,1
+touch_controller_vendor_report,5,today's learning,0x88be,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xaa19,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x497d,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x2e62,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x332a,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x95d2,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xc8df,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xce5b,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xe8e5,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x5f35,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xea59,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x6efa,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xb0b5,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xcd6b,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x952f,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x588a,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x785f,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x81ea,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x50b6,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xc05f,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x7be1,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xf577,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x1a68,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xbdcf,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xbb13,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xb2d6,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xcc03,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xad4e,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x9a0c,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x0cdb,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xd3d0,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x78e4,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x4c43,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x235d,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xeed2,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x9713,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xc3ad,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0xa959,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x4b80,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x9851,30000,,0,1
+touch_controller_vendor_report,5,feedback off,0x88be,30000,,0,1
+touch_controller_vendor_report,5,blind random,0xaa19,30000,8016,1,2
+touch_controller_vendor_report,5,blind random,0x497d,30000,12674,5,4
+touch_controller_vendor_report,5,blind random,0x2e62,30000,9983,2,3
+touch_controller_vendor_report,5,blind random,0x332a,30000,2731,6,3
+touch_controller_vendor_report,5,blind random,0x95d2,30000,9740,5,3
+touch_controller_vendor_report,5,blind random,0xc8df,30000,5520,4,4
+touch_controller_vendor_report,5,blind random,0xce5b,30000,6773,1,2
+touch_controller_vendor_report,5,blind random,0xe8e5,30000,5609,1,2
+touch_controller_vendor_report,5,blind random,0x5f35,30000,8481,5,4
+touch_controller_vendor_report,5,blind random,0xea59,30000,,0,1
+touch_controller_vendor_report,5,blind random,0x6efa,30000,4500,3,3
+touch_controller_vendor_report,5,blind random,0xb0b5,30000,24563,2,2
+touch_controller_vendor_report,5,blind random,0xcd6b,30000,10242,2,3
+touch_controller_vendor_report,5,blind random,0x952f,30000,19004,1,2
+touch_controller_vendor_report,5,blind random,0x588a,30000,2375,5,3
+touch_controller_vendor_report,5,blind random,0x785f,30000,28589,1,2
+touch_controller_vendor_report,5,blind random,0x81ea,30000,9175,2,2
+touch_controller_vendor_report,5,blind random,0x50b6,30000,15119,6,4
+touch_controller_vendor_report,5,blind random,0xc05f,30000,11192,2,3
+touch_controller_vendor_report,5,blind random,0x7be1,30000,25477,1,2
+touch_controller_vendor_report,5,blind random,0xf577,30000,3628,4,3
+touch_controller_vendor_report,5,blind random,0x1a68,30000,26978,1,2
+touch_controller_vendor_report,5,blind random,0xbdcf,30000,1949,3,3
+touch_controller_vendor_report,5,blind random,0xbb13,30000,1872,2,3
+touch_controller_vendor_report,5,blind random,0xb2d6,30000,11843,3,3
+touch_controller_vendor_report,5,blind random,0xcc03,30000,2618,4,3
+touch_controller_vendor_report,5,blind random,0xad4e,30000,9360,4,3
+touch_controller_vendor_report,5,blind random,0x9a0c,30000,1001,2,2
+touch_controller_vendor_report,5,blind random,0x0cdb,30000,,0,1
+touch_controller_vendor_report,5,blind random,0xd3d0,30000,20380,1,2
+touch_controller_vendor_report,5,blind random,0x78e4,30000,,0,1
+touch_controller_vendor_report,5,blind random,0x4c43,30000,5949,5,3
+touch_controller_vendor_report,5,blind random,0x235d,30000,29003,1,2
+touch_controller_vendor_report,5,blind random,0xeed2,30000,,0,1
+touch_controller_vendor_report,5,blind random,0x9713,30000,1527,5,4
+touch_controller_vendor_report,5,blind random,0xc3ad,30000,1186,7,4
+touch_controller_vendor_report,5,blind random,0xa959,30000,,0,1
+touch_controller_vendor_report,5,blind random,0x4b80,30000,2579,4,4
+touch_controller_vendor_report,5,blind random,0x9851,30000,15173,3,3
+touch_controller_vendor_report,5,blind random,0x88be,30000,26379,1,2
+power_chip_fuse_key,3,mixed,0xaa19,30000,,0,1
+power_chip_fuse_key,3,mixed,0x497d,30000,,0,1
+power_chip_fuse_key,3,mixed,0x2e62,30000,,0,1
+power_chip_fuse_key,3,mixed,0x332a,30000,,0,1
+power_chip_fuse_key,3,mixed,0x95d2,30000,,0,1
+power_chip_fuse_key,3,mixed,0xc8df,30000,,0,1
+power_chip_fuse_key,3,mixed,0xce5b,30000,,0,1
+power_chip_fuse_key,3,mixed,0xe8e5,30000,,0,1
+power_chip_fuse_key,3,mixed,0x5f35,30000,,0,1
+power_chip_fuse_key,3,mixed,0xea59,30000,,0,1
+power_chip_fuse_key,3,mixed,0x6efa,30000,,0,1
+power_chip_fuse_key,3,mixed,0xb0b5,30000,,0,1
+power_chip_fuse_key,3,mixed,0xcd6b,30000,,0,1
+power_chip_fuse_key,3,mixed,0x952f,30000,,0,1
+power_chip_fuse_key,3,mixed,0x588a,30000,,0,1
+power_chip_fuse_key,3,mixed,0x785f,30000,,0,1
+power_chip_fuse_key,3,mixed,0x81ea,30000,,0,1
+power_chip_fuse_key,3,mixed,0x50b6,30000,,0,1
+power_chip_fuse_key,3,mixed,0xc05f,30000,,0,1
+power_chip_fuse_key,3,mixed,0x7be1,30000,,0,1
+power_chip_fuse_key,3,mixed,0xf577,30000,,0,1
+power_chip_fuse_key,3,mixed,0x1a68,30000,,0,1
+power_chip_fuse_key,3,mixed,0xbdcf,30000,,0,1
+power_chip_fuse_key,3,mixed,0xbb13,30000,,0,1
+power_chip_fuse_key,3,mixed,0xb2d6,30000,,0,1
+power_chip_fuse_key,3,mixed,0xcc03,30000,,0,1
+power_chip_fuse_key,3,mixed,0xad4e,30000,,0,1
+power_chip_fuse_key,3,mixed,0x9a0c,30000,,0,1
+power_chip_fuse_key,3,mixed,0x0cdb,30000,,0,1
+power_chip_fuse_key,3,mixed,0xd3d0,30000,,0,1
+power_chip_fuse_key,3,mixed,0x78e4,30000,,0,1
+power_chip_fuse_key,3,mixed,0x4c43,30000,,0,1
+power_chip_fuse_key,3,mixed,0x235d,30000,,0,1
+power_chip_fuse_key,3,mixed,0xeed2,30000,,0,1
+power_chip_fuse_key,3,mixed,0x9713,30000,,0,1
+power_chip_fuse_key,3,mixed,0xc3ad,30000,,0,1
+power_chip_fuse_key,3,mixed,0xa959,30000,,0,1
+power_chip_fuse_key,3,mixed,0x4b80,30000,,0,1
+power_chip_fuse_key,3,mixed,0x9851,30000,,0,1
+power_chip_fuse_key,3,mixed,0x88be,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xaa19,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x497d,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x2e62,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x332a,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x95d2,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xc8df,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xce5b,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xe8e5,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x5f35,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xea59,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x6efa,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xb0b5,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xcd6b,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x952f,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x588a,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x785f,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x81ea,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x50b6,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xc05f,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x7be1,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xf577,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x1a68,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xbdcf,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xbb13,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xb2d6,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xcc03,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xad4e,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x9a0c,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x0cdb,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xd3d0,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x78e4,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x4c43,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x235d,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xeed2,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x9713,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xc3ad,30000,,0,1
+power_chip_fuse_key,3,today's learning,0xa959,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x4b80,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x9851,30000,,0,1
+power_chip_fuse_key,3,today's learning,0x88be,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xaa19,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x497d,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x2e62,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x332a,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x95d2,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xc8df,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xce5b,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xe8e5,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x5f35,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xea59,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x6efa,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xb0b5,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xcd6b,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x952f,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x588a,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x785f,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x81ea,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x50b6,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xc05f,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x7be1,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xf577,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x1a68,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xbdcf,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xbb13,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xb2d6,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xcc03,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xad4e,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x9a0c,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x0cdb,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xd3d0,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x78e4,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x4c43,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x235d,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xeed2,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x9713,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xc3ad,30000,,0,1
+power_chip_fuse_key,3,feedback off,0xa959,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x4b80,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x9851,30000,,0,1
+power_chip_fuse_key,3,feedback off,0x88be,30000,,0,1
+power_chip_fuse_key,3,blind random,0xaa19,30000,,0,1
+power_chip_fuse_key,3,blind random,0x497d,30000,,0,1
+power_chip_fuse_key,3,blind random,0x2e62,30000,,0,1
+power_chip_fuse_key,3,blind random,0x332a,30000,,0,1
+power_chip_fuse_key,3,blind random,0x95d2,30000,,0,1
+power_chip_fuse_key,3,blind random,0xc8df,30000,,0,1
+power_chip_fuse_key,3,blind random,0xce5b,30000,,0,1
+power_chip_fuse_key,3,blind random,0xe8e5,30000,,0,1
+power_chip_fuse_key,3,blind random,0x5f35,30000,,0,1
+power_chip_fuse_key,3,blind random,0xea59,30000,,0,1
+power_chip_fuse_key,3,blind random,0x6efa,30000,,0,1
+power_chip_fuse_key,3,blind random,0xb0b5,30000,,0,1
+power_chip_fuse_key,3,blind random,0xcd6b,30000,,0,1
+power_chip_fuse_key,3,blind random,0x952f,30000,,0,1
+power_chip_fuse_key,3,blind random,0x588a,30000,,0,1
+power_chip_fuse_key,3,blind random,0x785f,30000,,0,1
+power_chip_fuse_key,3,blind random,0x81ea,30000,,0,1
+power_chip_fuse_key,3,blind random,0x50b6,30000,,0,1
+power_chip_fuse_key,3,blind random,0xc05f,30000,,0,1
+power_chip_fuse_key,3,blind random,0x7be1,30000,,0,1
+power_chip_fuse_key,3,blind random,0xf577,30000,,0,1
+power_chip_fuse_key,3,blind random,0x1a68,30000,,0,1
+power_chip_fuse_key,3,blind random,0xbdcf,30000,,0,1
+power_chip_fuse_key,3,blind random,0xbb13,30000,,0,1
+power_chip_fuse_key,3,blind random,0xb2d6,30000,,0,1
+power_chip_fuse_key,3,blind random,0xcc03,30000,,0,1
+power_chip_fuse_key,3,blind random,0xad4e,30000,,0,1
+power_chip_fuse_key,3,blind random,0x9a0c,30000,,0,1
+power_chip_fuse_key,3,blind random,0x0cdb,30000,,0,1
+power_chip_fuse_key,3,blind random,0xd3d0,30000,,0,1
+power_chip_fuse_key,3,blind random,0x78e4,30000,,0,1
+power_chip_fuse_key,3,blind random,0x4c43,30000,,0,1
+power_chip_fuse_key,3,blind random,0x235d,30000,,0,1
+power_chip_fuse_key,3,blind random,0xeed2,30000,,0,1
+power_chip_fuse_key,3,blind random,0x9713,30000,,0,1
+power_chip_fuse_key,3,blind random,0xc3ad,30000,,0,1
+power_chip_fuse_key,3,blind random,0xa959,30000,,0,1
+power_chip_fuse_key,3,blind random,0x4b80,30000,,0,1
+power_chip_fuse_key,3,blind random,0x9851,30000,,0,1
+power_chip_fuse_key,3,blind random,0x88be,30000,,0,1
+clock_chip_auto_increment_decoy,4,mixed,0xaa19,30000,366,3955,35
+clock_chip_auto_increment_decoy,4,mixed,0x497d,30000,1176,2697,35
+clock_chip_auto_increment_decoy,4,mixed,0x2e62,30000,228,2721,35
+clock_chip_auto_increment_decoy,4,mixed,0x332a,30000,748,2653,35
+clock_chip_auto_increment_decoy,4,mixed,0x95d2,30000,2866,7182,35
+clock_chip_auto_increment_decoy,4,mixed,0xc8df,30000,2860,6920,35
+clock_chip_auto_increment_decoy,4,mixed,0xce5b,30000,5415,672,35
+clock_chip_auto_increment_decoy,4,mixed,0xe8e5,30000,375,2837,35
+clock_chip_auto_increment_decoy,4,mixed,0x5f35,30000,6577,6161,35
+clock_chip_auto_increment_decoy,4,mixed,0xea59,30000,7542,4299,35
+clock_chip_auto_increment_decoy,4,mixed,0x6efa,30000,4137,5712,35
+clock_chip_auto_increment_decoy,4,mixed,0xb0b5,30000,861,1768,35
+clock_chip_auto_increment_decoy,4,mixed,0xcd6b,30000,1411,5110,35
+clock_chip_auto_increment_decoy,4,mixed,0x952f,30000,5218,2680,35
+clock_chip_auto_increment_decoy,4,mixed,0x588a,30000,306,158,35
+clock_chip_auto_increment_decoy,4,mixed,0x785f,30000,3598,3048,35
+clock_chip_auto_increment_decoy,4,mixed,0x81ea,30000,6890,5468,35
+clock_chip_auto_increment_decoy,4,mixed,0x50b6,30000,1728,4275,35
+clock_chip_auto_increment_decoy,4,mixed,0xc05f,30000,424,353,35
+clock_chip_auto_increment_decoy,4,mixed,0x7be1,30000,4013,4029,35
+clock_chip_auto_increment_decoy,4,mixed,0xf577,30000,342,3209,35
+clock_chip_auto_increment_decoy,4,mixed,0x1a68,30000,2808,5686,35
+clock_chip_auto_increment_decoy,4,mixed,0xbdcf,30000,947,4145,35
+clock_chip_auto_increment_decoy,4,mixed,0xbb13,30000,3123,8365,35
+clock_chip_auto_increment_decoy,4,mixed,0xb2d6,30000,1533,4252,35
+clock_chip_auto_increment_decoy,4,mixed,0xcc03,30000,276,1723,35
+clock_chip_auto_increment_decoy,4,mixed,0xad4e,30000,4532,4080,35
+clock_chip_auto_increment_decoy,4,mixed,0x9a0c,30000,1116,4730,35
+clock_chip_auto_increment_decoy,4,mixed,0x0cdb,30000,2401,4217,35
+clock_chip_auto_increment_decoy,4,mixed,0xd3d0,30000,3242,8484,35
+clock_chip_auto_increment_decoy,4,mixed,0x78e4,30000,287,792,35
+clock_chip_auto_increment_decoy,4,mixed,0x4c43,30000,2201,5181,35
+clock_chip_auto_increment_decoy,4,mixed,0x235d,30000,442,1106,35
+clock_chip_auto_increment_decoy,4,mixed,0xeed2,30000,2613,794,35
+clock_chip_auto_increment_decoy,4,mixed,0x9713,30000,2750,1005,35
+clock_chip_auto_increment_decoy,4,mixed,0xc3ad,30000,220,417,35
+clock_chip_auto_increment_decoy,4,mixed,0xa959,30000,4313,6666,35
+clock_chip_auto_increment_decoy,4,mixed,0x4b80,30000,287,6299,35
+clock_chip_auto_increment_decoy,4,mixed,0x9851,30000,3789,9257,35
+clock_chip_auto_increment_decoy,4,mixed,0x88be,30000,2768,5580,35
+clock_chip_auto_increment_decoy,4,today's learning,0xaa19,30000,4192,4153,35
+clock_chip_auto_increment_decoy,4,today's learning,0x497d,30000,3979,3927,35
+clock_chip_auto_increment_decoy,4,today's learning,0x2e62,30000,2166,2659,35
+clock_chip_auto_increment_decoy,4,today's learning,0x332a,30000,1952,3964,35
+clock_chip_auto_increment_decoy,4,today's learning,0x95d2,30000,843,4156,35
+clock_chip_auto_increment_decoy,4,today's learning,0xc8df,30000,2937,2959,35
+clock_chip_auto_increment_decoy,4,today's learning,0xce5b,30000,,0,32
+clock_chip_auto_increment_decoy,4,today's learning,0xe8e5,30000,1782,4813,35
+clock_chip_auto_increment_decoy,4,today's learning,0x5f35,30000,3042,3477,35
+clock_chip_auto_increment_decoy,4,today's learning,0xea59,30000,1925,3016,35
+clock_chip_auto_increment_decoy,4,today's learning,0x6efa,30000,17331,2179,35
+clock_chip_auto_increment_decoy,4,today's learning,0xb0b5,30000,358,2400,35
+clock_chip_auto_increment_decoy,4,today's learning,0xcd6b,30000,15207,2394,35
+clock_chip_auto_increment_decoy,4,today's learning,0x952f,30000,8062,2936,34
+clock_chip_auto_increment_decoy,4,today's learning,0x588a,30000,6223,2619,35
+clock_chip_auto_increment_decoy,4,today's learning,0x785f,30000,5345,3552,35
+clock_chip_auto_increment_decoy,4,today's learning,0x81ea,30000,,0,32
+clock_chip_auto_increment_decoy,4,today's learning,0x50b6,30000,6388,4153,35
+clock_chip_auto_increment_decoy,4,today's learning,0xc05f,30000,2805,4768,35
+clock_chip_auto_increment_decoy,4,today's learning,0x7be1,30000,1664,3887,35
+clock_chip_auto_increment_decoy,4,today's learning,0xf577,30000,,0,32
+clock_chip_auto_increment_decoy,4,today's learning,0x1a68,30000,1328,3678,35
+clock_chip_auto_increment_decoy,4,today's learning,0xbdcf,30000,322,441,35
+clock_chip_auto_increment_decoy,4,today's learning,0xbb13,30000,2501,3960,35
+clock_chip_auto_increment_decoy,4,today's learning,0xb2d6,30000,1757,2999,35
+clock_chip_auto_increment_decoy,4,today's learning,0xcc03,30000,,0,32
+clock_chip_auto_increment_decoy,4,today's learning,0xad4e,30000,14084,2117,34
+clock_chip_auto_increment_decoy,4,today's learning,0x9a0c,30000,17534,986,34
+clock_chip_auto_increment_decoy,4,today's learning,0x0cdb,30000,4754,2667,35
+clock_chip_auto_increment_decoy,4,today's learning,0xd3d0,30000,1672,3777,34
+clock_chip_auto_increment_decoy,4,today's learning,0x78e4,30000,10338,2015,35
+clock_chip_auto_increment_decoy,4,today's learning,0x4c43,30000,1182,4822,35
+clock_chip_auto_increment_decoy,4,today's learning,0x235d,30000,354,112,34
+clock_chip_auto_increment_decoy,4,today's learning,0xeed2,30000,3679,2837,35
+clock_chip_auto_increment_decoy,4,today's learning,0x9713,30000,641,1118,35
+clock_chip_auto_increment_decoy,4,today's learning,0xc3ad,30000,22942,792,35
+clock_chip_auto_increment_decoy,4,today's learning,0xa959,30000,10852,3401,35
+clock_chip_auto_increment_decoy,4,today's learning,0x4b80,30000,1589,4992,35
+clock_chip_auto_increment_decoy,4,today's learning,0x9851,30000,8029,3849,35
+clock_chip_auto_increment_decoy,4,today's learning,0x88be,30000,9635,3261,35
+clock_chip_auto_increment_decoy,4,feedback off,0xaa19,30000,22725,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x497d,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x2e62,30000,25114,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x332a,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x95d2,30000,24891,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xc8df,30000,17454,4,34
+clock_chip_auto_increment_decoy,4,feedback off,0xce5b,30000,11486,2,33
+clock_chip_auto_increment_decoy,4,feedback off,0xe8e5,30000,14019,2,33
+clock_chip_auto_increment_decoy,4,feedback off,0x5f35,30000,9898,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xea59,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x6efa,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0xb0b5,30000,10261,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xcd6b,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x952f,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x588a,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x785f,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x81ea,30000,3657,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x50b6,30000,19264,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xc05f,30000,28101,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x7be1,30000,1578,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xf577,30000,10740,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x1a68,30000,14266,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xbdcf,30000,11030,3,35
+clock_chip_auto_increment_decoy,4,feedback off,0xbb13,30000,26503,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0xb2d6,30000,1689,2,33
+clock_chip_auto_increment_decoy,4,feedback off,0xcc03,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0xad4e,30000,2013,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x9a0c,30000,21204,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x0cdb,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0xd3d0,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x78e4,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x4c43,30000,24584,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x235d,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0xeed2,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x9713,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0xc3ad,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0xa959,30000,29157,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x4b80,30000,19355,1,33
+clock_chip_auto_increment_decoy,4,feedback off,0x9851,30000,,0,32
+clock_chip_auto_increment_decoy,4,feedback off,0x88be,30000,25966,1,33
+clock_chip_auto_increment_decoy,4,blind random,0xaa19,30000,281,49,35
+clock_chip_auto_increment_decoy,4,blind random,0x497d,30000,112,38,35
+clock_chip_auto_increment_decoy,4,blind random,0x2e62,30000,158,43,35
+clock_chip_auto_increment_decoy,4,blind random,0x332a,30000,47,42,35
+clock_chip_auto_increment_decoy,4,blind random,0x95d2,30000,390,32,35
+clock_chip_auto_increment_decoy,4,blind random,0xc8df,30000,652,46,35
+clock_chip_auto_increment_decoy,4,blind random,0xce5b,30000,1831,41,35
+clock_chip_auto_increment_decoy,4,blind random,0xe8e5,30000,504,44,35
+clock_chip_auto_increment_decoy,4,blind random,0x5f35,30000,1184,49,35
+clock_chip_auto_increment_decoy,4,blind random,0xea59,30000,282,40,35
+clock_chip_auto_increment_decoy,4,blind random,0x6efa,30000,760,42,35
+clock_chip_auto_increment_decoy,4,blind random,0xb0b5,30000,181,37,35
+clock_chip_auto_increment_decoy,4,blind random,0xcd6b,30000,306,40,35
+clock_chip_auto_increment_decoy,4,blind random,0x952f,30000,2964,47,35
+clock_chip_auto_increment_decoy,4,blind random,0x588a,30000,1602,42,35
+clock_chip_auto_increment_decoy,4,blind random,0x785f,30000,579,48,35
+clock_chip_auto_increment_decoy,4,blind random,0x81ea,30000,798,35,35
+clock_chip_auto_increment_decoy,4,blind random,0x50b6,30000,448,52,35
+clock_chip_auto_increment_decoy,4,blind random,0xc05f,30000,643,42,35
+clock_chip_auto_increment_decoy,4,blind random,0x7be1,30000,392,44,35
+clock_chip_auto_increment_decoy,4,blind random,0xf577,30000,1149,40,35
+clock_chip_auto_increment_decoy,4,blind random,0x1a68,30000,1789,33,35
+clock_chip_auto_increment_decoy,4,blind random,0xbdcf,30000,447,37,35
+clock_chip_auto_increment_decoy,4,blind random,0xbb13,30000,45,35,35
+clock_chip_auto_increment_decoy,4,blind random,0xb2d6,30000,263,54,35
+clock_chip_auto_increment_decoy,4,blind random,0xcc03,30000,282,35,35
+clock_chip_auto_increment_decoy,4,blind random,0xad4e,30000,389,42,35
+clock_chip_auto_increment_decoy,4,blind random,0x9a0c,30000,524,41,35
+clock_chip_auto_increment_decoy,4,blind random,0x0cdb,30000,440,50,35
+clock_chip_auto_increment_decoy,4,blind random,0xd3d0,30000,1022,44,35
+clock_chip_auto_increment_decoy,4,blind random,0x78e4,30000,399,48,35
+clock_chip_auto_increment_decoy,4,blind random,0x4c43,30000,168,43,35
+clock_chip_auto_increment_decoy,4,blind random,0x235d,30000,525,36,35
+clock_chip_auto_increment_decoy,4,blind random,0xeed2,30000,621,56,35
+clock_chip_auto_increment_decoy,4,blind random,0x9713,30000,115,41,35
+clock_chip_auto_increment_decoy,4,blind random,0xc3ad,30000,1182,45,35
+clock_chip_auto_increment_decoy,4,blind random,0xa959,30000,115,41,35
+clock_chip_auto_increment_decoy,4,blind random,0x4b80,30000,785,36,35
+clock_chip_auto_increment_decoy,4,blind random,0x9851,30000,645,36,35
+clock_chip_auto_increment_decoy,4,blind random,0x88be,30000,191,35,35
+stepper_driver_stall_ladder,5,mixed,0xaa19,30000,3737,1,47
+stepper_driver_stall_ladder,5,mixed,0x497d,30000,,0,45
+stepper_driver_stall_ladder,5,mixed,0x2e62,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x332a,30000,,0,45
+stepper_driver_stall_ladder,5,mixed,0x95d2,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xc8df,30000,,0,45
+stepper_driver_stall_ladder,5,mixed,0xce5b,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xe8e5,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x5f35,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xea59,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x6efa,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xb0b5,30000,17084,1,47
+stepper_driver_stall_ladder,5,mixed,0xcd6b,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x952f,30000,6736,1,47
+stepper_driver_stall_ladder,5,mixed,0x588a,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x785f,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x81ea,30000,7020,1,47
+stepper_driver_stall_ladder,5,mixed,0x50b6,30000,13059,1,47
+stepper_driver_stall_ladder,5,mixed,0xc05f,30000,12230,1,47
+stepper_driver_stall_ladder,5,mixed,0x7be1,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xf577,30000,3873,2,46
+stepper_driver_stall_ladder,5,mixed,0x1a68,30000,6112,1,47
+stepper_driver_stall_ladder,5,mixed,0xbdcf,30000,21747,1,47
+stepper_driver_stall_ladder,5,mixed,0xbb13,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xb2d6,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xcc03,30000,41,23,48
+stepper_driver_stall_ladder,5,mixed,0xad4e,30000,,0,45
+stepper_driver_stall_ladder,5,mixed,0x9a0c,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x0cdb,30000,10241,1,47
+stepper_driver_stall_ladder,5,mixed,0xd3d0,30000,4463,1,47
+stepper_driver_stall_ladder,5,mixed,0x78e4,30000,,0,44
+stepper_driver_stall_ladder,5,mixed,0x4c43,30000,1033,7,48
+stepper_driver_stall_ladder,5,mixed,0x235d,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0xeed2,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x9713,30000,6463,1,47
+stepper_driver_stall_ladder,5,mixed,0xc3ad,30000,,0,45
+stepper_driver_stall_ladder,5,mixed,0xa959,30000,,0,46
+stepper_driver_stall_ladder,5,mixed,0x4b80,30000,1415,19,48
+stepper_driver_stall_ladder,5,mixed,0x9851,30000,17172,2,48
+stepper_driver_stall_ladder,5,mixed,0x88be,30000,,0,44
+stepper_driver_stall_ladder,5,today's learning,0xaa19,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x497d,30000,1182,1584,50
+stepper_driver_stall_ladder,5,today's learning,0x2e62,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x332a,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x95d2,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xc8df,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xce5b,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xe8e5,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x5f35,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xea59,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x6efa,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xb0b5,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xcd6b,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x952f,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x588a,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x785f,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x81ea,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x50b6,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xc05f,30000,,0,45
+stepper_driver_stall_ladder,5,today's learning,0x7be1,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xf577,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x1a68,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xbdcf,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xbb13,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xb2d6,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xcc03,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xad4e,30000,,0,45
+stepper_driver_stall_ladder,5,today's learning,0x9a0c,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x0cdb,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xd3d0,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x78e4,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x4c43,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x235d,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xeed2,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x9713,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0xc3ad,30000,20222,1,47
+stepper_driver_stall_ladder,5,today's learning,0xa959,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x4b80,30000,13085,2,47
+stepper_driver_stall_ladder,5,today's learning,0x9851,30000,,0,46
+stepper_driver_stall_ladder,5,today's learning,0x88be,30000,,0,46
+stepper_driver_stall_ladder,5,feedback off,0xaa19,30000,,0,21
+stepper_driver_stall_ladder,5,feedback off,0x497d,30000,,0,25
+stepper_driver_stall_ladder,5,feedback off,0x2e62,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0x332a,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0x95d2,30000,,0,25
+stepper_driver_stall_ladder,5,feedback off,0xc8df,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0xce5b,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0xe8e5,30000,,0,25
+stepper_driver_stall_ladder,5,feedback off,0x5f35,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0xea59,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x6efa,30000,,0,21
+stepper_driver_stall_ladder,5,feedback off,0xb0b5,30000,,0,25
+stepper_driver_stall_ladder,5,feedback off,0xcd6b,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x952f,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x588a,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0x785f,30000,,0,27
+stepper_driver_stall_ladder,5,feedback off,0x81ea,30000,,0,22
+stepper_driver_stall_ladder,5,feedback off,0x50b6,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0xc05f,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x7be1,30000,,0,22
+stepper_driver_stall_ladder,5,feedback off,0xf577,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0x1a68,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0xbdcf,30000,,0,25
+stepper_driver_stall_ladder,5,feedback off,0xbb13,30000,,0,25
+stepper_driver_stall_ladder,5,feedback off,0xb2d6,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0xcc03,30000,,0,22
+stepper_driver_stall_ladder,5,feedback off,0xad4e,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x9a0c,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0x0cdb,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0xd3d0,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x78e4,30000,15996,1,26
+stepper_driver_stall_ladder,5,feedback off,0x4c43,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0x235d,30000,,0,23
+stepper_driver_stall_ladder,5,feedback off,0xeed2,30000,,0,21
+stepper_driver_stall_ladder,5,feedback off,0x9713,30000,,0,20
+stepper_driver_stall_ladder,5,feedback off,0xc3ad,30000,,0,22
+stepper_driver_stall_ladder,5,feedback off,0xa959,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x4b80,30000,,0,26
+stepper_driver_stall_ladder,5,feedback off,0x9851,30000,,0,24
+stepper_driver_stall_ladder,5,feedback off,0x88be,30000,,0,24
+stepper_driver_stall_ladder,5,blind random,0xaa19,30000,19954,2,47
+stepper_driver_stall_ladder,5,blind random,0x497d,30000,2819,3,48
+stepper_driver_stall_ladder,5,blind random,0x2e62,30000,1285,5,48
+stepper_driver_stall_ladder,5,blind random,0x332a,30000,9340,3,48
+stepper_driver_stall_ladder,5,blind random,0x95d2,30000,913,5,48
+stepper_driver_stall_ladder,5,blind random,0xc8df,30000,10667,2,48
+stepper_driver_stall_ladder,5,blind random,0xce5b,30000,538,3,46
+stepper_driver_stall_ladder,5,blind random,0xe8e5,30000,,0,44
+stepper_driver_stall_ladder,5,blind random,0x5f35,30000,13037,3,47
+stepper_driver_stall_ladder,5,blind random,0xea59,30000,5528,5,47
+stepper_driver_stall_ladder,5,blind random,0x6efa,30000,20077,1,47
+stepper_driver_stall_ladder,5,blind random,0xb0b5,30000,3062,3,47
+stepper_driver_stall_ladder,5,blind random,0xcd6b,30000,3176,5,49
+stepper_driver_stall_ladder,5,blind random,0x952f,30000,6943,6,48
+stepper_driver_stall_ladder,5,blind random,0x588a,30000,541,3,48
+stepper_driver_stall_ladder,5,blind random,0x785f,30000,11110,3,46
+stepper_driver_stall_ladder,5,blind random,0x81ea,30000,,0,44
+stepper_driver_stall_ladder,5,blind random,0x50b6,30000,3676,6,50
+stepper_driver_stall_ladder,5,blind random,0xc05f,30000,22626,2,46
+stepper_driver_stall_ladder,5,blind random,0x7be1,30000,3519,2,47
+stepper_driver_stall_ladder,5,blind random,0xf577,30000,15491,2,48
+stepper_driver_stall_ladder,5,blind random,0x1a68,30000,3227,4,48
+stepper_driver_stall_ladder,5,blind random,0xbdcf,30000,2858,4,47
+stepper_driver_stall_ladder,5,blind random,0xbb13,30000,15005,2,47
+stepper_driver_stall_ladder,5,blind random,0xb2d6,30000,943,4,49
+stepper_driver_stall_ladder,5,blind random,0xcc03,30000,6616,3,48
+stepper_driver_stall_ladder,5,blind random,0xad4e,30000,960,6,47
+stepper_driver_stall_ladder,5,blind random,0x9a0c,30000,10127,4,50
+stepper_driver_stall_ladder,5,blind random,0x0cdb,30000,,0,46
+stepper_driver_stall_ladder,5,blind random,0xd3d0,30000,122,3,47
+stepper_driver_stall_ladder,5,blind random,0x78e4,30000,197,2,45
+stepper_driver_stall_ladder,5,blind random,0x4c43,30000,7233,5,47
+stepper_driver_stall_ladder,5,blind random,0x235d,30000,885,4,48
+stepper_driver_stall_ladder,5,blind random,0xeed2,30000,4605,5,48
+stepper_driver_stall_ladder,5,blind random,0x9713,30000,4655,2,47
+stepper_driver_stall_ladder,5,blind random,0xc3ad,30000,7456,2,48
+stepper_driver_stall_ladder,5,blind random,0xa959,30000,2049,2,48
+stepper_driver_stall_ladder,5,blind random,0x4b80,30000,267,4,48
+stepper_driver_stall_ladder,5,blind random,0x9851,30000,15180,6,50
+stepper_driver_stall_ladder,5,blind random,0x88be,30000,7341,3,49
+radio_false_progress_calibration,5,mixed,0xaa19,30000,,0,26
+radio_false_progress_calibration,5,mixed,0x497d,30000,,0,25
+radio_false_progress_calibration,5,mixed,0x2e62,30000,2280,191,34
+radio_false_progress_calibration,5,mixed,0x332a,30000,440,183,35
+radio_false_progress_calibration,5,mixed,0x95d2,30000,,0,26
+radio_false_progress_calibration,5,mixed,0xc8df,30000,6504,2406,35
+radio_false_progress_calibration,5,mixed,0xce5b,30000,,0,26
+radio_false_progress_calibration,5,mixed,0xe8e5,30000,4129,2270,24
+radio_false_progress_calibration,5,mixed,0x5f35,30000,,0,28
+radio_false_progress_calibration,5,mixed,0xea59,30000,,0,26
+radio_false_progress_calibration,5,mixed,0x6efa,30000,14231,529,34
+radio_false_progress_calibration,5,mixed,0xb0b5,30000,7511,140,32
+radio_false_progress_calibration,5,mixed,0xcd6b,30000,19620,266,34
+radio_false_progress_calibration,5,mixed,0x952f,30000,20278,572,35
+radio_false_progress_calibration,5,mixed,0x588a,30000,,0,26
+radio_false_progress_calibration,5,mixed,0x785f,30000,,0,26
+radio_false_progress_calibration,5,mixed,0x81ea,30000,,0,26
+radio_false_progress_calibration,5,mixed,0x50b6,30000,,0,26
+radio_false_progress_calibration,5,mixed,0xc05f,30000,3036,66,33
+radio_false_progress_calibration,5,mixed,0x7be1,30000,,0,26
+radio_false_progress_calibration,5,mixed,0xf577,30000,,0,25
+radio_false_progress_calibration,5,mixed,0x1a68,30000,1025,233,35
+radio_false_progress_calibration,5,mixed,0xbdcf,30000,20283,245,35
+radio_false_progress_calibration,5,mixed,0xbb13,30000,,0,26
+radio_false_progress_calibration,5,mixed,0xb2d6,30000,,0,29
+radio_false_progress_calibration,5,mixed,0xcc03,30000,19006,873,35
+radio_false_progress_calibration,5,mixed,0xad4e,30000,7587,588,33
+radio_false_progress_calibration,5,mixed,0x9a0c,30000,,0,28
+radio_false_progress_calibration,5,mixed,0x0cdb,30000,20565,219,34
+radio_false_progress_calibration,5,mixed,0xd3d0,30000,15711,887,35
+radio_false_progress_calibration,5,mixed,0x78e4,30000,2969,328,35
+radio_false_progress_calibration,5,mixed,0x4c43,30000,,0,27
+radio_false_progress_calibration,5,mixed,0x235d,30000,,0,26
+radio_false_progress_calibration,5,mixed,0xeed2,30000,,0,26
+radio_false_progress_calibration,5,mixed,0x9713,30000,15821,2664,34
+radio_false_progress_calibration,5,mixed,0xc3ad,30000,,0,32
+radio_false_progress_calibration,5,mixed,0xa959,30000,17385,1569,35
+radio_false_progress_calibration,5,mixed,0x4b80,30000,,0,32
+radio_false_progress_calibration,5,mixed,0x9851,30000,16665,1003,35
+radio_false_progress_calibration,5,mixed,0x88be,30000,14428,688,35
+radio_false_progress_calibration,5,today's learning,0xaa19,30000,26758,200,35
+radio_false_progress_calibration,5,today's learning,0x497d,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x2e62,30000,3530,133,35
+radio_false_progress_calibration,5,today's learning,0x332a,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x95d2,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xc8df,30000,18580,715,35
+radio_false_progress_calibration,5,today's learning,0xce5b,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xe8e5,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x5f35,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xea59,30000,,0,32
+radio_false_progress_calibration,5,today's learning,0x6efa,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xb0b5,30000,24497,316,35
+radio_false_progress_calibration,5,today's learning,0xcd6b,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x952f,30000,2844,391,34
+radio_false_progress_calibration,5,today's learning,0x588a,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x785f,30000,,0,29
+radio_false_progress_calibration,5,today's learning,0x81ea,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x50b6,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xc05f,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x7be1,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xf577,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x1a68,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xbdcf,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xbb13,30000,14720,828,35
+radio_false_progress_calibration,5,today's learning,0xb2d6,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xcc03,30000,25872,239,35
+radio_false_progress_calibration,5,today's learning,0xad4e,30000,6607,770,25
+radio_false_progress_calibration,5,today's learning,0x9a0c,30000,29100,32,34
+radio_false_progress_calibration,5,today's learning,0x0cdb,30000,24183,325,35
+radio_false_progress_calibration,5,today's learning,0xd3d0,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x78e4,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x4c43,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x235d,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xeed2,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x9713,30000,18537,697,34
+radio_false_progress_calibration,5,today's learning,0xc3ad,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0xa959,30000,,0,29
+radio_false_progress_calibration,5,today's learning,0x4b80,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x9851,30000,,0,26
+radio_false_progress_calibration,5,today's learning,0x88be,30000,,0,32
+radio_false_progress_calibration,5,feedback off,0xaa19,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x497d,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x2e62,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x332a,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x95d2,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xc8df,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xce5b,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xe8e5,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x5f35,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xea59,30000,,0,7
+radio_false_progress_calibration,5,feedback off,0x6efa,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xb0b5,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xcd6b,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x952f,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x588a,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x785f,30000,,0,7
+radio_false_progress_calibration,5,feedback off,0x81ea,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x50b6,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xc05f,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x7be1,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xf577,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x1a68,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xbdcf,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xbb13,30000,,0,7
+radio_false_progress_calibration,5,feedback off,0xb2d6,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xcc03,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xad4e,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x9a0c,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x0cdb,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xd3d0,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x78e4,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x4c43,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x235d,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xeed2,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x9713,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xc3ad,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0xa959,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x4b80,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x9851,30000,,0,6
+radio_false_progress_calibration,5,feedback off,0x88be,30000,,0,6
+radio_false_progress_calibration,5,blind random,0xaa19,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x497d,30000,,0,11
+radio_false_progress_calibration,5,blind random,0x2e62,30000,,0,10
+radio_false_progress_calibration,5,blind random,0x332a,30000,,0,11
+radio_false_progress_calibration,5,blind random,0x95d2,30000,,0,10
+radio_false_progress_calibration,5,blind random,0xc8df,30000,,0,10
+radio_false_progress_calibration,5,blind random,0xce5b,30000,,0,13
+radio_false_progress_calibration,5,blind random,0xe8e5,30000,,0,11
+radio_false_progress_calibration,5,blind random,0x5f35,30000,,0,12
+radio_false_progress_calibration,5,blind random,0xea59,30000,,0,13
+radio_false_progress_calibration,5,blind random,0x6efa,30000,,0,11
+radio_false_progress_calibration,5,blind random,0xb0b5,30000,,0,12
+radio_false_progress_calibration,5,blind random,0xcd6b,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x952f,30000,,0,14
+radio_false_progress_calibration,5,blind random,0x588a,30000,,0,15
+radio_false_progress_calibration,5,blind random,0x785f,30000,,0,10
+radio_false_progress_calibration,5,blind random,0x81ea,30000,,0,9
+radio_false_progress_calibration,5,blind random,0x50b6,30000,,0,12
+radio_false_progress_calibration,5,blind random,0xc05f,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x7be1,30000,,0,11
+radio_false_progress_calibration,5,blind random,0xf577,30000,,0,15
+radio_false_progress_calibration,5,blind random,0x1a68,30000,,0,14
+radio_false_progress_calibration,5,blind random,0xbdcf,30000,,0,12
+radio_false_progress_calibration,5,blind random,0xbb13,30000,,0,9
+radio_false_progress_calibration,5,blind random,0xb2d6,30000,,0,12
+radio_false_progress_calibration,5,blind random,0xcc03,30000,,0,14
+radio_false_progress_calibration,5,blind random,0xad4e,30000,,0,11
+radio_false_progress_calibration,5,blind random,0x9a0c,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x0cdb,30000,,0,12
+radio_false_progress_calibration,5,blind random,0xd3d0,30000,,0,11
+radio_false_progress_calibration,5,blind random,0x78e4,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x4c43,30000,,0,13
+radio_false_progress_calibration,5,blind random,0x235d,30000,,0,14
+radio_false_progress_calibration,5,blind random,0xeed2,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x9713,30000,,0,8
+radio_false_progress_calibration,5,blind random,0xc3ad,30000,,0,9
+radio_false_progress_calibration,5,blind random,0xa959,30000,,0,12
+radio_false_progress_calibration,5,blind random,0x4b80,30000,,0,10
+radio_false_progress_calibration,5,blind random,0x9851,30000,,0,14
+radio_false_progress_calibration,5,blind random,0x88be,30000,,0,17
