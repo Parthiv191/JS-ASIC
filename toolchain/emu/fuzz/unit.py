@@ -145,7 +145,6 @@ class FuzzUnit:
         self._header = False
         self.trace: list[str] = []           # the last fz.next's ops, for tests and debugging
 
-    # ---- host setup ---------------------------------------------------------------------
     def load(self, slot: int, data: bytes, energy: int = ENERGY_MAX, pinned: bool = False) -> None:
         if not 0 <= slot < SLOTS or not 1 <= len(data) <= SLOT_BYTES or not 0 <= energy <= ENERGY_MAX:
             raise ValueError("bad slot, length or energy")
@@ -164,7 +163,6 @@ class FuzzUnit:
         return [(i, bytes(self.data[i][:self.length[i]]), self.energy[i], self.pinned[i])
                 for i in range(SLOTS) if self.length[i]]
 
-    # ---- randomness ---------------------------------------------------------------------
     def draw(self) -> int:
         """One draw: 16 LFSR steps (in RTL one fixed XOR network, one cycle); the low 16 bits."""
         self.lfsr = lfsr_draw(self.lfsr)
@@ -178,7 +176,6 @@ class FuzzUnit:
         span = ((1 << hi) - 1) & ~((1 << lo) - 1)
         return self.cfg.mask & span == span
 
-    # ---- fz.next ------------------------------------------------------------------------
     def next(self) -> int:
         """Pick a slot, mutate it into staging, rewind, reset the fingerprint, arm. Returns the length."""
         cfg = self.cfg
@@ -281,7 +278,6 @@ class FuzzUnit:
             self.msg_len = n
         self.trace.append(f"splice {donor} {cut}")
 
-    # ---- the iteration ------------------------------------------------------------------
     def staged(self) -> bytes:
         return bytes(self.staging[:self.msg_len])
 

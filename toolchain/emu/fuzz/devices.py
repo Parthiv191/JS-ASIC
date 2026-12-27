@@ -28,7 +28,7 @@ from ..model.system import EngineSpec, System, Trace
 from ..protocols import slack
 from .unit import bucket
 
-H = 8                # SCK half period, cycles (T3-latency needs >= 7 at 2%)
+H = 8                # SCK half period, cycles
 RDY_MAX = 4          # the controller's RDY timeout, as a multiple of nom
 LEAK_RDY_MAX = 1024  # the RDY timeout of a device with delays
 ARM_MARK = 1         # the MARK that stands for fz.next: tokens count from here
@@ -80,7 +80,6 @@ class TableDevice:
     def reached(self, msg: bytes) -> bool:
         return self.planted in self.path(msg)
 
-    # ---- the description -------------------------------------------------------------
     def build(self, ppm: int = 20000) -> Description:
         d = Description(self.name, parties=("ctrl", "dev"), tolerance_ppm=ppm)
         sck = d.line("sck", owner="ctrl", idle=0)
@@ -247,7 +246,6 @@ class Target:
         return obs
 
 
-# ---- the devices -------------------------------------------------------------------------
 def _seq(key: tuple[int, ...], done_reply: int, visible: bool) -> tuple[dict, dict]:
     """Rules for 'match key in order' with restart on key[0]; stays unlocked at the end."""
     n = len(key)

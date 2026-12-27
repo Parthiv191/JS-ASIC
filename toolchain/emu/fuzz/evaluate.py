@@ -46,7 +46,6 @@ USED = {*SEEDS, 0xB7EC, 0x1234, 0x1246, 0x2468, 0x3C5A, 0x0DD5, 0x070C, 0x051D, 
         *random.Random(0xC0FFEE139).sample(range(1, 65536), 220)}
 
 
-# ---- fixtures and seeds ------------------------------------------------------------------
 def load_fixtures(path: Path) -> list[TableDevice]:
     if path.suffix == ".json":
         def num(v):
@@ -118,7 +117,6 @@ def prepare(dev: TableDevice) -> Target:
     return target
 
 
-# ---- the arms ----------------------------------------------------------------------------
 class RandomUnit(FuzzUnit):
     """The blind random arm: iteration i sends the i-th `length` bytes of `stream`. No corpus, no
     mutator, no LFSR. The fingerprint and bitmap stay, so coverage means the same in every arm."""
@@ -153,7 +151,6 @@ def campaigns(target: Target, seeds: list[int], iters: int) -> dict[str, list[Re
             RAND: [run(dev, iters, s, False, target, unit=random_unit(dev, s, iters)) for s in seeds]}
 
 
-# ---- statistics --------------------------------------------------------------------------
 def signflip(a: list[int | None], b: list[int | None]) -> tuple[float, int]:
     """The exact paired Prentice-Wilcoxon test on iterations to the first find (None: censored at
     the budget). Every run is censored at the same budget, so a censored time ranks above every
@@ -206,7 +203,7 @@ def binomial_p(k: int, n: int, p: float) -> float:
     return min(1.0, 2 * tail)
 
 
-# ---- the decision rule (§8.4) ------------------------------------------------------------
+# bus-fuzzer.md §8.4
 @dataclass(frozen=True)
 class Comparison:
     """Learning against one baseline on one device."""
@@ -247,7 +244,6 @@ def claim_holds(verdicts: list[str], fixtures: int) -> bool:
     return won > fixtures / 2 and won > lost and binomial_p(won, won + lost, 0.5) <= ALPHA
 
 
-# ---- the report --------------------------------------------------------------------------
 def report(results: dict[str, dict[str, list[Report]]], targets: dict[str, Target], excluded: dict[str, str]) -> str:
     comps = compare(results)
     verdicts = {n: verdict([comps[n, b].outcome for b in BASELINES]) for n in results}

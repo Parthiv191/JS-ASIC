@@ -146,7 +146,6 @@ def compile_loop(dev: TableDevice, iters: int, ppm: int = 20000, external: bool 
                             check_timing=external or not (dev.delay or dev.halt))
 
 
-# ---- the model: the whole loop, and the oracle ------------------------------------------
 MAX_TICKS_PER_ITER = 20_000
 
 

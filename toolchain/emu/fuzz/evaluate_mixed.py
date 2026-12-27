@@ -56,7 +56,6 @@ def campaign(target: Target, arm: str, seed: int) -> Report:
     return run(dev, BUDGET, seed, arm == TODAY, target, unit=unit)
 
 
-# ---- statistics --------------------------------------------------------------------------
 def speed(a: list[int | None], b: list[int | None]) -> float:
     """b's mean iterations over a's, each run counted up to its find or the budget; above 1, a is faster."""
     return math.prod(statistics.mean(BUDGET if t is None else t for t in v) ** s for v, s in ((a, -1), (b, 1)))
@@ -74,7 +73,7 @@ def pooled(speeds: list[float]) -> tuple[float, float]:
     return math.exp(statistics.mean(map(math.log, speeds))), at_least / 2 ** len(d)
 
 
-# ---- the rules (§9.4) --------------------------------------------------------------------
+# bus-fuzzer.md §9.4
 @dataclass(frozen=True)
 class Comparison:
     """The mixed fuzzer against one baseline on one device."""
@@ -140,7 +139,6 @@ def claim(outcomes: list[str], fixtures: int) -> bool:
     return outcomes.count(WIN) > fixtures / 2 and ahead(outcomes)
 
 
-# ---- the report --------------------------------------------------------------------------
 def report(results: dict[str, dict[str, list[Report]]], devices: dict[str, TableDevice], excluded: dict[str, str]) -> str:
     for arms in results.values():
         assert len({tuple(r.seed for r in rs) for rs in arms.values()}) == 1, "the arms' runs are not paired"
