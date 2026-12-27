@@ -27,7 +27,7 @@ built: the model and the RTL halt on it as ILLEGAL (§3) until it is. The model 
 | `U` | 2 | cycles per untimed instruction (§4.0). There is no clock divider in v1. |
 | Registers | 8 × 16 bit | `r0..r7`. They keep their values across RUN; reset and SOFT_RESET clear them. The host can write them while the engine is stopped or halted (architecture §4). |
 | Lines | 8, shared table | logical `L0..L7`, mapped to pins by `LINE.pin` (`architecture.md` §4) |
-| Profiles | 8 built (field allows 16), one table shared by both engines; **profile 7 is per-engine**: initialised from the shared PROF7 at RUN, then written only by `PROF` | `(min, nom, max)`, 16-bit cycles (max 1.3 ms at 50 MHz); entry 0 = `IDLE` = `(0, 0, INF)` |
+| Profiles | 8 built (field allows 16), one table shared by both engines (`PROF`, which would make profile 7 per-engine, is not built: §4.8) | `(min, nom, max)`, 16-bit cycles (max 1.3 ms at 50 MHz); entry 0 = `IDLE` = `(0, 0, INF)` |
 | Lanes | 4 built (field allows 16), shared table | §2 |
 | Program | 512 words, one image shared by both engines | branch targets are 12-bit (JPIN 11-bit) |
 | FIFOs | TX 4, RX 8 (16-bit words) | the model must use these depths |
@@ -113,7 +113,7 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
 | `HALT` | 12 | U | – |
 | `CRC` | 13 | U | sub = RESET 0 / FEED 1 / GET 2 · ra (FEED) / rd (GET) · FEED operand `[3:0]` n−1 |
 | `FZ` | 14 | U | sub = NEXT 0 / TOK 1 / END 2 · rd / ra (`bus-fuzzer.md`) |
-| `PROF` | 15 | U | sub = 7 (the engine's own profile; other values reserved) · ra (§4.8; the first Plus item to cut) |
+| `PROF` | 15 | U | sub = 7 (the engine's own profile; other values reserved) · ra (§4.8; not built, so ILLEGAL in v1) |
 
 - Reserved (executing one is ILLEGAL, §4.1), with no v1 hardware: `CHOICE 16`, `ARB 17`, `WAIT_ANY 18`, `CODEC 19` (the CODEC
   lives in the lane config). Codes 20–31 are free.
@@ -478,7 +478,8 @@ program sees.
   - After a repeated START, its flag is still set, so it completes at once.
   - For SPI, CS rising mid-frame ends the frame through the same path.
 
-### 4.8 `PROF p, ra` (MEASURE level 2; Plus tier)
+### 4.8 `PROF p, ra` (MEASURE level 2; Plus, not built)
+Cut 12-26 (#234): the model and the RTL halt on it as ILLEGAL. The rule below stays for a later chip.
 - `v = max(ra, 1)` and `s = prof_shift`. Then:
   - `nom := v`
   - `min := v − (v >> s)`

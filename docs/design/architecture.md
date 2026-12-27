@@ -10,14 +10,14 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 ```
  ui_in[2:0] host SPI ─►┌───────────┐  cfg bus  ┌────────────────────────────────────────────────┐
  uo_out[0]  MISO    ◄──│ host port │──────────►│ global regs · shared image tables · debug ·     │
- flash pins ──────────►│ boot ctrl │           │ boot ctrl · capture writer · REPORT UART       │
+                       │           │           │ capture writer                                 │
                        └───────────┘           └───┬──────────────┬──────────────────┬──────────┘
                 ┌──────────────┐  ph=0        ┌────▼─────┐   ┌────▼─────┐      ┌──────▼─────┐
                 │ SRAM col. 1  │─────────────►│ engine 0 │   │ engine 1 │      │ fuzz unit  │
                 │ program 512w │──── ph=1 ────┼──────────┼──►│          │      │ (engine 0) │
                 └──────────────┘  ph=1        └──┬───▲───┘   └──┬───▲───┘      └──────┬─────┘
                 ┌──────────────┐                 │   │          │   │                 │
-                │ SRAM col. 2  │◄── one client: fuzz unit | capture writer + REPORT | host
+                │ SRAM col. 2  │◄── one client: fuzz unit | capture writer | host
                 └──────────────┘    pins: per-pin drive flops → wired-AND merge → uio[7:0]
 ```
 
@@ -25,7 +25,7 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 - **One shared copy of the image tables** (both engines run the same image): 8 profiles, 4
   lanes, 8 lines, CRC config, bus config, `abort_pc`.
 - **Per engine:**
-  - role, profile 7 (PROF-writable);
+  - role;
   - r0–r7, `now`, `tb`, anchors (24-bit age counters), `evt`;
   - the prefetch register and a step register;
   - TX FIFO 4 × 16, RX FIFO 8 × 16.
@@ -36,10 +36,10 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 |---|---|
 | One clock, no dividers, no gated clocks | one clock tree; simple STA |
 | Reset: async assert, sync release (2 flops); every flop is reset through its own pin. IR and prefetch reset to NOP and load only while running. | no X in gate-level sim |
-| Every external input has 2 synchronizer flops: host SPI, flash MISO, the straps, `uio_in` | metastability; gives `SYNC_LAT` |
+| Every external input has 2 synchronizer flops: host SPI, the straps, `uio_in` | metastability; gives `SYNC_LAT` |
 | **Every output comes straight from a flop.** Each engine has one drive flop per pin (the line→pin map is applied before the flops). `uio_oe` = OR of the per-pin flops, `uio_out` = NOR of the "pull low" flops, ERR is registered. The TESTMODE mux is the only other gate. | glitch-free pins; no false edges on real devices |
 | Each engine's synchronizer input is `low ? 0 : high ? 1 : (LOOPBACK ? 1 : uio_in)` | on-chip peers see each other with the model's `EDGE_LAT` |
-| Until RUN (and during boot), every `uio` is an input. The one exception is GPIO override (§4), which drives the pins in any state. `uo_out` reset levels: MISO 0, IRQ 0, ERR 0, flash SCK 0, flash CS_N 1, flash MOSI 0, REPORT 1, ACT 0. | never fight a device; UART and flash idle correctly |
+| Until RUN, every `uio` is an input. The one exception is GPIO override (§4), which drives the pins in any state. `uo_out` reset levels: MISO 0, IRQ 0, ERR 0, flash SCK 0, flash CS_N 1, flash MOSI 0, REPORT 1, ACT 0; the flash pins and REPORT stay there in v1 (§6). | never fight a device; UART and flash idle correctly |
 | **LOOPBACK** (PIN_CTRL): `uio_oe` is forced to 0, and undriven lines read 1 inside the chip | self-test with no board and no pull-ups |
 | **TESTMODE** strap (ui_in[7] high at reset). With ui_in[6] = 1, `uio` outputs the registered `ui_in` (all outputs). With ui_in[6] = 0, `uo_out` shows the registered `uio_in`. | tests clock, reset and every pad with no SPI and no SRAM |
 | Keep the logic in front of `uo_out` shallow (TT adds ~4 ns of external delay) | the SRAM trial build's worst setup path went to an output pin |
@@ -49,17 +49,14 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
 | Column | Macro | x, y (µm, 8x4) | Clients |
 |---|---|---|---|
 | 1 | `RM_IHPSG13_1P_512x32_c2_bm_bist` | 810.56, 483.84 | engine 0 when `ph = 0`, engine 1 when `ph = 1` (`isa.md` §4.0); the host only while both are stopped or halted |
-| 2 | same | 1260.16, 483.84 | **one at a time** (`MEM2_MODE`): 0 = the fuzz unit · 1 = the capture writer + REPORT reader · host access when idle |
+| 2 | same | 1260.16, 483.84 | **one at a time** (`MEM2_MODE`): 0 = the fuzz unit · 1 = the capture writer · host access when idle |
 
 - Both macros sit at the right end of the die: in the middle they blocked the logic's routing
   (§9). This layout passed precheck and the GL test on 8x4 with one engine (#51, run 43191126646).
 - `A_DOUT` drives only flops (both prefetch registers and the host read register), which
   respects its ≤ 64 fF limit.
-- **Column 2 in capture mode** is a record FIFO. The writer appends; REPORT drains behind it in
-  idle cycles, and the writer has priority. Records that don't fit are **dropped** and counted
-  in `CAP_LOST`.
-  - Until REPORT (Plus) is built, nothing drains it, so it is a linear log of 512 records. Every
-    record after that is dropped and counted.
+- **Column 2 in capture mode** is a linear log of 512 records: nothing drains it (REPORT, which
+  would, is not built, §7). Every record after the 512th is **dropped** and counted in `CAP_LOST`.
   - `CAP_COUNT` counts the records written (0–512). `CAP_LOST` is 16 bits and saturates.
   - While column 2 is busy, a host write sets `host_err`, and a host read returns 0 and sets
     `host_err` too, as in fuzz mode (below).
@@ -116,7 +113,6 @@ target. Tier tags (Core/Plus/…) as in chip-spec §4.
   - writing column 2 while it's busy, or reading it then (the byte reads 0), or a read that
     loses the port to the fuzz unit or the capture writer (0 too);
   - a SLOT_META write while column 2 is busy (refused);
-  - any write during boot;
   - a TXDATA write while that engine's TX FIFO is full (the word is dropped);
   - DBG_STEP or DBG_EXEC writes to an engine that isn't halted, a DBG_EXEC of an instruction it
     doesn't run (§5), and REG_DATA writes to a running engine.
@@ -129,7 +125,7 @@ trigger, W1C = write 1 to clear):
 | Addr | Contents |
 |---|---|
 | **0x0000 global** | 00 ID (0x5E) · 01 VERSION · 02 SCRATCH (RW) · 03 STATUS (boot_done, boot_err, host_err, mem2_busy, testmode, loopback) · 04 RUN · 05 SOFT_RESET (W1) · 06 IRQ (W1C) · 07 ERR_CLR (W1) · 08 DBG_HALT · 09 DBG_STEP (W1) · 0A MEM2_MODE · 0B PIN_CTRL (gpio_override, loopback) · 0C PINS (R) · 0D PIN_OE (R) · 0E PIN_OUT (W) · 0F PIN_OE_SET (W) · 10 CAP_CTRL (enable, engine, Δt shift, report_en) · 12 CAP_COUNT · 14 CAP_LOST · 16 REPORT_DIV (default 434 = 115200) · 18 ERR_MASK · 1A sizes (program/64, profiles, lanes, engines) |
-| **0x0400 shared tables (W, while stopped)** | 00–2F PROF[0..7] (min, nom, max LE; PROF0 ignored; PROF7 is engine-private once `PROF` (Plus) is built; until then each engine reads the shared PROF7, so a resume uses what the host wrote while no engine ran) · 30–37 LINE[0..7], 1 byte each: `pin[2:0] od[3] owner[5:4] idle[6] gated[7]`; an unused slot is a released OD line, `0x68 + pin`, on a pin no line uses (the free pins in ascending order: the chip merges the slots per pin, so a slot on a line's pin would make that line OD); with no lines that is `0x68 + i`, each slot's reset value · 38–47 LANE[0..3], 4 bytes each: `{b0: data[2:0] clk[5:3] has_clk cpol · b1: cpha data2[3:1] has_d2 stretch nrzi · b2: ldelay[3:0] stuff_n[6:4] d2_comp · b3: 0}` · 4A ABORT_PC · 4C CRC width, 4D flags (bit 0 lsb_first), 4E poly, 50 init, 52 xorout · 54 BUS_KIND (0 NONE, 1 I2C, 2 SELECT, 3 SE0) · 55 BUS_AB (a[2:0], b[5:3]) · 56 BUS_CONFIRM · 57 PROF_SHIFT |
+| **0x0400 shared tables (W, while stopped)** | 00–2F PROF[0..7] (min, nom, max LE; PROF0 ignored; both engines read the shared PROF7, so a resume uses what the host wrote while no engine ran; `PROF`, which would make it engine-private, is not built) · 30–37 LINE[0..7], 1 byte each: `pin[2:0] od[3] owner[5:4] idle[6] gated[7]`; an unused slot is a released OD line, `0x68 + pin`, on a pin no line uses (the free pins in ascending order: the chip merges the slots per pin, so a slot on a line's pin would make that line OD); with no lines that is `0x68 + i`, each slot's reset value · 38–47 LANE[0..3], 4 bytes each: `{b0: data[2:0] clk[5:3] has_clk cpol · b1: cpha data2[3:1] has_d2 stretch nrzi · b2: ldelay[3:0] stuff_n[6:4] d2_comp · b3: 0}` · 4A ABORT_PC · 4C CRC width, 4D flags (bit 0 lsb_first), 4E poly, 50 init, 52 xorout · 54 BUS_KIND (0 NONE, 1 I2C, 2 SELECT, 3 SE0) · 55 BUS_AB (a[2:0], b[5:3]) · 56 BUS_CONFIRM · 57 PROF_SHIFT |
 | **0x1000–0x17FF** | program SRAM, 512 words × 4 bytes, little-endian (a word commits on its 4th byte) |
 | **0x2000 + 0x100·e** engine e | 00 ROLE (W, while stopped, as the tables: a write while the engine runs is outside the contract) · 02 STATUS (running, halted, FIFO flags) · 03 FIFO counts · 04 PC · 06 VIOL (W1C, `isa.md` §7) · 08 EVT · 0A IRQ_ID · 0C FIRST_VIOL_PC · 0E FIRST_VIOL_KIND · 10 BREAK_PC (bit 15 = enable) · 12 REG_SEL (W) · 14 REG_DATA (r[REG_SEL]; writable while stopped or halted) · 16 TB · 1A NOW (3 bytes each) · 20 DBG_EXEC (W, 4 bytes; the 4th runs it) · 30 TXDATA (pair; pushes on the high byte) · 32 RXDATA (pair) |
 | **0x3000–0x37FF** | column 2 SRAM, 512 × 4 bytes, host access when idle |
@@ -142,10 +138,10 @@ DBG_HALT):
 |---|---|
 | 0x0000–0x000F | 1-byte registers |
 | VERSION | 0x01 |
-| STATUS | bit 0 boot_done (1 when no boot runs), 1 boot_err, 2 host_err, 3 mem2_busy, 4 testmode, 5 loopback |
+| STATUS | bit 0 boot_done (always 1 in v1, §6), 1 boot_err (always 0), 2 host_err, 3 mem2_busy, 4 testmode, 5 loopback |
 | RUN | bit `e` = engine `e`. A 0 → 1 starts it (`isa.md` §4.0), also after a HALT. 1 → 0 stops it at a cycle boundary and releases its lines: what the last running cycle does all lands (its register write, `evt` and VIOL bits, pushes), and the stopped engine does nothing more (no step, push, capture record, VIOL bit or fuzz token). Its state stays readable. r0–r7 keep their values (`isa.md` §1). A RUN write takes effect on a ph = 0 cycle (`isa.md` §4.0), so the last running cycle is always odd. |
 | SOFT_RESET | also clears that engine's RUN bit, so the engine is left stopped |
-| CAP_CTRL | bit 0 enable, bit 1 engine, bits [5:2] the Δt prescale exponent; `report_en` (Plus) isn't built yet. A write with enable set restarts the log |
+| CAP_CTRL | bit 0 enable, bit 1 engine, bits [5:2] the Δt prescale exponent; REPORT's `report_en` is not built (§7). A write with enable set restarts the log |
 | IRQ | bit `e` = engine `e`, bit 2 = a fuzz unit finding; W1C. The IRQ pin is their OR |
 | ERR_CLR | clears `STATUS.host_err` |
 | ERR pin | the OR of the VIOL bits under ERR_MASK (all bits until ERR_MASK is built) |
@@ -294,7 +290,7 @@ with nine open points listed in #234.
   - At 115200 that's ~1,280 records/s; REPORT_DIV goes down to 16 (~3 Mbaud).
   - The 512-record buffer absorbs bursts. 400 kHz I2C makes ~40K records/s and fills it in
     ~13 ms, so use the host for long captures.
-- **In fuzz mode** capture is off. REPORT prints FINDING records and the boot result.
+- **In fuzz mode** capture is off, and the host reads the findings (FINDING, §4).
 - Records never go into the RX FIFO.
 
 ## 8. Pins
