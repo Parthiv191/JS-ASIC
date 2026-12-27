@@ -788,6 +788,7 @@ async def test_codec_fields_changed(dut, reset, stuff_n):
 
 # ---------------------------------------------------------------- random programs, random commands
 RUNS = int(os.environ.get("COSIM_RANDOM_DEBUG", "24"))
+DRAWS = 100   # a random draw that finds nothing in this many tries fails, rather than hang
 FAMILIES = ["lines", "i2c", "spi", "crc"]
 
 
@@ -816,7 +817,7 @@ def random_debug(rng, rep: Replay, n: int = 9) -> Replay:
     def run(script):
         return replay(rep.specs, rep.engine, glitches=rep.glitches, tx=rep.host_tx, engine1=rep.engine1,
                       debug=script.out, max_ticks=400_000)
-    while True:
+    for _ in range(DRAWS):
         before = [(BREAK, rng.choice(pcs[c]), c) for c in range(len(chip)) if rng.random() < 0.6]
         if rng.random() < 0.3 or not before:
             before.append((HALT, rng.randrange(1, 1 << len(chip))))
@@ -826,6 +827,8 @@ def random_debug(rng, rep: Replay, n: int = 9) -> Replay:
             break
         except ValueError:
             continue
+    else:
+        raise AssertionError(f"the model refused {DRAWS} opening scripts in a row")
     tries = 0
     while len(s.out) - len(before) < n and tries < 60:
         tries += 1
@@ -862,7 +865,7 @@ async def test_random_debug(dut, k):
     parties on the chip) under a random debugging session (`random_debug`). COSIM_RANDOM_DEBUG sets the count."""
     rng = random.Random(f"debug {SEED_BASE} {k}")
     both, j = k % 3 == 2, k
-    while True:
+    for _ in range(DRAWS):
         family = FAMILIES[j // 3 % 4]
         if both:
             r, rep, _ = random_both_case(j, family, base=120_000)
@@ -873,6 +876,8 @@ async def test_random_debug(dut, k):
         if stops and any(d.tick > 0 for d in rep.debug):
             break
         j += 1000
+    else:
+        raise AssertionError(f"no session with a stop in {DRAWS} draws")
     dut._log.info(f"recipe {r.seed} ({family}{', both engines' if both else ''}): {stops} stops, "
                   + ", ".join(f"{d.tick} {d.op.value} {d.value} e{d.engine}" for d in rep.debug))
     await cosim(dut, rep, rep.trace.engines[rep.engine].role, sample2=family == "spi")
