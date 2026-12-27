@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Every formal proof and reach task (README.md). Needs sby, yosys with the slang plugin, yices and
-# yosys-abc on PATH (the OSS CAD Suite). Exits non-zero if any task's result isn't the expected one;
-# the logs go to a temporary folder, named at the end.
+# Every formal proof and reach task (README.md; uart_txn's in full with FORMAL_ALL=1). Needs sby,
+# yosys with the slang plugin, yices and yosys-abc on PATH (the OSS CAD Suite). Exits non-zero if
+# any task's result isn't the expected one; the logs go to a temporary folder, named at the end.
 set -u
 cd "$(dirname "$0")"
 logs=$(mktemp -d)
@@ -20,6 +20,12 @@ run fetch fetch.sby prove prove_off reach_a reach_abort reach_branch reach_run \
 run host_fifo host_fifo.sby reach_word reach_empty reach_stream reach_tx reach_full
 run fuzz_budget fuzz_budget.sby
 run letgo_halt letgo_halt.sby
-run uart_txn uart_txn.sby
+# all 10 uart_txn tasks take ~22 min on CI (12-27, #240). By default: three engine placements that
+# put each party on each phase (e000, e011, e100), bmc_off and reach; FORMAL_ALL=1 adds the other five
+if [ "${FORMAL_ALL:-0}" = 1 ]; then
+  run uart_txn uart_txn.sby
+else
+  run uart_txn uart_txn.sby bmc_e000 bmc_e011 bmc_e100 bmc_off reach
+fi
 echo "logs: $logs"
 exit $fail
