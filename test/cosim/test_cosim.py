@@ -2331,6 +2331,11 @@ RANDOM_CRC_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_CRC_BOTH", "1" if GATES 
 # added to every family's first seed, so a run can draw programs no push has run (#133): a
 # nightly sets a new one; a failure names its recipe seed, and the same base reruns it
 SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
+# the most recipes a case draws before it fails, ten times the worst seen (471: an i2c lead case,
+# about one recipe in 280 fits), so a filter nothing passes fails instead of running forever
+SEARCH_DRAWS = 5000
+# the most programs random_stop_case and the capture test try (each needed at most 4)
+SEARCH_TRIES = 200
 
 
 def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | None = None, start=None,
@@ -2368,7 +2373,8 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
         ets = rep.trace.engines if role == Role.P0 else rep.trace.engines[:1]
         return any(ev.kind == "BUS" for et in ets for ev in et.events)
     seed = SEED_BASE + (50000 + 1000 * k if lead else 9000 + 100 * k if late else base + 100 * k)
-    while True:
+    seed0 = seed
+    for _ in range(SEARCH_DRAWS):
         r = random_recipe(seed)
         if (not lead or r.abort is not None) and (want is None or want(r, party)):
             img, rejected = compile_recipe(r)
@@ -2405,6 +2411,7 @@ def random_case(k: int, family: str = "lines", lead: bool = False, role: Role | 
                         ran_own_exit(rep.image, rep.trace.engines[0]) if own else bus_exit(rep))):
                     return r, rep, role
         seed += 1
+    raise AssertionError(f"random_case({k}, {family!r}): no recipe in {SEARCH_DRAWS} from seed {seed0} fits")
 
 
 def random_both_case(k: int, family: str | None = None, base: int = 3000, want=None):
@@ -2422,7 +2429,8 @@ def random_both_case(k: int, family: str | None = None, base: int = 3000, want=N
         return r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == party)
     seed = SEED_BASE + base + 100 * k
-    while True:
+    seed0 = seed
+    for _ in range(SEARCH_DRAWS):
         r = random_recipe(seed)
         img, rejected = compile_recipe(r) if want is None or want(r) else (None, True)
         if rejected is None and max(words_needed(r, "a"), words_needed(r, "b")) <= 4:
@@ -2437,6 +2445,7 @@ def random_both_case(k: int, family: str | None = None, base: int = 3000, want=N
             rep = replay(specs, 0, engine1=1, tx={0: words[first], 1: words[second]}, max_ticks=400_000)
             return r, rep, first
         seed += 1
+    raise AssertionError(f"random_both_case({k}, {family!r}): no recipe in {SEARCH_DRAWS} from seed {seed0} fits")
 
 
 def random_fz_case(k: int):
@@ -2451,7 +2460,8 @@ def random_fz_case(k: int):
     from emu.gen.check import compile_recipe
     from emu.gen.randdesc import random_fz_recipe
     seed = SEED_BASE + 7000 + 100 * k
-    while True:
+    seed0 = seed
+    for _ in range(SEARCH_DRAWS):
         r = random_fz_recipe(seed)
         need = r.loops * sum(sum(p[0] == "pop" for p in f.prep) + (f.src == "fifo")
                              for f in r.frames if f.owner == r.fz)
@@ -2490,6 +2500,7 @@ def random_fz_case(k: int):
             if unit.stats.iterations:
                 return r, rep, role, cfg, seeds, unit
         seed += 1
+    raise AssertionError(f"random_fz_case({k}): no recipe in {SEARCH_DRAWS} from seed {seed0} fits")
 
 
 @cocotb.test()
@@ -2721,7 +2732,7 @@ def random_stop_case(k: int):
     tick's draws move with COSIM_SEED_BASE as the programs do (the same as before at base 0)."""
     rng = random.Random(SEED_BASE + 9000 + k)
     j = k
-    while True:
+    for _ in range(SEARCH_TRIES):
         family = ("lines", "i2c")[k // 4 % 2]
         r, rep, role = random_case(RANDOM_RUNS + RANDOM_BUS_RUNS + j, family)
         et = rep.trace.engines[0]
@@ -2740,6 +2751,7 @@ def random_stop_case(k: int):
                     aim = t + 1 if last else t
                     return r, rep, role, aim - RUN_S0, aim
         j += 50
+    raise AssertionError(f"random_stop_case({k}): no program in {SEARCH_TRIES} tries has a stop to aim at")
 
 
 @cocotb.test()
@@ -3113,7 +3125,7 @@ async def test_random_program_captured(dut, k):
     from emu.capture import records
     family, role, shift = ("lines", "i2c")[k % 2], (Role.MON, Role.P1)[k // 2 % 2], k % 3
     j = 300 + k
-    while True:   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
+    for _ in range(SEARCH_TRIES):   # a draw with records; a first one at cycle 3000 or later would need a TIME_EXT
         r, rep, role = random_case(j, family, role=role)   # the model can't place
         try:
             want, want_lost = records(rep.trace, 0, rep.image, role, shift)
@@ -3122,6 +3134,8 @@ async def test_random_program_captured(dut, k):
         except ValueError:
             pass
         j += 100
+    else:
+        raise AssertionError(f"no program with records in {SEARCH_TRIES} tries")
 
     before, after = capture_hooks(want, want_lost, shift)
     await cosim(dut, rep, role, before_run=before, after_run=after)
