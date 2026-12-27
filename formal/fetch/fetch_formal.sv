@@ -9,6 +9,8 @@
 //   step timing (busy, skip, the POP stall), the branch outcomes (taken, ROLE_IF's in_role, RAW
 //   JPIN's pin) and aborts (any cycle while running). So the fetch must be right for every timing
 //   and every target, not only those the rest of the engine makes.
+// - The chip is project.v's own build (CODEC = 1, DEBUG = 7), so the free host also sends DBG_HALT,
+//   DBG_STEP, BREAK_PC and DBG_EXEC in any order. -D OFF builds it with CODEC = 0 and DEBUG = 0.
 // - Column 1 is sram_sym.v: bit B of the word at address A, all three anywhere.
 // The hierarchical references need the slang frontend (`read_slang`).
 module fetch_formal (
@@ -19,9 +21,69 @@ module fetch_formal (
   reg init = 1'b1;
   always @(posedge clk) init <= 1'b0;
 
+  // GUIDED: the debug reach tasks need a trace of about 300 steps, too deep for a search over a free
+  // host, so the harness sends their frames, and below it makes every instruction take 2 cycles. The
+  // program and its branches stay free. Each is one choice of what `prove` leaves free, so the trace is
+  // one of `prove`'s chip. A slot is 16 clk: a byte, MSB first with SCK at clk/2, or CS high.
+`ifdef GUIDED
+  localparam [8:0] CS = 9'h100;
+  // DBG_HALT before RUN stops the engine before its first instruction, which keeps the search short
+`ifdef REACH_EXEC        // DBG_HALT; RUN; DBG_EXEC of LI r1, 5; DBG_HALT = 0
+  localparam SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
+      CS, 9'h00, 9'h00, 9'h08, 9'h00};
+`endif
+`ifdef REACH_REFUSED     // the same with a DBG_EXEC of HALT, which the engine refuses
+  localparam SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h20, 9'h20, 9'h00, 9'h00, 9'h00, 9'h60,
+      CS, 9'h00, 9'h00, 9'h08, 9'h00};
+`endif
+`ifdef REACH_RERUN       // RUN, and the program halts; DBG_EXEC of LI r1, 5; RUN = 0; RUN = 1
+  localparam SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h20, 9'h20, 9'hA0, 9'h00, 9'h00, 9'h21,
+      CS, 9'h00, 9'h00, 9'h04, 9'h00,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01};
+`endif
+`ifdef REACH_REWRITE     // DBG_HALT; RUN; column 1's word 0; DBG_HALT = 0
+  localparam SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h10, 9'h00, 9'hA0, 9'h00, 9'h00, 9'h21,
+      CS, 9'h00, 9'h00, 9'h08, 9'h00};
+`endif
+`ifdef REACH_STEP        // DBG_HALT; RUN; DBG_STEP
+  localparam SCRIPT = {
+      CS, 9'h00, 9'h00, 9'h08, 9'h01,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h00, 9'h09, 9'h01};
+`endif
+`ifdef REACH_BREAK       // BREAK_PC = 2, enabled; RUN; the program gets there; DBG_HALT = 0
+  localparam SCRIPT = {
+      CS, 9'h00, 9'h20, 9'h10, 9'h02, 9'h80,
+      CS, 9'h00, 9'h00, 9'h04, 9'h01,
+      CS, 9'h00, 9'h00, 9'h08, 9'h00};
+`endif
+  localparam integer SLOTS = $bits(SCRIPT) / 9;
+  reg  [8:0] t = 9'd0;
+  always @(posedge clk) t <= t + 9'd1;
+  wire [8:0] slot = (t[8:4] < SLOTS) ? SCRIPT[9 * (SLOTS - 1 - t[8:4]) +: 9] : CS;
+  wire [2:0] host = {slot[8], slot[7 - t[3:1]], t[0] & ~slot[8]};
+`else
+  wire [2:0] host = pins;
+`endif
+
   wire [7:0] uo_out, uio_out, uio_oe;
-  tt_um_prot_emu_SAP chip (
-      .ui_in({5'b00000, pins}), .uo_out(uo_out), .uio_in(uio_in), .uio_out(uio_out),
+  tt_um_prot_emu_SAP
+`ifdef OFF
+      #(.CODEC(0), .DEBUG(0))
+`endif
+      chip (
+      .ui_in({5'b00000, host}), .uo_out(uo_out), .uio_in(uio_in), .uio_out(uio_out),
       .uio_oe(uio_oe), .ena(1'b1), .clk(clk), .rst_n(!init));
 
   wire        live     = !init && chip.rst_n_sync;
@@ -35,10 +97,19 @@ module fetch_formal (
   wire [8:0]  A        = chip.u_col1.u_pm.u_sram.A;
   wire [4:0]  B        = chip.u_col1.u_pm.u_sram.B;
   wire        V        = chip.u_col1.u_pm.u_sram.V;
+  wire        wr_now   = chip.u_col1.u_pm.u_sram.A_MEN && chip.u_col1.u_pm.u_sram.A_WEN &&
+                         chip.u_col1.u_pm.u_sram.A_ADDR == A;   // a write of A's word
 
   // an abort comes from a timed step: one in flight (busy), or one starting (a bus exit may come
   // in its start cycle); never from an untimed instruction, a HALT or a cycle with no instruction
   always @(*) if (abort) assume (chip.u_eng0.running && (chip.u_eng0.busy || chip.u_eng0.st));
+
+`ifdef GUIDED
+  always @(*) assume (!abort && !chip.u_eng0.busy && !chip.u_eng0.pop_wait && chip.u_eng0.skip == 11'd0);
+`ifdef REACH_RERUN
+  always @(*) if (start && !halt_ex) assume (stop_op);   // the program is a HALT at once
+`endif
+`endif
 
   // ---------------------------------------------------------------- the reference
   // The pc the next instruction must have: 0 after RUN rises (s0), abort_pc after an abort,
@@ -75,8 +146,6 @@ module fetch_formal (
 `ifndef NO_HELPERS
   // ---------------------------------------------------------------- helper invariants
   // They are proven with the rest, and make the proof inductive.
-  wire        wr_now = chip.u_col1.u_pm.u_sram.A_MEN && chip.u_col1.u_pm.u_sram.A_WEN &&
-                       chip.u_col1.u_pm.u_sram.A_ADDR == A;
   reg         fetch_q = 1'b0;    // engine 0 fetched in the last clk
   reg         wr_a = 1'b0;       // column 1's word at A was written since engine 0's last fetch
   always @(posedge clk) begin
@@ -112,6 +181,8 @@ module fetch_formal (
       if (chip.u_eng0.halt_r) assert (!chip.u_eng0.abort_pend);
       // H9: an abort drops the prefetch, and only its own fetch, after the hang wait, refills it
       if (chip.u_eng0.abort_pend) assert (!chip.u_eng0.pf_valid);
+      // H10: the program's own HALT and a debug stop exclude each other (formal/bus assumes it)
+      assert (!(chip.u_eng0.halt_r && chip.u_eng0.dbg_h));
       // H5: a valid prefetch was fetched since the last start
       if (chip.u_eng0.pf_valid || chip.u_eng0.fetch_d) assert (fresh);
     end
@@ -132,6 +203,22 @@ module fetch_formal (
       if (s0) last_v <= 1'b0;
     end
   end
+  // what the debugger did since the last start, with the engine stopped before the word at A
+  reg  execd = 1'b0, refused = 1'b0, rewritten = 1'b0, stepped = 1'b0, broke = 1'b0, halt_ex = 1'b0;
+  wire at_a = chip.u_eng0.dbg_h && fpc == A;
+  always @(posedge clk) begin
+    if (!live || s0 || start) begin execd <= 1'b0; refused <= 1'b0; rewritten <= 1'b0; broke <= 1'b0; end
+    else begin
+      if (at_a && chip.u_eng0.ex && pf[B] != V) execd <= 1'b1;    // ran a word that isn't A's
+      if (at_a && chip.exec_no[0] && pf[B] != V) refused <= 1'b1;  // refused one
+      if (at_a && wr_now && chip.u_col1.u_pm.u_sram.A_DIN[B] != V) rewritten <= 1'b1;  // changed A's word
+      if (at_a && chip.u_eng0.brk_hit) broke <= 1'b1;             // a breakpoint on A stopped it
+    end
+    if (!live || start) halt_ex <= 1'b0;
+    else if (chip.u_eng0.halt_r && chip.u_eng0.ex) halt_ex <= 1'b1;   // a DBG_EXEC after the program's own HALT
+    if (!live || s0) stepped <= 1'b0;
+    else if (start) stepped <= chip.u_eng0.go && chip.dbg_halt[0] && fpc == A;  // DBG_STEP ran A's word
+  end
   always @(*) begin
     if (live) begin
 `ifdef REACH_A
@@ -148,6 +235,24 @@ module fetch_formal (
 `endif
 `ifdef REACH_RUN
       assert (!(start && exp_v && !last_v && fpc == A));    // the first start after RUN rises, at A (= 0)
+`endif
+`ifdef REACH_EXEC
+      assert (!(start && execd && fpc == A));               // DBG_EXEC, a resume, then A's refetched word
+`endif
+`ifdef REACH_REFUSED
+      assert (!(start && refused && fpc == A));             // the same after a DBG_EXEC the engine refused
+`endif
+`ifdef REACH_RERUN
+      assert (!(start && halt_ex && fpc == A));             // HALT, DBG_EXEC, RUN 0 -> 1, then the word at 0
+`endif
+`ifdef REACH_REWRITE
+      assert (!(start && rewritten && fpc == A));           // the host's new word at A runs after the resume
+`endif
+`ifdef REACH_STEP
+      assert (!(stepped && chip.u_eng0.dbg_h));             // DBG_STEP runs A's word and stops again
+`endif
+`ifdef REACH_BREAK
+      assert (!(start && broke && fpc == A));               // a breakpoint on A, a resume, then A's word
 `endif
     end
   end

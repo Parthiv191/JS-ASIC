@@ -1,18 +1,31 @@
 # Formal checks of engine 0's fetch on the whole chip; see fetch_formal.sv.
-# Run from this folder: sby -f fetch.sby. `prove` must pass (k-induction, the helper invariants
-# making it inductive); each reach_* task must FAIL
-# (`expect fail`), its trace showing that the free host and engine reach that case.
+# Run from this folder: sby -f fetch.sby. `prove` (the chip as it ships) and `prove_off` (CODEC = 0,
+# DEBUG = 0) must pass (k-induction, the helper invariants making it inductive); each reach_* task must
+# FAIL (`expect fail`), its trace showing that the free host and engine reach that case. The guided
+# ones, about the debug commands, send the host's frames themselves (fetch_formal.sv, GUIDED).
 [tasks]
-prove
+prove proof
+prove_off proof
 reach_a
 reach_abort
 reach_host
 reach_branch
 reach_run
+reach_exec guided
+reach_refused guided
+reach_rerun guided
+reach_rewrite guided
+reach_step guided
+reach_break guided
 
 [options]
-mode prove
-prove: depth 8
+~guided: mode prove
+proof: depth 8
+guided: mode bmc
+guided: depth 400
+# found in a second; writing the trace takes 2 min more, so remove this line to look at one
+guided: vcd off
+guided: expect fail
 reach_a: expect fail
 reach_abort: expect fail
 reach_host: expect fail
@@ -20,7 +33,8 @@ reach_branch: expect fail
 reach_run: expect fail
 
 [engines]
-prove: smtbmc yices
+proof: smtbmc yices
+guided: abc bmc3
 reach_a: abc pdr
 reach_abort: abc pdr
 reach_host: abc pdr
@@ -30,11 +44,18 @@ reach_run: abc pdr
 [script]
 plugin -i slang
 prove: read_slang --allow-use-before-declare project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+prove_off: read_slang --allow-use-before-declare -D OFF project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 reach_a: read_slang --allow-use-before-declare -D REACH -D REACH_A project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 reach_abort: read_slang --allow-use-before-declare -D REACH -D REACH_ABORT project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 reach_host: read_slang --allow-use-before-declare -D REACH -D REACH_HOST project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 reach_branch: read_slang --allow-use-before-declare -D REACH -D REACH_BRANCH project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 reach_run: read_slang --allow-use-before-declare -D REACH -D REACH_RUN project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_exec: read_slang --allow-use-before-declare -D REACH -D GUIDED -D REACH_EXEC project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_refused: read_slang --allow-use-before-declare -D REACH -D GUIDED -D REACH_REFUSED project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_rerun: read_slang --allow-use-before-declare -D REACH -D GUIDED -D REACH_RERUN project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_rewrite: read_slang --allow-use-before-declare -D REACH -D GUIDED -D REACH_REWRITE project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_step: read_slang --allow-use-before-declare -D REACH -D GUIDED -D REACH_STEP project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
+reach_break: read_slang --allow-use-before-declare -D REACH -D GUIDED -D REACH_BREAK project.v host_spi.v engine.v capture.v fuzz.v prog_mem.v sram_sym.v fetch_formal.sv --top fetch_formal
 hierarchy -top fetch_formal
 proc
 # column 1's other words, and column 2, return anything

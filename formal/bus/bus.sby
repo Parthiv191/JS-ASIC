@@ -1,44 +1,63 @@
 # Formal checks of engine 0's bus detector (isa §4.7); see bus_formal.sv.
-# Run from this folder: sby -f bus.sby. `prove` must pass (k-induction, the helper invariants
-# making it inductive); each reach_* task must FAIL (`expect fail`), its trace showing that the
-# free pins and program reach that case.
+# Run from this folder: sby -f bus.sby. `prove` (the engine as it ships) and `prove_off` (CODEC = 0,
+# DEBUG = 0) must pass (k-induction, the helper invariants making it inductive); each reach_* task
+# must FAIL (`expect fail`), its trace showing that the free pins and program reach that case.
+# `bmc_real` checks the same properties on the whole engine, 16 cycles from reset.
 [tasks]
 prove
+prove_off
+bmc_real
 reach_start
 reach_stop
 reach_window
 reach_both
 reach_drop
+reach_frozen
+reach_se0
 
 [options]
-mode prove
-prove: depth 4
+~bmc_real: mode prove
+bmc_real: mode bmc
+bmc_real: depth 16
+prove: depth 8
+prove_off: depth 8
 reach_start: expect fail
 reach_stop: expect fail
 reach_window: expect fail
 reach_both: expect fail
 reach_drop: expect fail
+reach_frozen: expect fail
+reach_se0: expect fail
 
 [engines]
 prove: smtbmc yices
+prove_off: smtbmc yices
+bmc_real: smtbmc yices
 reach_start: abc pdr
 reach_stop: abc pdr
 reach_window: abc pdr
 reach_both: abc pdr
 reach_drop: abc pdr
+reach_frozen: abc pdr
+reach_se0: abc pdr
 
 [script]
 plugin -i slang
 prove: read_slang --allow-use-before-declare engine.v bus_formal.sv --top bus_formal
+prove_off: read_slang --allow-use-before-declare -D OFF engine.v bus_formal.sv --top bus_formal
+bmc_real: read_slang --allow-use-before-declare -D REAL engine.v bus_formal.sv --top bus_formal
 reach_start: read_slang --allow-use-before-declare -D REACH -D REACH_START engine.v bus_formal.sv --top bus_formal
 reach_stop: read_slang --allow-use-before-declare -D REACH -D REACH_STOP engine.v bus_formal.sv --top bus_formal
 reach_window: read_slang --allow-use-before-declare -D REACH -D REACH_WINDOW engine.v bus_formal.sv --top bus_formal
 reach_both: read_slang --allow-use-before-declare -D REACH -D REACH_BOTH engine.v bus_formal.sv --top bus_formal
 reach_drop: read_slang --allow-use-before-declare -D REACH -D REACH_DROP engine.v bus_formal.sv --top bus_formal
+reach_frozen: read_slang --allow-use-before-declare -D REACH -D REACH_FROZEN engine.v bus_formal.sv --top bus_formal
+reach_se0: read_slang --allow-use-before-declare -D REACH -D REACH_SE0 engine.v bus_formal.sv --top bus_formal
 hierarchy -top bus_formal
 proc
-# the time base is free: when RUN's first own cycle comes, whether the engine runs, and when time ticks
-cutpoint w:dut.s0 w:dut.running w:dut.tick
+# the time base is free: whether the engine has started, has halted, is stopped by the debugger, and
+# when an instruction starts
+~bmc_real: cutpoint w:dut.started w:dut.halt_r w:dut.dbg_h w:dut.start
 opt_clean
 prep -top bus_formal
 # PDR reads an AIG. First a register with no initial value becomes one with any initial value

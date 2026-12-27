@@ -1,30 +1,39 @@
 # DBG_HALT and the OD let-go tracker (decisions 12-10): a let-go entry (lg_rq) never lands in a
 # halted cycle, so the tracker's freeze needs no case for one. The properties sit in src/engine.v
-# under LG_HALT_FORMAL; the engine is the top, every input free. Run: sby -f letgo_halt.sby.
-# prove_e0 and prove_e1 must pass (k-induction); cover must reach both covers.
+# under LG_HALT_FORMAL; the engine is the top, every input free, the debug commands too. Run:
+# sby -f letgo_halt.sby. prove_* must pass (k-induction): prove_e0 and prove_e1 build the engines as
+# they ship, prove_off_* with CODEC = 0 and DEBUG = 0. `cover` must reach both of engine.v's covers,
+# and `cover_dbg` each debug command with a let-go held (letgo_dbg_cover.sv).
 [tasks]
-prove_e0
-prove_e1
-cover
+prove_e0 e0 shipped proof
+prove_e1 e1 shipped proof
+prove_off_e0 e0 off proof
+prove_off_e1 e1 off proof
+cover e0 shipped
+cover_dbg
 
 [options]
-prove_e0: mode prove
-prove_e1: mode prove
-prove_e0: depth 6
-prove_e1: depth 6
+proof: mode prove
+proof: depth 6
 cover: mode cover
 cover: depth 30
+cover_dbg: mode cover
+cover_dbg: depth 30
 
 [engines]
 smtbmc yices
 
 [script]
-read_verilog -formal -D LG_HALT_FORMAL engine.v
-prove_e0: chparam -set E 0 -set FZ 1 engine
-cover: chparam -set E 0 -set FZ 1 engine
-prove_e1: chparam -set E 1 -set FZ 0 engine
+cover_dbg: plugin -i slang
+cover_dbg: read_slang --allow-use-before-declare -G E=0 -G FZ=1 -G CODEC=1 -G DEBUG=7 -G CRC=1 engine.v letgo_dbg_cover.sv --top engine
+~cover_dbg: read_verilog -formal -D LG_HALT_FORMAL engine.v
+e0: chparam -set E 0 -set FZ 1 -set CRC 1 engine
+e1: chparam -set E 1 -set FZ 0 -set CRC 1 engine
+shipped: chparam -set CODEC 1 -set DEBUG 7 engine
+off: chparam -set CODEC 0 -set DEBUG 0 engine
 prep -top engine
 async2sync
 
 [files]
 ../../src/engine.v
+letgo_dbg_cover.sv
