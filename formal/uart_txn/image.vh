@@ -6,6 +6,7 @@ localparam [63:0] LINE_CFG = 64'h6f6e6d6c6b6a6940;
 localparam [95:0] LANE_CFG = 96'h0;
 localparam [8:0] ABORT_PC = 9'h0;
 localparam [15:0] BUS_CFG = 16'h0;
+localparam [511:0] LINE_CFG_P = 512'h6e6d6c6b6a6968476f6d6c6b6a6968466f6e6c6b6a6968456f6e6d6b6a6968446f6e6d6c6a6968436f6e6d6c6b6968426f6e6d6c6b6a68416f6e6d6c6b6a6940;
 function [31:0] rom;
   input [8:0] a;
   case (a)
