@@ -15,7 +15,7 @@ emulator of UART, SPI and I2C. How the design covers that:
 |---|---|
 | Emulate UART, SPI, I2C | all three, in **every role** (controller/transmitter, target/receiver, monitor), from one program each |
 | General purpose, not fixed protocol logic | a timing-engine ISA. The only protocol helpers are generic ones: CRC, a START/STOP/select detector, an optional line CODEC. |
-| Novelty | **role switching** (one description, every role) + an **on-chip learning bus fuzzer** (corpus distillation) + MEASURE (timing capture; autobaud in Plus) |
+| Novelty | **role switching** (one description, every role) + an **on-chip learning bus fuzzer** (corpus distillation) + MEASURE (timing capture) |
 | Open source, documented AI use | repo + `decisions.md` + the writeup |
 
 ## 2. Use cases
@@ -28,7 +28,7 @@ Roles: P0 = party 0 (e.g. the controller), P1 = party 1 (e.g. the target), MON =
 | Drive a device | read or write a real sensor or EEPROM | P0 |
 | Sniff a bus | log a microcontroller ↔ sensor conversation, with timing | MON |
 | Fuzz a device | find hidden registers, unlock sequences, hangs | P0 + fuzz unit; engine 1 can log as MON |
-| Measure | pulse widths, response latency (MEASURE L1); unknown baud rates (autobaud, Plus) | any role |
+| Measure | pulse widths, response latency (MEASURE L1); unknown baud rates, from the capture log by the host (on-chip autobaud, `PROF`, was cut 12-26) | any role |
 | Self-test | the two engines run a protocol against each other on-chip (LOOPBACK) | P0 + P1 |
 
 ## 3. Operating modes
@@ -79,7 +79,7 @@ answer).
 
 | Protocol | Roles | Limits |
 |---|---|---|
-| UART 8N1 | tx, rx, mon (autobaud in Plus) | ~635 baud to ~2.9 Mbaud (bit ≥ 14 cycles, isa §6 rule T1). Back-to-back frames need bit ≥ 19 cycles (~2.1 Mbaud, isa §6 rule T5-watch). At ≤ 1% drift, ~4 Mbaud. 115200 baud is 347 cycles. |
+| UART 8N1 | tx, rx, mon | ~635 baud to ~2.9 Mbaud (bit ≥ 14 cycles, isa §6 rule T1). Back-to-back frames need bit ≥ 19 cycles (~2.1 Mbaud, isa §6 rule T5-watch). At ≤ 1% drift, ~4 Mbaud. 115200 baud is 347 cycles. |
 | SPI modes 0–3 | controller, target, mon; CS framing via SELECT | Controller: H ≥ 2 by rule; the real limit is the device. Target mode 3: H ≥ 6 (3.33 MHz) with one `BR ROLE` between bytes. Target mode 0: H ≥ 7 unrolled, ≥ 9 with a branch loop (~2.2 MHz). |
 | I2C | controller, target, mon; repeated START, NACK, mid-byte STOP, address match | 100 kHz (H = 200). Fast mode at H = 52 (≤ 385 kHz); with stretch tracking and a 300 ns rise time, the real rate is ~345 kHz. Data hold ~300 ns (`ldelay` 12). In Fast mode the repeated-START path allows at most ~1 instruction before `abort_pc`'s COND. **As target the chip doesn't stretch** (UNDERRUN sends 0xFF). |
 | Paper-checked (Later tier) | PS/2 host/MON, JTAG controller, SWD (open-drain, ≤ ~1 MHz), 1-Wire | fit the ISA (protocol review, 11-05) |
