@@ -219,6 +219,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | Test | RTL role | Covers |
 |---|---|---|
 | reset state | (none) | first in the module, at power-on: with reset asserted before the first clock edge, no signal has an X bit 3 cycles into the reset or 10 after it, but the SRAMs' read data (architecture §2: every flop is reset); then each engine's page and r0–r7 read their reset values, which every other test only compares with a page read after a reset |
+| the shipped build | (none) | with no `CODEC` given, `make` builds project.v's defaults, which must be the build we submit (`SHIPPED`: CAPTURE, FUZZ, CODEC, CRC 1, DEBUG 7; decisions 12-26): a default flipped to 0 would only make the cases that need its block skip, and a planted `CODEC = 0` survived every mutation stage before this. Skipped when make's `CODEC` is given and at gate level |
 | untimed | P0 | LI, every ALU op (results folded into one register), a BR NZ loop, MARK, RAW DELAY and GET, HALT |
 | input at now 1 | P1 | `uio_in` during `now = 1` is the stimulus at tick 1 |
 | idle 0 start | P0, P1 | the idle drive lands at `now = 1`: owner and follower read 1 at `now = 2`, then 0 |
@@ -258,6 +259,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | uart late host stop | tx | `uart late host` stopped by the host while the POP waits for the next word, once after the first frame and once after the second (a TXDATA write in flight when the stop is due finishes first): what a stop leaves of a stall, PC, NOW, TB, r0-r7 and the FIFO counts, against the model cut there |
 | crc | P0 | a GET before RESET (what reset left), then RESET, FEEDs of 1–16 bits and GETs mid-frame and after, for three configurations: CCITT, a reflected 16-bit one with an init and xorout a missing bit reverse would change, and width 5 (isa §4.4) |
 | crc across runs | P0 | what only a run after a run shows (isa §4.4), at 10 alignments by k: A leaves a CCITT state with bit 15 set; the host writes width 5, then W, under A's configuration, GETs it whole (only RUN cuts); B, under CRC-8 with lsb_first, GETs it cut to 8 bits; after a SOFT_RESET, C GETs 0 ^ xorout; L loops RESET and 16-bit FEEDs and gets a SOFT_RESET mid-run, and C again sees no RESET or FEED pass outlive it; S loops FEEDs until the host stops it, then width 5 and W read its state whole. RTL mutation testing (12-24) found all of these unchecked: this test kills 13 of the 36 CRC mutants every other co-sim test missed, 17 more are equivalent (`toolchain/tests/rtl_mutation_equivalents.json`), and devOps's `test/test_crc.py` kills the last, a resume from DBG_HALT that doesn't cut |
+| a30 (5 tests, 24 cases) | P1, MON | isa §4.3's boundary 0 with `max = INF` (A30, #231): a follower's edge at boundary 0 of an unclocked XFER with CHK or RESYNC. Case 18 (CHK + ABORT, the edge seen in the start cycle of a late XFER: EDGE and ABORT), its RESYNC form (the out-of-window edge doesn't re-anchor: OVERRUN at 16), case 91 (RESYNC on time: a's edge one cycle past the window, sample at 11), and two controls (the edge in window; `max` bounded). Each runs with today's model, which must match, and with the model's rule from before #216 put back, which must not (but the controls) |
 | blind-trial attempt | P0, P1, MON | off unless `COSIM_TRIAL_TASK` (a pool task's directory) and `COSIM_TRIAL_ATTEMPT` (an attempt's file) are set, as `python -m emu.trial grade --rtl` sets them: the attempt in every role, the sender's host writing the task's first 4 words, and the receivers pushing what the task expects (`toolchain/trial/README.md`) |
 | spi protocol | ctl, per, mon | the library SPI (`emu/protocols/spi.py`), a 2-byte frame in all four modes against peers 2% slow: the SELECT bus, the gated MISO, duplex XFERs from TXDATA to RXDATA; MON's MISO samples on `tr_sample2` (`sample2=True`) |
 | i2c protocol | ctl, tgt, mon | the library I2C write (`emu/protocols/i2c.py`) with two data bytes, against peers up to 2% slow: COND START and STOP, the OD lane and its lets-go, the lead blocks. ack: the target and MON push the bytes. nack: the controller pushes 1, and MON's speculative data byte ends in a bus exit |
@@ -320,7 +322,7 @@ COSIM_SLOW=1 COCOTB_TEST_FILTER=test_time_clamp make WAVES=0   # the clamp test,
 COSIM_SEED_BASE=100000 COCOTB_TEST_FILTER=test_random make WAVES=0   # new random programs: the base is added to every first seed
 COSIM_B2B=16 COCOTB_TEST_FILTER=test_back_to_back make WAVES=0       # more back-to-back triples (default 4)
 make GATES=yes PDK_ROOT=<pdk> GL_NETLIST=<netlist.v>            # gate level (default: ../gate_level_netlist.v)
-make CODEC=1 COCOTB_TEST_MODULES=test_cosim_codec WAVES=0          # the CODEC lanes (isa §4.10), on a build with them
+make COCOTB_TEST_MODULES=test_cosim_codec WAVES=0                  # the CODEC lanes (isa §4.10), on the shipped build
 cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages directed,protocols --json out.json   # RTL mutants
 ```
 
@@ -328,13 +330,16 @@ cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages dire
   in stages (directed, protocols, library, fz, both: the whole module between them; a toolchain
   test keeps every co-sim test in exactly one), stopping at the first that fails. A new test
   belongs in the stage its name matches; `test_the_cosim_stages_split_the_cosim_module` says which.
-  `test_cosim_codec.py`'s tests are the `codec` stage, which builds with `CODEC=1`;
+  `test_cosim_codec.py`'s tests are the `codec` stage;
   `test_cosim_debug.py`'s are the `debug` stage.
 
-- `CODEC=1` builds the RTL with the CODEC lanes (`../codec_on.v`, as `test/Makefile`) in its own
-  `sim_build/rtl-codec` and sets `COSIM_CODEC=1`; the harness checks the chip's `CODEC` matches.
-  `test_cosim_codec.py` runs only then (verification.md §1's CODEC plan); `test_cosim.py` runs on
-  either build. There is no CODEC netlist yet, so `GATES=yes CODEC=1` stops with an error.
+- `make` builds the chip we ship: `CODEC` and `DEBUG` as `project.v` sets them (1 and 7 since #232),
+  and `test_the_shipped_build` checks those defaults are the shipped ones. `CODEC=0` or `1` overrides
+  the lanes through `../codec.v` (as `test/Makefile`), in `sim_build/rtl-codec<CODEC>`, and sets
+  `COSIM_CODEC`; the harness checks the chip's `CODEC` matches. `test_cosim_codec.py` runs only with
+  the lanes, but `test_without_the_codec`, which needs `CODEC=0` (CI's `cosim_codec` job runs both);
+  `test_cosim.py` runs on either build. At gate level the netlist has project.v's values; the CODEC
+  co-sim skips there, and the netlist's CODEC evidence is devOps's `test/test_accept_codec.py`.
 
 - The Makefile builds devOps's `PROJECT_SOURCES`, read from `../Makefile` so co-sim builds what
   the RTL tests build, plus the SRAM models in `../sram/` and `../tb.v`, with `TOPLEVEL = tb`.
@@ -344,6 +349,6 @@ cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages dire
   `$setuphold`, which Icarus 12 doesn't drive (even with `-gspecify`). CI uses TT's Icarus 13.
   To run gate level on Icarus 12, point `PDK_ROOT` at a copy whose `sg13cmos5l_stdcell.v` has its
   `wire delayed_…;` lines removed and `delayed_` deleted everywhere else.
-- Check the result with `python -m cocotb_tools.check_results results.xml` (`make` exits 0 even
-  when tests fail). devOps wires both runs into CI: RTL next to `test/`, and gate level after
+- Check the result with `python ../check_results.py results.xml` (`make` exits 0 even when tests
+  fail, and cocotb's own checker passes a run where no test ran). devOps wires both runs into CI: RTL next to `test/`, and gate level after
   `gl_test` copies the netlist.

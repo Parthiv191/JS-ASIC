@@ -27,7 +27,7 @@ def test_seeds_are_new_and_the_ones_9_2_lists():
     assert len(set(s)) == 40 and not set(s) & ({0} | ev.USED | set(ev.paired_seeds()) | set(em.DEVELOPMENT_SEEDS))
     drawn = [int(hashlib.sha256(f"JS-ASIC mixed seed:{i}".encode()).hexdigest()[:4], 16) for i in range(100)]
     assert s == [x for x in drawn if x in s]
-    doc = (em.Path(__file__).parents[2] / "docs/design/bus-fuzzer.md").read_text()
+    doc = (em.Path(__file__).parents[2] / "docs/design/bus-fuzzer.md").read_text(encoding="utf-8")
     assert " ".join(f"{x:04x}" for x in s) in doc
 
 
@@ -102,5 +102,5 @@ def test_the_committed_runs_give_the_report_in_9_7():
     devices = {d.name: d for d in ev.load_fixtures(held / "devices_mixed.json")}
     assert list(results) == list(devices)
     assert all([r.seed for r in rs] == em.paired_seeds() for arms in results.values() for rs in arms.values())
-    doc = (em.Path(__file__).parents[2] / "docs/design/bus-fuzzer.md").read_text()
+    doc = (em.Path(__file__).parents[2] / "docs/design/bus-fuzzer.md").read_text(encoding="utf-8")
     assert em.report(results, devices, {}) in doc

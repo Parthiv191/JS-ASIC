@@ -131,7 +131,7 @@ def test_the_codec_stage_runs_the_codec_module_on_a_codec_build():
         hits = [s for s in ("directed", "protocols", "library", "fz", "both", "codec")
                 if re.search(mr.STAGES[s][1], f"test_cosim_codec.{name}")]
         assert hits == ([] if name == "test_without_the_codec" else ["codec"]), (name, hits)
-    assert mr.CODEC_STAGES == {"codec"} and "'" not in mr.STAGES["codec"][1]
+    assert "'" not in mr.STAGES["codec"][1]
 
 
 def test_every_cosim_test_is_registered_with_cocotb():

@@ -131,7 +131,7 @@ trigger, W1C = write 1 to clear):
 | **0x0000 global** | 00 ID (0x5E) · 01 VERSION · 02 SCRATCH (RW) · 03 STATUS (boot_done, boot_err, host_err, mem2_busy, testmode, loopback) · 04 RUN · 05 SOFT_RESET (W1) · 06 IRQ (W1C) · 07 ERR_CLR (W1) · 08 DBG_HALT · 09 DBG_STEP (W1) · 0A MEM2_MODE · 0B PIN_CTRL (gpio_override, loopback) · 0C PINS (R) · 0D PIN_OE (R) · 0E PIN_OUT (W) · 0F PIN_OE_SET (W) · 10 CAP_CTRL (enable, engine, Δt shift, report_en) · 12 CAP_COUNT · 14 CAP_LOST · 16 REPORT_DIV (default 434 = 115200) · 18 ERR_MASK · 1A sizes (program/64, profiles, lanes, engines) |
 | **0x0400 shared tables (W, while stopped)** | 00–2F PROF[0..7] (min, nom, max LE; PROF0 ignored; PROF7 is engine-private once `PROF` (Plus) is built; until then each engine reads the shared PROF7, so a resume uses what the host wrote while no engine ran) · 30–37 LINE[0..7], 1 byte each: `pin[2:0] od[3] owner[5:4] idle[6] gated[7]`; an unused slot is a released OD line, `0x68 + pin`, on a pin no line uses (the free pins in ascending order: the chip merges the slots per pin, so a slot on a line's pin would make that line OD); with no lines that is `0x68 + i`, each slot's reset value · 38–47 LANE[0..3], 4 bytes each: `{b0: data[2:0] clk[5:3] has_clk cpol · b1: cpha data2[3:1] has_d2 stretch nrzi · b2: ldelay[3:0] stuff_n[6:4] d2_comp · b3: 0}` · 4A ABORT_PC · 4C CRC width, 4D flags (bit 0 lsb_first), 4E poly, 50 init, 52 xorout · 54 BUS_KIND (0 NONE, 1 I2C, 2 SELECT, 3 SE0) · 55 BUS_AB (a[2:0], b[5:3]) · 56 BUS_CONFIRM · 57 PROF_SHIFT |
 | **0x1000–0x17FF** | program SRAM, 512 words × 4 bytes, little-endian (a word commits on its 4th byte) |
-| **0x2000 + 0x100·e** engine e | 00 ROLE (W) · 02 STATUS (running, halted, FIFO flags) · 03 FIFO counts · 04 PC · 06 VIOL (W1C, `isa.md` §7) · 08 EVT · 0A IRQ_ID · 0C FIRST_VIOL_PC · 0E FIRST_VIOL_KIND · 10 BREAK_PC (bit 15 = enable) · 12 REG_SEL (W) · 14 REG_DATA (r[REG_SEL]; writable while stopped or halted) · 16 TB · 1A NOW (3 bytes each) · 20 DBG_EXEC (W, 4 bytes; the 4th runs it) · 30 TXDATA (pair; pushes on the high byte) · 32 RXDATA (pair) |
+| **0x2000 + 0x100·e** engine e | 00 ROLE (W, while stopped, as the tables: a write while the engine runs is outside the contract) · 02 STATUS (running, halted, FIFO flags) · 03 FIFO counts · 04 PC · 06 VIOL (W1C, `isa.md` §7) · 08 EVT · 0A IRQ_ID · 0C FIRST_VIOL_PC · 0E FIRST_VIOL_KIND · 10 BREAK_PC (bit 15 = enable) · 12 REG_SEL (W) · 14 REG_DATA (r[REG_SEL]; writable while stopped or halted) · 16 TB · 1A NOW (3 bytes each) · 20 DBG_EXEC (W, 4 bytes; the 4th runs it) · 30 TXDATA (pair; pushes on the high byte) · 32 RXDATA (pair) |
 | **0x3000–0x37FF** | column 2 SRAM, 512 × 4 bytes, host access when idle |
 | **0x4000 fuzz unit** | 00 FZ_CTRL (W1: clear, reset) · 01 FZ_STATUS (busy, ready, token_lost, armed) · 02 FZ_LEN · 03 FZ_MODE (wire, bitmap size) · 04 LFSR_SEED (2 bytes) · 06 FINDINGS_COUNT (2 bytes) · 08 MASK (4 bytes, 1 bit per byte position) · 0C FINDING[0..1] (4 bytes each) · 14 STAGE_SEL (W) · 15 STAGE_DATA · 16 SLOT_SEL (W) · 18 SLOT_META (W: length, then key) |
 
@@ -194,7 +194,8 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
 - **SOFT_RESET** resets only that engine's state and FIFOs, never the host port or globals.
 
 **Plus:**
-- **DBG_STEP** runs one instruction. A blocking step may never return; SOFT_RESET recovers. A step
+- **DBG_STEP** runs one instruction. A step that names a halted and a running engine steps the
+  halted one and sets `host_err`. A blocking step may never return; SOFT_RESET recovers. A step
   costs 2 engine cycles more than a free run, so a stepped timed step may log OVERRUN, and NOW,
   `tb` and MEAS may differ from a free run. A register may differ too: an owned XFER on an
   open-drain line that starts past its sample point reads the line before its own drive lands, and
@@ -206,8 +207,9 @@ An image's table and program bytes come from the toolchain: `Image.host_writes()
   can halt a program before its first instruction.
 - **DBG_EXEC** runs one host-written **untimed, non-branch** instruction on a halted engine
   through its prefetch register. It changes neither the PC nor the prefetch, and needs no SRAM.
-  Any other instruction (a timed step, a branch, HALT, a reserved code, RAW DELAY, a POP of an
-  empty TX FIFO) does nothing and sets `host_err`, so the host can tell (decisions 12-22).
+  Any other instruction (a timed step, a branch or ROLE_IF, HALT, a reserved code or an op this
+  chip doesn't build: `PROF`, `CRC` without the unit, an FZ op on engine 1; RAW DELAY or JPIN, a
+  POP of an empty TX FIFO) does nothing and sets `host_err`, so the host can tell (decisions 12-22).
   A clock edge made with DBG_EXEC releases no held open-drain data line (`isa.md` §4.3), not even
   after the resume: run RAW REL on that line. On engine 0 an FZ op only writes rd := 0 (`fz.tok`
   does nothing) and sets no `host_err`.
@@ -250,6 +252,11 @@ removes them because nothing loads them. All are valid in the clk cycle of their
 
 ## 6. Standalone mode (Plus)
 
+**Not built in v1** (12-26, #234: devOps's measured verdict, confirmed by verification; chip-spec §4's
+cut order). The chip ignores the BOOT strap and flash MISO, STATUS reads `boot_done` 1 and `boot_err`
+0, and the flash pins and REPORT hold their reset levels (§2). The design below stays for a later chip,
+with nine open points listed in #234.
+
 1. **Strap.** If `BOOT` (ui_in[4]) is high when reset releases, the boot controller drives the
    flash pins at **SCK = clk/8**.
    - Each MISO bit is sampled from the synchronizer **5 clk after the SCK fall that launched
@@ -283,7 +290,7 @@ removes them because nothing loads them. All are valid in the clk cycle of their
 - **The writer** builds the records of `isa.md` §7 for the engine chosen by `CAP_CTRL.engine`
   and writes them to column 2 (`MEM2_MODE` = 1). The Δt unit is a prescaler, not a barrel
   shift.
-- **REPORT** (Plus) streams records as text, 8 hex digits + `\n`.
+- **REPORT** (Plus; not built in v1, #234: the host reads the 512-record log) streams records as text, 8 hex digits + `\n`.
   - At 115200 that's ~1,280 records/s; REPORT_DIV goes down to 16 (~3 Mbaud).
   - The 512-record buffer absorbs bursts. 400 kHz I2C makes ~40K records/s and fills it in
     ~13 ms, so use the host for long captures.

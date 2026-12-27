@@ -55,7 +55,7 @@ def model(img, role, peer_clock=(1, 1), peer_phase=0, peers=True, glitches=(), h
     `FuzzUnit`), as the RTL's will be before RUN. `regs`, `evt` and `crc`: what an earlier run left
     in the RTL's engine (isa §1, §4.1, §4.4); the peers start clean. `settle=False`: the run need
     not go quiescent, for a test the host stops (`stop_at`). The RTL's engine has the CODEC
-    (isa §4.10) only on a build with it (`make CODEC=1`); the peers always have it."""
+    (isa §4.10) only on a build with it (the default; `make CODEC=0` builds without); the peers always have it."""
     specs = [EngineSpec(img, role, fuzz=fuzz, regs=regs, evt=evt, crc=crc, codec_unit=CODEC)]
     if peers:
         specs += [EngineSpec(img, r, clock=peer_clock, phase=peer_phase) for r in Role if r != role]
@@ -95,9 +95,21 @@ def x_signals(h, path: str, out: list[str]) -> list[str]:
     return out
 
 
+SHIPPED = {"CAPTURE": 1, "FUZZ": 1, "CODEC": 1, "CRC": 1, "DEBUG": 7}   # the build we submit (decisions 12-26)
+
+
+@cocotb.test(skip=GATES or os.environ.get("COSIM_SHIPPED") != "1")
+async def test_the_shipped_build(dut):
+    """`make` with no CODEC builds project.v's defaults, and they must be the build we submit: a default
+    flipped to 0 would only make the cases that need its block skip (devOps's mutant CODEC = 0 in
+    project.v survived every stage before this). A deliberate change updates SHIPPED with its row."""
+    got = {k: int(getattr(dut.user_project, k).value) for k in SHIPPED}
+    assert got == SHIPPED, f"project.v builds {got}, not the shipped {SHIPPED}"
+
+
 @cocotb.test(skip=GATES)
 async def test_reset_state(dut):
-    """architecture §2's reset (reset_state_check), on the default build."""
+    """architecture §2's reset (reset_state_check), on the build make chose (the shipped one by default)."""
     await reset_state_check(dut)
 
 
@@ -2744,6 +2756,132 @@ async def test_random_stop(dut, k):
     assert not rep.trace.contention, f"recipe {r.seed}: contention on the model"
     end = await cosim(dut, rep, role, stop_at=stop_at)
     assert aim is None or end == aim, f"the stop landed at tick {end}, not the aimed {aim}: has the host write's timing changed?"
+
+
+# ---------------------------------------------------------------- A30: boundary 0 with max = INF (isa §4.3)
+# A follower's edge at boundary 0 of an unclocked XFER with CHK or RESYNC and max = INF. The model
+# and the RTL differed here until #216 (12-22). Each case runs twice: with `today` the RTL must match
+# today's model; with `before_216` the model gets its old rule back (max = INF left boundary 0
+# unbounded too), and co-sim must fail. devOps wrote these from the saved cases (#231).
+A30_RULES = ["today", "before_216"]
+
+
+def _a30_old_span(k, mx):
+    """engine._span as it was before #216: 0 · INF is unbounded."""
+    from emu.model import engine as model_engine
+    return model_engine.BIG if mx == INF else k * mx
+
+
+def _a30_run(img, role, rule, peers=False, glitches=()):
+    from emu.model import engine as model_engine
+    specs = [EngineSpec(img, role)]
+    if peers:
+        specs += [EngineSpec(img, r) for r in Role if r != role]
+    span = model_engine._span
+    if rule == "before_216":
+        model_engine._span = _a30_old_span
+    try:
+        return replay(specs, 0, glitches=glitches)
+    finally:
+        model_engine._span = span
+
+
+async def _a30_check(dut, rule, role, expected, before, **kw):
+    """`expected`, `before`: the first pulse that differs, on the RTL and today's model, and on the old model."""
+    from emu.cosim import compare
+    img = kw.pop("img")
+    new, old = _a30_run(img, role, "today", **kw), _a30_run(img, role, "before_216", **kw)
+    m = compare(new.expected, old.expected)
+    assert (m.expected, m.observed) == (expected, before), str(m)
+    if rule == "today":
+        await cosim(dut, new, role)
+        return
+    try:
+        await cosim(dut, old, role)
+    except CosimMismatch as e:
+        dut._log.info(f"the difference before #216: {e}")
+        return
+    raise AssertionError("the model's old rule matches the RTL")
+
+
+def _a30_late(flags):
+    """0 DELAY 14 · 1 XFER 1 on x (a's), P = 16, min 0, max INF, with `flags` · 2 HALT, abort_pc 2.
+    Hand-made: the XFER starts at 16, tb is 0 and sample 0 was due at 0 + 16//2 + 3 = 11."""
+    from emu.image import Image, LaneCfg, LineCfg, Profile
+    from emu.isa import Dst, Owner, Src, xfer_operand
+    prog = [Instr(Op.RAW, sub=RawOp.DELAY, operand=14),
+            Instr(Op.XFER, owner=Owner.P0, line=0, prof=1, operand=xfer_operand(1, Src.ZERO, Dst.R1), flags=flags),
+            Instr(Op.HALT)]
+    return Image("a30", ("a", "b"), [encode(i) for i in prog], [Profile("idle", 0, 0, INF), Profile("B", 0, 16, INF)],
+                 [LineCfg("x", "pp", Owner.P0, 1)], [LaneCfg(0)], abort_pc=2)
+
+
+A30_FALL = [Glitch(0, 14, 100, 0)]     # x falls at 14: the edge is seen at 16, in the XFER's start cycle
+A30_EDGE = 4                           # isa §7's kind code
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(rule=A30_RULES, role=[Role.P1, Role.MON])
+async def test_a30_chk_abort_late(dut, rule, role):
+    """Case 18 (keep18): EDGE(13) and ABORT at 16; the old model took the edge as inside the window, and read
+    the bit late (OVERRUN) instead."""
+    from emu.isa import F_CHK
+    await _a30_check(dut, rule, role, pulse(16, Kind.EVT, 1, A30_EDGE), pulse(16, Kind.STEP, 1, 3, 0, 0, 16),
+                     img=_a30_late(F_CHK | F_ABORT), glitches=A30_FALL)
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(rule=A30_RULES, role=[Role.P1, Role.MON])
+async def test_a30_resync_late(dut, rule, role):
+    """The same start with RESYNC alone: the out-of-window edge doesn't re-anchor, so the overdue sample is
+    taken at 16 with OVERRUN. The old model re-anchored to it and sampled at 24."""
+    from emu.isa import F_RESYNC
+    await _a30_check(dut, rule, role, pulse(16, Kind.STEP, 1, 3, 0, 0, 16), pulse(24, Kind.STEP, 1, 3, 0, 0, 29),
+                     img=_a30_late(F_RESYNC), glitches=A30_FALL)
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(rule=A30_RULES, role=[Role.P1, Role.MON])
+async def test_a30_resync_on_time(dut, rule, role):
+    """Case 91 (old_mix_2), whose follower isn't late: every party starts at 2 (tb 0, inside ISSUE) and
+    nothing disturbs the wire. a's bit 0 goes out at 2, one cycle past the window [0 - 1, 0 + 1], so it
+    doesn't re-anchor: the sample is at 11. The old model re-anchored to it and sampled at 13. The compiler
+    accepts the program."""
+    d = Description("a30r", parties=("a", "b"))
+    x = d.line("x", owner="a", idle=1)
+    d.xfer(1, x, owner="a", prof=d.profile("B", nom=16, min=0, max=INF), src="zero", dst="r1", resync=True)
+    d.halt()
+    await _a30_check(dut, rule, role, pulse(11, Kind.STEP, 0, 3, 0, 0, 16), pulse(13, Kind.STEP, 0, 3, 0, 0, 18),
+                     img=compile_desc(d), peers=True)
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(rule=A30_RULES, role=[Role.P1, Role.MON], flag=["check", "resync"])
+async def test_a30_control_in_window(dut, rule, role, flag):
+    """Control: HOLD 1 (96-104 of 100), then the XFER on time; a's edge at boundary 0 is inside the window.
+    Both rules match the RTL."""
+    d = Description("a30c", parties=("a", "b"))
+    x = d.line("x", owner="a", idle=1)
+    d.hold(x, 1, owner="a", prof=d.profile("J", nom=100, min=96, max=104))
+    d.xfer(1, x, owner="a", prof=d.profile("B", nom=40, min=0, max=INF), src="zero", dst="r1", **{flag: True})
+    d.halt()
+    rep = _a30_run(compile_desc(d), role, rule, peers=True)
+    assert not rep.trace.engines[0].events and rep.trace.wire_edges[0]
+    await cosim(dut, rep, role)
+
+
+@cocotb.test(skip=GATES)
+@cocotb.parametrize(rule=A30_RULES, chk=[True, False])
+async def test_a30_control_late_bounded(dut, rule, chk):
+    """Control: the late start again, max 20 instead of INF. Both rules match the RTL, so the late start
+    isn't what differed."""
+    from emu.image import Profile
+    from emu.isa import F_CHK, F_RESYNC
+    img = _a30_late(F_CHK | F_ABORT if chk else F_RESYNC)
+    img.profiles[1] = Profile("B", 0, 16, 20)
+    rep = _a30_run(img, Role.P1, rule, glitches=A30_FALL)
+    assert {e.kind for e in rep.trace.engines[0].events} == ({"EDGE", "ABORT"} if chk else {"OVERRUN"})
+    await cosim(dut, rep, Role.P1)
 
 
 # ---------------------------------------------------------------- known gaps (README §3): none open

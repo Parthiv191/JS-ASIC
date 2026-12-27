@@ -28,8 +28,8 @@ from emu.model.system import Debug, DebugOp  # noqa: E402
 from monitor import Monitor  # noqa: E402
 
 GATES = os.environ.get("COSIM_GATES") == "1"
-# the chip has the CODEC lanes: co-sim's `make CODEC=1` sets COSIM_CODEC; test/'s Makefile, whose
-# test_codec.py runs co-sim through this harness, exports CODEC
+# the chip has the CODEC lanes: co-sim's Makefile sets COSIM_CODEC (project.v's CODEC unless make's
+# CODEC overrides it); test/'s Makefile, whose test_codec.py runs co-sim through this harness, exports CODEC
 CODEC = os.environ.get("COSIM_CODEC", os.environ.get("CODEC")) == "1"
 # the chip has every debug command (architecture §5, project.v's DEBUG); test/'s Makefile exports DBG
 DEBUG = os.environ.get("COSIM_DEBUG", os.environ.get("DBG")) == "7"

@@ -2,11 +2,13 @@
 # Run from this folder: sby -f bus.sby. `prove` (the engine as it ships) and `prove_off` (CODEC = 0,
 # DEBUG = 0) must pass (k-induction, the helper invariants making it inductive); each reach_* task
 # must FAIL (`expect fail`), its trace showing that the free pins and program reach that case.
-# `bmc_real` checks the same properties on the whole engine, 16 cycles from reset.
+# `bmc_real` checks the same properties on the whole engine, 16 cycles from reset, and
+# `reach_frozen_real` (expect fail) shows that engine reaching a pending candidate in a debug stop.
 [tasks]
 prove
 prove_off
-bmc_real
+bmc_real real
+reach_frozen_real real
 reach_start
 reach_stop
 reach_window
@@ -16,9 +18,9 @@ reach_frozen
 reach_se0
 
 [options]
-~bmc_real: mode prove
-bmc_real: mode bmc
-bmc_real: depth 16
+~real: mode prove
+real: mode bmc
+real: depth 16
 prove: depth 8
 prove_off: depth 8
 reach_start: expect fail
@@ -28,11 +30,12 @@ reach_both: expect fail
 reach_drop: expect fail
 reach_frozen: expect fail
 reach_se0: expect fail
+reach_frozen_real: expect fail
 
 [engines]
 prove: smtbmc yices
 prove_off: smtbmc yices
-bmc_real: smtbmc yices
+real: smtbmc yices
 reach_start: abc pdr
 reach_stop: abc pdr
 reach_window: abc pdr
@@ -53,11 +56,12 @@ reach_both: read_slang --allow-use-before-declare -D REACH -D REACH_BOTH engine.
 reach_drop: read_slang --allow-use-before-declare -D REACH -D REACH_DROP engine.v bus_formal.sv --top bus_formal
 reach_frozen: read_slang --allow-use-before-declare -D REACH -D REACH_FROZEN engine.v bus_formal.sv --top bus_formal
 reach_se0: read_slang --allow-use-before-declare -D REACH -D REACH_SE0 engine.v bus_formal.sv --top bus_formal
+reach_frozen_real: read_slang --allow-use-before-declare -D REAL -D REACH -D REACH_FROZEN_REAL engine.v bus_formal.sv --top bus_formal
 hierarchy -top bus_formal
 proc
 # the time base is free: whether the engine has started, has halted, is stopped by the debugger, and
 # when an instruction starts
-~bmc_real: cutpoint w:dut.started w:dut.halt_r w:dut.dbg_h w:dut.start
+~real: cutpoint w:dut.started w:dut.halt_r w:dut.dbg_h w:dut.start
 opt_clean
 prep -top bus_formal
 # PDR reads an AIG. First a register with no initial value becomes one with any initial value

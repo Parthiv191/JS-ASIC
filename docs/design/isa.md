@@ -165,7 +165,7 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
 - **Debug halt** stops the engine at an instruction boundary: `now`, `tb` and the detector
   freeze; an edge during the stop is missed. Resuming refetches the PC; a word in flight is dropped.
   Architecture §5 has what a resume and a step cost. The cycle a host's debug write acts in is the
-  chip's, not this contract's (`test/cosim/README.md` §1).
+  chip's, not this contract's (decisions 12-27; `test/cosim/README.md` §1 lists those latencies).
 
 ### 4.1 Time and the timeline
 - **Inputs.** Synchronized inputs are sampled every engine cycle. `edge(L)` means the value
@@ -292,12 +292,14 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
     (initially `(tb, 0)`).
   - At most one sample per cycle: bit `k` is sampled at the later of its planned cycle and one
     cycle after bit `k − 1`. A late sample (after an OVERRUN) logs `OVERRUN(now − planned)`.
-  - An edge seen before sample `k` belongs to boundary `k`. CHK checks it against the window
+  - An edge seen before sample `k`, or in the same cycle as an overdue sample `k`, belongs to
+    boundary `k`. CHK checks it against the window
     anchor plus the accumulated window plus `k·(min, max)` of this step (at `k = 0` that term is
     0, with `max = INF` too: INF leaves boundaries `k ≥ 1` unbounded). Owners and followers
     both accumulate; a COND or a clocked XFER re-anchors the window. Out of window: `EDGE(m)`,
     and with ABORT a fatal abort.
-  - RESYNC: an in-window edge re-anchors `(a, ak) := (e, k)`.
+  - RESYNC: an in-window edge re-anchors `(a, ak) := (e, k)`. Without CHK the window is the same,
+    boundary 0's included, so an edge outside it is ignored and the samples keep the old anchor.
   - Then `tb := a + (n − ak)·P`. RTL note: compute every `k·P` incrementally; no multiplier.
 - **Clocked lane** (`H = nom`): bit `k`'s leading edge (clock → `1−cpol`) is at `base + (2k+1)H`,
   its trailing edge (→ `cpol`) at `base + (2k+2)H`, where `base` is the clock owner's (§4.1).
@@ -379,8 +381,9 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
 - A `FEED` that has started lands whole, even if RUN stops in its cycles.
 - The default above is the image header's (the compiler fills it in), not a reset value of the
   chip's CRC registers (architecture §4), which reset to width 16 and zeros (poly, init, xorout,
-  `lsb_first`). The state is cut to `width` bits at RUN and at a resume from DBG_HALT, which uses
-  what the host wrote meanwhile (architecture §4).
+  `lsb_first`). The state is cut to `width` bits at RUN, at a resume from DBG_HALT (a DBG_STEP's
+  too), and before a CRC op that DBG_EXEC runs, each using what the host wrote meanwhile
+  (architecture §4).
 - A state kept across a change of `width` or `lsb_first` (by the host, between RUNs or under
   DBG_HALT) is read under the new configuration: its low `width` bits, in the new order.
 - Each op is untimed: U cycles (§4.0). `FEED` takes `n` = 1–16 (operand `n−1`).
@@ -457,6 +460,11 @@ program sees.
     one's confirm cycle: a window that held is confirmed first, then the new edge is a candidate.
   - `start_e` and `stop_e` take part in the 24-bit clamp. COND START anchors on `start_e`, COND
     STOP on `stop_e`.
+  - A debug stop freezes the detector with its candidate and count (§4.0). After the resume the
+    candidate is judged by the tables as they stand then (the host may have rewritten LINE or the
+    bus config meanwhile), and is confirmed once its count is at least `bus_confirm`: at once, if
+    the host lowered `bus_confirm` below the count. Edges compare
+    with the engine's last running cycle, so a level that changed during the stop is no edge.
 - **Bus exits.** During any timed step except a followed COND START/STOP (those handle their
   flags as in §4.2), a set START or STOP
   flag (set now or earlier) means:
