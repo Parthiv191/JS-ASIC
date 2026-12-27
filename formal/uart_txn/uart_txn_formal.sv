@@ -2,7 +2,8 @@
 // transmitter), P1 (the receiver) and MON, on one shared pin net, each running the library UART
 // (toolchain/emu/protocols/uart.py, compiled by gen.py into image.vh) from its own program ROM.
 // P0's host has pushed one byte, any byte (anyconst), before RUN. Checked to the end of the frame:
-//   U1  MON never drives a pin, and neither does the receiver (both only follow the line).
+//   U1  MON never drives a pin, and neither does the receiver (both only follow the line); the
+//       transmitter drives only the line's pin.
 //   U2  no engine logs a violation.
 //   U3  once the frame is over, the receiver and MON each hold exactly one RX word, the byte sent.
 // The UART line is on any pin (anyconst), with the line table the compiler writes for that pin
@@ -106,6 +107,7 @@ module uart_txn_formal (input wire clk);
   always @(posedge clk) if (rst_n) begin
     U1_mon: assert (low2 == 8'h00 && high2 == 8'h00);
     U1_rx:  assert (low1 == 8'h00 && high1 == 8'h00);
+    U1_tx:  assert (((low0 | high0) & ~(8'h01 << uart_pin)) == 8'h00);   // the transmitter drives only the line's pin
     U2:     assert (viol0 == 16'h0 && viol1 == 16'h0 && viol2 == 16'h0);
     U3_rx:  assert (rxc1 <= 4'd1 && (rxc1 == 4'd0 || rxh1 == {8'h00, byte_sent}));
     U3_mon: assert (rxc2 <= 4'd1 && (rxc2 == 4'd0 || rxh2 == {8'h00, byte_sent}));
