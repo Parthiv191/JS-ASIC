@@ -73,8 +73,8 @@ jobs:
     runs-on: ubuntu-24.04
     # post-GRT design repair is marked experimental ("may result in hangs"). The job takes 3-4.8 h
     # on main (182-286 min on 12-26 and 12-27, one 289 on 12-24). Detailed routing was 180 of 230 min in
-    # run 52141911686. 350 leaves a slow route room to finish or fail at its own 64-iteration limit; GitHub's
-    # ceiling is 360
+    # run 52141911686. 350 gives a slow route more room, but a stuck one can still run out (two did at
+    # 330, .github/ci-failures.md 12-23); GitHub's ceiling is 360
     timeout-minutes: 350
     env:
       PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0 resolves (see 'Fetch the PDK')
