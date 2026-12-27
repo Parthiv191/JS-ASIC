@@ -2127,10 +2127,15 @@ async def test_window_at_the_clamp(dut, den):
 
 @cocotb.test()
 async def test_illegal(dut):
-    """isa §3: a reserved ALU sub-code halts as ILLEGAL (EVT pulse, then the engine stops)."""
-    img = replace(frame(), words=[encode(Instr(Op.ALU, sub=10)), encode(Instr(Op.HALT))], debug={})
+    """isa §3: a reserved ALU sub-code halts as ILLEGAL (EVT pulse, then the engine stops) and writes
+    nothing: its rd keeps the LI's value (RTL mutant #2164, which let ALU sub 10 write its 0, got
+    past the old test, whose rd was r0 and already 0)."""
+    from emu.isa import li
+    img = replace(frame(), words=[encode(li(3, 0xBEEF)),
+                                  encode(Instr(Op.ALU, rd=3, ra=3, sub=10)), encode(Instr(Op.HALT))], debug={})
     rep = model(img, Role.P0, peers=False)
-    assert pulse(2, Kind.EVT, 0, 10) in rep.expected
+    assert [(p.kind, p.pc, p.fields) for p in rep.expected if p.kind == Kind.EVT] == [(Kind.EVT, 1, (10,))]
+    assert rep.trace.engines[0].regs[3] == 0xBEEF
     await cosim(dut, rep, Role.P0)
 
 
