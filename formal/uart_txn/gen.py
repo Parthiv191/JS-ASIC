@@ -1,7 +1,8 @@
 """Write image.vh: the library UART compiled by the toolchain, as the constants the three engines
 in uart_txn_formal.sv take (the shared tables as project.v decodes them, architecture §4) and
-the program as a ROM function; and image_pin5.vh, the same with the UART line on pin 5 (the
-line-to-pin map, plan D1's pin permutations). Run from this folder: python gen.py [bit_cycles]."""
+the program as a ROM function, and LINE_CFG_P, the line table the compiler writes with the UART
+line on each pin 0-7 (the line-to-pin map, plan D1's pin permutations: pin k's table is bits
+64k..64k+63). Run from this folder: python gen.py [bit_cycles]."""
 import sys
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def constants(img) -> dict[str, tuple[int, int]]:
     }
 
 
-PIN_FILE = {None: "image.vh", 5: "image_pin5.vh"}
+PIN_FILE = {None: "image.vh"}
 
 
 def main(bit_cycles: int, out_path: Path | None = None, pin: int | None = None) -> None:
@@ -42,6 +43,10 @@ def main(bit_cycles: int, out_path: Path | None = None, pin: int | None = None) 
            f"localparam integer BIT_CYCLES = {bit_cycles};",
            f"localparam integer PROG_WORDS = {len(img.words)};"]
     lines += [f"localparam [{w - 1}:0] {k} = {w}'h{v:x};" for k, (w, v) in constants(img).items()]
+    if pin is None:
+        per_pin = [constants(replace(img, lines=[replace(img.lines[0], pin=k)] + img.lines[1:]))["LINE_CFG"][1]
+                   for k in range(8)]
+        lines.append(f"localparam [511:0] LINE_CFG_P = 512'h{sum(v << 64 * k for k, v in enumerate(per_pin)):0128x};")
     lines += ["function [31:0] rom;", "  input [8:0] a;", "  case (a)"]
     lines += [f"    9'd{i}: rom = 32'h{w:08x};" for i, w in enumerate(img.words)]
     lines += ["    default: rom = 32'h0;", "  endcase", "endfunction"]

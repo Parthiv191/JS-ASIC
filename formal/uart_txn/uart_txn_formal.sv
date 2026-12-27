@@ -5,10 +5,13 @@
 //   U1  MON never drives a pin, and neither does the receiver (both only follow the line).
 //   U2  no engine logs a violation.
 //   U3  once the frame is over, the receiver and MON each hold exactly one RX word, the byte sent.
+// The UART line is on any pin (anyconst), with the line table the compiler writes for that pin
+// (gen.py's LINE_CFG_P), so one task covers the whole line-to-pin map.
 // The engines share the chip's clock and phase (project.v: ph toggles from reset, RUN takes effect
 // on the next ph = 0 cycle); each one's column 1 is a ROM read with prog_mem's 1-cycle latency.
-// With RX_ON_E1 the receiver and MON are engine index 1, whose own cycles are the other phase, as
-// the chip's second engine (or another chip a cycle apart) would be.
+// TX_E1, RX_E1 and MON_E1 put the transmitter, the receiver or MON on engine index 1, whose own
+// cycles are the other phase, as the chip's second engine (or another chip a cycle apart) would be;
+// the tasks cover all 8 placements.
 // Each engine is built as the chip builds it, or with -D OFF with CODEC = 0 and DEBUG = 0. No debug
 // command stops an engine here, as a halt breaks the frame U2 and U3 follow: DBG_HALT is 0 and no
 // DBG_EXEC comes (project.v passes one only to a halted engine). What a running engine must ignore is
@@ -18,11 +21,7 @@
 `default_nettype none
 
 module uart_txn_formal (input wire clk);
-`ifdef PIN5
-`include "image_pin5.vh"             // the UART line on pin 5: the engines' line-to-pin map
-`else
 `include "image.vh"
-`endif
 
   // ---- reset, phase, RUN as project.v makes them
   reg [9:0] cyc = 0;                 // cycles since the start, saturating
@@ -38,6 +37,8 @@ module uart_txn_formal (input wire clk);
   end
 
   (* anyconst *) reg [7:0] byte_sent;
+  (* anyconst *) reg [2:0] uart_pin;  // the pin the UART line is on
+  wire [63:0] line_cfg = LINE_CFG_P[64 * uart_pin +: 64];
 
   // ---- the shared pin net: an engine drives low or high; undriven, the pull-up wins
   wire [7:0] low0, high0, low1, high1, low2, high2;
@@ -52,10 +53,21 @@ module uart_txn_formal (input wire clk);
   wire [3:0] rxc1, rxc2;
   wire [2:0] txc0;
 
-`ifdef RX_ON_E1
-  localparam integer E_RX = 1;      // the receiver and MON on engine index 1: the other phase (isa §4.0)
+  // engine index 1 runs on the other phase (isa §4.0)
+`ifdef TX_E1
+  localparam integer E_TX = 1;
+`else
+  localparam integer E_TX = 0;
+`endif
+`ifdef RX_E1
+  localparam integer E_RX = 1;
 `else
   localparam integer E_RX = 0;
+`endif
+`ifdef MON_E1
+  localparam integer E_MON = 1;
+`else
+  localparam integer E_MON = 0;
 `endif
 `ifdef OFF
   localparam CODEC = 0, DEBUG = 0;
@@ -70,7 +82,7 @@ module uart_txn_formal (input wire clk);
       .clk(clk), .rst_n(rst_n), .ph(ph), .run(run_eff), .soft_reset(1'b0), \
       .dbg_halt(1'b0), .dbg_step(step``N), .dbg_exec(1'b0), .dbg_word(word``N), .exec_no(), \
       .brk(brk``N | {1'b0, brk``N[9], 8'h00}), .brk_hit(), \
-      .role(ROLE), .line_cfg(LINE_CFG), .lane_cfg(LANE_CFG), \
+      .role(ROLE), .line_cfg(line_cfg), .lane_cfg(LANE_CFG), \
       .prof_idx(pidx``N), .prof_sh(PROF_ALL[48*pidx``N +: 48]), .abort_pc(ABORT_PC), .bus_cfg(BUS_CFG), .crc_cfg(69'h0), \
       .pin_in(PIN), .fetch(f``N), .fetch_addr(fa``N), .sram_dout(dout``N), \
       .drv_low(LOW), .drv_high(HIGH), \
@@ -83,9 +95,9 @@ module uart_txn_formal (input wire clk);
       .fz_cmd_v(), .fz_cmd(), .fz_tok(), .fz_pop(), .fz_tk_n(), .fz_tk0(), .fz_tk1(), \
       .fz_armed(1'b0), .fz_byte(8'h00), .fz_res_v(1'b0), .fz_res(6'h0));
 
-  `ENGINE(0, 0, 2'd0, pin0, low0, high0, viol0, cyc == PUSH_AT, , , txc0)
+  `ENGINE(0, E_TX, 2'd0, pin0, low0, high0, viol0, cyc == PUSH_AT, , , txc0)
   `ENGINE(1, E_RX, 2'd1, pin1, low1, high1, viol1, 1'b0, rxc1, rxh1, )
-  `ENGINE(2, E_RX, 2'd2, pin2, low2, high2, viol2, 1'b0, rxc2, rxh2, )
+  `ENGINE(2, E_MON, 2'd2, pin2, low2, high2, viol2, 1'b0, rxc2, rxh2, )
 
   // the frame: RUN, a start-up of a few instructions, then 10 bits of BIT_CYCLES; DONE leaves a
   // bit of slack past the stop bit's middle, where the receivers push
