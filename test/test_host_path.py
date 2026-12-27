@@ -34,7 +34,6 @@ async def wait_act(dut):
         await RisingEdge(dut.clk)
 
 
-# ---------------------------------------------------------------- (a) a high byte read alone
 @cocotb.test()
 async def test_high_byte_alone(dut):
     """Reading the low byte of a multi-byte register snapshots it (architecture §4). A frame that
@@ -52,7 +51,6 @@ async def test_high_byte_alone(dut):
     assert got == {"CAP_COUNT hi": 0, "engine 1 PC hi": 0}, f"lone high bytes: {got}"
 
 
-# ---------------------------------------------------------------- (c) column 1 refusal on read-ahead
 @cocotb.test()
 async def test_col1_readahead_no_err(dut):
     """Read-ahead never has side effects (architecture §4). With an engine running, a read of the
@@ -75,7 +73,6 @@ async def test_col1_readahead_no_err(dut):
     assert got == want, f"host_err by frame: {got}"
 
 
-# ---------------------------------------------------------------- (e) FINDING in capture mode
 async def mode1_setup(dut, word):
     """Column 2: FL[0] = word, PRIME = SENTINEL; then MEM2_MODE 1 and a raw read of PRIME, so the
     host path's last column 2 word is SENTINEL."""
@@ -125,7 +122,6 @@ async def test_finding_mode1_collision(dut):
     assert not stale, f"silent stale reads (start, byte, host_err): {stale}"
 
 
-# ---------------------------------------------------------------- (b) the fuzz registers' bytes
 FZ_PROG = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=440), Instr(Op.FZ, rd=0, sub=int(FzOp.NEXT)),
            Instr(Op.FZ, rd=1, sub=int(FzOp.END)), Instr(Op.HALT)]
 FZ_CFG = FuzzConfig(seed=0x0DD5, length=8, bitmap_bits=1024)
@@ -243,7 +239,6 @@ async def test_fz_finding_lost_reads_0(dut):
     assert not nonzero, f"a lost FINDING read must return 0 (start, bytes, host_err): {nonzero}"
 
 
-# ---------------------------------------------------------------- an RTL instrument: (f)'s window
 TAIL_DELAY = 400
 
 
@@ -299,7 +294,6 @@ async def test_instrument_col2_window(dut):
         dut._log.info(f"{kind}: windows {win}; last unit access {last_en}; engine 0 stops {stop}")
 
 
-# ---------------------------------------------------------------- (f) a column 2 read lost, then sampled idle
 @cocotb.test(skip=GL)
 async def test_col2_read_lost_then_idle(dut):
     """A raw column 2 read while engine 0 fuzzes returns 0 (column 2 is busy, architecture §3) or,
@@ -329,7 +323,6 @@ async def test_col2_read_lost_then_idle(dut):
     assert not unflagged, f"a refused read must set host_err, a served one none: {unflagged}"
 
 
-# ---------------------------------------------------------------- (h) SLOT_META against a refill
 def fz_stream(n):
     """fz.next, then n 1-bit src = FZ XFERs back to back: a refill every 2 cycles."""
     d = Description("fz_stream", parties=("ctl", "dev"))
@@ -386,7 +379,6 @@ async def test_slot_meta_vs_refill(dut):
     assert not silent, f"SLOT_META dropped silently (start, landed, host_err, at): {silent}"
 
 
-# ---------------------------------------------------------------- (g) column 2 busy because of the fuzz unit
 @cocotb.test()
 async def test_col2_busy_while_fuzzing(dut):
     """With the unit on (after FZ_CTRL.clear, MEM2_MODE 0) and engine 0 running, column 2 is busy

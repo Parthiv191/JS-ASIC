@@ -86,8 +86,6 @@ async def run_straight(dut, prog, shift=0):
     return host
 
 
-# ---------------------------------------------------------------- Δt (straight-line programs)
-
 @cocotb.test()
 @cocotb.parametrize(shift=[0, 1, 2])
 async def test_mark_dt(dut, shift):
@@ -114,8 +112,6 @@ async def test_time_ext(dut, shift):
     assert same(recs, want) and lost == 0, f"shift {shift}:\n{show(recs)}"
 
 
-# ---------------------------------------------------------------- column 2 full, restart
-
 @cocotb.test()
 async def test_full_then_restart(dut):
     """600 MARKs, 6 cycles apart (MARK, SUB, BR NZ): column 2 keeps the first 512, CAP_LOST counts
@@ -130,8 +126,6 @@ async def test_full_then_restart(dut):
     assert await u16(host, CAP_COUNT) == 0 and await u16(host, CAP_LOST) == 0
 
 
-# ---------------------------------------------------------------- MEM2_MODE, busy, host access
-
 @cocotb.test()
 async def test_mem2_busy(dut):
     """Column 2 is busy while capture is on: STATUS.mem2_busy, changing MEM2_MODE and writing
@@ -144,13 +138,11 @@ async def test_mem2_busy(dut):
 
     await host.write_words(COL2, [0x11223344])
     assert await host.read_words(COL2, 1) == [0x11223344]
-    # enabled with MEM2_MODE 0: not busy, and a program's MARKs land nowhere
     await host.write(CAP_CTRL, [1])
     await run_program(host, [encode(mark(5)), encode(HALT)])
     await wait_halted(host)
     assert not await status() & MEM2_BUSY and await u16(host, CAP_COUNT) == 0
     assert await host.read_words(COL2, 1) == [0x11223344]
-    # on
     await cap_start(host)
     assert await status() & (MEM2_BUSY | STATUS_HOST_ERR) == MEM2_BUSY
     assert (await host.read(CAP_CTRL, 2)) == [0x01, 0x00]
@@ -171,8 +163,6 @@ async def test_mem2_busy(dut):
     assert not await status() & STATUS_HOST_ERR and (await host.read(MEM2_MODE, 1))[0] == 0
     assert await host.read_words(COL2, 1) == [0x11223344], "the refused write landed"
 
-
-# ---------------------------------------------------------------- engine select
 
 @cocotb.test()
 async def test_engine_select(dut):
@@ -195,8 +185,6 @@ async def test_engine_select(dut):
         assert same(recs, [(T_MARK, None, 0x10 + e)]) and lost == 0, f"engine {e}:\n{show(recs)}"
 
 
-# ---------------------------------------------------------------- protocol runs against the model
-
 def follows_data2(img, ins, role):
     """A duplex XFER's data2, which the engine doesn't own (isa §4.3)."""
     lane = img.lanes[ins.line]
@@ -213,7 +201,7 @@ def reference(rep, role, shift=0):
     for ev in et.events:
         if ev.kind == "MARK":
             by[ev.cycle].append((20, T_MARK, ev.measured))
-        elif ev.kind != "BUS":            # a bus exit makes no record
+        elif ev.kind != "BUS":
             k = EVENT_CODES[ev.kind]
             by[ev.cycle].append((1 + k, T_EVENT, ev.pc << 4 | k))
     for r in et.records:
