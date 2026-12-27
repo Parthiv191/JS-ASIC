@@ -2,14 +2,14 @@
 
 // One protocol engine (isa.md).
 //
-// Built: NOP, LI, ALU, BR, ROLE_IF, MARK, RAW, HALT, and the timed steps COND
-// FALL/RISE (do, follow, MEAS), HOLD (do, follow), XFER on unclocked lanes
-// (do, follow, CHK, RESYNC, MSB; OD owners read their bits back) and on
-// clocked lanes (clock owner and follower, CPOL/CPHA, ldelay, CLK_PHASE,
-// TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc;
-// PUSH/POP and src/dst FIFO; the bus detector (I2C, SELECT), COND START/STOP,
-// bus exits and gated lines; FZ with no fuzz unit (isa §4.6); CRC (crc_unit below, if CRC = 1).
-// PROF isn't built and halts as ILLEGAL; the SE0 bus runs a detector only with CODEC = 1.
+// Built: every op of isa §3 but PROF, which halts as ILLEGAL. The timed steps, each done or
+// followed: COND (FALL/RISE/START/STOP, MEAS), HOLD, and XFER on unclocked lanes (CHK, RESYNC,
+// MSB; OD owners read their bits back) and on clocked lanes (clock owner and follower, CPOL/CPHA,
+// ldelay, CLK_PHASE, TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc.
+// PUSH/POP and src/dst FIFO; the bus detector, bus exits and gated lines. By parameter: the CODEC
+// lanes and the SE0 bus (CODEC), CRC (crc_unit below), the fuzz unit's port on engine 0 (FZ;
+// without it engine 0's FZ ops only take their cycles, isa §4.6) and the debug commands (DEBUG).
+// On engine 1 FZ is ILLEGAL, as CRC is without its unit.
 //
 // Fetch and issue (isa §4.0): own cycles are those with ph == E. An
 // instruction starts only on an own cycle, presents its successor's address in
@@ -104,8 +104,8 @@ module engine #(
     output wire [3:0]   cap_type,
     output wire [15:0]  cap_val,
 
-    // the fuzz unit (FZ = 1; isa §4.6, bus-fuzzer.md §3): every output from a flop, one cycle
-    // after its event. With FZ = 0 the outputs are 0 and the inputs unused.
+    // the fuzz unit (FZ = 1; isa §4.6, bus-fuzzer.md §3): every output is made from flops only, one
+    // cycle after its event. With FZ = 0 the outputs are 0 and the inputs unused.
     output wire         fz_cmd_v,     // an FZ op started last cycle
     output wire [1:0]   fz_cmd,       // its sub
     output wire [7:0]   fz_tok,       // fz.tok's ra[7:0]
@@ -119,7 +119,7 @@ module engine #(
     input  wire [5:0]   fz_res
 );
 
-  // ---- constants (isa §1, §3, §7) ----
+  // ---- constants (isa §1, §3, §7). In comments below, E is EDGE_LAT (not the parameter) and Q is QUANT ----
   localparam [4:0] OP_NOP = 5'd0, OP_COND = 5'd1, OP_HOLD = 5'd2, OP_XFER = 5'd3, OP_LI = 5'd4,
                    OP_ALU = 5'd5, OP_BR = 5'd6, OP_ROLE_IF = 5'd7, OP_PUSH = 5'd8, OP_POP = 5'd9,
                    OP_MARK = 5'd10,
@@ -252,7 +252,7 @@ module engine #(
       default: lane = lane_cfg[95:72];
     endcase
   // b0: data[2:0] clk[5:3] has_clk[6] cpol[7] · b1: cpha[8] data2[11:9] has_d2[12] stretch[13]
-  // nrzi[14] · b2: ldelay[19:16] (architecture §4)
+  // nrzi[14] · b2: ldelay[19:16] stuff_n[22:20] d2_comp[23] (architecture §4)
   wire        lane_ck = lane[6];   // has_clk
   wire [2:0]  lane_cl = lane[5:3];
   wire [2:0]  lane_d2 = lane[11:9];
@@ -683,8 +683,8 @@ module engine #(
 
   // Start-cycle results that nothing reads before the next own cycle (>= start + 2) land one
   // cycle late, off the decode -> profile -> arithmetic path: the window add (acc_pend), the
-  // register write (wq_*) and the event registers (ev_q). The window check reads acc
-  // with the pending add folded in.
+  // register write (wq_*) and the event registers (ev_q). The window check reads thr_*_e, which
+  // have the pending add folded in.
   reg                acc_pend, acc_clrq, evq_st;
   reg  [10:0]        ev_q;
   // the window, with last cycle's clear and add applied (thr_*, acc_inf lag one cycle behind)
@@ -859,7 +859,7 @@ module engine #(
         // HOLD (isa §4.2)
         K_HOLD:
           if (c_do) begin
-            if (tbx >= 24'sd0) begin         // at max(now, tb), in_win the issue slot
+            if (tbx >= 24'sd0) begin         // at max(now, tb); up to ISSUE late isn't an OVERRUN
               if (!c_profz && tbx > ISSUE) ev[OVERRUN] = 1'b1;
               drv_en = 1'b1; drv_v = c_level;
               drv2_en = cd_d2;
@@ -1169,8 +1169,8 @@ module engine #(
   // lane's clock for the next launching edge (lg_L): the clock owner sees its own drive change the
   // clock to lg_L, others detect the edge. It then releases the lines ldelay after (owner) or at
   // max(detect, e + ldelay) (others), unless a drive of a line cancels it first. A new let-go
-  // replaces it, releasing at once any line the new one doesn't hold (proposed to verification:
-  // the model keeps one per line, which only differs when two lanes' OD lets-go overlap).
+  // replaces it, releasing at once any line the new one doesn't hold (isa §4.3, which names the one
+  // case where that differs from a tracker per line; the model does the same).
   reg         lg_v1, lg_v2, lg_L, lg_own, lg_wait;
   reg  [2:0]  lg_p1, lg_p2, lg_cp;
   reg  [3:0]  lg_ld, lg_cnt;
@@ -1179,7 +1179,7 @@ module engine #(
   // already watches the new entry's clock (t_*), so a launching edge then counts (the model tracks
   // from completion + 1). Count mode releases at completion + c0: c0 = ldelay (clock owner;
   // ldelay - E after a stretched last edge) or max(0, ldelay - E) (others); c0 <= 1 releases at
-  // completion + 1 (the model's cycle for c0 = 0; isa reads "at completion": flagged).
+  // completion + 1, the cycle the let-go is taken (isa §4.3).
   reg         lg_rq, lg_cmq, lg_a3q;
   wire [3:0]  lg_ldm3 = (s_ld > 4'd3) ? s_ld - 4'd3 : 4'd0;
   wire [3:0]  lg_c0q  = (s_own && !lg_a3q) ? s_ld : lg_ldm3;
@@ -1228,7 +1228,7 @@ module engine #(
   // a drive of a held line this cycle cancels its release
   wire lg_x1 = (pd_en && c_pin == lg_p1) || (drv2_en && c_pin2 == lg_p1);
   wire lg_x2 = (pd_en && c_pin == lg_p2) || (drv2_en && c_pin2 == lg_p2);
-  // a new let-go (lg_reg) holds data and/or data2; the old lines it doesn't hold go at once
+  // a new let-go (lg_rq) holds data and/or data2; the old lines it doesn't hold go at once
   wire        lg_n1 = lg_rq & s_do & s_od, lg_n2 = lg_rq & s_dx & s_mine2 & s_od2;
   wire        lg_new = lg_rq;
   wire        lg_xn1 = (pd_en && c_pin == s_pin) || (drv2_en && c_pin2 == s_pin);
@@ -1241,7 +1241,7 @@ module engine #(
                    ({7'h0, lg_new & lg_rel & lg_n1 & ~lg_xn1} << s_pin) |
                    ({7'h0, lg_new & lg_rel & lg_n2 & ~lg_xn2} << s_pin2);
 
-  // FIRST_VIOL: the lowest fatal or timing kind (0-6, 10) logged this cycle
+  // FIRST_VIOL: the lowest fatal or timing kind (0-6, 10) logged last cycle (ev_q)
   reg [3:0] fv_new;
   reg       fv_any;
   integer   fi;

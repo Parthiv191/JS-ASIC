@@ -7,10 +7,10 @@
 //   write: each data byte is a `wr` pulse at `addr`; then addr advances.
 //   read:  1 dummy byte, then the byte at addr, addr+1, ... Each `rd` pulse
 //          says addr names the next byte to send; the bus must present it on
-//          `rdata` within 32 clk (it gets at least 64). Fetching ahead has no
+//          `rdata` within 32 clk (it gets at least 60). Fetching ahead has no
 //          side effects; the bus must keep it that way.
 //   pair:  the address toggles bit 0 instead of incrementing.
-// A CS rise ends the frame (`frame_end`) and resets the bit and byte counters.
+// A CS rise ends the frame (`frame_end`).
 // `sent` pulses when a read byte has fully shifted out (all 8 bits sampled): reads with a side
 // effect (RXDATA's pop) act on it, so read-ahead and a frame cut mid-byte have none.
 module host_spi (
@@ -36,8 +36,8 @@ module host_spi (
 
   reg        sck_d, cs_d;
   reg [2:0]  bitcnt;
-  reg [6:0]  sr;        // bits received so far in this byte
-  reg [7:0]  tx;        // tx[7] is on MISO
+  reg [6:0]  sr;
+  reg [7:0]  tx;
   reg [1:0]  phase;
   reg        is_read, pair;
 
