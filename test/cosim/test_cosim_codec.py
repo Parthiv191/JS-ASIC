@@ -1,6 +1,6 @@
 """Co-sim of the CODEC lanes (isa §4.10) and the SE0 bus (§4.7): the plan in verification.md §1.
 
-These run on a chip built with the lanes (`make CODEC=1`) and are skipped without them, but for
+These run on a chip built with the lanes (the default since #232) and are skipped without them, but for
 test_without_the_codec, which runs on a build without them. As in test_cosim.py, each test first
 checks on the model that its scenario does what it names."""
 import os
@@ -23,11 +23,12 @@ ON = CODEC and not GATES
 def need_codec():
     """cocotb runs a test that COCOTB_TEST_FILTER names even with skip set: say why it can't pass."""
     if not ON:
-        raise RuntimeError("the CODEC lanes' co-sim needs an RTL build with them: make CODEC=1")
+        raise RuntimeError("the CODEC lanes' co-sim needs an RTL build with them: make, or make CODEC=1")
 ROLES = [Role.P0, Role.P1, Role.MON]
 
 
-@cocotb.test(skip=not ON)
+# after test_cosim's tests the chip isn't at power-on, and test_reset_state has checked these flops (the shipped build)
+@cocotb.test(skip=not ON or "test_cosim" in os.environ.get("COCOTB_TEST_MODULES", "").split(","))
 async def test_reset_state_with_the_codec(dut):
     """test_cosim.py's test_reset_state on a build with the CODEC lanes, whose flops the default
     build doesn't have: no X anywhere at power-on (architecture §2). First in the module, at

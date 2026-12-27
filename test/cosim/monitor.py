@@ -17,10 +17,12 @@ class Monitor:
 
     `both` watches engine 1 too, into `pulses1`, `run_edge1`, `bad_now1` and `halted1`: its
     `run` input rises with engine 0's, and its `now` is the tick less 1, as it starts 1 clk
-    behind (isa §4.0). `pulses_of`, `run_edges` and `bad_nows` list them per engine watched."""
+    behind (isa §4.0). `now_at` (runs the debugger stops): per engine watched, its NOW after that many
+    ticks; without it NOW is the tick less the engine's index. `pulses_of`, `run_edges` and `bad_nows`
+    list them per engine watched."""
 
     def __init__(self, dut, stim: list[int], run_s0: int, gates: bool, eng: int = 0,
-                 sample2: bool = False, both: bool = False):
+                 sample2: bool = False, both: bool = False, now_at=None):
         self.dut, self.stim, self.run_s0, self.gates = dut, stim, run_s0, gates
         self.index = (0, 1) if both else (eng,)
         self.engs = [] if gates else [getattr(dut.user_project, f"u_eng{i}") for i in self.index]
@@ -37,7 +39,8 @@ class Monitor:
         self.run_edge: int | None = None
         self.last_running: int | None = None          # the tick of the last cycle the engine ran
         self.bad_now: tuple[int, int] | None = None   # (tick, tr_now)
-        self.halted = False
+        self.now_at = now_at
+        self.halts: tuple[list, list] = ([], [])      # per engine watched, (tick, tr_halted) at each change
         # each watched engine's TB as the host would read it (architecture §4: NOW less tb's age),
         # at each change: (tick, tb), the cycle that edge ends; engine 1's in `tbs1`
         self.tbs: list[tuple[int, int]] = []
@@ -52,7 +55,6 @@ class Monitor:
         self.pulses1: list[Pulse] = []                # engine 1's, with `both`
         self.run_edge1: int | None = None
         self.bad_now1: tuple[int, int] | None = None
-        self.halted1 = False
         # engine 0's tx_push (RTL): the ticks of the cycles the host's TXDATA writes push a word in
         self.tx_pushes: list[int] = []
         # tick -> what to start at the edge that ends that tick's cycle (the harness's late host writes)
@@ -141,7 +143,11 @@ class Monitor:
                 self.run_edge1 = self.clk
             # time freezes at a halt (architecture §5); engine 1 starts a cycle after its run input
             bad = self.bad_now if k == 0 else self.bad_now1
-            if not halted and bad is None and mine >= 0 and now != mine & MASK24:
+            if self.now_at is not None:   # its time freezes at a debug stop too
+                want, freeze = self.now_at[k](max(tick, 0)), False
+            else:
+                want, freeze = mine, halted
+            if not freeze and bad is None and mine >= 0 and now != want & MASK24:
                 if k == 0:
                     self.bad_now = (tick, now)
                 else:
@@ -164,9 +170,7 @@ class Monitor:
         if self.sample2 and int(e.tr_sample2.value):
             add(pulse(now, Kind.SAMPLE, pc, int(e.tr_line2.value)))
         was, self._was_halted[k] = self._was_halted[k], halted
-        if halted and not was and not (self.halted if k == 0 else self.halted1):
-            if k == 0:
-                self.halted = True
-            else:
-                self.halted1 = True
+        if halted and not was:
             add(pulse(now, Kind.HALT, pc))
+        if tick >= 0 and (not self.halts[k] or self.halts[k][-1][1] != halted):
+            self.halts[k].append((tick, halted))

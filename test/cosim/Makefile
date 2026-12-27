@@ -13,11 +13,20 @@ SRAM_MODELS = $(CURDIR)/../sram/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(CURDIR)/../s
 # CODEC=0 or 1: the chip without or with the CODEC lanes (isa §4.10), project.v's value by default (so
 # the netlist's too), through test/codec.v as test/Makefile builds it. The harness checks the RTL agrees
 # (harness._check_build).
+# COSIM_SHIPPED: no CODEC on the command line or in the environment, so this is the build we ship
+# (test_cosim.py's test_the_shipped_build checks project.v's defaults); read before CODEC gets its default
+export COSIM_SHIPPED := $(if $(filter command line environment,$(origin CODEC)),0,1)
 CODEC ?= $(shell sed -nE 's/^ *parameter CODEC = ([01]);.*/\1/p' $(SRC_DIR)/project.v)
 ifeq ($(CODEC),)
 $(error no CODEC value in $(SRC_DIR)/project.v)
 endif
 export COSIM_CODEC = $(CODEC)
+
+# project.v's debug commands (DEBUG, 7: all of them), so test_cosim_debug.py skips a chip without them
+export COSIM_DEBUG := $(shell sed -nE 's/^ *parameter \[2:0\] DEBUG = ([0-7]);.*/\1/p' $(SRC_DIR)/project.v)
+ifeq ($(COSIM_DEBUG),)
+$(error no DEBUG value in $(SRC_DIR)/project.v)
+endif
 
 ifneq ($(GATES),yes)
 
@@ -49,6 +58,6 @@ COMPILE_ARGS    += -I$(SRC_DIR)
 VERILOG_SOURCES += $(CURDIR)/../tb.v
 TOPLEVEL = tb
 
-COCOTB_TEST_MODULES ?= test_cosim,test_cosim_codec
+COCOTB_TEST_MODULES ?= test_cosim,test_cosim_codec,test_cosim_debug
 
 include $(shell cocotb-config --makefiles)/Makefile.sim

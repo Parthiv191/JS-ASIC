@@ -10,7 +10,7 @@ from enum import IntEnum
 from .image import Image
 from .isa import F_IRQ, Op, TX_DEPTH
 from .model.bus import resolve
-from .model.system import EngineSpec, Glitch, System, Trace
+from .model.system import Debug, DebugOp, EngineSpec, Glitch, System, Trace
 
 MASK24 = (1 << 24) - 1  # times compare modulo 2^24 (architecture §5)
 
@@ -68,6 +68,7 @@ def expected(trace: Trace, e: int) -> list[Pulse]:
     out += [pulse(s.cycle, Kind.SAMPLE, s.pc, s.line) for s in et.samples]
     if et.halt_cycle is not None:
         out.append(pulse(et.halt_cycle, Kind.HALT, et.starts[-1][0] if et.starts else 0))
+    out += [pulse(now, Kind.HALT, pc) for now, pc in et.stops]
     return sorted(out)
 
 
@@ -198,8 +199,9 @@ def status(trace: Trace, e: int, image: Image) -> Status:
         first = (pc, kind)
     instrs = image.instrs()
     # a MARK with IRQ (isa §4.5 logs it as IRQ(id); the model logs MARK with the instruction's flag)
-    irqs = [ev.measured & 0xFFF for ev in events if ev.kind == "IRQ" or ev.kind == "MARK" and ev.pc < len(instrs)
-            and instrs[ev.pc].op == Op.MARK and instrs[ev.pc].flags & F_IRQ]
+    irqs = [ev.measured & 0xFFF for ev in events if ev.kind == "IRQ" or ev.kind == "MARK" and (
+            ev.irq if ev.irq is not None else ev.pc < len(instrs)
+            and instrs[ev.pc].op == Op.MARK and instrs[ev.pc].flags & F_IRQ)]
     return Status(viol, first, bool(irqs), irqs[-1] if irqs else 0)
 
 
@@ -207,15 +209,18 @@ def act(trace: Trace, e: int | tuple[int, ...], ticks: range) -> list[int]:
     """Per tick, the ACT pin (uo_out[7]) for model engine `e` (or the engines in `e`: any one
     running): its running state through one flop (architecture §8). It runs from now = 1 through
     its HALT's start cycle, so ACT reads 1 from now = 2 through that cycle + 1, and stays 1 if it
-    never halts. An engine's `now` is the tick less its phase (engine 1's is 1, isa §4.0)."""
+    never halts. An engine's `now` is the tick less its phase (engine 1's is 1, isa §4.0). While it is
+    stopped for the debugger it doesn't run."""
     out = [0] * len(ticks)
     for i in _chip(e):
         et = trace.engines[i]
         phase = et.cycle_tick[0] if et.cycle_tick else 0
-        last = None if et.halt_cycle is None else et.halt_cycle + 1
+        last = None if et.halt_cycle is None else et.cycle_tick[et.halt_cycle] + 1
+        stopped = {t + 1 for a, b in et.frozen for t in range(a, b)}
+        if et.stopped:
+            stopped.update(range(trace.ticks + 1, ticks.stop))
         for k, t in enumerate(ticks):
-            now = t - phase
-            out[k] |= int(now >= ACT_FROM and (last is None or now <= last))
+            out[k] |= int(t - phase >= ACT_FROM and (last is None or t <= last) and t not in stopped)
     return out
 
 
@@ -268,11 +273,23 @@ class Replay:
     late: list[tuple[int, int]] = field(default_factory=list)  # the RTL engine's host words written
     #     during the run, (tick, word): each enters the TX FIFO in that tick (EngineTrace.tx_in)
     host_late: dict[int, list[tuple[int, int]]] = field(default_factory=dict)  # every engine's, as `late`
+    debug: list[Debug] = field(default_factory=list)   # the debugger's writes
 
     @property
     def chip(self) -> tuple[int, ...]:
         """The model engines the RTL's engines play, engine 0's first."""
         return (self.engine,) if self.engine1 is None else (self.engine, self.engine1)
+
+
+HOST_BYTE = 64   # clk per byte of the co-sim's SPI host (the harness checks it)
+
+
+def _byte_by_byte(debug: list[Debug]) -> list[Debug]:
+    """BREAK_PC is two bytes, each acting as it lands. The low one turns the breakpoint off until the
+    high one, with the enable bit, comes (devOps's reading: the map doesn't say)."""
+    lows = [Debug(d.tick - HOST_BYTE, d.op, None, d.engine) for d in debug
+            if d.op == DebugOp.BREAK and d.value is not None and d.tick > 0]
+    return sorted(lows + list(debug), key=lambda d: d.tick)
 
 
 def _push_late(s: System, late: dict[int, list[tuple[int, int]]]) -> None:
@@ -284,13 +301,14 @@ def _push_late(s: System, late: dict[int, list[tuple[int, int]]]) -> None:
 def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple = (),
            tx: dict[int, list[int]] | None = None, max_ticks: int = 50_000,
            engine1: int | None = None, late: dict[int, list[tuple[int, int]]] | None = None,
-           settle: bool = True) -> Replay:
+           settle: bool = True, debug: list[Debug] | tuple = ()) -> Replay:
     """Run every party on the model; the RTL's engine 0 will play `specs[engine]`, and with
     `engine1` its engine 1 `specs[engine1]` (both on the chip: the others are the stimulus).
     `tx`: each engine's host words, in its TX FIFO at tick 0. `late`: more, written during the run,
     (tick, word) each, in tick order; the RTL engine's must find room in its FIFO at that tick (a
     host that polled the counts would wait). Raises ValueError when the run can't be replayed
-    exactly (test/cosim/README.md §1). `settle=False` drops the check that the run ends quiescent,
+    exactly (test/cosim/README.md §1). `debug`: the debugger's writes to the RTL's engines, in tick
+    order; the RTL is stopped and resumed, the others run on. `settle=False` drops the check that the run ends quiescent,
     for a run the host stops first (co-sim's `stop_at`): a receiver that polls never goes idle."""
     me = specs[engine]
     if me.clock != (1, 1) or me.phase != 0 or me.engine != 0:
@@ -317,7 +335,7 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
             raise ValueError(f"engine {i}'s late host words: one per tick, in tick order, from tick 1: {w}")
     if engine1 is not None and engine1 in late:
         raise ValueError("late host words: the RTL's engine 0 only")
-    s = System(list(specs), glitches=glitches, host_reads_rx=False)  # the harness reads RX after the run
+    s = System(list(specs), glitches=glitches, host_reads_rx=False, debug=_byte_by_byte(debug), chip=chip)  # the harness reads RX after the run
     for i, words in (tx or {}).items():
         s.host_push(i, words)
     _push_late(s, late)
@@ -346,7 +364,7 @@ def replay(specs: list[EngineSpec], engine: int, glitches: list[Glitch] | tuple 
     rep = Replay(me.image, trace, engine, expected(trace, engine), stimulus(trace, chip), mine[engine],
                  specs=list(specs), glitches=list(glitches),
                  host_tx={i: list(w) for i, w in (tx or {}).items()}, late=late.get(engine, []), host_late=late,
-                 settled=trace.quiescent)
+                 settled=trace.quiescent, debug=list(debug))
     if engine1 is not None:
         rep.engine1, rep.expected1, rep.tx1 = engine1, expected(trace, engine1), mine[engine1]
     return rep
@@ -367,6 +385,8 @@ def cut(rep: Replay, ticks: int) -> Cut:
     """Run `rep`'s engines again, the same way, for `ticks` ticks only."""
     if any(s.fuzz is not None for s in rep.specs):
         raise ValueError("cut: a fuzz unit keeps its state from the first run; set up a fresh one")
+    if rep.debug:
+        raise ValueError("cut: not with the debugger's writes")
     if not 0 < ticks <= rep.trace.ticks:
         raise ValueError(f"cut at {ticks}: the run has {rep.trace.ticks} ticks")
     s = System(list(rep.specs), glitches=rep.glitches, host_reads_rx=False)

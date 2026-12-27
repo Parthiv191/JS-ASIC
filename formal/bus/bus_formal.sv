@@ -87,8 +87,6 @@ module bus_formal (
   wire       tick  = runs && !(dut.start && dut.stop_op);   // `now` stops at the HALT's own cycle (§4.1)
 `ifdef REAL
   always @(*) if (live) assert (!(dut.halt_r && dstop));
-`else
-  always @(*) assume (!(dut.halt_r && dstop));              // formal/fetch proves it (H10)
 `endif
   wire       detects = runs && (se0 || ((i2c || sel) && (role == 2'd2 || m_own != role)));
   wire       a = dut.sync_s[pa], a_q = dut.sync_p[pa], b = dut.sync_s[pb], b_q = dut.sync_p[pb];
@@ -186,6 +184,9 @@ module bus_formal (
 `endif
 `ifdef REACH_SE0
       assert (!(conf_p && stop && se0 && cf >= 8'd2));  // an SE0 confirmed after a window of 2 or more
+`endif
+`ifdef REACH_FROZEN_REAL
+      assert (!(pv && dstop));                          // the whole engine, stopped by its real debug commands, with a candidate pending
 `endif
     end
   end

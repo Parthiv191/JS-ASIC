@@ -65,7 +65,7 @@ jobs:
       - uses: ./.github/actions/sim-setup
 
       # one seed base per day, a multiple of 100000, never 0, so each family's start seeds stay
-      # clear of the per-push ones (their start offsets are under 56000). To rerun a failure, run
+      # clear of the per-push ones (their start offsets are under 130000; the base passes 80000000). To rerun a failure, run
       # this workflow by hand with the base from the job summary
       - name: Co-sim, random programs from today's seed
         env:

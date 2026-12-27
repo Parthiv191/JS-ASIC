@@ -118,8 +118,8 @@ def test_the_cosim_stages_split_the_cosim_module():
         assert "'" not in mr.STAGES[s][1] and "$" not in mr.STAGES[s][1]
 
 
-def test_the_codec_stage_runs_the_codec_module_on_a_codec_build():
-    """test_cosim_codec.py's tests run only on a build with the CODEC lanes (make CODEC=1): the codec
+def test_the_codec_stage_runs_the_codec_module():
+    """test_cosim_codec.py's tests run only on a build with the CODEC lanes (make's default): the codec
     stage takes every one of them, and no other split stage takes any. test_without_the_codec runs
     only on a build without them: no split stage takes it (cocotb runs a test its filter names
     even where the test's skip is set)."""
@@ -131,7 +131,7 @@ def test_the_codec_stage_runs_the_codec_module_on_a_codec_build():
         hits = [s for s in ("directed", "protocols", "library", "fz", "both", "codec")
                 if re.search(mr.STAGES[s][1], f"test_cosim_codec.{name}")]
         assert hits == ([] if name == "test_without_the_codec" else ["codec"]), (name, hits)
-    assert mr.CODEC_STAGES == {"codec"} and "'" not in mr.STAGES["codec"][1]
+    assert "'" not in mr.STAGES["codec"][1]
 
 
 def test_every_cosim_test_is_registered_with_cocotb():
@@ -142,7 +142,7 @@ def test_every_cosim_test_is_registered_with_cocotb():
     def is_cocotb_test(d):
         d = d.func if isinstance(d, ast.Call) else d
         return isinstance(d, ast.Attribute) and d.attr == "test" and getattr(d.value, "id", None) == "cocotb"
-    for module, least in (("test_cosim.py", 40), ("test_cosim_codec.py", 7)):
+    for module, least in (("test_cosim.py", 40), ("test_cosim_codec.py", 7), ("test_cosim_debug.py", 20)):
         tree = ast.parse((REPO / "test" / "cosim" / module).read_text(encoding="utf-8"))
         tests = [f for f in tree.body if isinstance(f, ast.AsyncFunctionDef) and f.name.startswith("test_")]
         assert len(tests) > least

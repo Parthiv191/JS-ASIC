@@ -7,9 +7,10 @@ made in tick t is therefore on the wire from tick t+1.
 """
 from __future__ import annotations
 
-from bisect import insort
+from bisect import bisect_left, insort
 from collections import deque
 from dataclasses import dataclass, field
+from enum import Enum
 
 from ..image import Image, LineCfg
 from ..fuzz.unit import FuzzUnit
@@ -47,6 +48,25 @@ class Glitch:
     value: int
 
 
+class DebugOp(Enum):
+    """What the host writes for the debugger (architecture §4, §5)."""
+    HALT = "DBG_HALT"    # value: the register, a bit per chip engine; seen from the next cycle
+    STEP = "DBG_STEP"    # value: a bit per chip engine; acts from the next cycle
+    BREAK = "BREAK_PC"   # value: the pc, or None to turn it off; seen by instruction starts from the next cycle
+    EXEC = "DBG_EXEC"    # value: the instruction word; `tick` is the cycle it acts in
+    LOAD = "tables"      # value: the Image whose program and tables replace the old ones, no engine running
+    CHECK = "ERR_CLR"    # value: None. The host reads STATUS.host_err, then clears it
+
+
+@dataclass(frozen=True)
+class Debug:
+    """One debugger write, landing in tick `tick`'s cycle (0 or less, HALT and BREAK only: before RUN)."""
+    tick: int
+    op: DebugOp
+    value: int | Image | None
+    engine: int = 0   # the chip's engine 0 or 1, for BREAK and EXEC
+
+
 @dataclass
 class EngineTrace:
     name: str
@@ -79,6 +99,19 @@ class EngineTrace:
     #     before it entered, before that tick's pops: what the RTL's push, a cycle earlier, finds (full: dropped)
     host_waits: list[int] = field(default_factory=list)  # now, each time a POP or src = FIFO step
     #     that waited for a host word takes it (Engine.host_waits)
+    stops: list[tuple[int, int]] = field(default_factory=list)   # per debug stop, (NOW, PC) (Engine.stops)
+    frozen: list[tuple[int, int]] = field(default_factory=list)  # per debug stop, the [first, end) ticks
+    #     whose cycles its time was frozen in; `end` is the run's last + 1 if it is still stopped
+    stopped: bool = False   # the run ended with the engine stopped for the debugger
+    dbg_halt: bool = False  # its DBG_HALT bit at the end of the run
+
+    def now_at(self, ticks: int) -> int:
+        """NOW as the host reads it once `ticks` ticks have run; past the run's end it goes on, unless the
+        engine is stopped or halted."""
+        n = bisect_left(self.cycle_tick, ticks)
+        if n == len(self.cycle_tick) > 0 and not self.stopped:
+            n += ticks - self.cycle_tick[-1] - 1
+        return n if self.halt_cycle is None else min(n, self.halt_cycle)
 
     @property
     def violations(self) -> list[Event]:
@@ -94,6 +127,8 @@ class Trace:
     wire_edges: list[list[int]]
     contention: list[tuple[int, int]] = field(default_factory=list)
     glitches: list[Glitch] = field(default_factory=list)
+    host_err: bool = False   # a DBG_STEP or DBG_EXEC was refused (architecture §4)
+    errs_read: list[bool] = field(default_factory=list)   # what each DebugOp.CHECK read, the oldest first
 
 
 def enabled(spec: EngineSpec, tick: int) -> bool:
@@ -107,8 +142,9 @@ def enabled(spec: EngineSpec, tick: int) -> bool:
 
 class System:
     def __init__(self, engines: list[EngineSpec], glitches: list[Glitch] | tuple = (),
-                 host_reads_rx: bool = True):
-        """`host_reads_rx`: the host empties every RX FIFO each tick (it keeps up), or with False
+                 host_reads_rx: bool = True, debug: list[Debug] | tuple = (), chip: tuple[int, ...] = (0,)):
+        """`debug`: the debugger's writes, in order, to the chip whose engines 0 (and 1) are the engines
+        `chip`. `host_reads_rx`: the host empties every RX FIFO each tick (it keeps up), or with False
         only after the run, as co-sim's host does, so a 9th word overflows."""
         if not engines:
             raise ValueError("need at least one engine")
@@ -133,6 +169,44 @@ class System:
         self._cycle_tick: list[list[int]] = [[] for _ in engines]
         self._tx_in: list[list[int]] = [[] for _ in engines]
         self._tx_in_level: list[list[int]] = [[] for _ in engines]
+        self.chip = [self.engines[i] for i in chip]
+        self.host_err = False
+        self.errs_read: list[bool] = []
+        self._debug = deque(debug)
+        if [d.tick for d in debug] != sorted(d.tick for d in debug):
+            raise ValueError("debug: in tick order")
+        while self._debug and self._debug[0].tick <= 0:
+            d = self._debug.popleft()
+            if d.op not in (DebugOp.HALT, DebugOp.BREAK):
+                raise ValueError(f"{d.op.value} before RUN")
+            self._debug_write(d, {})
+
+    def _debug_write(self, d: Debug, halted: dict[int, bool]) -> None:
+        """`halted`: which engines read halted in this tick, by id()."""
+        if d.op == DebugOp.HALT:
+            for bit, e in enumerate(self.chip):
+                e.set_dbg_halt(bool(d.value >> bit & 1))
+        elif d.op == DebugOp.STEP:
+            for bit, e in enumerate(self.chip):
+                if d.value >> bit & 1:
+                    if halted[id(e)]:
+                        e.step()
+                    else:
+                        self.host_err = True
+        elif d.op == DebugOp.BREAK:
+            self.chip[d.engine].break_pc = d.value
+        elif d.op == DebugOp.EXEC:
+            e = self.chip[d.engine]
+            if not (halted[id(e)] and e.execute(d.value)):
+                self.host_err = True
+        elif d.op == DebugOp.CHECK:
+            self.errs_read.append(self.host_err)
+            self.host_err = False
+        else:
+            if not all(halted[id(e)] for e in self.chip):
+                raise ValueError(f"tick {d.tick}: the tables are written while an engine runs")
+            for e in self.chip:
+                e.load(d.value)
 
     def host_push(self, idx: int, words: list[int], at_tick: int = 0) -> None:
         self._pushes.append((at_tick, idx, list(words)))
@@ -155,6 +229,7 @@ class System:
         tbs = [[(0, e.tb)] for e in self.engines]
         reg_log = [[(0, tuple(e.regs))] for e in self.engines]
         evt_log = [[(0, e.evt)] for e in self.engines]
+        frozen: list[list[tuple[int, int]]] = [[] for _ in self.engines]
         level = [0] * len(self.engines)   # each TX FIFO's count after the host's writes, last tick
         # The glitches in force each tick, kept in list order (a later one wins where two overlap):
         # each enters at its start and leaves at start + length, so a tick touches only those
@@ -197,11 +272,18 @@ class System:
                         edges[i].append(tick)
                         last_edge = tick
             prev = wire
+            halted = {id(e): e.halted or e.dbg_stopped for e in self.chip} if self._debug else {}
             for i, (e, s) in enumerate(zip(self.engines, self.specs)):
                 if enabled(s, tick):
+                    if e.dbg_stopped:
+                        first = frozen[i].pop()[0] if frozen[i] and frozen[i][-1][1] == tick else tick
+                        frozen[i].append((first, tick + 1))
+                    else:
+                        self._cycle_tick[i].append(tick)
                     e.cycle(wire)
-                    self._cycle_tick[i].append(tick)
                     started[i] = True
+            while self._debug and self._debug[0].tick == tick:
+                self._debug_write(self._debug.popleft(), halted)
             tick += 1
             for i, e in enumerate(self.engines):
                 if e.tb != tbs[i][-1][1]:
@@ -211,7 +293,7 @@ class System:
                 if e.evt != evt_log[i][-1][1]:
                     evt_log[i].append((tick, e.evt))
             # `>`: the tick a glitch ends puts the line back, and the engines must see it
-            if (stop_when_quiescent and all(started) and not self._pushes and tick > last_glitch
+            if (stop_when_quiescent and all(started) and not self._pushes and not self._debug and tick > last_glitch
                     and tick - last_edge > settle
                     and all(e.idle and not (e.host_wait and e.tx) for e in self.engines)):
                 quiescent = True
@@ -229,10 +311,13 @@ class System:
                             self._cycle_tick[i], e.starts, bus_events=e.bus_events, evt=e.evt, crc=e.crc,
                             halt_cycle=e.halt_cycle, drives=drives[i], regs=list(e.regs), tbs=tbs[i],
                             reg_log=reg_log[i], evt_log=evt_log[i], tx_in=self._tx_in[i], tx_in_level=self._tx_in_level[i],
-                            host_waits=list(e.host_waits))
+                            host_waits=list(e.host_waits), stops=e.stops, frozen=frozen[i], stopped=e.dbg_stopped,
+                            dbg_halt=e.dbg_halt)
                 for i, e in enumerate(self.engines)
             ],
             wire_edges=edges,
             contention=contention,
             glitches=list(self.glitches),
+            host_err=self.host_err,
+            errs_read=list(self.errs_read),
         )
