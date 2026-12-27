@@ -20,7 +20,7 @@ jobs:
     outputs:
       # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
       # branch or on main (gds_pass below; GitHub restores a cache from no other branch): a docs fix or
-      # a merge of main that changes no hardware skips the 2 h chain
+      # a merge of main that changes no hardware skips the 3-5 h chain
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -71,11 +71,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.hw == 'true'
     runs-on: ubuntu-24.04
-    # post-GRT design repair is marked experimental ("may result in hangs"). The flow takes 1.2-2.4 h
-    # here, detailed routing 60-125 min of it; #155's took 196 min and the flow finished, but the job's
-    # 240 min ran out in the steps after it (12-14). 330 leaves a slow route room to finish or fail at
-    # its own 64-iteration limit; GitHub's ceiling is 360
-    timeout-minutes: 330
+    # post-GRT design repair is marked experimental ("may result in hangs"). The job takes 3-4.8 h
+    # on main (182-286 min on 12-26 and 12-27, one 289 on 12-24). Detailed routing was 180 of 230 min in
+    # run 52141911686. 350 leaves a slow route room to finish or fail at its own 64-iteration limit; GitHub's
+    # ceiling is 360
+    timeout-minutes: 350
     env:
       PDK_HASH: e73adb4045731ddec21634146d536380057f6a26  # the ihp-sg13 version LibreLane 3.1.0 resolves (see 'Fetch the PDK')
     steps:
@@ -221,7 +221,7 @@ jobs:
   cosim_gl:
     needs: gds
     runs-on: ubuntu-24.04
-    # 24-31 min a shard; one took 58 on a runner at half speed (run 52086460026, 12-27)
+    # 14-35 min a shard; one took 58 on a runner at half speed (run 52086460026, 12-27)
     timeout-minutes: 120
     strategy:
       fail-fast: false

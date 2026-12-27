@@ -2336,9 +2336,9 @@ RANDOM_CRC_BOTH_RUNS = int(os.environ.get("COSIM_RANDOM_CRC_BOTH", "1" if GATES 
 # added to every family's first seed, so a run can draw programs no push has run (#133): a
 # nightly sets a new one; a failure names its recipe seed, and the same base reruns it
 SEED_BASE = int(os.environ.get("COSIM_SEED_BASE", "0"))
-# the most recipes a case draws before it fails, ten times the worst seen (471: an i2c lead case,
-# about one recipe in 280 fits), so a filter nothing passes fails instead of running forever
-SEARCH_DRAWS = 5000
+# the most recipes a case draws before it fails, so a filter nothing passes fails instead of running forever. The
+# rarest, an i2c lead case as P1, fits about one recipe in 700 (one nightly base needs 5986 draws)
+SEARCH_DRAWS = 50000
 # the most programs random_stop_case and the capture test try (each needed at most 4)
 SEARCH_TRIES = 200
 
