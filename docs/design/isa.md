@@ -292,7 +292,7 @@ Flags: `CHK = 1<<0`, `RESYNC = 1<<1`, `ABORT = 1<<2`, `MSB = 1<<3` (XFER only), 
     (initially `(tb, 0)`).
   - At most one sample per cycle: bit `k` is sampled at the later of its planned cycle and one
     cycle after bit `k − 1`. A late sample (after an OVERRUN) logs `OVERRUN(now − planned)`.
-  - An edge seen before sample `k`, or in the same cycle as an overdue sample `k`, belongs to
+  - An edge seen before sample `k`, or in the cycle that takes it (on time or overdue), belongs to
     boundary `k`. CHK checks it against the window
     anchor plus the accumulated window plus `k·(min, max)` of this step (at `k = 0` that term is
     0, with `max = INF` too: INF leaves boundaries `k ≥ 1` unbounded). Owners and followers
@@ -463,8 +463,9 @@ program sees.
   - A debug stop freezes the detector with its candidate and count (§4.0). After the resume the
     candidate is judged by the tables as they stand then (the host may have rewritten LINE or the
     bus config meanwhile), and is confirmed once its count is at least `bus_confirm`: at once, if
-    the host lowered `bus_confirm` below the count. Edges compare
-    with the engine's last running cycle, so a level that changed during the stop is no edge.
+    the host lowered `bus_confirm` below the count. The
+    synchronizer runs on during the stop, and the first cycle after it compares with the clk before,
+    a stopped one: a level that changed during the stop is no edge.
 - **Bus exits.** During any timed step except a followed COND START/STOP (those handle their
   flags as in §4.2), a set START or STOP
   flag (set now or earlier) means:

@@ -48,7 +48,7 @@ Requirements: `MEM2_MODE = 0` (column 2 belongs to the fuzz unit), and a complet
 | Staging | 32 B, flops | an exact copy of what was sent; `XFER src=FZ` reads it byte by byte |
 | Fingerprint | its **own** CRC-16 (CCITT poly, init 0xFFFF), 8 bits per cycle. It's fed by a 4-entry data-token queue and an 11-bit per-iteration **event mask** | it doesn't use the engine's CRC unit, so program `CRC FEED`s never collide with tokens |
 | Coverage bitmap | 4096 bits in SRAM (host-set 1K–4K; the first design had 8192, §7.2 #1) | indexed by `fingerprint mod size`, test-and-set |
-| Findings log | 2 entries × 32 bits, plus FINDINGS_COUNT | kind (new / hang / hang not saved), slot, iteration. Each finding raises the IRQ and is printed on REPORT (`architecture.md` §7), so 2 entries are enough. |
+| Findings log | 2 entries × 32 bits, plus FINDINGS_COUNT | kind (new / hang / hang not saved), slot, iteration. Each finding raises the IRQ, and the host reads it out, so 2 entries are enough (REPORT, which would print it, isn't built in v1). |
 
 ### 2.1 Storage
 
@@ -68,7 +68,7 @@ the event mask 11, the ring 24 (§3.2), plus the LFSR, fingerprint and pointers.
 **≈ 825 flops**, ~95K µm² with logic (architecture §9). The RTL keeps staging and the metadata in
 column 2 instead (§7.2 #2, #3; its area is in §7.1).
 
-**Setup by the host or the boot image:**
+**Setup by the host:**
 - FZ_CTRL.clear wipes the bitmap. It takes 256 cycles and is required after power-up, since
   SRAM wakes up random.
 - Write seed slots into column 2 and set their SLOT_META.

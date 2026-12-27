@@ -90,13 +90,10 @@ devOps's SPI host (`test/chip.py`) without editing it.
     - a DBG_HALT or DBG_STEP acts from the cycle after its byte lands, a start sees BREAK_PC one
       cycle later still (`BREAK_LAT`), and DBG_EXEC's instruction acts two cycles after its last byte (`EXEC_LAT`);
     - NOW in a stop is the boundary's cycle plus 1. At a HALT it is the HALT's own start cycle;
-    - an edge that the synchronizer shows only during a stop is missed by the detector and the let-go;
+    - an edge that the synchronizer shows only during a stop is missed by the let-go too (isa §4.7 has the detector);
     - a DBG_EXEC'd RAW GET reads the line as it is then: the synchronizer runs on during a stop;
-    - a DBG_STEP that names a halted and a running engine steps the halted one, and sets host_err;
     - an event of a DBG_EXEC instruction carries the PC the host reads and the frozen NOW;
-    - BREAK_PC's low byte turns the breakpoint off until its high byte comes, 64 clk later;
-    - a DBG_EXEC'd CRC op cuts the state itself to the new width. isa §4.4 says only that it reads the low
-      bits, and names RUN and a resume as the cuts. It would show if the host widened it again; no case does.
+    - BREAK_PC's low byte turns the breakpoint off until its high byte comes, 64 clk later.
   - Refused before simulating, since the spec leaves them open: a DBG_HALT clear in the two cycles
     where a break sets the bit, and an engine that stops or goes on between the bytes of a DBG_EXEC
     word or of the tables.

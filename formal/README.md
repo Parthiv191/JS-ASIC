@@ -14,7 +14,7 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
 | Folder | Shipped | Off | Debug commands |
 |---|---|---|---|
 | `fetch/` | `prove`, every reach task | `prove_off` | free: the free host sends them in any order |
-| `bus/` | `prove`, `bmc_real`, every reach task | `prove_off` | free. `prove` lets a debug stop come at any time; `bmc_real` makes the stops with the real commands, for 16 cycles from reset |
+| `bus/` | `prove`, `bmc_real`, every reach task | `prove_off` | free. `prove` lets a debug stop come at any time; `bmc_real` and `reach_frozen_real` make the stops with the real commands, for 16 cycles from reset |
 | `letgo_halt/` | `prove_e0`, `prove_e1`, `cover`, `cover_dbg` | `prove_off_e0`, `prove_off_e1` | free: the claim is about a stopped engine |
 | `uart_txn/` | `bmc`, `bmc_e1`, `bmc_pin5`, `reach` | `bmc_off` | none stops an engine, as a halt breaks the frame that U2 and U3 follow. What a running engine must ignore is free: a stray DBG_STEP, DBG_EXEC's word, and a BREAK_PC that is disabled, or enabled past the program (address 256 up) |
 | `host_fifo/` | every task | none | free, and engine 0's pushes and pops are free too, DBG_EXEC's among them |
@@ -86,14 +86,16 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
 - **The pins, the program, RUN, SOFT_RESET and every debug input are free.**
 - **The tables start anywhere.** LINE and the bus's kind, lines and confirm count change on any cycle
   the engine isn't running, a debug stop with a candidate pending included. The role changes on any
-  cycle, since `project.v` doesn't refuse a ROLE write while the engine runs.
+  cycle: architecture §4 puts a ROLE write while the engine runs outside the contract, but
+  `project.v` doesn't refuse one, so the proof covers it.
 - **The time base is free.** `bus.sby` cuts four registers and nets out of `engine.v`: `started`,
   `halt_r` (a HALT or ILLEGAL), `dbg_h` (a debug stop) and `start`. The fetch and execute logic then
   drops out, and the detector must be right for any run, halt, debug stop and RUN pattern. The
   reference reads the four, and `stop_op` (the decode of a HALT or a reserved code), and derives from isa what each means for `now` and the detector. It
-  assumes that `halt_r` and `dbg_h` exclude each other, which formal/fetch proves (H10).
+  assumes nothing about them, not even that `halt_r` and `dbg_h` exclude each other (formal/fetch
+  proves that, H10).
 - **`bmc_real` cuts nothing.** The whole engine runs any program under its real debug commands for 16
-  cycles from reset, against the same reference, and that assumption is asserted. The
+  cycles from reset, against the same reference, and asserts that `halt_r` and `dbg_h` exclude each other. The
   lanes, profiles and `abort_pc` are tied to 0, and the TX FIFO stays empty.
 - **What the detector reads** is each pin through its synchronizer, and the same a cycle earlier
   (`sync_p`, which #83 preloads at RUN, so a level from before RUN makes no edge). Both keep sampling
@@ -110,6 +112,8 @@ engine alone sets the parameters itself, since `engine.v`'s defaults are the off
   - a confirm in the cycle a new edge comes;
   - a window that fails;
   - a candidate confirmed after a debug stop inside its window;
+  - the whole engine, stopped by its real debug commands, with a candidate pending
+    (`reach_frozen_real`, 16 cycles from reset);
   - an SE0 confirmed after a window of 2 or more cycles.
 - **Planted bugs.** With the helper invariants left out, so that only B1 and B2 count, a bounded run from reset finds a
   trace for each of these six within 9 cycles:
