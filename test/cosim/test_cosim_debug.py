@@ -371,12 +371,14 @@ async def test_step(dut, eng):
     img = every_img()
     s = Script(img, (HALT, 1 << eng))
     n = 0
-    while True:
+    while n < 200:   # every_img's path is far shorter
         s.add(STEP, 1 << eng, gap=n % 3)
         n += 1
         rep = play(img, eng, s, role=B, tx=[0xBEEF])
         if mine(rep, eng).halted:
             break
+    else:
+        raise AssertionError("no HALT in 200 steps")
     s.add(STEP, 1 << eng)
     rep = play(img, eng, s, role=B, tx=[0xBEEF])
     et = mine(rep, eng)
