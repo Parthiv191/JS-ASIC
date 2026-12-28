@@ -22,6 +22,7 @@ class Node:
     rx: list[int] = field(default_factory=list)      # what it pushed, and the tick of each word
     rx_at: list[int] = field(default_factory=list)
     d: list[tuple[int, int]] = field(default_factory=lambda: [(0, 1)])    # its D's changes
+    late: list[tuple[int, int]] = field(default_factory=list)   # host words written after RUN, (tick, word)
     engine: Engine | None = None
 
     @property
@@ -72,7 +73,9 @@ def run(img, nodes: list[Node], ticks: int, outside=(), loop: int = 4, noise=())
         if r != seen[-1][1]:
             seen.append((t, r))
         for n, spec, v, more in zip(nodes, specs, own, pending):
-            while more and len(n.engine.tx) < TX_DEPTH:
+            while more and len(n.engine.tx) < (TX_DEPTH - 1 if t else TX_DEPTH):   # never a full FIFO: isa's
+                if t:                                                               # host polls the count
+                    n.late.append((t, more[0]))
                 n.engine.tx.append(more.popleft())
             wire = [r] * len(img.lines)
             if v is not None:

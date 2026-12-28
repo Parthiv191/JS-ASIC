@@ -108,7 +108,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
         nom = int(n * P)
         return d.profile(name, nom=nom, min=nom - nom // 4, max=nom + nom // 4)
 
-    one, eof, quiet = bits("ONE", 1), bits("EOF", 3.5), bits("QUIET", 16)
+    one, quiet = bits("ONE", 1), bits("QUIET", 16)
     # The quiet check starts in mid-bit, with a window too narrow for an edge at either end of the bit
     s = slack(P, tolerance_ppm)
     half = d.profile("HALF", nom=P // 2, min=P // 2 - s, max=P // 2 + s)
@@ -165,6 +165,13 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             else:
                 d.alu("and", "r7", "r0", 0xF)      # IDE and r0 dominant, then the DLC
 
+    def end_of_frame() -> None:
+        """The ACK delimiter and seven bits. A dominant last one isn't a receiver's error (CAN 2.0A,
+        message validation)."""
+        for _ in range(7):
+            d.hold(frame, 1, owner="tx", prof=one, abort=True)
+        d.xfer(1, frame, owner="tx", prof=one, src="ones")
+
     def tail(g: str) -> None:
         """The CRC to the end of frame, then the pushes."""
         d.label(f"crc_{g}")
@@ -174,13 +181,12 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
         d.crc_get("r6")                            # 0: the CRC matches
         d.hold(frame, 1, owner="tx", prof=one, abort=True)
         d.alu("ne", "r7", "r6", 0)
-        d.alu("shl", "r7", "r7", 1)
-        d.alu("or", "r7", "r7", 1)
-        d.xfer(2, ack, owner="rx", prof=one, src="r7", dst="r7", msb_first=True)   # ACK slot and delimiter
-        d.alu("shr", "r5", "r7", 1)
+        d.xfer(1, ack, owner="rx", prof=one, src="r7", dst="r5")
+        with d.only("rx"):
+            d.raw_delay(P - 4)                     # the owner is done as the bit starts
+            d.raw_set(ack, 1)
         d.br(f"bad_{g}", cond="nz", reg="r6")
-        d.hold(frame, 1, owner="tx", prof=eof, abort=True)
-        d.hold(frame, 1, owner="tx", prof=eof, abort=True)
+        end_of_frame()
         with d.only("rx", "mon"):
             d.push("r0")
             if g == "short":
@@ -209,11 +215,11 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             d.push("r0")
             d.li("r0", IDLE)
         if error_flag:
+            d.xfer(1, frame, owner="tx", prof=one, src="ones")
             d.xfer(1, ack, owner="rx", prof=flag, src="zero")
             d.xfer(1, ack, owner="rx", prof=one, src="ones")
         else:
-            d.hold(frame, 1, owner="tx", prof=eof, abort=True)
-            d.hold(frame, 1, owner="tx", prof=eof, abort=True)
+            end_of_frame()
 
     d.abort_to("resync")
     # start: 9.5 recessive bits, or resync
