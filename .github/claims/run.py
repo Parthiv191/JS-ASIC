@@ -43,6 +43,16 @@ def cocotb(folder: str) -> Callable[[str], str]:
     return check
 
 
+def mutants(out: str) -> str:
+    """At least one planted bug met a whole test run, and the run without a bug ran tests: mutate_rtl
+    counts a run that skipped every test as passed, and that takes seconds, not minutes."""
+    done = re.search(r"of \d+ built, (\d+) killed, \d+ timed out, (\d+) survived", out)
+    clean = re.search(r"clean run: \{'\w+': ([\d.]+)\}", out)
+    if not done or not int(done[1]) + int(done[2]):
+        return "no planted bug was killed or survived"
+    return "" if clean and float(clean[1]) > 60 else "ran no test: the run without a bug took under a minute"
+
+
 def same_file(new: str, committed: str) -> Callable[[str], str]:
     def check(_out: str) -> str:
         same = (ROOT / new).read_bytes() == (ROOT / committed).read_bytes()
@@ -71,9 +81,9 @@ CLAIMS = (
           short=(" make ", " make COCOTB_TEST_FILTER=test_untimed ")),
     Claim("cosim-one", r"cd test/cosim &&.*COCOTB_TEST_FILTER", cocotb("test/cosim")),
     # four planted bugs, one a worker, on the quickest group of tests only (the first group takes 33 min here, 12-28).
-    # The run without a bug stays in: if a test fails there, every bug counts as killed. How many are killed isn't
-    # checked: four drawn from an edited engine.v may all survive one group
-    Claim("mutation", r"-m emu\.mutate_rtl", printed(r"of (\d+) built"),
+    # The run without a bug stays in: if a test fails there, the command fails. How many are killed isn't checked:
+    # four drawn from an edited engine.v may all survive one group
+    Claim("mutation", r"-m emu\.mutate_rtl", mutants,
           short=("--sample 50 ", "--sample 4 --stages codec ")),
     Claim("fuzzer", r"-m emu\.fuzz\.evaluate", same_file("toolchain/runs.csv", "toolchain/emu/fuzz/heldout/runs.csv")),
     Claim("formal", r"formal/check\.sh", workflow="formal.yaml"),
