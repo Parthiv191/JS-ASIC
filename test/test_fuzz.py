@@ -54,7 +54,6 @@ if not GL:
     from emu.protocols import slack  # noqa: E402
 
 
-# ---------------------------------------------------------------- the device under fuzz
 def fz_device(nbytes: int):
     """ctl (engine 0, the fuzzer) runs fz.next r0, then per message byte sends it (src = FZ) on tx;
     dev takes it into r2 and, after a loop of (byte & 15) rounds, answers on rx with byte ^ 0xA5.
@@ -104,7 +103,6 @@ def fz_device(nbytes: int):
     return compile_desc(d, check_timing=False)
 
 
-# ---------------------------------------------------------------- host access
 async def fz_read(host, off, n=1):
     return await host.read(FZ + off, n)
 
@@ -186,7 +184,6 @@ def model_findings(unit):
     return unit.findings_count & 0xFFFF, [(0, 0, 0)] * (2 - len(log)) + log
 
 
-# ---------------------------------------------------------------- one iteration, co-simulated
 if not GL:   # the co-sim monitor needs the RTL's trace port
     class Mon(Monitor):
         """The co-sim monitor, stoppable: each iteration gets its own. Until engine 0 runs again it
@@ -815,7 +812,6 @@ async def test_fuzz_reads_0_when_off(dut, mode):
     assert await run_iteration(dut, host, rep), "misaligned after the campaign"
 
 
-# ---------------------------------------------------------------- forced collisions on column 2
 # fuzz.v's sequencer states that use column 2 (S_SCAN yields to the src = FZ refill already):
 # S_IDLE (fz.next's first key read), the pick, the copy, the point ops and their writes (in S_OP
 # and S_FIN), the bitmap, the decay and the save
@@ -931,7 +927,6 @@ async def test_fuzz_tok_with_step(dut):
     assert all(len(it["tokens"]) == 3 for it in st["iters"]), [it["tokens"] for it in st["iters"]]
 
 
-# ---------------------------------------------------------------- duplex lanes and bus exits
 BUS_BIT = 1 << 9   # the BUS event kind's bit in the event mask (isa §7)
 
 
@@ -1098,7 +1093,7 @@ async def test_fuzz_bus_exit_no_pop(dut):
             return
     raise AssertionError("the monitor stayed misaligned")
 
-# ---------------------------------------------------------------- token_lost
+
 def queue_kept(arrivals, depth=4):
     """The token queue of bus-fuzzer §2-§3, cycle by cycle: arrivals[c] reach it in cycle c, in
     order. Each cycle it first hands its oldest token to the fingerprint, then takes that cycle's
@@ -1199,7 +1194,6 @@ async def test_fuzz_token_lost(dut):
     assert st["worst"]["queue"] == 4, st["worst"]
 
 
-# ---------------------------------------------------------------- fz.next right after a hang
 def fz_abort_next(path, late):
     """ctl: fz.next, one src = FZ byte (so the src = FZ element the unit shows next is a data
     byte, not the next message's length), then follows dev's COND on rx with ABORT, which dev
@@ -1254,7 +1248,6 @@ async def test_fuzz_next_after_hang(dut, path, late, mode):
     check_slowest(dut, st, f"{path} late {late} {mode}")
 
 
-# ---------------------------------------------------------------- the tightest legal path after a hang
 SLOWEST_SEED = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}
 
 
@@ -1361,7 +1354,6 @@ async def test_fuzz_next_after_hang_legal(dut, late, mode):
     assert spare and None not in spare, f"fz.next came while the hang's save still ran: {spare}"
 
 
-# ---------------------------------------------------------------- FZ_CTRL bit 1's column 2 writes
 S_RST = 3
 JUNK_FL = 0x02A5A5A5   # FL junk the host writes before the second reset
 
@@ -1452,8 +1444,6 @@ async def test_fuzz_reset_cost(dut):
     assert await fz_read(host, FINDING, 8) == [0] * 8
 
 
-
-# ---------------------------------------------------------------- the ring (round 4 of the pick, bus-fuzzer §3.2)
 # Each ring test first shows, on the model alone, that its rule done wrong (a plant) changes the
 # run: a staged message, the LFSR, the finding count or the corpus. An RTL with that rule would then
 # fail the test's draw-for-draw comparison.

@@ -276,7 +276,6 @@ async def test_late_bits_one_per_cycle(dut, role):
     await cosim_pins(dut, model(compile_desc(d, check_timing=False), r), r)
 
 
-# ---------------------------------------------------------------- a bus exit takes nothing
 # A bus exit is decided before the step acts (isa §4.7): a src = FIFO or FZ XFER that exits in
 # its start cycle pops no word or byte, and a follower that exits logs no sample.
 def spi_fifo():
@@ -374,7 +373,6 @@ async def test_bus_exit_no_sample(dut):
     await cosim_pins(dut, rep, Role.P1)
 
 
-# ---------------------------------------------------------------- a debug stop freezes the detector
 # isa §4.0: a debug halt freezes `now`, `tb` and the detector. The expected values come from §4.0, §4.2 and
 # §4.7 counted in the engine's own time, in which a stop is only the 2 cycles its resume costs.
 A, B = 1, 2                      # the levels of the bus lines: bus_a on pin 0, bus_b on pin 1

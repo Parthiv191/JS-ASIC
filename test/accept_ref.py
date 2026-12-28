@@ -32,8 +32,6 @@ P0, P1, MON = int(Role.P0), int(Role.P1), int(Role.MON)
 HALT, NOP = Instr(Op.HALT), Instr(Op.NOP)
 
 
-# ---------------------------------------------------------------- CRC (isa §4.4)
-
 def rev(v, n):
     return int(f"{v:0{n}b}"[::-1], 2)
 
@@ -204,8 +202,6 @@ def tokens_want():
     return [v for _, _, crc in USB_TOKENS for v in (int(crc[::-1], 2), residual)]
 
 
-# ---------------------------------------------------------------- CODEC lanes (isa §4.10)
-
 @dataclass(frozen=True)
 class Line:
     pin: int
@@ -295,8 +291,6 @@ def can_wire(bits):
     return out
 
 
-# ---------------------------------------------------------------- one engine, cycle by cycle
-
 def even_up(t):
     return t + (t & 1)
 
@@ -329,7 +323,6 @@ class Ref:
         while self.halt is None:
             self._run_one(case.prog[self.pc])
 
-    # ---- the wire
     def driven(self, line, tick):
         """The level this engine puts on `line`'s wire in clk `tick`, or None."""
         v = None
@@ -365,7 +358,6 @@ class Ref:
                 self.stop, self.stop_e, self.cand = True, self.cand - EDGE_LAT, None
                 self.bus.append(self.stop_e)
 
-    # ---- instructions
     def _run_one(self, i):
         t = self.start
         self._detect(t)
@@ -549,8 +541,6 @@ class Ref:
             return finish(a + (s - ak) * nom, sum(b << place(k) for k, b in enumerate(bits)))
         return cycle
 
-
-# ---------------------------------------------------------------- programs
 
 def xfer(n, lane, src=Src.ZERO, dst=Dst.DISCARD, prof=1, flags=0, owner=Owner.P0):
     return Instr(Op.XFER, owner=owner, line=lane, prof=prof, operand=xfer_operand(n, src, dst), flags=flags)
@@ -826,8 +816,6 @@ def cases():
             case_two_senders(), *(case_random(s) for s in range(4)), case_se0(33), case_se0(34), case_usb_packet()]
 
 
-# ---------------------------------------------------------------- what the spec says, and which test asks
-
 # section | statement | tests or cases | status. Status: tested; reading X (the text can be read two
 # ways, X is below and the test asks for its reading A); compiler (not visible on the chip); open (X).
 STATEMENTS = """
@@ -924,8 +912,6 @@ def check_statements():
     assert {c.name for c in cases()} <= asked, {c.name for c in cases()} - asked
     print(f"{len(STATEMENTS)} statements: {count}; {len(READINGS)} with two readings")
 
-
-# ---------------------------------------------------------------- the references against each other
 
 def self_check():
     for c in CATALOGUE + PARITY:

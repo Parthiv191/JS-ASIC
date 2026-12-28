@@ -108,8 +108,6 @@ async def stopped_at(host, bit, eng=0):
     return first
 
 
-# ---------------------------------------------------------------- not built
-
 @cocotb.test()
 async def test_unbuilt_is_inert(dut):
     """The addresses of the commands this build leaves out act as they always have: a write changes
@@ -139,8 +137,6 @@ async def test_unbuilt_is_inert(dut):
         assert await is_running(host, e), f"engine {e} didn't resume"
         assert await get_reg(host, 1, e) == 0, f"engine {e} ran the DBG_EXEC word"
 
-
-# ---------------------------------------------------------------- BREAK_PC
 
 @cocotb.test(skip=not BREAK)
 @cocotb.parametrize(eng=ENGINES)
@@ -422,8 +418,6 @@ async def test_break_register(dut):
     for e in ENGINES:
         assert await eng_read(host, E_BREAK, 2, e) == 0, "reset kept BREAK_PC"
 
-
-# ---------------------------------------------------------------- DBG_STEP
 
 async def step(host, engines=0b01):
     await host.write(DBG_STEP, [engines])
@@ -714,8 +708,6 @@ async def test_step_over_a_breakpoint(dut):
     await resume(host)
     assert (await stopped_at(host, 0))[1] == (1 << n) - 1
 
-
-# ---------------------------------------------------------------- DBG_EXEC
 
 async def execute(host, instr, eng=0):
     """DBG_EXEC: the word, little-endian; its 4th byte runs it."""

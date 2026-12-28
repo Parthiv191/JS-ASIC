@@ -232,11 +232,8 @@ async def test_underrun(dut):
         assert bench.pin(t, DAT) == (1, 1), f"now {t}: ONES"
 
 
-# ---------------------------------------------------------------- co-sim against the model
-# The model (toolchain/emu/model) is the reference: each case runs one description on the model in
-# every party and on the RTL in one role, through verification's harness (test/cosim, imported).
-# It compares the trace port and r0-r7, not the RTL's own pin drives (the hand tests above check
-# those), so it is RTL only.
+# The co-sim harness compares the trace port and r0-r7, not the RTL's own pin drives: the hand tests
+# above check those.
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import RUN_S0, cosim

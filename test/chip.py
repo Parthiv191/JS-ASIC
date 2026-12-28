@@ -88,7 +88,6 @@ async def reset(dut, ui=CS_N):
     await ClockCycles(dut.clk, 10)
 
 
-# ---------------------------------------------------------------- engines
 RUN, SOFT_RESET, IRQ, ERR_CLR = 0x0004, 0x0005, 0x0006, 0x0007
 LINE = 0x0430
 ENG0 = 0x2000
@@ -199,7 +198,6 @@ async def run_program(host, words, role=0, lines=None):
     await host.write(RUN, [1])
 
 
-# ---------------------------------------------------------------- tables and a cycle-exact bench
 PROF, LANE_T, ABORT_PC = 0x0400, 0x0438, 0x044A
 ACT = 1 << 7
 
@@ -249,7 +247,7 @@ class Bench:
             if self.k_act is None and uo & ACT:
                 self.k_act = self.k
             if self.k_act is not None:
-                now = self.k - self.k_act + 2   # this sample's cycle
+                now = self.k - self.k_act + 2
                 if now + 1 in self.at:          # on the wire from the next cycle
                     d.uio_in.value = self.at[now + 1]
             self.k += 1

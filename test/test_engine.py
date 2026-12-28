@@ -57,8 +57,6 @@ async def start(dut, prog, role=0, lines=None):
     return host
 
 
-# ---------------------------------------------------------------- straight-line code, time
-
 @cocotb.test()
 async def test_li_halt_timing(dut):
     """LI writes all 16 bits; HALT at index 3 starts at now = 2 + 3U = 8; tb stays 0."""
@@ -118,8 +116,6 @@ async def test_delay(dut):
         assert got == 2 + delay_cost(n), f"DELAY {n}: HALT at now {got}, want {2 + delay_cost(n)}"
 
 
-# ---------------------------------------------------------------- branches and roles
-
 @cocotb.test()
 async def test_branches(dut):
     """BR ALWAYS / Z / NZ: each writes a marker on the path it takes."""
@@ -168,8 +164,6 @@ async def test_roles(dut):
         ran = (1 + (2 if role == Role.P1 else 0) + 1 + (0 if role == Role.MON else 1))
         assert await eng_read(host, E_NOW, 3) == 2 + ran * U, role.name
 
-
-# ---------------------------------------------------------------- lines and pins
 
 @cocotb.test()
 async def test_lines_drive(dut):
@@ -222,8 +216,6 @@ async def test_lines_read(dut):
         assert await get_reg(host, 1) == level
         assert await get_reg(host, 2) == (0x5555 if level else 0xAAAA)
 
-
-# ---------------------------------------------------------------- MARK, IRQ, ILLEGAL, errors
 
 @cocotb.test()
 async def test_mark_irq(dut):
@@ -356,7 +348,6 @@ async def test_reserved_illegal(dut):
         assert await eng_read(host, E_NOW, 3) == 4, name
         await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])  # clear for the next one
 
-# ---------------------------------------------------------------- trace port (RTL only)
 
 def expected_starts(prog, role=0):
     """(pc, now) of each instruction start, from isa §4.0 directly, for untimed programs."""
@@ -424,7 +415,7 @@ async def test_soft_reset_releases_pins(dut):
     lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
     lines[0] = line_byte(0, od=False, owner=0, idle=0)   # PP, P0, idle 0: driven from the start
     loop = Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=0)
-    for pre in range(4):   # every alignment of the write with the two phases
+    for pre in range(4):
         await reset(dut)
         host = Host(dut)
         await run_program(host, [encode(loop)], 0, lines)

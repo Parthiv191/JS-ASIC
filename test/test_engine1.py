@@ -158,7 +158,6 @@ async def test_engines_one_clk_apart(dut):
     assert starts["e0"][1] == 2 and starts["e1"][1] == 2, starts
 
 
-# ---------------------------------------------------------------- RUN 1 -> 0 (architecture §4)
 # RUN falls on a ph = 0 cycle (isa §4.0), so an engine's last running cycle is always ph = 1:
 # engine 1's own cycle, and one where a timed step of either engine may complete. A stop must
 # lose nothing that cycle did: "its state stays readable" (architecture §4), r0-r7 keep their
@@ -285,7 +284,6 @@ async def test_stop_keeps_step_write(dut, eng):
     assert not bad, "\n".join(bad)
 
 
-# ---------------------------------------------------------------- the first stopped cycle
 # RUN falls on a ph = 0 cycle, so NOW after a stop is even on engine 0 and odd on engine 1. A step
 # still running then must not act in that cycle: the engine did not run it, so nothing of what the
 # step would do at cycle NOW may reach RX, VIOL, FIRST_VIOL, the capture log or the fuzz unit.
@@ -499,7 +497,6 @@ async def test_first_viol_rearm_race(dut):
     assert not bad, "\n".join(bad)
 
 
-# decisions 12-10: DBG_HALT freezes the let-go tracker with the engine's time.
 @cocotb.test(skip=GL)
 async def test_dbg_halt_keeps_letgo(dut):
     """DBG_HALT keeps an engine's drives, OD lines included (decisions 12-02: a debug stop

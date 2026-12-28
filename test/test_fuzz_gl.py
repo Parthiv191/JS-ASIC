@@ -45,7 +45,6 @@ MEM2_MODE = 0x000A   # global: 0 the fuzz unit, 1 the capture writer (architectu
 STATUS = 0x0003      # global STATUS: host_err is bit 2
 FZ_IRQ = 1 << 2      # the fuzz unit's bit of the global IRQ register (bus-fuzzer §7.2 #12)
 
-# ---------------------------------------------------------------- FZ_CTRL.clear
 # The probe: RAW DELAY, fz.next r0, HALT. fz.next's rd is FZ_LEN while the unit is on and 0 while
 # it is off (FZ_STATUS.ready low). The clear frame starts x cycles after ACT first reads 1. At
 # x = CLEAR_END the probe's fz.next comes CLEAR_OFF cycles after the clear's write lands, the
@@ -111,7 +110,6 @@ async def test_fuzz_gl_clear(dut):
     assert (await fz_read(host, FZ_STATUS))[0] == ST_ARMED | ST_READY, "FZ_STATUS after fz.next"
 
 
-# ---------------------------------------------------------------- a campaign
 P = 8            # cycles per bit on the wire
 ITERS = 16       # the last one hangs
 MSG = 3          # FZ_LEN: bytes per message
@@ -285,7 +283,6 @@ async def test_fuzz_gl_campaign(dut):
     dut._log.info(f"{s}; {len(sent)} bytes on the wire; r6 {regs[6]:#06x}; coverage {unit.coverage}")
 
 
-# ---------------------------------------------------------------- runs with no device
 ECHO = 2   # FZ_LEN in the runs below
 
 
@@ -375,7 +372,6 @@ async def check_unit(host, unit):
     assert bm == bytes(unit.bitmap), f"the bitmap: chip {bm.hex()}, model {bytes(unit.bitmap).hex()}"
 
 
-# ---------------------------------------------------------------- FZ_CTRL bit 1
 @cocotb.test()
 async def test_fuzz_gl_reset(dut):
     """FZ_CTRL bit 1 (bus-fuzzer §7.2 #15). A run logs findings, raises the IRQ and halts after an
@@ -433,7 +429,6 @@ async def test_fuzz_gl_reset_finding(dut):
     assert (await fz_read(host, FINDING + 4, 4)) == [0] * 4, "FINDING[1] after the first finding past the reset"
 
 
-# ---------------------------------------------------------------- src = FZ before any fz.next
 @cocotb.test()
 async def test_fuzz_gl_read_before_next(dut):
     """src = FZ before the first fz.next after FZ_CTRL.clear reads 0 (bus-fuzzer §7.2 #6), as the
@@ -455,7 +450,6 @@ async def test_fuzz_gl_read_before_next(dut):
     await run_owned(host, compile_desc(d, check_timing=False), unit)
 
 
-# ---------------------------------------------------------------- SLOT_META in MEM2_MODE 1
 PRIME = 0x130            # two unused column 2 words (fuzz.v's regions): a read of the first
                          # also reads the second ahead, so A_DOUT ends on the second
 GHOST_K = 0x2F2F2F20     # as K: slots 4j nonempty, unpinned, energy 0; the rest energy 15
@@ -488,7 +482,6 @@ async def test_fuzz_gl_slot_meta_mode1(dut):
     await check_unit(host, unit)
 
 
-# ---------------------------------------------------------------- STAGE_DATA and FINDING while busy
 SENTINEL = 0xEEEEEEEE   # a column 2 word the host reads before each probe
 
 

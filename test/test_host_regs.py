@@ -40,8 +40,6 @@ async def load_run(host, prog, run, roles=(0, 0), lines=None):
     await host.write(RUN, [run])
 
 
-# ---------------------------------------------------------------- isa §3: reserved opcodes
-
 def opcode_sweep():
     """(why, word) for each opcode 0-31 with its other bits 0, then with seeded random bits
     (isa §3: unused bits are ignored), kept where the model's oracle calls the word ILLEGAL:
@@ -112,8 +110,6 @@ async def test_reserved_opcodes_illegal(dut, eng):
     assert not bad, f"{len(bad)} of {len(cases) + len(CONTROLS)} words:\n" + "\n".join(bad)
 
 
-# ---------------------------------------------------------------- architecture §4: one snapshot
-
 @cocotb.test(skip=GL)
 async def test_now_read_is_one_snapshot(dut):
     """architecture §4: "Reading the low byte of a multi-byte register snapshots it", so a 3-byte
@@ -157,8 +153,6 @@ async def test_now_read_is_one_snapshot(dut):
     assert 0xFF80 <= reads[0][-1][1] & 0xFFFF, f"NOW {reads[0][-1][1]:#x}: the read misses the carry into byte 2"
 
 
-# ---------------------------------------------------------------- architecture §4: REG_DATA
-
 @cocotb.test()
 @cocotb.parametrize(eng=[0, 1])
 async def test_reg_data_commits_on_high_byte(dut, eng):
@@ -176,8 +170,6 @@ async def test_reg_data_commits_on_high_byte(dut, eng):
         assert got == v, f"r{i}: {v:#06x}, then a low byte {lo:#04x} alone: reads {got:#06x}"
     assert not await host_err(host), "a REG_DATA low byte on a stopped engine set host_err"
 
-
-# ---------------------------------------------------------------- architecture §4: read-only registers
 
 # the registers the map defines only by what they report: constants, status bits and pin reads
 RO_GLOBAL = (0x00, 0x01, 0x03, 0x0C, 0x0D, 0x1A, 0x1B, 0x1C, 0x1D)   # ID, VERSION, STATUS, PINS, PIN_OE, sizes
@@ -230,8 +222,6 @@ async def test_read_only_writes_ignored(dut):
         raise RuntimeError("a TXDATA write to a full TX FIFO set no host_err: the check can't see host_err")
 
 
-# ---------------------------------------------------------------- architecture §4: SIZES
-
 @cocotb.test()
 async def test_sizes(dut):
     """architecture §4: 0x1A sizes = program / 64, profiles, lanes, engines, one byte each; isa §1
@@ -241,8 +231,6 @@ async def test_sizes(dut):
     want = [PROG_DEPTH // 64, NUM_PROFILES, NUM_LANES, NUM_ENGINES]
     assert await host.read(SIZES, 4) == want
 
-
-# ---------------------------------------------------------------- architecture §5: SOFT_RESET
 
 @cocotb.test()
 @cocotb.parametrize(e=[0, 1])
@@ -292,8 +280,6 @@ async def test_soft_reset_leaves_other_engine(dut, e):
                 "uio_oe": 1 << o}
         assert got == want, f"alignment {pre}: engine {o} {got}, want {want}"
 
-
-# ---------------------------------------------------------------- architecture §2: reset mid-run
 
 @cocotb.test()
 async def test_reset_mid_run(dut):

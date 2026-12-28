@@ -11,7 +11,6 @@ from chip import (CS_N, ID, MOSI, PIN_CTRL, PIN_OE, PIN_OE_SET, PIN_OUT, PINS, S
                   STATUS_LOOPBACK, STATUS_TESTMODE, TM_DIR, TM_STRAP, UO_RESET, VERSION, COL1, COL2, WORDS,
                   OVERRIDE, LOOPBACK, Host, reset)
 
-# ---------------------------------------------------------------- layer 1: reset and TESTMODE
 
 @cocotb.test()
 async def test_reset_levels(dut):
@@ -60,8 +59,6 @@ async def test_testmode_strap_sampled_at_reset(dut):
     assert int(dut.uio_oe.value) == 0
     assert int(dut.uo_out.value) == UO_RESET
 
-
-# ---------------------------------------------------------------- layer 2: host SPI
 
 @cocotb.test()
 async def test_spi_id(dut):
@@ -141,8 +138,6 @@ async def test_spi_speeds(dut):
             assert await host.read(0x0000, 3) == [ID, VERSION, v], f"half={half} v={v:#04x}"
 
 
-# ---------------------------------------------------------------- layer 3: GPIO override, LOOPBACK
-
 async def set_pins(host, ctrl, out, oe):
     """PIN_CTRL, then PIN_OUT and PIN_OE_SET (PINS and PIN_OE are read-only and ignore the write)."""
     await host.write(PIN_CTRL, [ctrl, 0xFF, 0xFF, out, oe])
@@ -209,8 +204,6 @@ async def test_loopback(dut):
     check_pads(dut, 0x30, 0x3C)
     assert not (await host.read(0x0003, 1))[0] & STATUS_LOOPBACK
 
-
-# ---------------------------------------------------------------- layer 4: SRAM through the host
 
 @cocotb.test()
 async def test_sram_roundtrip(dut):

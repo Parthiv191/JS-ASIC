@@ -60,8 +60,6 @@ async def viol(host):
 PP0 = line_byte(0, od=False, owner=0, idle=1)   # pin 0, PP, owned by P0, idle 1
 
 
-# ---------------------------------------------------------------- owner: HOLD, COND, XFER
-
 @cocotb.test()
 async def test_hold_do(dut):
     """HOLD do acts at max(now, tb) and moves tb by nom; the first one uses the issue slot.
@@ -160,8 +158,6 @@ async def test_xfer_od_readback(dut):
     assert await get_reg(host, 3) == 0xFF
     assert await eng_read(host, E_NOW, 3) == 142
 
-
-# ---------------------------------------------------------------- follower: COND, HOLD, XFER
 
 @cocotb.test()
 async def test_cond_follow(dut):
@@ -286,8 +282,6 @@ async def test_xfer_resync_and_edge(dut):
     await wait_halted(host)
     assert await viol(host) & 1 << EDGE
 
-
-# ---------------------------------------------------------------- trace port (RTL only)
 
 @cocotb.test(skip=GL)
 async def test_timed_trace(dut):

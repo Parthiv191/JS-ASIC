@@ -24,8 +24,6 @@ K_ILLEGAL = 10         # isa §7
 BOTH = (0, 1)
 
 
-# ---------------------------------------------------------------- the reference
-
 @dataclass(frozen=True)
 class Cfg:
     width: int
@@ -84,8 +82,6 @@ class Ref:
         self.held = reflect(reg, w) if cfg.lsb_first else reg
 
 
-# ---------------------------------------------------------------- helpers
-
 RESET = Instr(Op.CRC, sub=int(CrcOp.RESET))
 
 
@@ -131,8 +127,6 @@ async def pushed(host, eng, n):
     b = await host.read(base(eng) + E_RXDATA, 2 * n, pair=True)
     return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
 
-
-# ---------------------------------------------------------------- results
 
 CATALOGUE = {   # name: (configuration, check value of "123456789"); the first three are isa §4.4's
     "CCITT-FALSE": (Cfg(16, 0x1021, 0xFFFF, 0, False), 0x29B1),
@@ -201,8 +195,6 @@ async def test_every_width_and_length(dut, lsb_first):
     assert not bad, f"{len(bad)} wrong, the first: {bad[0]}"
 
 
-# ---------------------------------------------------------------- op sequences
-
 @cocotb.test(skip=CUT)
 async def test_random_ops(dut):
     """Random ops back to back, on random registers and with random bits in the fields each op ignores,
@@ -257,8 +249,6 @@ async def test_state_under_a_new_configuration(dut, lsb_first):
         got = [await get_reg(host, 2, e) for e in BOTH]
         assert got == [want, want], f"{cfg}: {[f'{g:#x}' for g in got]}, want {want:#x}"
 
-
-# ---------------------------------------------------------------- RUN, SOFT_RESET and reset
 
 LOOP = [RESET, alu(AluOp.ADD, 1, 1, 1), feed(1, 16), feed(1, 5), Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=1)]
 READ = [get(2), HALT]
@@ -349,8 +339,6 @@ async def test_width_written_twice_while_stopped(dut):
     assert [await get_reg(host, 2, e) for e in BOTH] == [cfg.init] * 2
 
 
-# ---------------------------------------------------------------- next to other steps, and under DBG_HALT
-
 @cocotb.test(skip=CUT)
 @cocotb.parametrize(n=[1, 2, 3, 4])
 async def test_feed_right_after_a_step_writes_ra(dut, n):
@@ -416,8 +404,6 @@ async def test_width_changed_under_dbg_halt(dut, lsb_first):
     ref.run(tail, cfg)
     assert [[await get_reg(host, r, e) for r in (1, 2)] for e in BOTH] == [[0x1F, ref.held]] * 2
 
-
-# ---------------------------------------------------------------- ILLEGAL
 
 async def check_illegal(host, subs):
     """Each CRC sub in `subs`, with random other bits, at pc 1 on both engines: the engine halts there as

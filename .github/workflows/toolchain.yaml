@@ -25,21 +25,16 @@ jobs:
       - name: Install the toolchain
         run: pip install -e "toolchain[dev]"
 
-      # Compiler, timing rules and reference model (toolchain/tests). CompileWarning
-      # is an error here, as set in toolchain/pyproject.toml.
+      # CompileWarning is an error here (toolchain/pyproject.toml)
       - name: Run pytest
         working-directory: toolchain
         run: python -m pytest -p no:cacheprovider -rfEs
 
-      # verification's host driver, bringup.py layers and Arduino peer (host/) against fake serial
-      # ports: no chip or board needed. With them, the gds sign-off gates on a small broken run each
       - name: Host tests
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
-  # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
-  # 4 devices), bus-fuzzer.md 7.3's table on the chip's loop (half of the Dec 15 gate), and the error
-  # rate of 8's evaluation. 3 min in one process locally, so main and manual runs only
+  # bus-fuzzer.md §7.3's and §8's experiments: 3 min in one process locally, so main and manual runs only
   fuzz_long:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
