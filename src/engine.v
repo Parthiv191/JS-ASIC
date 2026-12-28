@@ -169,8 +169,8 @@ module engine #(
 
   // ---- fetch and the prefetch register ----
   reg  [31:0] pf;
-  (* keep *) reg [2:0] pf_pi;      // a copy of pf[19:17] that only drives the profile index
-  (* keep *) reg [1:0] pf_li;      // a copy of pf[22:21] that only drives the lane mux
+  (* keep *) reg [2:0] pf_pi;      // pf[19:17], for the profile index; synthesis merges it with pf
+  (* keep *) reg [1:0] pf_li;      // pf[22:21], for the lane mux; likewise (architecture §9)
   reg         pf_valid, fetch_d, drop_d;
   reg  [8:0]  fpc;                  // address of the last fetch = pc of the word in pf
   reg  [10:0] skip;                 // own cycles still to wait (RAW DELAY, FZ)
@@ -448,9 +448,9 @@ module engine #(
   reg         s_srcfifo, s_fwait;      // src = FIFO; still waiting for the word
   reg  signed [23:0] slot_age, samp_age;
 
-  // Profile 7 is per-engine (isa §1), initialised from the shared PROF7 at RUN and then written
-  // only by PROF, which isn't built (it halts as ILLEGAL): until it is, it always equals PROF7,
-  // so it comes from the shared table like the others. Restore the private copy with PROF.
+  // Profile 7 comes from the table both engines share, like the others (isa §1). PROF, which
+  // would make it per-engine, isn't built and halts as ILLEGAL (isa §4.8). Building it needs a
+  // private copy of profile 7 here.
   // A step reads its profile from the table all through it, by index: pf's until it starts, then
   // the one it latched (s_pi). The tables don't change while an engine runs. Only the window add,
   // a cycle after the step's last bit (when the next step may be starting), keeps s_min and s_max.

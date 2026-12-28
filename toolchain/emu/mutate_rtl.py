@@ -412,8 +412,8 @@ STAGES = {  # name: (directory under the repo, filter); each runs if the stages 
 # a bounded check; the reach and cover tasks, which only show a case is reachable, are left out.
 # FORMAL_LEFT_OUT: folders the stage doesn't run, and why (a test checks every folder is in one)
 FORMAL_LEFT_OUT = {"host_fifo": "its proof doesn't converge (formal/README.md)",
-                   "uart_txn": "uart_txn.sby and uart_drift.sby are bounded checks of three engines, 6-24 minutes "
-                               "a task: too slow a mutant"}
+                   "uart_txn": "uart_txn.sby and uart_drift.sby are bounded checks of three engines: uart_txn's "
+                               "ten tasks take about a minute each alone (12-27), too slow a mutant"}
 FORMAL = {
     "bus": ("bus.sby", ("prove", "prove_off", "bmc_real")),
     "fetch": ("fetch.sby", ("prove", "prove_off")),

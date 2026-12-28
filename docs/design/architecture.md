@@ -402,7 +402,7 @@ debug comes out first, then CODEC, as in chip-spec §4's cut order.
 | Worst setup slack, slow corner | +1.46 ns | +1.22 ns | +1.00 ns |
 | Worst hold slack, fast corner | +0.060 ns | +0.085 ns | +0.02 ns |
 | Worst IR drop, VPWR, typical corner | 9.11 mV | 10.01 mV | |
-| Detailed routing with its antenna repair / the whole gds job | 153 / 186 min | 119 / 149 min | 330 min |
+| Detailed routing with its antenna repair / the whole gds job | 153 / 186 min | 119 / 149 min | 350 min |
 
 The worst path starts at `pf_li` again. Yosys also changed (0.71 to 0.72), so the netlists differ slightly. Both
 versions repair antennas after detailed routing; 3.1.0 does it in a step of its own, which fixed 5 violations in
