@@ -6,7 +6,8 @@ The commands come out of the README, so the two can't drift. CLAIMS says how eac
 a long one is cut short, and how to tell that it ran something. It fails when a command exits non-zero,
 runs no test or leaves the shell in another folder (the next line of the block would break), when a
 command in CLAIMS is no longer in the README, when the README has one CLAIMS doesn't know, and when a
-file the section names doesn't exist. It installs nothing itself: the README's own setup line does.
+file the section names doesn't exist. The README's own lines install what they need, the apt one with
+sudo: name the others in --only to leave it out.
 """
 from __future__ import annotations
 
@@ -101,9 +102,9 @@ def missing_files(text: str) -> list[str]:
 
 
 def in_workflow(command: str, workflow: str) -> bool:
-    """`command` as a command of its own (after `run: ` or VAR=x), not `bash command` or a comment."""
+    """`command` as a command of its own (after `run: ` or TMPDIR=x), not `VAR=x command` or a comment."""
     text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
-    return any(re.search(rf"(?:^|run: |\w=\S* ){re.escape(command)}(?: |$)", ln.strip())
+    return any(re.search(rf"(?:^|run: |TMPDIR=\S* ){re.escape(command)}(?: |$)", ln.strip())
                for ln in text.splitlines() if not ln.strip().startswith("#"))
 
 

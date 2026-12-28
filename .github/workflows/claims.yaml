@@ -2,7 +2,7 @@ name: claims
 # The commands README.md gives a reviewer, run as the README has them (.github/claims/run.py). The
 # other workflows run the same suites in full but from command lines of their own, so on 12-28 four of
 # the README's were broken with every check green. On push, so the change that breaks one shows it
-# Mondays too: a new hypothesis or pytest can break one with no push
+# Mondays too: a new hypothesis or pytest-xdist (not pinned) can break one with no push
 on:
   push:
   workflow_dispatch:
