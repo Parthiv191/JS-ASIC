@@ -47,7 +47,6 @@ CONDITIONS = tuple(itertools.product((400, 4000), (0, 64)))
 NEED = 5                     # of the 6 timing-only devices, for either claim
 
 
-# ---- devices and seeds -------------------------------------------------------------------
 def kind(dev: TableDevice) -> str:
     """What a device shows before its planted state, from its state table alone: "time" (one reply value,
     more than one delay), "none" (one of each), "reply" or "both". States that can be reached without
@@ -82,7 +81,6 @@ def paired_seeds() -> list[int]:
     return list(dict.fromkeys(s for s in drawn if s not in used))[:PAIRS]
 
 
-# ---- one device, seen with exact latencies -----------------------------------------------
 @dataclass(frozen=True)
 class Exact:
     steps: tuple[tuple[bool, int], ...]   # (True, latency in cycles) or (False, reply byte), in order
@@ -147,18 +145,19 @@ class View:
             self.found_cycles = self.cycles
         if not self.jitter and k in self.memo:
             return self.memo[k]
-        toks = []
+        tokens = []
         for timed, v in exact.steps:
             t = self.token(v + self.base + (self.rng.randint(0, self.jitter) if self.jitter else 0)) if timed else v
             if t is not None:
-                toks.append(t)
-        obs = self.memo[k] = Observation(tuple(toks), exact.events, exact.hang)
+                tokens.append(t)
+        obs = self.memo[k] = Observation(tuple(tokens), exact.events, exact.hang)
         return obs
 
 
 def aimed(target: ExactTarget, base: int) -> Token:
     """The firmware fix: a followed HOLD of `aim` cycles before the wait. It adds no token and moves `tb`, so
-    the latency counts from `aim` (isa §4.2). The host picks `aim` from the all-zero message's quickest reply."""
+    the latency counts from `aim` (isa §4.2). `aim` comes from the all-zero message's quickest wait. At an even
+    length that is the frame's last one, 8 cycles on every device, so there `aim` is exactly `base`."""
     quickest = min(m for t, m in target.observe(bytes(target.dev.length)).steps if t)
     aim = max(0, quickest + base - AIM_MARGIN)
     return lambda m: stock(m - aim)
@@ -179,7 +178,6 @@ def arms(target: ExactTarget, part2: bool) -> dict[str, Callable[[int], tuple[Vi
     return out
 
 
-# ---- running -----------------------------------------------------------------------------
 FIELDS = ("device", "kind", "arm", "seed", "found", "cycles", "hits", "coverage")
 
 
@@ -206,7 +204,6 @@ def run_device(name: str, out: Path) -> None:
             print(f"{name}, {arm}: {time.time() - t:.0f} s", file=sys.stderr, flush=True)
 
 
-# ---- the report --------------------------------------------------------------------------
 def median(v: list[int | None]) -> str:
     m = statistics.median(math.inf if t is None else t for t in v)
     return f">{BUDGET}" if m == math.inf else f"{m:g}"

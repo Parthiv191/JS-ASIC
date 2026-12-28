@@ -71,7 +71,8 @@ def bitmap_max() -> int:
 
 
 def bucket(m: int) -> int:
-    """Latency bucket: min(15, floor(log2(m + 1))), so cycle jitter doesn't look new."""
+    """Latency bucket: min(15, floor(log2(m + 1))). A wait looks new only when it crosses a power of two: on a
+    long wait that hides jitter and small hints alike."""
     return min(15, max(0, m + 1).bit_length() - 1)
 
 
