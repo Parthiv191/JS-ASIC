@@ -89,7 +89,8 @@ async def reset(dut, ui=CS_N):
 
 
 RUN, SOFT_RESET, IRQ, ERR_CLR, DBG_HALT, DBG_STEP = 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009
-MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x000A, 0x0010, 0x0012   # MEM2_MODE: 0 = column 2 is the fuzz unit's, 1 = capture's
+# MEM2_MODE: 0 = column 2 is the fuzz unit's, 1 = capture's (architecture §4)
+MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x000A, 0x0010, 0x0012
 LINE = 0x0430
 ENG0 = 0x2000
 E_ROLE, E_STATUS, E_PC, E_VIOL, E_EVT, E_IRQ_ID = 0x00, 0x02, 0x04, 0x06, 0x08, 0x0A
