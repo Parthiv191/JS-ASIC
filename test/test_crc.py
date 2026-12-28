@@ -11,7 +11,7 @@ from cocotb.triggers import ClockCycles
 
 from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, ERR_CLR, GL, HALT, LINE, RUN, SOFT_RESET,
                   DBG_HALT, K_ILLEGAL, Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg,
-                  wait_halted, words, write_tables, push, eng_base, rx_read)
+                  wait_halted, words, write_tables, push, eng_base, rx_read, load_image)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
@@ -140,8 +140,7 @@ async def test_check_value(dut, name):
     d.halt()
     await reset(dut)
     host = Host(dut)
-    for addr, data in compile_desc(d).host_writes():
-        await host.write(addr, data)
+    await load_image(host, compile_desc(d))
     await go(host)
     got = [await get_reg(host, 2, e) for e in BOTH]
     assert got == [want, want], [f"{g:#x}" for g in got]

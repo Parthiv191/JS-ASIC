@@ -12,7 +12,7 @@ from cocotb.triggers import ClockCycles, RisingEdge
 from chip import (COL1, E_EVT, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, GL, HALT, LOOPBACK, PIN_CTRL,
                   RUN, UNUSED, PIN_OE, SOFT_RESET, DBG_HALT, MEM2_MODE, CAP_CTRL, CAP_COUNT, LINE, E_FV_PC, E_FV_KIND,
                   E_FIFO_COUNTS, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables, words,
-                  lines_with)
+                  lines_with, load_image)
 
 from emu.isa import (BrCond, CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, li,
                      role_if_operand, xfer_operand)
@@ -509,10 +509,7 @@ async def test_dbg_halt_keeps_letgo(dut):
     await reset(dut)
     dut.uio_in.value = 0xFF
     host = Host(dut)
-    tables, program = img.host_writes()
-    await host.write(*tables)
-    await host.write(*program)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     await host.write(RUN, [1])
     await ClockCycles(dut.clk, 20)
     await host.write(DBG_HALT, [1])

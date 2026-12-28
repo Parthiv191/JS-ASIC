@@ -19,7 +19,7 @@ import cocotb
 from cocotb.triggers import RisingEdge
 
 from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, MEM2_MODE, CAP_CTRL, CAP_COUNT,
-                  STATUS, Host, reset, run_program, wait_halted, model)
+                  STATUS, Host, reset, run_program, wait_halted, model, load_image)
 
 from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
@@ -243,9 +243,7 @@ async def run_replay(dut, rep, role, shift, n):
     dut.uio_in.value = rep.stimulus[0]
     host = Host(dut)
     await host.write_words(COL2, [0xDEADBEEF] * (n + 1))
-    for addr, data in rep.image.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(role)])
+    await load_image(host, rep.image, role)
     await cap_start(host, shift=shift)
     mon = Monitor(dut, rep.stimulus, RUN_S0, False, sample2=True)
     await host.write(RUN, [1])

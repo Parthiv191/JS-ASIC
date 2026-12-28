@@ -6,7 +6,7 @@ import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, MEM2_MODE, CAP_CTRL, CAP_COUNT, STATUS, Host, reset,
-                  set_reg, wait_halted, host_err)
+                  set_reg, wait_halted, host_err, load_image)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
@@ -131,8 +131,7 @@ async def fz_start(dut, img=None, words=None, force_count=None, seeds=SEED0):
     host = Host(dut)
     await fz_setup(host, FZ_CFG, seeds)
     if img is not None:
-        for addr, data in img.host_writes():
-            await host.write(addr, data)
+        await load_image(host, img)
     else:
         await host.write_words(COL1, [encode(i) for i in words])
     await host.write(ENG0 + E_ROLE, [int(Role.P0)])

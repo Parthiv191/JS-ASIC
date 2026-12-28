@@ -23,7 +23,7 @@ import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, MEM2_MODE, STATUS, Bench, Host,
-                  get_reg, reset, set_reg, wait_halted)
+                  get_reg, reset, set_reg, wait_halted, load_image)
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
 from emu.desc import Description
@@ -229,9 +229,7 @@ async def test_fuzz_gl_campaign(dut):
     assert await fz_read(host, FZ_LEN, 10) == want, "FZ_LEN, FZ_MODE, LFSR_SEED, FINDINGS_COUNT, MASK"
     for k in sorted(unit.blank):   # the copy masks these bytes, but the netlist would read X
         await host.write_words(COL2 + 4 * 8 * k, [0])   # an empty slot is still its own buffer
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     dut.uio_in.value = stim[0]
     bench = Bench(dut)
     bench.at = {t: stim[t] for t in range(3, len(stim)) if stim[t] != stim[t - 1]}
@@ -329,9 +327,7 @@ async def run_owned(host, img, unit):
     """Replay `img` with `unit` on engine 0 (P0), RUN it on the chip, and compare r0-r7."""
     rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
     await host.write(RUN, [0])
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     for i in range(8):
         await set_reg(host, i, 0)
     await host.write(RUN, [1])

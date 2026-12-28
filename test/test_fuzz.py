@@ -22,8 +22,8 @@ import cocotb
 from cocotb.handle import Force, Release
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
-from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, GL, IRQ, RUN, MEM2_MODE, Host, eng_read,
-                  get_reg, reset, set_reg)
+from chip import (COL2, ENG0, E_HALTED, E_NOW, E_STATUS, E_VIOL, GL, IRQ, RUN, MEM2_MODE, Host, eng_read, get_reg,
+                  reset, set_reg, load_image)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
 
@@ -294,9 +294,7 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     await reset(dut)
     host = Host(dut)
     await fz_setup(host, cfg, seeds)
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(role)])
+    await load_image(host, img, role)
     u = dut.user_project.g_fz.u_fz
     assert int(u.SLOTS.value) == NSLOTS == len(unit.length), "the RTL's or the model's slot count"
     assert int(u.lfsr.value) == unit.lfsr, "LFSR after the seed write"
@@ -538,9 +536,7 @@ async def rerun(dut, host, img, unit):
     the model; returns VIOL's ABORT bit and NOW at the HALT."""
     await host.write(RUN, [0])
     await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "misaligned after the campaign"
     assert await eng_read(host, E_STATUS) & E_HALTED, "engine 0 should have halted"
@@ -780,9 +776,7 @@ async def test_fuzz_read_before_next(dut, clear, mode):
         await fz_setup(host, cfg, seeds)
         await host.write_words(COL2 + 4 * 8 * NSLOTS, spare)
     img = fz_reads(40, staged=False)
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     rep = replay([EngineSpec(img, Role.P0, fuzz=FuzzUnit(cfg)), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "the module's first RUN: misaligned"
 
@@ -802,9 +796,7 @@ async def test_fuzz_reads_0_when_off(dut, mode):
     u = dut.user_project.g_fz.u_fz
     assert not int(u.on.value) and int(u.pf_f.value), "the unit should be off with a nonzero byte staged"
     img = fz_reads(40, staged=False)
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "misaligned after the campaign"
 
@@ -1083,9 +1075,7 @@ async def test_fuzz_bus_exit_no_pop(dut):
         await reset(dut)
         host = Host(dut)
         await fz_setup(host, cfg, seeds)
-        for addr, data in img.host_writes():
-            await host.write(addr, data)
-        await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+        await load_image(host, img, Role.P1)
         if await run_iteration(dut, host, rep):
             return
     raise AssertionError("the monitor stayed misaligned")

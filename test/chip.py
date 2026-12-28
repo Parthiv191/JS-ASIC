@@ -217,6 +217,14 @@ async def wait_halted(host, eng=0, tries=50):
     raise AssertionError("engine never halted")
 
 
+async def load_image(host, img, role=None):
+    """Write a compiled image, then engine 0's role if given."""
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    if role is not None:
+        await host.write(ENG0 + E_ROLE, [int(role)])
+
+
 async def run_program(host, words, role=0, lines=None):
     """Stop, load `words` at column 1 address 0, set the role (and LINE table), run."""
     await host.write(RUN, [0])
