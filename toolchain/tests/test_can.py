@@ -214,7 +214,8 @@ def sixth(bits):
 # (the error, the bits from SOF to where the specification starts the error flag (6.2), events)
 ERRORS = [("crc", len(damaged("crc")) - 7, []), ("stuff_low", sixth(damaged("stuff_low") + [1]), ["EDGE", "ABORT"]),
           ("early_low", sixth(damaged("early_low") + [1]), ["EDGE", "ABORT"]),
-          ("stuff_high", sixth(damaged("stuff_high") + [1]), ["EDGE", "ABORT"]), ("delimiter", CRC_END + 1, ["LEVEL", "ABORT"]),
+          ("stuff_high", sixth(damaged("stuff_high") + [1]), ["EDGE", "ABORT"]),
+          ("delimiter", CRC_END + 1, ["LEVEL", "ABORT"]),
           ("ack_delimiter", CRC_END + 3, ["LEVEL", "ABORT"]), ("end", CRC_END + 7, ["LEVEL", "ABORT"])]
 
 
