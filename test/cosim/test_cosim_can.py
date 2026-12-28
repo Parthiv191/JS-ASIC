@@ -25,7 +25,7 @@ ON = CODEC and not GATES
 HZ, P = 40_000_000, 80
 PINS = (4, 1, 6)        # D, R and a monitor's second R
 TX, RX, MON = Role.P0, Role.P1, Role.MON
-SOF = 1823              # the sender's first SOF, on D, with a quiet bus from RUN
+SOF = 1851              # the sender's first SOF, on D, with a quiet bus from RUN
 
 
 def frame(ident, data=(), rtr=0, dlc=None):
@@ -45,9 +45,9 @@ REMOTE = frame(0x5C5, rtr=1, dlc=5)
 RIVAL = frame(0x7C1, [9])       # its first five bits are recessive: a stuff bit follows the fifth
 
 
-def at(bits, start):
+def at(bits, start, profile="nominal"):
     """The bits as a waveform whose first one, a SOF, falls at tick `start`."""
-    return [(0, 1)] + [(t + start, v) for t, v in oracle.render(bits, "nominal", HZ, lead=0)[1:]]
+    return [(0, 1)] + [(t + start, v) for t, v in oracle.render(bits, profile, HZ, lead=0)[1:]]
 
 
 def damaged(f, how):
@@ -89,6 +89,19 @@ def case(name, role):
     if name == "wins":
         wave = at([0] + oracle.field(0x7D0, 11)[:5], SOF + 4)      # the rival withdraws after its loss
         return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], SOF + 100 * P, [0], [], []
+    if name.startswith("queued"):                   # the host's words come while another node sends two frames
+        after, clock, want, marks = {"queued": (0, "nominal", [], [can.LOST + 1]),       # REMOTE's ID wins
+                                     "queued_fast": (0, "crystal_fast", [], [can.LOST + 12]),   # its SOF is first
+                                     "queued_late": (60, "crystal_slow", [0], [])}[name]
+        wave = at([b for f in (SMALL, REMOTE) for b in oracle.wire(f, 1) + [1] * 3], SOF, clock)
+        return img, [Node(TX, words(RIVAL), at=SOF + after * P), Node(RX)], [wave], SOF + 240 * P, want, marks, []
+    if name in ("rejected", "stopped"):             # another node's error flag, over the ACK slot or in the data
+        first = len(oracle.wire(SMALL)) - 9 if name == "rejected" else 26
+        wave = at([0] * 6 + [1], SOF + first * P + 4)
+        return img, [Node(TX, words(SMALL)), Node(RX)], [wave], SOF + 100 * P, [], [can.FLAGGED], []
+    if name in ("crystal_fast", "crystal_slow"):    # the sender's clock 0.5% off: RESYNC follows it
+        nodes = [Node(role)] + ([Node(RX)] if role == MON else [])
+        return img, nodes, [at(oracle.wire(FULL, int(role == RX)), 25 * P, name)], 170 * P, pushes(FULL), [], []
     if name == "mid_frame":
         bits = oracle.wire(FULL, 0) + [1] * 3 + oracle.wire(SMALL, int(role == RX))
         nodes = [Node(role)] + ([Node(RX)] if role == MON else [])
@@ -107,7 +120,8 @@ def case(name, role):
 CASES = ([(n, r) for n in ("small", "full", "remote") for r in Role]
          + [("no_ack", TX), ("no_ack", MON)]
          + [(n, TX) for n in ("lost2", "lost4", "lost10", "late_sof", "wins")]
-         + [(n, r) for n in ("mid_frame", "glitch") for r in (RX, MON)]
+         + [(n, TX) for n in ("queued", "queued_fast", "queued_late", "rejected", "stopped")]
+         + [(n, r) for n in ("mid_frame", "glitch", "crystal_fast", "crystal_slow") for r in (RX, MON)]
          + [(f"bad_{e}", r) for e in ("crc", "stuff", "early", "form") for r in (RX, MON)]
          + [(f"flag_{e}", RX) for e in ("crc", "stuff", "early", "form")])
 
@@ -125,7 +139,7 @@ def on_the_bus(name, role):
     inputs = {TX: [ACK], RX: [FRAME], MON: [FRAME, ACK]}[role]
     glitches = [g for line in inputs for g in lows(r, line, ticks)]
     rep = replay([EngineSpec(can.wired(img, role, *PINS), role)], 0, glitches=glitches,
-                 tx={0: me.tx[:TX_DEPTH]}, late={0: me.late}, max_ticks=ticks + 5000)
+                 tx={0: [] if me.at else me.tx[:TX_DEPTH]}, late={0: me.late}, max_ticks=ticks + 5000)
     et = rep.trace.engines[0]
     assert et.rx == want and [e.kind for e in et.events] == me.kinds, "the replay isn't the bus run"
     return rep
@@ -135,8 +149,9 @@ def on_the_bus(name, role):
 @cocotb.parametrize((("name", "role"), CASES))
 async def test_can_on_a_bus(dut, name, role):
     """Good frames (stuffing-heavy and remote ones too), a missing ACK, arbitration lost at a plain
-    and at a stuffed bit, to an earlier SOF, and won, RUN in mid-frame, a glitch, and a CRC, a stuff
-    (in the ID too) and a form error with and without error flags."""
+    and at a stuffed bit, to an earlier SOF, and won, frames queued on a busy bus, another node's error
+    flag, RUN in mid-frame, a glitch, a sender's clock 0.5% off, and a CRC, a stuff (in the ID too) and a
+    form error with and without error flags."""
     if not ON:
         raise RuntimeError("needs an RTL build with the CODEC")
     await cosim(dut, on_the_bus(name, role), role)
