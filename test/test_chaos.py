@@ -14,13 +14,11 @@ import cocotb
 from cocotb.triggers import ClockCycles
 
 from chip import (DBG, E_REG_DATA, E_REG_SEL, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0, GL, LOOPBACK, PIN_CTRL, RUN,
-                  SOFT_RESET, Host, reset)
+                  SOFT_RESET, DBG_HALT, DBG_STEP, MEM2_MODE, CAP_CTRL, E_BREAK, E_EXEC, Host, reset)
 
 CASES = int(os.environ.get("CHAOS", "12"))
 FIRST = int(os.environ.get("CHAOS_FROM", "0"))
 ACTIONS = 48
-DBG_HALT, DBG_STEP, MEM2_MODE, CAP_CTRL = 0x08, 0x09, 0x0A, 0x10
-E_BREAK, E_EXEC = 0x10, 0x20
 
 
 def image(k):

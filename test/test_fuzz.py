@@ -22,7 +22,7 @@ import cocotb
 from cocotb.handle import Force, Release
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
-from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, GL, IRQ, RUN, Host, eng_read,
+from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, GL, IRQ, RUN, MEM2_MODE, Host, eng_read,
                   get_reg, reset, set_reg)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
@@ -31,7 +31,6 @@ FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04
 FINDINGS_COUNT, MASK, FINDING, STAGE_SEL, STAGE_DATA, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x14, 0x15, 0x16, 0x18
 ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
-MEM2_MODE = 0x0A   # global: 0 = column 2 is the fuzz unit's, 1 = capture's (architecture §4)
 NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
 K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
 BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)

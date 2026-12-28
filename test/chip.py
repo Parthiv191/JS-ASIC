@@ -88,7 +88,8 @@ async def reset(dut, ui=CS_N):
     await ClockCycles(dut.clk, 10)
 
 
-RUN, SOFT_RESET, IRQ, ERR_CLR = 0x0004, 0x0005, 0x0006, 0x0007
+RUN, SOFT_RESET, IRQ, ERR_CLR, DBG_HALT, DBG_STEP = 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009
+MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x000A, 0x0010, 0x0012   # MEM2_MODE: 0 = column 2 is the fuzz unit's, 1 = capture's
 LINE = 0x0430
 ENG0 = 0x2000
 E_ROLE, E_STATUS, E_PC, E_VIOL, E_EVT, E_IRQ_ID = 0x00, 0x02, 0x04, 0x06, 0x08, 0x0A
@@ -98,6 +99,8 @@ E_RUNNING, E_HALTED = 1 << 0, 1 << 1
 E_TX_FULL, E_TX_EMPTY, E_RX_FULL, E_RX_EMPTY = 1 << 2, 1 << 3, 1 << 4, 1 << 5
 FIFOS_EMPTY = E_TX_EMPTY | E_RX_EMPTY
 E_FIFO_COUNTS, E_TXDATA, E_RXDATA = 0x03, 0x30, 0x32
+E_BREAK, E_EXEC = 0x10, 0x20
+K_ILLEGAL = 10   # isa §7
 
 
 def line_byte(pin, od=False, owner=2, idle=1, gated=False):
@@ -199,7 +202,7 @@ async def run_program(host, words, role=0, lines=None):
 
 
 PROF, LANE_T, ABORT_PC = 0x0400, 0x0438, 0x044A
-ACT = 1 << 7
+IRQ_PIN, ERR_PIN, ACT = 1 << 1, 1 << 2, 1 << 7   # uo_out
 
 
 def clocked_lane(data, clk, cpol=0, cpha=0, ldelay=0, data2=None, stretch=False):

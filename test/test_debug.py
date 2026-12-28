@@ -14,8 +14,8 @@ from cocotb.triggers import ClockCycles
 
 from chip import (COL1, DBG, E_EVT, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_ROLE,
                   E_RUNNING, E_RXDATA, E_STATUS, E_TB, E_TXDATA, E_VIOL, ENG0, ERR_CLR, HALT, LINE, RUN, SOFT_RESET,
-                  Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg, wait_halted, words,
-                  write_tables)
+                  DBG_HALT, DBG_STEP, E_BREAK, E_EXEC, K_ILLEGAL, IRQ_PIN, Host, eng_read, get_reg, host_err, line_byte,
+                  lines_with, reset, set_reg, wait_halted, words, write_tables)
 
 from emu.isa import (F_ABORT, F_CHK, F_IRQ, F_REG, U, AluOp, BrCond, CondKind, Dst, FzOp, Instr, Op, Owner, RawOp, Src,
                      cond_operand, li, role_if_operand, xfer_operand)
@@ -25,13 +25,10 @@ from test_crc import CATALOGUE, CRC_CFG, Cfg, Ref, feed, get
 from test_crc import CUT as NO_CRC, RESET as CRC_RESET
 
 BREAK, STEP, EXEC = bool(DBG & 1), bool(DBG & 2), bool(DBG & 4)
-DBG_HALT, DBG_STEP = 0x0008, 0x0009
-E_BREAK, E_EXEC = 0x10, 0x20
 ENABLE = 1 << 15
 RESUME = 2             # a resume's refetch, in the engine's time (architecture §5)
-K_OVERRUN, K_OVERFLOW, K_ILLEGAL = 0, 7, 10   # isa §7
+K_OVERRUN, K_OVERFLOW = 0, 7   # isa §7
 EVT_OVERFLOW = 1 << 4
-IRQ_PIN = 1 << 1
 FZ_CTRL, FZ_STATUS, FZ_ARMED = 0x4000, 0x4001, 1 << 3
 ENGINES = [0, 1]
 NOP = Instr(Op.NOP)

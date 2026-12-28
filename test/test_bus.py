@@ -13,13 +13,12 @@ import cocotb
 from cocotb.triggers import ClockCycles
 
 from chip import (ACT, COL1, DBG, E_EVT, E_NOW, E_REG_DATA, E_REG_SEL, E_ROLE, ENG0, GL, HALT, LINE, RUN, SOFT_RESET,
-                  Bench, Host, eng_read, get_reg, line_byte, lines_with, model, nxt, reset, run_program, wait_halted,
-                  words, write_tables)
+                  DBG_HALT, DBG_STEP, E_BREAK, Bench, Host, eng_read, get_reg, line_byte, lines_with, model, nxt, reset,
+                  run_program, wait_halted, words, write_tables)
 
 from emu.isa import EDGE_LAT, QUANT, BusKind, CondKind, Instr, Op, Owner, RawOp, cond_operand, encode
 
 BUS_KIND, BUS_AB, BUS_CONFIRM = 0x0454, 0x0455, 0x0456
-DBG_HALT, DBG_STEP, E_BREAK = 0x0008, 0x0009, 0x10
 CODEC = os.environ.get("CODEC") != "0"
 
 if not GL:

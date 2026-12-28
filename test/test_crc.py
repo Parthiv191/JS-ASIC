@@ -10,8 +10,8 @@ import cocotb
 from cocotb.triggers import ClockCycles
 
 from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_RXDATA, E_VIOL, ENG0, ERR_CLR, GL, HALT, LINE, RUN,
-                  SOFT_RESET, Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg, wait_halted,
-                  words, write_tables)
+                  SOFT_RESET, DBG_HALT, K_ILLEGAL, Host, eng_read, get_reg, host_err, line_byte, lines_with, reset,
+                  set_reg, wait_halted, words, write_tables)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
@@ -19,8 +19,6 @@ from emu.isa import F_REG, AluOp, BrCond, CrcOp, Instr, Op, Owner, RawOp, U, li,
 
 CUT = "crc" in os.environ.get("CUT", "")
 CRC_CFG = 0x044C       # width, flags (bit 0 lsb_first), poly, init, xorout (architecture §4)
-DBG_HALT = 0x0008
-K_ILLEGAL = 10         # isa §7
 BOTH = (0, 1)
 
 

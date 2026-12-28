@@ -14,14 +14,12 @@ import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
-                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, Host, eng_read, get_reg,
-                  line_byte, reset, run_program, set_reg, wait_halted, words)
+                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, DBG_HALT, K_ILLEGAL,
+                  IRQ_PIN, ERR_PIN, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words)
 
 from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
 U = 2
-IRQ_PIN, ERR_PIN = 1 << 1, 1 << 2
-K_ILLEGAL = 10
 UNUSED_LINES = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]  # 0x68 + i
 
 
@@ -434,7 +432,6 @@ async def test_dbg_halt(dut):
     halted and not running, its registers stay put, and the host may rewrite the program. When
     the bit clears, the engine refetches the word it stopped at, so the rewritten program runs:
     here every word becomes HALT, and the increment the engine had prefetched must not run."""
-    DBG_HALT = 0x0008
     inc = alu(AluOp.ADD, 1, 1, 1)
     prog = [inc] * 400 + [Instr(Op.HALT)]   # straight-line: whatever word it stops at is an inc
     await reset(dut)

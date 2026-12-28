@@ -18,12 +18,12 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import RisingEdge
 
-from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, Host, reset, run_program,
-                  wait_halted, model)
+from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, MEM2_MODE, CAP_CTRL, CAP_COUNT,
+                  STATUS, Host, reset, run_program, wait_halted, model)
 
 from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
-STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x03, 0x0A, 0x10, 0x12, 0x14
+CAP_LOST = 0x14
 MEM2_BUSY = 1 << 3
 T_DATA, T_BUS, T_EVENT, T_MARK, T_MEAS, T_TIME_EXT = 0, 1, 2, 3, 4, 15
 K_OVERRUN, K_LEVEL = 0, 3

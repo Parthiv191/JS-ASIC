@@ -5,17 +5,17 @@ STATUS.host_err), so the tests survive a restructure of project.v."""
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, Host, reset, set_reg, wait_halted, host_err
+from chip import (ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, MEM2_MODE, CAP_CTRL, CAP_COUNT, STATUS, Host, reset,
+                  set_reg, wait_halted, host_err)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.fuzz.unit import FuzzConfig
 from emu.isa import BrCond, FzOp, Instr, Op, RawOp, Role, encode
 
-from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read,
-                       fz_setup, wait_idle)
+from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read, fz_setup,
+                       wait_idle)
 
-STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x0003, 0x000A, 0x0010, 0x0012
 FL_BASE = K_BASE + 8                 # the findings ring's two words (fuzz.v, 32 slots)
 PRIME = 0x130                        # unused column 2 words (fuzz.v's regions)
 SENTINEL = 0xEEEEEEEE

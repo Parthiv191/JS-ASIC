@@ -16,8 +16,8 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from chip import (E_NOW, E_PC, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, even_up, get_reg, line_byte,
-                  lines_with, reset, run_program, wait_halted, wire_from, words, write_tables)
+from chip import (E_NOW, E_PC, E_TB, E_VIOL, GL, HALT, RUN, DBG_HALT, Bench, Host, eng_read, even_up, get_reg,
+                  line_byte, lines_with, reset, run_program, wait_halted, wire_from, words, write_tables)
 from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Instr, Op, Owner, RawOp, Role, Src, li
 from test_bus import BUS_AB, BUS_CONFIRM, BUS_KIND
 from test_capture import T_BUS, cap_read, cap_start
@@ -33,7 +33,6 @@ if ON:
     from emu.isa import TX_DEPTH
     from emu.model.system import EngineSpec, Glitch
 
-DBG_HALT = 0x0008
 D, D2, X, E, E2 = range(5)                      # lines: two data lines with a complement each, and X
 PIN = {D: 3, D2: 5, X: 0, E: 6, E2: 1}
 P, LEAD = 20, 100                               # cycles: a slot; the HOLD before the first XFER

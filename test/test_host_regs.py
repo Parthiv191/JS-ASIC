@@ -9,15 +9,13 @@ from cocotb.utils import get_sim_time
 
 from chip import (COL1, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_REG_DATA, E_REG_SEL, E_ROLE,
                   E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, GL, HALT, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
-                  STATUS_HOST_ERR, UNUSED, UO_RESET, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted,
-                  words, host_err)
+                  STATUS_HOST_ERR, UNUSED, UO_RESET, STATUS, K_ILLEGAL, IRQ_PIN, ERR_PIN, ACT, Host, eng_read, get_reg,
+                  line_byte, reset, set_reg, wait_halted, words, host_err)
 
 from emu.isa import (F_IRQ, NUM_ENGINES, NUM_LANES, NUM_PROFILES, PROG_DEPTH, U, AluOp, BrCond, Instr, Op, RawOp,
                      Role, decode, li, reserved, role_if_operand)
 
-STATUS, SIZES = 0x0003, 0x001A
-K_ILLEGAL = 10   # isa §7
-IRQ_PIN, ERR_PIN, ACT_PIN = 1 << 1, 1 << 2, 1 << 7
+SIZES = 0x001A
 NOP = Instr(Op.NOP)
 
 
@@ -301,7 +299,7 @@ async def test_reset_mid_run(dut):
         await wait_halted(host, 1)
         await ClockCycles(dut.clk, 100)
         uo, oe = int(dut.uo_out.value), int(dut.uio_oe.value)
-        if uo & (IRQ_PIN | ERR_PIN | ACT_PIN) != IRQ_PIN | ERR_PIN | ACT_PIN or oe & 3 != 3:
+        if uo & (IRQ_PIN | ERR_PIN | ACT) != IRQ_PIN | ERR_PIN | ACT or oe & 3 != 3:
             raise RuntimeError(f"uo_out {uo:#04x}, uio_oe {oe:#04x} before the reset: the case isn't set up")
         await RisingEdge(dut.clk)
         await Timer(ns, "ns")

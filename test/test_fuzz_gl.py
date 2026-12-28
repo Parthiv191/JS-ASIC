@@ -22,8 +22,8 @@ import os
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
-                  set_reg, wait_halted)
+from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, MEM2_MODE, STATUS, Bench, Host,
+                  get_reg, reset, set_reg, wait_halted)
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
 from emu.desc import Description
@@ -32,14 +32,8 @@ from emu.isa import FzOp, Instr, Op, RawOp, Role, encode
 from emu.model.system import EngineSpec
 from emu.protocols import slack
 from test_fuzz import (BM_BASE, FINDING, FINDINGS_COUNT, FZ, FZ_CTRL, FZ_LEN, FZ_MODE, FZ_STATUS, K_BASE, LFSR_SEED,
-                       LP_BASE, SLOT_META, SLOT_SEL, ST_BUSY, ST_READY, fz_read, fz_setup, model_corpus,
-                       model_findings, rtl_corpus, rtl_findings, u16, wait_idle)
-
-ST_ARMED = 8
-STAGE_SEL, STAGE_DATA = 0x14, 0x15
-MEM2_MODE = 0x000A   # global: 0 the fuzz unit, 1 the capture writer (architecture §3)
-STATUS = 0x0003      # global STATUS: host_err is bit 2
-FZ_IRQ = 1 << 2      # the fuzz unit's bit of the global IRQ register (bus-fuzzer §7.2 #12)
+                       LP_BASE, SLOT_META, SLOT_SEL, ST_BUSY, ST_READY, STAGE_SEL, STAGE_DATA, ST_ARMED, FZ_IRQ,
+                       fz_read, fz_setup, model_corpus, model_findings, rtl_corpus, rtl_findings, u16, wait_idle)
 
 # The probe: RAW DELAY, fz.next r0, HALT. fz.next's rd is FZ_LEN while the unit is on and 0 while
 # it is off (FZ_STATUS.ready low). The clear frame starts x cycles after ACT first reads 1. At
