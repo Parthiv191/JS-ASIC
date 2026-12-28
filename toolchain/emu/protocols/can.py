@@ -36,15 +36,21 @@ logs EDGE, a form error LEVEL, each with ABORT; a CRC error logs nothing.
   recessive bits on R before each SOF.
 - **Arbitration**: the sender sends its ID and RTR a bit at a time and reads R near the end of each
   recessive bit. If it reads dominant it has lost: it sends nothing more, logs `MARK(LOST + bit)`
-  with the IRQ, and halts. Its host starts it again and pushes the frame again.
+  with the IRQ, and halts. Its host starts it again and pushes the frame again. If another node's
+  SOF was already on R at its own, it leaves at once too (`LOST + 12`).
 - **Receiver errors**: no ACK, `ERROR`, then the wait for a quiet bus. With `error_flag` it also
   drives 6 dominant bits, where CAN 2.0 has them: from the next bit after a stuff or form error,
   after the ACK delimiter for a CRC error. It is off by default, which on the wire is an error
   passive node: the chip has no error counters, so one at the wrong bit rate would jam the bus.
 
 Limits:
+- R follows D by 2 to 20 cycles (50 to 500 ns at 40 MHz): the sender must read the bus before its
+  own next bit is back, and find the ACK, two such delays late, at the middle of its slot.
+- Losing at the fifth equal bit, the sender has begun the stuff bit when it sees so: it drives it
+  for less than a quarter of a bit, where CAN 2.0 has it send no more.
 - The sender watches the bus only during arbitration and the ACK slot. It doesn't see a bit error
-  or another node's error flag, sends its frame to the end, and doesn't retransmit.
+  or another node's error flag, sends its frame to the end, and doesn't retransmit. Its frames are
+  about 8 bits apart, not the 3 the specification allows.
 - No error counters, bus-off or overload frames. A frame with IDE recessive (CAN 2.0B, 29 bits) is
   skipped, neither pushed nor acknowledged.
 - Samples lie at 50% of a bit after the last edge of either polarity (isa §4.3). CAN controllers
@@ -64,7 +70,7 @@ from . import ProtocolSpec, slack
 
 ERROR = 0xFFFF
 NO_ACK = 1
-LOST = 0x100            # MARK(LOST + k): arbitration lost at bit k (0 is ID-10, 11 is RTR)
+LOST = 0x100            # MARK(LOST + k): lost at bit k (0 is ID-10, 11 is RTR, 12: a SOF before ours)
 CRC_CFG = (15, 0x4599, 0, 0)
 IDLE = 0xFFFE           # r0 of a receiver outside a frame; no partial header equals it
 TO_WAIT = 12            # the sender's cycles from a bit's start to `wait_k`: it then reads R at 75%

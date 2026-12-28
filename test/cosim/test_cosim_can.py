@@ -23,6 +23,7 @@ from emu.protocols import can  # noqa: E402
 
 ON = CODEC and not GATES
 HZ, P = 40_000_000, 80
+PINS = (4, 1, 6)        # D, R and a monitor's second R
 TX, RX, MON = Role.P0, Role.P1, Role.MON
 SOF = 1823              # the sender's first SOF, on D, with a quiet bus from RUN
 
@@ -118,7 +119,7 @@ def on_the_bus(name, role):
     assert logged == kinds if kinds is not None else logged, logged
     inputs = {TX: [ACK], RX: [FRAME], MON: [FRAME, ACK]}[role]
     glitches = [g for line in inputs for g in lows(r, line, ticks)]
-    rep = replay([EngineSpec(img, role)], 0, glitches=glitches, tx={0: me.tx[:TX_DEPTH]}, late={0: me.late},
+    rep = replay([EngineSpec(can.wired(img, role, *PINS), role)], 0, glitches=glitches, tx={0: me.tx[:TX_DEPTH]}, late={0: me.late},
                  max_ticks=ticks + 5000)
     et = rep.trace.engines[0]
     assert et.rx == want and [e.kind for e in et.events] == me.kinds, "the replay isn't the bus run"
