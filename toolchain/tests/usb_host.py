@@ -3,9 +3,10 @@
 tick; time is in the device's clock ticks, and the host's bit is any real number of them.
 
 What it holds the device to (USB 2.0 section): the reply starts 2 to 6.5 bit times after the EOP's SE0-to-J
-(§7.1.18.1); each transition within 95 ns of its bit time and each pair within 150 ns (table 7-10); an SE0 of
-1.25 to 1.5 us that starts -40 to +100 ns after the last bit ends (table 7-10); SYNC, stuffing, PID check,
-CRC16 and packet sizes (§7.1.9, §8.3, §8.4); DATA0/1 (§8.6); and nobody drives while the other does."""
+(§7.1.18.1); each packet at 1.5 Mb/s ±1.5 % (§7.1.11), each transition within 95 ns of its bit time and each
+pair within 150 ns (table 7-10); an SE0 of 1.25 to 1.5 us that starts -40 to +100 ns after the last bit ends
+(table 7-10), then a driven J (§7.1.7.4.1); SYNC, stuffing, PID check, CRC16 and packet sizes (§7.1.9, §8.3,
+§8.4); DATA0/1 (§8.6); it drives only to answer, and never while the host does."""
 import random
 from dataclasses import dataclass, field
 
@@ -86,6 +87,7 @@ class Wire:
         self.host = [None, None]
         self.margins = Margins()
         self.eop_j = 0                 # when the last EOP's SE0 ended
+        self.listening = False         # the device may drive
         self.packets = []              # (tick, who, text)
         self.feed = {}                 # tick: a word the chip's own host writes into its TX FIFO
 
@@ -103,6 +105,8 @@ class Wire:
             if dev[i] is not None and self.host[i] is not None:
                 raise ProtocolError(f"tick {self.t}: both drive line {i}")
             w.append(next((v for v in (dev[i], self.host[i]) if v is not None), pull))
+        if not self.listening and (dev[0] is not None or dev[1] is not None):
+            raise ProtocolError(f"tick {self.t}: the device drives unasked")
         seen = tuple(w), (dev[0] is not None, dev[1] is not None)
         self.log.append(self._same.setdefault(seen, seen))
         self.e.cycle(w + [1 if dev[2] is None else dev[2], 1])
@@ -158,6 +162,12 @@ class Wire:
     # ---- the host's receiver
     def receive(self, timeout_bits=16):
         """The next packet's bytes, or None after `timeout_bits` of silence from the last EOP."""
+        self.listening = True
+        got = self._receive(timeout_bits)
+        self.listening = False
+        return got
+
+    def _receive(self, timeout_bits):
         while self.log[-1][0] != K:
             if self.t > self.eop_j + timeout_bits * self.bit:
                 return None
@@ -178,6 +188,9 @@ class Wire:
             self.tick()
             if self.t > end + 2 * self.bit:
                 raise ProtocolError("the device holds the bus after its EOP")
+        # the J is a bit time long, with no tolerance given: half of one passes here
+        if not all(all(who) for _, who in self.log[start:end + int(self.bit / 2)]):
+            raise ProtocolError("lines not driven from the SYNC to the EOP's J")
         self.eop_j = end
         return self._decode(start, end)
 
@@ -306,7 +319,10 @@ class Host:
 
     def in_(self, ep, size=8):
         """One IN: the data, or None for a NAK."""
+        dropped = None                               # the packet whose ACK was dropped, due again
+
         def once():
+            nonlocal dropped
             self._token("IN", ep)
             r = self.w.receive()
             if r is None or r[0] == "NAK":
@@ -316,18 +332,13 @@ class Host:
             want = self.toggle.get(ep, 0)
             if not r[0].startswith("DATA") or len(r[1]) > size:
                 raise ProtocolError(f"IN answered {r}")
+            if r != (dropped or (f"DATA{want}", r[1])):
+                raise ProtocolError(f"{r}, wanted {dropped or f'DATA{want}'}")
             if self.drop_acks:                       # as if noise ate it: the device must send the same again
                 self.drop_acks -= 1
-                self.dropped = r
-                if r[0] == f"DATA{want}":
-                    self.toggle[ep] = want ^ 1
-                    self.kept = r[1]
+                dropped = r
                 return None
             self._packet("ACK", pid_bits("ACK"))
-            if r[0] != f"DATA{want}":                # a repeat of one we took: dropped, but ACKed
-                if r != self.dropped:
-                    raise ProtocolError(f"{r}, wanted DATA{want}")
-                return "kept", self.kept
             self.toggle[ep] = want ^ 1
             return r
         r = self._try(once)
