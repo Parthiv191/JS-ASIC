@@ -348,6 +348,35 @@ def test_winning_arbitration():
     assert got == heard([ours]) and nodes[0].rx == [0] and marks(nodes[0]) == []
 
 
+# ------------------------------------------------------------------ a busy bus, a rejected frame
+@pytest.mark.parametrize("profile", ["nominal", "crystal_slow", "corner_slow", "crystal_fast"])
+def test_a_frame_queued_on_a_busy_bus(profile):
+    """The host queues a frame at any moment while another node sends back to back, 3 bits apart: every
+    frame of that node stays whole, and ours comes whole after them or gives way to one (`LOST`)."""
+    others = [frame(ident, [k, 0x5A]) for k, ident in enumerate((0x100, 0x7D4, 0x2C1))]
+    ours = frame(0x555, [0x33])
+    wave = [(t + SOF, v) for t, v in oracle.waveform(others, profile, HZ, rng_seed=1)["rxd"]]
+    end = wave[-1][0]
+    for at in range(SOF, end, 701):
+        nodes = [Node(TX, words([ours]), at=at), Node(RX)]
+        r = bus.run(image(), nodes, end + 130 * P, [wave])
+        got, bad = oracle.decode({"rxd": r}, HZ)
+        lost = marks(nodes[0])
+        assert not bad, (at, bad)
+        assert got == heard(others + [ours] * (not lost))[0], (at, lost)
+        assert (nodes[0].rx, lost) in (([0], []), ([], [can.LOST + 12])), at
+
+
+def test_a_rejected_frame_is_never_acknowledged():
+    """Another node's error flag (6 dominant bits) begins at any bit from the DLC to the last of the end
+    of frame, over the ACK slot too. A frame is sent only if its end of frame ends without an error (4)."""
+    for k in range(20, len(CLEAN)):
+        flag = [(0, 1), (SOF + k * P + 4, 0), (SOF + (k + 6) * P + 4, 1)]
+        nodes = [Node(TX, words([SMALL])), Node(RX)]
+        bus.run(image(), nodes, SOF + (len(CLEAN) + 20) * P, [flag])
+        assert 0 not in nodes[0].rx, (k, len(CLEAN), nodes[0].rx)
+
+
 # ------------------------------------------------------------------ the program
 def test_it_fits():
     """The compiler's own limits: every length in one program, at 125 to 500 kbit/s."""

@@ -11,6 +11,7 @@ from emu.model.engine import Engine
 from emu.model.system import EngineSpec, Glitch, enabled
 
 FRAME, ACK = 0, 1       # the description's lines
+WRITE = 400             # ticks a TXDATA write takes a host that starts after RUN (co-sim's: 334)
 
 
 @dataclass
@@ -19,6 +20,7 @@ class Node:
     tx: list[int] = field(default_factory=list)
     clock: tuple[int, int] = (1, 1)
     start: int = 0                                   # the tick RUN rises
+    at: int = 0                                      # the tick its host starts to write `tx` (0: before RUN)
     rx: list[int] = field(default_factory=list)      # what it pushed, and the tick of each word
     rx_at: list[int] = field(default_factory=list)
     d: list[tuple[int, int]] = field(default_factory=lambda: [(0, 1)])    # its D's changes
@@ -47,6 +49,7 @@ def run(img, nodes: list[Node], ticks: int, outside=(), loop: int = 4, noise=())
     for n in nodes:
         n.engine = Engine(img, n.role, name=n.role.name)
     pending = [deque(n.tx) for n in nodes]
+    due = [n.at for n in nodes]                      # when each host can write its next word
     others = [deque(w) for w in outside]
     now = [1] * len(others)
     line = deque([1] * (loop + 1), maxlen=loop + 1)
@@ -72,11 +75,12 @@ def run(img, nodes: list[Node], ticks: int, outside=(), loop: int = 4, noise=())
         r = line[0]
         if r != seen[-1][1]:
             seen.append((t, r))
-        for n, spec, v, more in zip(nodes, specs, own, pending):
-            while more and len(n.engine.tx) < (TX_DEPTH - 1 if t else TX_DEPTH):   # never a full FIFO: isa's
-                if t:                                                               # host polls the count
+        for k, (n, spec, v, more) in enumerate(zip(nodes, specs, own, pending)):
+            while more and t >= due[k] and len(n.engine.tx) < (TX_DEPTH - 1 if t else TX_DEPTH):
+                if t:                                # never a full FIFO: isa's host polls the count
                     n.late.append((t, more[0]))
                 n.engine.tx.append(more.popleft())
+                due[k] = t + (WRITE if n.at else 0)
             wire = [r] * len(img.lines)
             if v is not None:
                 wire[drives[n.role]] = v             # its own pin
