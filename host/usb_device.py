@@ -2,9 +2,8 @@
 
     python usb_device.py --port COM5          # plugs in, draws squares; Ctrl-C unplugs
 
-JB pin 1 is D+, pin 2 D-, pin 3 the top of D-'s 1.5 kohm pull-up, pin 4 stays open. The bitstream must not
-have the XDC's PULLUP on JB[0], JB[1] and JB[2]: against the computer's 15 kohm it holds D+ near mid-level,
-and through pin 3 it keeps D- up when the engine stops."""
+usb_device.md, beside this file, has the wiring, the bitstream it needs, the steps and what not to do. Untested on
+a real computer."""
 from __future__ import annotations
 
 import argparse
