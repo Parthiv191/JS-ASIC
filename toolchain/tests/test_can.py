@@ -10,7 +10,7 @@ from can_bus import ACK, FRAME, Node, frame, heard, pushes, words
 
 from emu import sigrok
 from emu.compiler import CompileError, compile_desc
-from emu.isa import PROG_DEPTH, Role
+from emu.isa import F_IRQ, PROG_DEPTH, Role
 from emu.protocols import can
 
 HZ, P = 40_000_000, 80
@@ -45,7 +45,9 @@ def outside(bits, start):
 
 
 def marks(node):
-    return [e.measured for e in node.engine.events if e.kind == "MARK"]
+    """The MARKs that raised the host's IRQ."""
+    ins = node.engine.image.instrs()
+    return [e.measured for e in node.engine.events if e.kind == "MARK" and ins[e.pc].flags & F_IRQ]
 
 
 def received(rx):
