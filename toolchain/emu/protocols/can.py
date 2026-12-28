@@ -41,9 +41,9 @@ error logs nothing.
   words of a next one were in the FIFO). If another node's SOF was already on R at its own, it leaves
   at once too (`LOST + 12`). The engine doesn't receive or acknowledge the frame that beat it.
 - **Another node's error flag**: the sender looks for it (R dominant where its own bit is recessive) in
-  the CRC delimiter and twice in the end of frame, which between them meet every flag that begins from
-  the ACK slot on. It then stops as if it had lost (`FLAGGED`), so 0 is never a frame that a node
-  rejected.
+  the last bit of the DLC and of each byte, in the CRC delimiter, and twice in the end of frame, which
+  between them meet every flag that begins from the ACK slot on. It then stops as if it had lost
+  (`FLAGGED`), so 0 is never a frame that a node rejected.
 - **Receiver errors**: no ACK, `ERROR`, then the wait for a quiet bus. With `error_flag` it also
   drives 6 dominant bits, where CAN 2.0 has them: from the next bit after a stuff or form error,
   after the ACK delimiter for a CRC error. It is off by default, which on the wire is an error
@@ -55,9 +55,9 @@ Limits:
   at the middle of its slot.
 - Losing at the fifth equal bit, the sender has begun the stuff bit when it sees so: it drives it
   for less than a quarter of a bit, where CAN 2.0 has it send no more.
-- The sender doesn't see a flag before the CRC delimiter: it sends on, and the other nodes count its
-  bits as more errors. It never retransmits by itself. Its frames are about 8 bits apart, not the 3 the
-  specification allows.
+- The sender sees a flag late: once a byte, and not where the byte's last bit is dominant (a 0). Until
+  then it sends on, and the other nodes count its bits as more errors.
+- It never retransmits by itself. Its frames are about 8 bits apart, not the 3 the specification allows.
 - After a stuff error a receiver waits for the next rising edge, then for the quiet bus. If the sixth
   equal bit was recessive and no node flagged the error, that edge lies in the next frame, which is
   then missed (a restart after an abort needs a followed edge, isa §5 `T5-abort`).
@@ -229,6 +229,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     for k in range(12):
         arbitrate(k)
     send(6, "r7", "r5")
+    no_flag("dlc")
     d.crc_feed("r6", 12)
     d.crc_feed("r5", 6)
     d.alu("and", "r7", "r5", 0x20)
@@ -249,6 +250,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             with d.only("tx"):
                 d.alu("shr", "r7", r, 8)
         send(8, "r7" if high else r, "r6")
+        no_flag(f"byte{k}")
         d.crc_feed("r6", 8)
         d.alu("sub", "r5", "r5", 1)
         with d.only("rx", "mon"):
