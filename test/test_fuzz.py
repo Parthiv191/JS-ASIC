@@ -1534,3 +1534,27 @@ async def test_fuzz_ring_clear(dut):
             fresh(unit)
 
     await campaign(dut, cfg, seeds, iters, check_every=2, img=img, between=clear)
+
+
+REPLAY = (9, 3)   # LFSR seed, iterations: a DELETE, a DUP, a SPLICE and a point op, all masked, at 32 and 16 slots
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(msg=[bytes.fromhex("5a13cf"), bytes(range(0x40, 0x60))])
+async def test_fuzz_replay(dut, msg):
+    """MASK 0 replays one message: it sits in every slot, pinned, and every mutation is a no-op, so each
+    fz.next stages it unchanged. 5a13cf hangs the device. A DELETE, DUP or point op that ignored the mask
+    would change a byte here. A SPLICE would not, since every donor is the same message."""
+    seed, iters = REPLAY
+    cfg = FuzzConfig(seed=seed, length=len(msg), mask=0, bitmap_bits=BM_BITS)
+    st = {}
+
+    async def staged_unchanged(it, host, unit):
+        got = await rtl_staged(host, len(msg))
+        assert got == msg, f"iteration {it}: staged {got.hex()}, not {msg.hex()}"
+
+    await campaign(dut, cfg, {k: (msg, 1, True) for k in range(NSLOTS)}, iters, nbytes=3, stats=st,
+                   between=staged_unchanged)
+    ran = {t.rstrip(" 0123456789") for i in st["iters"] for t in i["trace"]}
+    assert ran == {"pick", "masked", "masked delete", "masked dup", "masked splice"}, ran
+    assert st["log"] and all(f.slot is None for f in st["log"]), "no finding, or one was saved"
