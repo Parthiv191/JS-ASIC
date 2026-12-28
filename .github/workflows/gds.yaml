@@ -274,7 +274,7 @@ jobs:
   # tests and co-sim above only try it on their stimulus. Then the same check on 12 damaged copies of the
   # netlist: each must be refused, so a check that stopped comparing fails here. It reports and doesn't gate
   # until it has passed a few layouts here: a fix to the script changes flow/, which costs a new layout.
-  # Before a layout is submitted, its run's summary must say PROVEN
+  # Before a layout is submitted, its run's summary must say PROVEN and have no MISSED or REFUSED line
   netlist_equiv:
     needs: gds
     runs-on: ubuntu-24.04
@@ -314,10 +314,11 @@ jobs:
       - name: Prove the netlist equal to src/, and refuse 12 damaged copies
         id: prove
         continue-on-error: true
+        timeout-minutes: 50   # under the job's 60: a step that runs out counts as a failure, so the warning and the logs still come
         shell: bash
         run: |
           set -euo pipefail
-          python3 flow/netlist_equiv.py tt_submission/*.v --work equiv --sabotage --liberty \
+          python3 -u flow/netlist_equiv.py tt_submission/*.v --work equiv --sabotage --liberty \
             /home/runner/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib 2>&1 |
             tee -a "$GITHUB_STEP_SUMMARY"
 
