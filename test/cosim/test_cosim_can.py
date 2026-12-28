@@ -9,7 +9,7 @@ from pathlib import Path
 
 import cocotb
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "toolchain" / "tests"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "toolchain" / d) for d in ("", "tests")]
 import can_bus  # noqa: E402
 import can_oracle as oracle  # noqa: E402
 from can_bus import ACK, FRAME, Node, lows  # noqa: E402
