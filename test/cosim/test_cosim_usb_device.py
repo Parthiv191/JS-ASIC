@@ -1,0 +1,82 @@
+"""The USB device firmware (toolchain/emu/usb_device.py) on the RTL: a session of tests/usb_host.py's host
+with the model's engine gives the wire, and co-sim replays it into the chip. The host reacts only to pins that
+co-sim then compares on every clk, so the chip would have the same session. Not in the default modules:
+
+    make COCOTB_TEST_MODULES=test_cosim_usb_device"""
+import sys
+from itertools import groupby
+
+import cocotb
+
+from harness import CODEC, GATES, HERE, cosim
+
+sys.path.insert(0, str(HERE.parents[1] / "toolchain" / "tests"))
+
+from emu.cosim import replay  # noqa: E402
+from emu.isa import Role  # noqa: E402
+from emu.model.engine import Engine  # noqa: E402
+from emu.model.system import EngineSpec, Glitch  # noqa: E402
+from emu.usb_device import CONFIG, DEVICE, REPORT, build, report  # noqa: E402
+from usb_host import Host, Wire  # noqa: E402
+
+BEFORE = report(3, -2)                       # in the TX FIFO before RUN
+LATE = dict(zip((5000, 6000), report(-7, 7, 5)))   # written while the chip enumerates
+
+
+def session(play, **wire):
+    e = Engine(build(), Role.P1)
+    e.tx.extend(BEFORE)
+    w = Wire(e, **wire)
+    w.feed = LATE
+    h = Host(w)
+    h.recovery_ms = 0.01
+    play(h)
+    return w
+
+
+def as_replay(w):
+    """The host's side of the wire as glitches: each line where the chip doesn't drive it."""
+    glitches = []
+    for line in (0, 1):
+        t = 0
+        for v, run in groupby(w.log, key=lambda x: None if x[1][line] else x[0][line]):
+            n = len(list(run))
+            if v is not None:
+                glitches.append(Glitch(line, t, n, v))
+            t += n
+    rep = replay([EngineSpec(build(), Role.P1)], 0, glitches=glitches, tx={0: BEFORE},
+                 late={0: sorted(LATE.items())}, max_ticks=len(w.log) + 5000)
+    mine = [tuple(v is not None for v in d[:2]) for d in rep.trace.engines[0].drives[:len(w.log)]]
+    assert mine == [who for _, who in w.log], "the replay isn't the session"
+    return rep
+
+
+def reads(h):
+    assert h.in_(1) is None and h.in_(1) == bytes([0, 0xE3])
+    assert h.in_(1) is None and h.in_(1) == bytes([5, 0x79])
+    assert h.in_(1) is None
+
+
+def everything(h):
+    assert h.enumerate(reset_ms=0.01) == (DEVICE, CONFIG, REPORT)
+    reads(h)
+
+
+def trouble(h):
+    """The host 500 ppm fast with jitter: corrupted packets, lost ACKs, a STALL."""
+    assert h.enumerate(addr=77, reset_ms=0.01)[0] == DEVICE
+    h.corrupt = [25]
+    h.drop_acks = 2
+    reads(h)
+    h.corrupt = [None, 40]
+    assert h.control_read(0x80, 6, 0x0100, 0, 18) == DEVICE
+    assert h.retries == 4
+
+
+@cocotb.test(skip=GATES or not CODEC)
+@cocotb.parametrize(case=[0, 1])
+async def test_usb_device(dut, case):
+    play, wire = [(everything, {}), (trouble, dict(host_ppm=-500, jitter_ns=37.5, skew_ns=50, phase=0.4))][case]
+    w = session(play, **wire)
+    dut._log.info(f"{len(w.log)} ticks, {len(w.packets)} packets")
+    await cosim(dut, as_replay(w), Role.P1)
