@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "test"))
 from check_results import count  # noqa: E402
 
 HEADING = "## For reviewers: check our claims"
+MOVED = 90   # our own exit code: the command passed but left the shell in another folder
 
 
 def printed(pattern: str) -> Callable[[str], str]:
@@ -67,9 +68,10 @@ CLAIMS = (
     Claim("cosim", r"cd test/cosim &&(?!.*COCOTB_TEST_FILTER)", cocotb("test/cosim"),
           short=(" make ", " make COCOTB_TEST_FILTER=test_untimed ")),
     Claim("cosim-one", r"cd test/cosim &&.*COCOTB_TEST_FILTER", cocotb("test/cosim")),
-    # the tests on the clean engine, then three planted bugs: at least one must be caught
+    # three planted bugs, on the first group of tests only: at least one must be caught. --limits skips
+    # the run without a bug, minutes long, which cosim and test.yaml's cosim job cover
     Claim("mutation", r"-m emu\.mutate_rtl", printed(r"(\d+) killed,"),
-          short=("--sample 50 ", "--sample 3 ")),
+          short=("--sample 50 ", "--sample 3 --stages directed --limits directed=1200 ")),
     Claim("fuzzer", r"-m emu\.fuzz\.evaluate", same_file("toolchain/runs.csv", "toolchain/emu/fuzz/heldout/runs.csv")),
     Claim("formal", r"formal/check\.sh", workflow="formal.yaml"),
 )
@@ -113,15 +115,15 @@ def run(claim: Claim, command: str) -> str:
             return f"can't be shortened: no single {claim.short[0]!r} in it (update CLAIMS)"
         command = command.replace(*claim.short)
     print(f"$ {command}", flush=True)
-    script = f'{command}\nrc=$?\n[ "$PWD" = "$OLDROOT" ] || {{ echo "left in $PWD"; exit 90; }}\nexit $rc'
-    p = subprocess.Popen(["bash", "-c", f"OLDROOT=$PWD\n{script}"], cwd=ROOT, text=True, errors="replace",
+    script = f'root=$PWD\n{command}\nrc=$?\n[ $rc = 0 ] || exit $rc\n[ "$PWD" = "$root" ] || exit {MOVED}'
+    p = subprocess.Popen(["bash", "-c", script], cwd=ROOT, text=True, errors="replace",
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = []
     for line in p.stdout:
         print(line, end="", flush=True)
         out.append(line)
     rc = p.wait()
-    if rc == 90:
+    if rc == MOVED:
         return "leaves the shell in another folder, so the next line of the block fails"
     if rc:
         return f"exits {rc}"
