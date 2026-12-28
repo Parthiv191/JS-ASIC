@@ -34,7 +34,8 @@ from emu.model.system import EngineSpec
 from emu.protocols import slack
 from test_fuzz import (BM_BASE, FINDING, FINDINGS_COUNT, FZ, FZ_CTRL, FZ_LEN, FZ_MODE, FZ_STATUS, K_BASE, LFSR_SEED,
                        LP_BASE, SLOT_META, SLOT_SEL, ST_BUSY, ST_READY, STAGE_SEL, STAGE_DATA, ST_ARMED, FZ_IRQ,
-                       fz_read, fz_setup, model_corpus, model_findings, rtl_corpus, rtl_findings, u16, wait_idle)
+                       fz_read, fz_setup, model_corpus, model_findings, rtl_corpus, rtl_findings, u16, wait_idle,
+                       rtl_staged)
 
 # The probe: RAW DELAY, fz.next r0, HALT. fz.next's rd is FZ_LEN while the unit is on and 0 while
 # it is off (FZ_STATUS.ready low). The clear frame starts x cycles after ACT first reads 1. At
@@ -256,17 +257,7 @@ async def test_fuzz_gl_campaign(dut):
     want = [MSG, mode, lf & 0xFF, lf >> 8, n & 0xFF, n >> 8, *mask]
     got = await fz_read(host, FZ_LEN, 10)
     assert got == want, f"FZ_LEN, FZ_MODE, the LFSR, FINDINGS_COUNT, MASK: {got}, model {want}"
-    f = await rtl_findings(host)
-    assert f == model_findings(unit), f"findings {f}, model {model_findings(unit)}"
-    staged = []
-    for i in range(MSG):
-        await host.write(FZ + STAGE_SEL, [i])
-        staged += await fz_read(host, STAGE_DATA)
-    assert bytes(staged) == unit.staged(), f"STAGE_DATA {bytes(staged).hex()}, model {unit.staged().hex()}"
-    for k, (g, w) in enumerate(zip(await rtl_corpus(host), model_corpus(unit))):
-        assert g == w, f"slot {k}: chip {g}, model {w}"
-    bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
-    assert bm == bytes(unit.bitmap), f"the bitmap: chip {bm.hex()}, model {bytes(unit.bitmap).hex()}"
+    await check_unit(host, unit)
     dut._log.info(f"{s}; {len(sent)} bytes on the wire; r6 {regs[6]:#06x}; coverage {unit.coverage}")
 
 
@@ -343,11 +334,8 @@ async def check_unit(host, unit):
     assert f == model_findings(unit), f"findings {f}, model {model_findings(unit)}"
     lf = await u16(host, LFSR_SEED)
     assert lf == unit.lfsr >> 16, f"LFSR top half {lf:#06x}, model {unit.lfsr >> 16:#06x}"
-    staged = []
-    for i in range(unit.msg_len):
-        await host.write(FZ + STAGE_SEL, [i])
-        staged += await fz_read(host, STAGE_DATA)
-    assert bytes(staged) == unit.staged(), f"STAGE_DATA {bytes(staged).hex()}, model {unit.staged().hex()}"
+    staged = await rtl_staged(host, unit.msg_len)
+    assert staged == unit.staged(), f"STAGE_DATA {staged.hex()}, model {unit.staged().hex()}"
     for k, (g, w) in enumerate(zip(await rtl_corpus(host), model_corpus(unit))):
         assert g == w, f"slot {k}: chip {g}, model {w}"
     bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
