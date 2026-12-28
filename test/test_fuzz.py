@@ -859,15 +859,17 @@ async def test_fuzz_port_steal(dut, at):
     assert want <= set(hits), f"no pop forced in states {sorted(want - set(hits))}"
 
 
-def fz_tok_only():
-    """ctl: fz.next, fz.tok of a constant, fz.end. ctl follows no step, so fz.tok's is the
-    iteration's only token."""
+def fz_tok(wait=0):
+    """ctl: fz.next, fz.tok of a constant, `wait` cycles if given, fz.end. ctl follows no step, so
+    fz.tok's is the iteration's only token."""
     d = Description("fz_tok_only", parties=("ctl", "dev"))
     d.line("tx", owner="ctl", idle=1)
     with d.only("ctl"):
         d.fz_next("r0")
         d.li("r3", 0x5A)
         d.fz_tok("r3")
+        if wait:
+            d.raw_delay(wait)
         d.fz_end("r1")
     d.halt()
     return compile_desc(d, check_timing=False)
@@ -910,7 +912,7 @@ async def test_fuzz_tok_with_step(dut):
     inj = cocotb.start_soon(step_tokens())
     st = {}
     await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
-                   img=fz_tok_only(), unit_cls=StepThenTok)
+                   img=fz_tok(), unit_cls=StepThenTok)
     inj.cancel()
     assert forced == list(range(1, 7)), forced
     assert all(len(it["tokens"]) == 3 for it in st["iters"]), [it["tokens"] for it in st["iters"]]
@@ -1095,21 +1097,6 @@ def queue_kept(arrivals, depth=4):
     return out + q, lost
 
 
-def fz_tok_wait():
-    """ctl: fz.next, fz.tok of 0x5A, 20 idle cycles, fz.end: no step, so fz.tok's is the
-    iteration's only token unless more are forced in."""
-    d = Description("fz_tok_wait", parties=("ctl", "dev"))
-    d.line("tx", owner="ctl", idle=1)
-    with d.only("ctl"):
-        d.fz_next("r0")
-        d.li("r3", 0x5A)
-        d.fz_tok("r3")
-        d.raw_delay(20)
-        d.fz_end("r1")
-    d.halt()
-    return compile_desc(d, check_timing=False)
-
-
 @cocotb.test(skip=GL)
 async def test_fuzz_token_lost(dut):
     """FZ_STATUS.token_lost (bus-fuzzer §3). No program overflows the 4-entry queue (isa §4.6:
@@ -1174,7 +1161,7 @@ async def test_fuzz_token_lost(dut):
     inj = cocotb.start_soon(force())
     st = {}
     unit = await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
-                          img=fz_tok_wait(), unit_cls=Lossy, between=reset_after_4, max_queue=4)
+                          img=fz_tok(wait=20), unit_cls=Lossy, between=reset_after_4, max_queue=4)
     inj.cancel()
     assert forced == [at], forced
     assert len(unit.lost) == 2 and len(st["iters"][at - 1]["tokens"]) == 7, (unit.lost, st["iters"][at - 1])
