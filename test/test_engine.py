@@ -15,13 +15,12 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
                   E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, DBG_HALT, K_ILLEGAL,
-                  IRQ_PIN, ERR_PIN, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words,
-                  br, raw)
+                  IRQ_PIN, ERR_PIN, UNUSED, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg,
+                  wait_halted, words, br, raw, lines_with)
 
 from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, reserved, role_if_operand
 
 U = 2
-UNUSED_LINES = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]  # 0x68 + i
 
 
 def alu(op, rd, ra, b, reg=False):
@@ -155,7 +154,7 @@ async def test_roles(dut):
 async def test_lines_drive(dut):
     """RUN drives owned non-gated PP lines to idle; RAW SET/REL drive the mapped pin; HALT keeps
     PP levels and releases OD lines; stopping releases everything."""
-    lines = list(UNUSED_LINES)
+    lines = list(UNUSED)
     lines[0] = line_byte(2, od=False, owner=0, idle=1)   # L0: pin 2, PP, P0, idle 1
     lines[1] = line_byte(5, od=True, owner=2, idle=1)    # L1: pin 5, OD, shared
     lines[2] = line_byte(6, od=False, owner=1, idle=0)   # L2: pin 6, PP, P1 (not ours)
@@ -185,7 +184,7 @@ async def test_lines_drive(dut):
 @cocotb.test()
 async def test_lines_read(dut):
     """RAW GET reads the mapped pin; RAW JPIN branches on its level."""
-    lines = list(UNUSED_LINES)
+    lines = list(UNUSED)
     lines[4] = line_byte(7, od=True, owner=2, idle=1)  # L4: pin 7, released: an input
     prog = [raw(RawOp.GET, line=4, rd=1),                         # 0
             raw(RawOp.JPIN, line=4, operand=1 << 11 | 4),         # 1: pin high -> 4
@@ -394,8 +393,7 @@ async def test_trace_port(dut):
 async def test_soft_reset_releases_pins(dut):
     """SOFT_RESET on a running engine releases its pins and keeps them released, whichever
     clock phase the write lands in: the engine must not take its start step again."""
-    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
-    lines[0] = line_byte(0, od=False, owner=0, idle=0)   # PP, P0, idle 0: driven from the start
+    lines = lines_with(L0=line_byte(0, od=False, owner=0, idle=0))   # PP, P0, idle 0: driven from the start
     loop = Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=0)
     for pre in range(4):
         await reset(dut)

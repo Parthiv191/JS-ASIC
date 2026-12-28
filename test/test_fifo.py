@@ -7,7 +7,7 @@ from cocotb.triggers import ClockCycles
 
 from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
                   E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, HALT, MOSI, RUN, SCK, SOFT_RESET,
-                  STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
+                  STATUS_HOST_ERR, UNUSED, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
                   write_tables, words, lines_with, push, pop, rx_read)
 
 from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
@@ -260,14 +260,13 @@ async def test_rxdata_read_during_push(dut):
     the read: it gets the whole word and pops it, or 0 and pops nothing (architecture §4), never
     a torn word or a lost one."""
     from emu.isa import RawOp
-    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
     bad = []
     for n in range(188, 404, 8):   # the push lands before, during and after the 2-byte read
         prog = [li(1, 0xABCD), Instr(Op.RAW, sub=int(RawOp.DELAY), operand=n), Instr(Op.PUSH, ra=1),
                 Instr(Op.HALT)]
         await reset(dut)
         host = Host(dut)
-        await run_program(host, [encode(i) for i in prog], 0, lines)
+        await run_program(host, [encode(i) for i in prog], 0, UNUSED)
         lo, hi = await host.read(ENG0 + E_RXDATA, 2)
         await wait_halted(host)   # the push has happened
         left = await eng_read(host, E_FIFO_COUNTS) >> 4

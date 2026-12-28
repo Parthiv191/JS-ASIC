@@ -168,9 +168,7 @@ async def test_raw_evt_same_cycle(dut):
     prog = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=20)]
     prog += [Instr(Op.RAW, sub=int(RawOp.EVT), rd=k, operand=0x01) for k in (1, 2, 3, 4)]
     prog += [Instr(Op.RAW, sub=int(RawOp.EVT), rd=5, operand=0), HALT]
-    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
-    lines[SDA] = line_byte(SDA, od=True, owner=2, idle=1)
-    lines[SCL] = line_byte(SCL, od=True, owner=0, idle=1)   # P0 owns scl: P1 runs the detector
+    lines = lines_with(L1=line_byte(SCL, od=True, owner=0, idle=1))   # P0 owns scl: P1 runs the detector
     for w in (20, 21):
         await reset(dut)
         dut.uio_in.value = 1 << SDA | 1 << SCL
