@@ -254,6 +254,65 @@ def test_stall_and_recovery():
         assert h.control_read(0x80, 6, 0x0100, 0, 8) == DEVICE[:8]
 
 
+def test_every_length_asked():
+    """The first wLength bytes of a descriptor, or all of it (§9.4.3), and never late between two sends."""
+    e, h = enumerated()
+    before = len(e.events)
+    for rtype, value, whole in (0x80, 0x0100, DEVICE), (0x80, 0x0200, CONFIG), (0x81, 0x2200, REPORT):
+        for n in range(1, len(whole) + 2):
+            h.drop_acks = n % 3 == 0                 # and some packets twice
+            assert h.control_read(rtype, 6, value, 0, n) == whole[:n]
+    assert "OVERRUN" not in {x.kind for x in e.events[before:]}
+
+
+def test_status_and_configuration():
+    e, h = enumerated()
+    status = lambda recipient, index=0: h.control_read(0x80 | recipient, 0, 0, index, 2)
+    configuration = lambda: h.control_read(0x80, 8, 0, 0, 1)
+    assert status(0) == b"\1\0" and status(1) == status(2, 0x81) == b"\0\0"     # self-powered; not halted
+    assert configuration() == b"\1"
+    h.control_write(0, 9, 0, 0)
+    assert configuration() == b"\0"
+    with pytest.raises(Stall):
+        h.control_write(0, 9, 2, 0)                  # there is no such one, and nothing changes
+    assert configuration() == b"\0"
+    h.control_write(0, 9, 1, 0)
+    assert configuration() == b"\1"
+    h.reset(0.01)
+    h.set_address(9)
+    assert configuration() == b"\0"
+
+
+def move(e, h, n):
+    """One report through both polls."""
+    e.tx.extend(report(n, n))
+    assert h.in_(1) is None and h.in_(1) == bytes([0, n * 0x11])
+
+
+def test_clear_halt_resets_the_toggle():
+    e, h = enumerated()
+    move(e, h, 1)
+    h.control_write(2, 1, 0, 0x80)                   # endpoint 0's: not this toggle
+    move(e, h, 2)
+    move(e, h, 3)
+    h.control_write(2, 1, 0, 0x81)
+    h.toggle[1] = 0
+    move(e, h, 4)
+
+
+def test_reports_in_the_middle_of_a_control_read():
+    """Linux polls endpoint 1 while it asks for descriptors. Both toggles: they share r6 with the bytes left."""
+    e, h = enumerated()
+    h.setup([0x80, 6, 0, 2, 0, 0, 34, 0])
+    got = b""
+    for n in range(1, 6):
+        got += h.in_(0)
+        move(e, h, n)
+    h.toggle[0] = 1
+    h.out(0, b"")
+    assert got == CONFIG
+
+
 def test_a_reset_takes_the_address_back():
     e, h = enumerated()
     assert h.enumerate(addr=77)[0] == DEVICE
