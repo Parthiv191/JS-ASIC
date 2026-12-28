@@ -8,7 +8,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # test.py and test_inv.py set no path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # so test modules import chip before emu
 
 from emu.isa import Instr, Op, encode  # noqa: E402
 

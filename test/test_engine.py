@@ -9,20 +9,15 @@ All checks go through the pins, except test_trace_port, which reads the tr_* tra
 hierarchy and is skipped at gate level (synthesis removes it)."""
 
 import random
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-# The v1 encoder is pure Python with no dependencies; CI installs only test/requirements.txt.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
-
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
                   E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, Host, eng_read, get_reg,
                   line_byte, reset, run_program, set_reg, wait_halted, words)
+
+from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
 U = 2
 IRQ_PIN, ERR_PIN = 1 << 1, 1 << 2

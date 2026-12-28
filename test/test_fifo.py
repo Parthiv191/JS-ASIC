@@ -2,21 +2,16 @@
 and RXDATA, OVERFLOW, the POP stall and its re-base. Timing claims are derived from isa §4.0-§4.3
 in each test; programs come from the v1 encoder."""
 
-import sys
-from pathlib import Path
-
 import cocotb
 from cocotb.triggers import ClockCycles
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
-from emu.isa import CondKind, cond_operand
 
 from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
                   E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, HALT, MOSI, RUN, SCK, SOFT_RESET,
                   STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
                   write_tables, words, lines_with)
+
+from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
+from emu.isa import CondKind, cond_operand
 
 OVERRUN, OVERFLOW = 0, 7
 PP0 = line_byte(0, od=False, owner=0, idle=1)

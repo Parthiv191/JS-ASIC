@@ -5,20 +5,16 @@ so one RUN write starts it 1 clk after engine 0 (isa §4.0). Times below are eng
 unless stated; engine 1's `now` is engine 0's minus 1."""
 
 import os
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import (BrCond, CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, li,
-                     role_if_operand, xfer_operand)
-
 from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, GL, HALT, LOOPBACK,
                   PIN_CTRL, RUN, UNUSED, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables,
                   words, lines_with)
+
+from emu.isa import (BrCond, CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, li,
+                     role_if_operand, xfer_operand)
 
 CUT = os.environ.get("CUT", "")   # make CUT=fuzz,capture: a build without those units
 if not GL:

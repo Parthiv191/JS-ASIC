@@ -11,12 +11,10 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import CondKind, Dst, FzOp, Instr, Op, Owner, Src, cond_operand, encode, li, xfer_operand
-
 from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, GL, HALT, LINE, RUN, UNUSED, Host,
                   eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
+
+from emu.isa import CondKind, Dst, FzOp, Instr, Op, Owner, Src, cond_operand, encode, li, xfer_operand
 
 U = 2
 K_ILLEGAL = 10

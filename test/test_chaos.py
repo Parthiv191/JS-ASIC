@@ -9,13 +9,9 @@ number is the seed; CHAOS=<n> sets how many run, CHAOS_FROM=<k> where they start
 
 import os
 import random
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from chip import (DBG, E_REG_DATA, E_REG_SEL, E_ROLE, E_RXDATA, E_TXDATA, E_VIOL, ENG0, GL, LOOPBACK, PIN_CTRL, RUN,
                   SOFT_RESET, Host, reset)

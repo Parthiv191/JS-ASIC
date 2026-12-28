@@ -2,20 +2,16 @@
 defects the 12-04 review reported there, reproduced from the host's side (bytes read and
 STATUS.host_err), so the tests survive a restructure of project.v."""
 
-import sys
-from pathlib import Path
-
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
+from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, Host, reset, set_reg, wait_halted, host_err
 
 from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.fuzz.unit import FuzzConfig
 from emu.isa import BrCond, FzOp, Instr, Op, RawOp, Role, encode
 
-from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, Host, reset, set_reg, wait_halted, host_err
 from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read,
                        fz_setup, wait_idle)
 

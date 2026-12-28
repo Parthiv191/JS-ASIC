@@ -18,13 +18,9 @@ Expected values come from the model and fuzz-area.md. Only the clear test's offs
 (CLEAR_END, BUSY_AT) were found on the RTL: they also hold the SPI and RUN timing."""
 
 import os
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
 
 from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
                   set_reg, wait_halted)
