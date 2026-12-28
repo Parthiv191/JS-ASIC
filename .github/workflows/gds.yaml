@@ -271,8 +271,10 @@ jobs:
           path: test/cosim/results.xml
 
   # a proof that the routed netlist computes what src/*.v computes (flow/netlist_equiv.py), where the GL
-  # tests and co-sim above only try it on their stimulus. Then the same check on 11 damaged copies of the
-  # netlist: each must be refused, so a check that stopped comparing fails here
+  # tests and co-sim above only try it on their stimulus. Then the same check on 12 damaged copies of the
+  # netlist: each must be refused, so a check that stopped comparing fails here. It reports and doesn't gate
+  # until it has passed a few layouts here: a fix to the script changes flow/, which costs a new layout.
+  # Before a layout is submitted, its run's summary must say PROVEN
   netlist_equiv:
     needs: gds
     runs-on: ubuntu-24.04
@@ -286,6 +288,10 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
         with:
           name: tt_submission
+
+      # the artifact brings its own src/ and info.yaml, over the checkout's
+      - name: The layout's src/ is this commit's
+        run: git diff --exit-code -- src info.yaml
 
       - name: PDK version
         shell: bash
@@ -305,7 +311,9 @@ jobs:
           version: '2026-12-01'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prove the netlist equal to src/, and refuse 11 damaged copies
+      - name: Prove the netlist equal to src/, and refuse 12 damaged copies
+        id: prove
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -313,8 +321,12 @@ jobs:
             /home/runner/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib 2>&1 |
             tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Say so if it was refused
+        if: steps.prove.outcome == 'failure'
+        run: echo "::warning title=netlist_equiv::NOT PROVEN. Read this job's summary before submitting this layout"
+
       - name: Logs
-        if: failure()
+        if: steps.prove.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: netlist_equiv-logs
@@ -336,8 +348,8 @@ jobs:
 
   # records that this hardware tree passed the whole chain, for the changes job's skip above
   gds_pass:
-    needs: [changes, gds, precheck, gl_test, cosim_gl, netlist_equiv]
-    if: needs.gds.result == 'success' && needs.precheck.result == 'success' && needs.gl_test.result == 'success' && needs.cosim_gl.result == 'success' && needs.netlist_equiv.result == 'success'
+    needs: [changes, gds, precheck, gl_test, cosim_gl]
+    if: needs.gds.result == 'success' && needs.precheck.result == 'success' && needs.gl_test.result == 'success' && needs.cosim_gl.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Record the passing run

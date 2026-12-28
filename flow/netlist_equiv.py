@@ -511,6 +511,20 @@ def obligations(rtl, gate, stands_for, equals):
     return aig, todo
 
 
+def true_copies(work, rtl, gate, stands_for, equals):
+    """`equals` without the guesses that don't hold. A bit that no output depends on equals nothing, and is
+    free in the proof; a bit that matters and is dropped here still fails it."""
+    owner = {rtl.flops[i].names[0]: i for i in equals}
+    while True:
+        aig, todo = obligations(rtl, gate, stands_for, equals)
+        named = [(re.sub(r"^(reset|clock) of | (stays|follows) .*", "", what), a, b) for what, a, b in todo]
+        points = [(owner[n], a, b) for n, a, b in named if owner.get(n) in equals]
+        wrong = points and cec(work, aig, [(a, b) for _, a, b in points])
+        if not wrong:
+            return equals
+        equals = {i: e for i, e in equals.items() if i not in {points[n][0] for n in wrong[0]}}
+
+
 def prove(work, aig, todo):
     """ABC proves every pair equal, or this raises with the pairs that differ."""
     rng, mask = random.Random(2), 2 ** WORDS - 1
@@ -556,6 +570,16 @@ def check_reset(side):
         raise Refused(f"rst_n doesn't reset {len(left)} flops: " + "; ".join(left[:8]))
 
 
+def ungated(side):
+    """Only buffers and inverters may drive a clock or reset: equal logic can still glitch."""
+    ends = [(f.names[0], bit) for f in side.flops for bit in (f.clk, f.rst)]
+    for name, bit in ends + [(name, pins["A_CLK[0]"]) for name, pins in side.srams.items()]:
+        while side.driver.get(bit, ("",))[0] == "not":
+            bit = side.driver[bit][1]
+        if side.driver.get(bit, ("",))[0] == "and":
+            raise Refused(f"a gate, not only buffers, drives the clock or reset of {name}: it could glitch")
+
+
 def check(work, rtl, gate, matched=None):
     if set(rtl.outputs) != set(gate.outputs) or not rtl.outputs:
         raise Refused(f"outputs differ: {sorted(set(rtl.outputs) ^ set(gate.outputs))}")
@@ -564,10 +588,12 @@ def check(work, rtl, gate, matched=None):
         raise Refused(f"inputs or SRAM outputs differ: {sorted(given[0] ^ given[1])[:10]}")
     if {n: set(p) for n, p in rtl.srams.items()} != {n: set(p) for n, p in gate.srams.items()}:
         raise Refused(f"SRAMs or their pins differ: {sorted(rtl.srams)} and {sorted(gate.srams)}")
+    ungated(gate)
     if matched:  # by flop name, from the netlist before it was damaged: no refusal is down to a poor match
         stands_for, equals = {g: matched[0][f.names[0]] for g, f in enumerate(gate.flops)}, matched[1]
     else:
         stands_for, equals = match(work, rtl, gate)
+        equals = true_copies(work, rtl, gate, stands_for, equals)
     aig, todo = obligations(rtl, gate, stands_for, equals)
     least = len(gate.outputs) + sum(len(p) for p in gate.srams.values()) + 3 * len(gate.flops)
     if not gate.flops or len(todo) < least:
@@ -620,6 +646,11 @@ def sabotages(text):
     yield "a net inverted (buffer to inverter)", "next value of", edit(buf._replace(pins={"A": buf.pins["A"], "Y": buf.pins["X"]}), "sg13cmos5l_inv_1")
     yield "a flop's reset dropped", "reset of", edit(flops["scratch[0]"], RESET_B="1'b1")
     yield "a flop reset by the pin, not the synchronizer", "reset of", edit(flops["u_eng1.fpc[0]"], RESET_B="rst_n")
+    q, fpc = flops["scratch[0]"].pins["Q"], flops["u_eng1.fpc[0]"]
+    glitch = (f" wire gl_n, gl_1, gl_r;\n sg13cmos5l_inv_1 gl_a (.A({q} ), .Y(gl_n));\n"
+              f" sg13cmos5l_or2_1 gl_b (.A({q} ), .B(gl_n), .X(gl_1));\n"
+              f" sg13cmos5l_and2_1 gl_c (.A({fpc.pins['RESET_B']} ), .B(gl_1), .X(gl_r));\n")
+    yield "a reset through a gate, equal but able to glitch", "could glitch", edit(fpc, extra=glitch, RESET_B="gl_r")
     yield "a register stuck", "next value of scratch[3]", edit(scratch, D=scratch.pins["Q"])
     yield "a flop on the wrong clock", "clock of", edit(scratch, CLK="ui_in[0]")
     yield "two flops' inputs swapped", "next value of crc_poly", edit(poly, D=flops["crc_poly[1]"].pins["D"])
@@ -645,7 +676,7 @@ def main():
     ap.add_argument("netlist", type=pathlib.Path)
     ap.add_argument("--liberty", type=pathlib.Path, required=True, help="the PDK's standard-cell functions")
     ap.add_argument("--work", type=pathlib.Path, default=pathlib.Path("equiv-work"))
-    ap.add_argument("--sabotage", action="store_true", help="then damage the netlist in 11 ways and fail unless each copy is refused")
+    ap.add_argument("--sabotage", action="store_true", help="then damage the netlist in 12 ways and fail unless each copy is refused")
     a = ap.parse_args()
     a.work.mkdir(parents=True, exist_ok=True)
     rtl, gate = read_rtl(a.work), read_netlist(a.work, a.netlist, a.liberty)
