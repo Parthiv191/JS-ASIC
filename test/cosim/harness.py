@@ -483,11 +483,13 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
     return end
 
 
-async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = False,
+async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = True,
                 poll_rx: bool = False, before_run=None, after_run=None, fuzz_irq: bool = False,
                 loopback: bool = False, fresh: bool = True, tx_kept: int = 0, irq_id_kept: int = 0,
                 stop_at: int | None = None) -> int | None:
-    """`sample2` also compares a duplex MON's data2 samples (tr_sample2, architecture §5).
+    """`sample2` (the default) also compares a duplex MON's data2 samples (tr_sample2,
+    architecture §5), so a spurious one fails any test; off, the RTL's are not read (a gate-level
+    build has no trace port, so none there).
     `stop_at`: the host writes RUN 0 once tick `stop_at` has passed (`_stopped`); returns the tick
     after the last running cycle.
     `poll_rx`: the host reads RXDATA throughout the run, as a host streaming RX would.

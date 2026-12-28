@@ -120,41 +120,51 @@ def test_t1_unanchored_past_an_anchor_distance_of_2_to_the_22(n, bad):
     assert ("T1-unanchored" in rules(d)) == bad
 
 
-@pytest.mark.parametrize("k,bad", [(6, False), (7, True)])
-def test_t1_unanchored_past_64_anchor_states_at_one_pc(k, bad):
-    """SET_CAP = 64: k branches, each skipping a HOLD of its own length, give 2^k distinct
-    (distance, window) states at the last HOLD. (Each HOLD after a BR also overruns, T5-overrun.)"""
+def stage_profiles(d, stages: int) -> list:
+    return [d.profile(f"H{i}", nom=16 << 2 * i, min=(16 << 2 * i) - 1, max=(16 << 2 * i) + 1) for i in range(stages)]
+
+
+def skippable_holds(d, ln, hs: list, prefix: str = "s") -> None:
+    """4^stages distinct (distance, window) states at the next step: stage i is 3 HOLDs of nominal
+    16 * 4^i, each skipped or not by a BR, so the distance holds each stage's count, 0 to 3, as a
+    base-4 digit (the chip has 8 profiles, so one per bit can't reach 2^12). Each HOLD after a BR
+    also overruns (T5-overrun)."""
+    for i, h in enumerate(hs):
+        for j in range(3):
+            d.br(f"{prefix}{i}_{j}", cond="nz", reg="r0")
+            d.hold(ln, 0, owner="a", prof=h)
+            d.label(f"{prefix}{i}_{j}")
+
+
+@pytest.mark.parametrize("stages", [5, 6])
+def test_t1_unanchored_not_at_4096_anchor_states_at_one_pc(stages):
+    """SET_CAP = 4096 (64 until 12-28): 4^stages states at the last HOLD, 4096 at the most, are
+    tracked. The 4097th is below."""
     d, ln = two_party(ppm=0)
-    hs = [d.profile(f"H{i}", nom=16 << i, min=(16 << i) - 1, max=(16 << i) + 1) for i in range(k)]
+    hs = stage_profiles(d, stages)
     d.li("r0", 1)
     d.cond("fall", ln, owner="a")
-    for i in range(k):
-        d.br(f"s{i}", cond="nz", reg="r0")
-        d.hold(ln, 0, owner="a", prof=hs[i])
-        d.label(f"s{i}")
+    skippable_holds(d, ln, hs)
     d.hold(ln, 1, owner="a", prof=hs[0])
     d.halt()
-    assert ("T1-unanchored" in rules(d)) == bad
+    assert not any(r.startswith("S-") for r in rules(d)) and "T1-unanchored" not in rules(d)
 
 
 def test_abort_pc_reached_from_pc_0_keeps_only_the_states_that_reach_it():
-    """The seed is only for code pc 0 never reaches: here 64 states flow into abort_pc (six
-    optional HOLDs after an ABORT HOLD), whose COND re-anchors. A 65th, seeded state would trip
+    """The seed is only for code pc 0 never reaches: here 4096 states flow into abort_pc (18
+    optional HOLDs after an ABORT HOLD), whose COND re-anchors. A 4097th, seeded state would trip
     the cap where nothing reads it."""
     d, ln = two_party(ppm=0)
-    hs = [d.profile(f"H{i}", nom=16 << i, min=(16 << i) - 1, max=(16 << i) + 1) for i in range(6)]
+    hs = stage_profiles(d, 6)
     d.abort_to("top")
     d.li("r0", 1)
     d.cond("fall", ln, owner="a")
     d.hold(ln, 0, owner="a", prof=hs[0], abort=True)
-    for i in range(6):
-        d.br(f"s{i}", cond="nz", reg="r0")
-        d.hold(ln, 0, owner="a", prof=hs[i])
-        d.label(f"s{i}")
+    skippable_holds(d, ln, hs)
     d.label("top")
     d.cond("fall", ln, owner="a", prof=d.profile("G", nom=10, min=0, max=INF))
     d.halt()
-    assert "T1-unanchored" not in rules(d)
+    assert not any(r.startswith("S-") for r in rules(d)) and "T1-unanchored" not in rules(d)
 
 
 @pytest.mark.parametrize("live", [True, False])
@@ -729,26 +739,23 @@ def test_t3_latency_counts_the_other_party_only_where_it_may_drive_the_od_data_l
     assert any("drives a data line" in m for m in msgs(d, "T3-latency")) == bad
 
 
-# ---------------------------------------------------------------- T1-unanchored: the 65th state
-def test_t1_unanchored_past_64_anchor_states_counts_the_65th():
-    """As above, 6 skippable HOLDs give 64 states at the last HOLD; a path around them with a HOLD
-    of 8 adds a 65th, past SET_CAP."""
+# ---------------------------------------------------------------- T1-unanchored: the 4097th state
+def test_t1_unanchored_past_4096_anchor_states_counts_the_4097th():
+    """As above, 6 stages of skippable HOLDs give 4096 states at the last HOLD; a path around them
+    with a HOLD of 8 adds a 4097th, past SET_CAP."""
     d, ln = two_party(ppm=0)
-    hs = [d.profile(f"H{i}", nom=16 << i, min=(16 << i) - 1, max=(16 << i) + 1) for i in range(6)]
+    hs = stage_profiles(d, 6)
     d.li("r0", 1)
     d.cond("fall", ln, owner="a")
     d.br("main", cond="nz", reg="r0")
     d.hold(ln, 0, owner="a", prof=d.profile("H8", nom=8, min=7, max=9))
     d.br("end")
     d.label("main")
-    for i in range(6):
-        d.br(f"s{i}", cond="nz", reg="r0")
-        d.hold(ln, 0, owner="a", prof=hs[i])
-        d.label(f"s{i}")
+    skippable_holds(d, ln, hs)
     d.label("end")
     d.hold(ln, 1, owner="a", prof=hs[0])
     d.halt()
-    assert "T1-unanchored" in rules(d)
+    assert not any(r.startswith("S-") for r in rules(d)) and "T1-unanchored" in rules(d)
 
 
 # ---------------------------------------------------------------- a COND on a stretch lane's clock

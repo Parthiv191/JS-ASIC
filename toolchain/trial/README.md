@@ -22,9 +22,16 @@ An attempt is one Python file defining `build()`, which returns a `Description`.
 `python -m emu.trial grade TASK_DIR ATTEMPT.py --rtl --out report.json` (from `toolchain/`, with
 Icarus and the cocotb venv on the PATH, as for co-sim). The checks are in `emu/trial.py`'s
 docstring: `compile`, `roles` (every role together on the model, at nominal clocks and with the
-sender, the receiver or the monitor off by the card's tolerance), `to_oracle` (its wire into the oracle's decoder), `from_oracle` (the
-oracle's senders into its receivers), `rtl` (test/cosim's `test_trial`). Full is every check;
-partial is a compile and at least one more; failed is less. Without `--rtl` the `rtl` check
+sender, the receiver or the monitor off by the card's tolerance: the total between two parties,
+as in chip-spec §5), `to_oracle` (its wire into the oracle's decoder), `from_oracle` (the
+oracle's senders into its receivers; n/a where the receiver clocks or answers), `rtl`
+(test/cosim's `test_trial`, with as many whole frames as fit the FIFOs). Full is every check
+passed or n/a; partial is a compile and at least one more passed; failed is less.
+
+A task where both hosts supply data gives the receiving party's words as `reply`, what each
+role pushes then depends on both (`expect`, `expect_mon`, `expect_back`), and `frame_words`
+says how many host words a frame takes on each side, so the rtl check cuts at a frame.
+`tests/test_trial.py`'s `spi_task` is one: SPI with the peripheral's replies. Without `--rtl` the `rtl` check
 stays "not run", so the grade is partial at best.
 
 `practice/uart_115200` is a worked example on a public task, with the held-out UART oracle and

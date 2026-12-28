@@ -115,7 +115,7 @@ below, then by fields, so the order of signals inside a cycle doesn't matter.
 | evt | kind code (isa §7) | each set bit of `tr_evt` | `events`, except MARK |
 | mark | id | `tr_mark` with `tr_value` | `events` of kind MARK |
 | br | taken | `tr_br` with `tr_taken` | `branches` |
-| sample | line | `tr_sample` with `tr_line`; with `cosim(..., sample2=True)` also `tr_sample2` with `tr_line2`, a duplex MON's data2 sample | `samples` |
+| sample | line | `tr_sample` with `tr_line`, and `tr_sample2` with `tr_line2`, a duplex MON's data2 sample (`cosim`'s `sample2`, on by default since 12-28, so a spurious one fails any test) | `samples` |
 | halt | – | the first cycle `tr_halted` reads 1. Time freezes at the halt, so its `tr_now` is the HALT's start cycle. | `halt_cycle` |
 | halt (a debug stop) | – | the same: `tr_halted` rises at every stop. Its `tr_now` is the frozen NOW, its `tr_pc` the last instruction that started | `stops` |
 

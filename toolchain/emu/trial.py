@@ -11,13 +11,13 @@ toolchain alone, defining `build() -> Description`.
 | Check | Passes when |
 |---|---|
 | `compile` | `compile_desc(build())` accepts it, with the card's parties and line names |
-| `roles` | every role at once on the model (the sender's host pushes the task's words): each receiver and the monitor push what the task expects and log nothing, at nominal clocks and with the sender, the receiver or the monitor off by the card's tolerance |
+| `roles` | every role at once on the model (the sender's host pushes the task's words, the other party's its `reply`): each role pushes what the task expects and logs nothing, at nominal clocks and with the sender, the receiver or the monitor off by the card's tolerance (the total difference between two parties, chip-spec §5) |
 | `to_oracle` | the attempt's wire, from that nominal run, decodes in the task's oracle to the task's frames, with no violation the task doesn't allow |
-| `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log nothing |
-| `rtl` | the attempt runs on the frozen RTL against the model in every role (test/cosim's `test_trial`, with the task's first 4 words: the RTL's TX FIFO, written before RUN), and none of tb.v's invariants fires; `grade --rtl` runs it (Icarus and cocotb on the PATH) |
+| `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log nothing. **n/a** for a task whose receiver clocks or answers (`replay_oracle` False): a recorded sender can't follow it |
+| `rtl` | the attempt runs on the frozen RTL against the model in every role (test/cosim's `test_trial`, with as many whole frames of host words as fit the TX FIFO, written before RUN, and whose pushes fit the RX FIFO, read after it: `rtl_words`), and none of tb.v's invariants fires; `grade --rtl` runs it (Icarus and cocotb on the PATH) |
 
-**full**: every check passes, `rtl` included. **partial**: it compiles, and at least one other
-check passes. **failed**: anything less. The report keeps every check's detail, whatever the
+**full**: every check passes or is n/a, `rtl` included. **partial**: it compiles, and at least
+one other check passes. **failed**: anything less. The report keeps every check's detail, whatever the
 grade, as the rules ask that every attempt is reported.
 
 Commands (`python -m emu.trial ...`): `grade TASK_DIR ATTEMPT.py [--rtl] [--out report.json]`,
@@ -43,7 +43,7 @@ from typing import Callable
 
 from .compiler import compile_desc
 from .desc import Description
-from .isa import Role
+from .isa import RX_DEPTH, TX_DEPTH, Role
 from .model.system import EngineSpec, Glitch, System, Trace
 
 CLK = 40_000_000
@@ -55,7 +55,9 @@ CHECKS = ("compile", "roles", "to_oracle", "from_oracle", "rtl")
 @dataclass
 class Task:
     """One pool task, as the grader sees it. The card fixes `parties` (the Description's, in
-    order: P0's then P1's) and the line names in `lines` (the oracle's line -> the attempt's)."""
+    order: P0's then P1's) and the line names in `lines` (the oracle's line -> the attempt's).
+    Where both hosts supply data, `reply` is the other party's host words (not empty), and
+    `frames`, `expect`, `expect_mon` and `expect_back` take (words, reply) instead of words."""
     id: str
     parties: tuple[str, str]
     sender: str                                   # the party whose host pushes `words`
@@ -70,6 +72,11 @@ class Task:
     allowed: set[str] = field(default_factory=set)    # oracle violations allowed, digits removed
     max_ticks: int = 2_000_000
     tail: int = 200_000                           # ticks a receiver gets after an oracle's wire ends
+    reply: list[int] = field(default_factory=list)    # the other party's host words
+    expect_back: Callable[..., list[int]] | None = None   # words -> what the sender pushes; None: nothing
+    expect_mon: Callable[..., list[int]] | None = None    # words -> what the monitor pushes; None: `expect`
+    replay_oracle: bool = True                    # False: the receiver clocks or answers, so from_oracle is n/a
+    frame_words: tuple[int, int] = (1, 1)         # host words a frame takes: the sender's, the reply's
 
     @property
     def send_role(self) -> Role:
@@ -77,14 +84,57 @@ class Task:
 
     @property
     def receivers(self) -> tuple[Role, Role]:
-        """The roles that must push `expect(words)`: the other party, and the monitor."""
+        """The roles `expect` (the other party) and `expect_mon` (the monitor) are for."""
         return (Role(1 - self.send_role), Role.MON)
+
+    @property
+    def reply_role(self) -> Role:
+        return Role(1 - self.send_role)
+
+    def oracle_frames(self, words: list[int] | None = None, reply: list[int] | None = None) -> list:
+        words = self.words if words is None else words
+        reply = self.reply if reply is None else reply
+        return self._call(self.frames, words, reply)
+
+    def _call(self, fn, words, reply):
+        return fn(words, reply) if self.reply else fn(words)
+
+    def want(self, role: Role, words: list[int] | None = None, reply: list[int] | None = None) -> list[int]:
+        """What `role` must push for these host words (the task's by default)."""
+        words = self.words if words is None else words
+        reply = self.reply if reply is None else reply
+        if role == self.send_role:
+            return [] if self.expect_back is None else self._call(self.expect_back, words, reply)
+        if role == Role.MON and self.expect_mon is not None:
+            return self._call(self.expect_mon, words, reply)
+        return self._call(self.expect, words, reply)
+
+    def hosts(self, words: list[int] | None = None, reply: list[int] | None = None) -> dict[Role, list[int]]:
+        words = self.words if words is None else words
+        reply = self.reply if reply is None else reply
+        return {self.send_role: list(words), self.reply_role: list(reply)}
+
+
+def rtl_words(task: Task) -> tuple[list[int], list[int]]:
+    """The host words the rtl check runs: the most whole frames (`frame_words`) whose host words
+    fit the TX FIFO (the harness writes them before RUN) and whose pushes, in every role, fit the
+    RX FIFO (the harness reads RX after the run)."""
+    a, b = task.frame_words
+    if a < 0 or b < 0 or not (a or b):
+        raise ValueError(f"task {task.id}: frame_words {task.frame_words}: a frame takes host words")
+    n = min((len(w) // k for w, k in ((task.words, a), (task.reply, b)) if w and k), default=0)   # a side with no words doesn't limit
+    for k in range(n, 0, -1):
+        w, r = task.words[:k * a], task.reply[:k * b]
+        if len(w) <= TX_DEPTH and len(r) <= TX_DEPTH and all(len(task.want(x, w, r)) <= RX_DEPTH for x in ALL):
+            return w, r
+    raise ValueError(f"task {task.id}: one frame's host words overflow the TX FIFO ({TX_DEPTH}) or its pushes the "
+                     f"RX FIFO ({RX_DEPTH}), so the rtl check can't run it")
 
 
 @dataclass
 class Check:
     name: str
-    status: str = "not run"     # "pass", "fail" or "not run"
+    status: str = "not run"     # "pass", "fail", "not run" or "n/a"
     detail: str = ""
 
 
@@ -97,7 +147,7 @@ class Report:
     @property
     def grade(self) -> str:
         st = {k: c.status for k, c in self.checks.items()}
-        if all(s == "pass" for s in st.values()):
+        if all(s in ("pass", "n/a") for s in st.values()):
             return "full"
         if st["compile"] == "pass" and any(st[k] == "pass" for k in CHECKS[1:]):
             return "partial"
@@ -176,8 +226,9 @@ def wire(trace: Trace, img, names, start: int = 4) -> dict[str, list[tuple[int, 
 
 
 def off_by(ppm: int) -> tuple[int, int]:
-    """A clock slow by twice `ppm` (each side off by `ppm`, in opposite directions)."""
-    num, den = 1_000_000 - 2 * ppm, 1_000_000
+    """A clock slow by `ppm`: a card's tolerance, like chip-spec §5's and the compiler's
+    `tolerance_ppm`, is the total difference between two parties, so one side off by all of it."""
+    num, den = 1_000_000 - ppm, 1_000_000
     g = math.gcd(num, den)
     return num // g, den // g
 
@@ -187,7 +238,9 @@ def run_all(desc: Description, task: Task, slow: int | None = None) -> Trace:
     img = compile_desc(desc)
     specs = [EngineSpec(img, r, clock=off_by(task.tolerance_ppm) if i == slow else (1, 1)) for i, r in enumerate(ALL)]
     s = System(specs)
-    s.host_push(task.send_role, list(task.words))
+    for r, words in task.hosts().items():
+        if words:
+            s.host_push(r, words)
     return s.run(task.max_ticks)
 
 
@@ -199,18 +252,17 @@ def check_roles(desc: Description, task: Task) -> tuple[Check, Trace | None]:
         t = run_all(desc, task, slow)
         if slow is None:
             nominal = t
-        want = task.expect(task.words)
-        for i in task.receivers:
-            et = t.engines[i]
+        for i in ALL:
+            et, want = t.engines[i], task.want(i)
+            who = "the sender" if i == task.send_role else ALL[i].name
             if et.rx != want:
-                bad.append(f"{what}: {ALL[i].name} pushed {et.rx}, want {want}")
+                bad.append(f"{what}: {who} pushed {et.rx}, want {want}")
             if et.events:
-                bad.append(f"{what}: {ALL[i].name} logged {sorted({str(ev.kind) for ev in et.events})}")
-        snd = t.engines[task.send_role]
-        if snd.events:
-            bad.append(f"{what}: the sender logged {sorted({str(ev.kind) for ev in snd.events})}")
-        if snd.tx_left:
-            bad.append(f"{what}: the sender left {snd.tx_left} words unsent")
+                bad.append(f"{what}: {who} logged {sorted({str(ev.kind) for ev in et.events})}")
+        for r in task.hosts():
+            if t.engines[r].tx_left:
+                who = "the sender" if r == task.send_role else ALL[r].name
+                bad.append(f"{what}: {who} left {t.engines[r].tx_left} words unsent")
     c.status, c.detail = ("fail", "; ".join(bad)) if bad else ("pass", "nominal, sender slow, receiver slow, monitor slow")
     return c, nominal
 
@@ -218,7 +270,7 @@ def check_roles(desc: Description, task: Task) -> tuple[Check, Trace | None]:
 def check_to_oracle(desc: Description, task: Task, trace: Trace) -> Check:
     c = Check("to_oracle")
     frames, viol = task.oracle.decode(wire(trace, compile_desc(desc), task.lines), CLK, **task.decode_opts)
-    want = task.frames(task.words)
+    want = task.oracle_frames()
     extra = kinds(viol) - task.allowed
     bad = ([f"decoded {frames}, want {want}"] if frames != want else []) + \
           ([f"violations {sorted(extra)}"] if extra else [])
@@ -228,20 +280,24 @@ def check_to_oracle(desc: Description, task: Task, trace: Trace) -> Check:
 
 def check_from_oracle(desc: Description, task: Task) -> Check:
     c = Check("from_oracle")
+    if not task.replay_oracle:
+        c.status, c.detail = "n/a", "the receiver clocks or answers, so a recorded sender can't play against it"
+        return c
     img = compile_desc(desc)
     roles = list(task.receivers)
-    want = task.expect(task.words)
     bad = []
     for prof in task.profiles:
-        waves = task.oracle.waveform(task.frames(task.words), prof, CLK, rng_seed=7)
+        waves = task.oracle.waveform(task.oracle_frames(), prof, CLK, rng_seed=7)
         lead = min((ch[1][0] for ch in waves.values() if len(ch) > 1), default=0)
         cut = max(0, lead - 2000)
         waves = {k: [ch[0]] + [(t - cut, lv) for t, lv in ch[1:]] for k, ch in waves.items()}
         end = max(ch[-1][0] for ch in waves.values()) + OFFSET
         s = System([EngineSpec(img, r) for r in roles], glitches=glitches(waves, img, task.lines, 10 * end + task.tail))
+        if task.reply:          # the receiving party's host supplies its words here too
+            s.host_push(0, list(task.reply))
         t = s.run(end + task.tail)
         for i, r in enumerate(roles):
-            et = t.engines[i]
+            et, want = t.engines[i], task.want(r)
             if et.rx != want:
                 bad.append(f"{prof}: {r.name} pushed {et.rx}, want {want}")
             if et.events:

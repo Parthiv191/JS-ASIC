@@ -3337,24 +3337,25 @@ TRIAL_TASK, TRIAL_ATTEMPT = os.environ.get("COSIM_TRIAL_TASK"), os.environ.get("
 
 
 def trial(role):
-    from emu.isa import TX_DEPTH
-    from emu.trial import load, load_task
+    from emu.trial import load, load_task, rtl_words
     task = load_task(Path(TRIAL_TASK))
     img = compile_desc(load(Path(TRIAL_ATTEMPT), "trial_attempt").build())
-    words = task.words[:TX_DEPTH]     # the harness writes the RTL's host words before RUN
-    return task, words, model(img, role, host={task.send_role: words}, max_ticks=task.max_ticks)
+    words, reply = rtl_words(task)    # written before RUN, and every push fits RX (read after the run)
+    return task, words, reply, model(img, role, host=task.hosts(words, reply), max_ticks=task.max_ticks)
 
 
 @cocotb.test(skip=not (TRIAL_TASK and TRIAL_ATTEMPT))
 @cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
 async def test_trial(dut, role):
     """A blind-trial attempt (emu/trial.py) on the RTL against the model in every role, the RTL's
-    peers on the model: the sender's host writes the task's first TX_DEPTH words, and the receivers
-    must push what the task expects, with nothing logged, on the model first."""
-    task, words, rep = trial(role)
+    peers on the model: the sender's host writes the task's first words, and every role
+    must push what the task expects, with nothing logged, on the model first. Both hosts write
+    their words (a task's `reply` too), as many as fit the FIFOs (emu/trial.py's `rtl_words`)."""
+    task, words, reply, rep = trial(role)
     et = rep.trace.engines[0]
-    want = task.expect(words) if role in task.receivers else []
-    assert et.rx == want and not et.events, f"on the model: pushed {et.rx}, want {want}; logged {et.events[:4]}"
+    want = task.want(role, words, reply)
+    assert et.rx == want and not et.events, \
+        f"on the model: pushed {et.rx}, want {want}; logged {et.events[:4]}"
     await cosim(dut, rep, role)
 
 

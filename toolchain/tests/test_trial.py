@@ -182,3 +182,74 @@ def test_tasks_get_their_own_oracles(tmp_path):
 def test_the_monitor_runs_slow_too(tmp_path, task):
     rep = grade(task, PRACTICE / "attempt_library.py")
     assert "monitor slow" in rep.checks["roles"].detail
+
+
+# ---- what the review of 12-28 found the grader got wrong ------------------------------------------
+# A reviewer wrote attempts from the public docs alone and found correct ones the grader failed:
+# both hosts supplying data, a receiver that clocks or answers, more pushes than the RX FIFO
+# holds, and the clock tolerance taken twice.
+def test_a_card_tolerance_is_the_total_between_two_parties():
+    """chip-spec §5 and the compiler's `tolerance_ppm` are the total difference between two
+    parties: the grader runs one side off by all of it, not twice it (it was 4 % for 2 %)."""
+    assert trial.off_by(20000) == (49, 50) and trial.off_by(0) == (1, 1)
+
+
+HELDOUT = Path(__file__).resolve().parent / "heldout"
+SPI_LATE = "MISO changed  ns after the shifting edge > t_v  ns"     # the library's documented limit
+
+
+def spi_task(**kw) -> trial.Task:
+    """SPI mode 0, 2 bytes a frame: the controller's host sends a token and the bytes, the
+    peripheral's host the replies, and every role pushes (MISO << 8) | MOSI for each byte."""
+    hs = trial.load(HELDOUT / "spi.py", "trial_oracle_spi")
+
+    def mosi(w):
+        return [x for i, x in enumerate(w) if i % 3]
+
+    def frames(w, r):
+        m = mosi(w)
+        return hs.canonical([{"mosi": bytes(m[i:i + 2]), "miso": bytes(r[i:i + 2])} for i in range(0, len(m), 2)])
+
+    def pushes(w, r):
+        return [s << 8 | m for m, s in zip(mosi(w), r)]
+
+    args = dict(id="spi_duplex", parties=("ctl", "per"), sender="ctl",
+                lines={"cs": "cs", "sclk": "sck", "mosi": "mosi", "miso": "miso"},
+                words=[0, 0x12, 0x34, 0, 0xA5, 0x0F], reply=[0x81, 0x7E, 0x00, 0xFF], oracle=hs, profiles=[],
+                frames=frames, expect=pushes, expect_back=pushes, decode_opts=dict(mode=0), allowed={SPI_LATE},
+                replay_oracle=False, frame_words=(3, 2), max_ticks=200_000)
+    args.update(kw)
+    return trial.Task(**args)
+
+
+SPI_ATTEMPT = "    return get('spi').build(half_cycles=10, words=2)"
+
+
+def test_both_hosts_supply_data(tmp_path):
+    """The peripheral's replies come from its own host: the grader pushes them, and checks what
+    the sender pushes back too. from_oracle is n/a, as a recorded controller can't follow the
+    peripheral's MISO, and n/a doesn't cost the grade."""
+    rep = grade(spi_task(), attempt(tmp_path, SPI_ATTEMPT))
+    assert statuses(rep) == {"compile": "pass", "roles": "pass", "to_oracle": "pass", "from_oracle": "n/a",
+                             "rtl": "not run"}, rep.to_json()
+    rep.checks["rtl"].status = "pass"
+    assert rep.grade == "full"
+
+
+def test_the_replies_are_checked(tmp_path):
+    """The sender's pushes are checked against the replies: a task expecting other ones fails
+    `roles` at the sender."""
+    rep = grade(spi_task(expect_back=lambda w, r: [0] * 4), attempt(tmp_path, SPI_ATTEMPT))
+    assert rep.checks["roles"].status == "fail" and "the sender pushed" in rep.checks["roles"].detail, rep.to_json()
+
+
+def test_the_rtl_check_runs_whole_frames_that_fit_the_fifos(task):
+    """At most TX_DEPTH host words a side, cut at a frame, and no more pushes than RX holds (the
+    co-sim reads RX after the run): 3 pushes a word leaves 2 words; 9 can't run at all."""
+    assert trial.rtl_words(task) == (task.words[:4], [])
+    assert trial.rtl_words(spi_task()) == ([0, 0x12, 0x34], [0x81, 0x7E])
+    import dataclasses
+    triple = dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(3)])
+    assert trial.rtl_words(triple) == (task.words[:2], [])
+    with pytest.raises(ValueError, match="overflow"):
+        trial.rtl_words(dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(9)]))

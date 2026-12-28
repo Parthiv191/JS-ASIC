@@ -569,9 +569,12 @@ slot count `S`.
   - Sending an EOP needs both lines low at once, which no timed step does yet (open): the
     library's `usb_ls` host does it with RAW SETs in its role block. A device answering needs the
     lines' ownership to turn around (open).
-  - CAN: sniffing works through a transceiver's RXD. A node's arbitration and ACK need one
-    wired-AND line, which CODEC lanes (PP only) don't support, and CAN's fixed-form tail (CRC
-    delimiter, ACK, end of frame) goes on a second, unstuffed lane on the same line.
+  - CAN: sniffing works through a transceiver's RXD. A node can also acknowledge through the
+    transceiver's separate pins: it follows RXD and drives TXD low in the ACK slot, with stuffing
+    on a CODEC lane, CAN's fixed-form tail (CRC delimiter, ACK, end of frame) on a second,
+    unstuffed lane, and CRC-15 from the CRC unit (§4.4); a node written from these docs alone
+    did, on the RTL, with 2 and 8 data bytes (12-28). Arbitration (sending while reading back
+    each bit) and extended IDs are untried.
 
 ## 5. Well-formedness rules (compiler)
 
@@ -600,7 +603,7 @@ paths. Anchors are reset, a followed COND (START/STOP included), a clocked XFER,
 HALT) is checked from `abort_pc` at `A = 0`, when a step has ABORT: a fatal abort's restart isn't
 synced to the owner, but T5-abort makes the first timed step there re-anchor. HOLD and unclocked
 XFER add their duration. `A` unbounded around a loop fails `T1-unanchored`, as does `A` past 2^22
-(the 24-bit clamp, §4.1) or more than 64 distinct `(A, window, A_s)` states at one step (the checker's limit).
+(the 24-bit clamp, §4.1) or more than 4096 distinct `(A, window, A_s)` states at one step (the checker's limit; 64 until 12-28, which refused a CAN node whose data length is read at run time).
 `A_s` = the same from the sampling anchor, which RESYNC moves (§4.3): it equals `A` but where
 §4.10's T1 credit brings it closer. T1-sample, T3-latency, a bounded COND's T2-window and the
 T5 checks use `A_s` (they bound a follower's samples and its `tb`, which follow the sampling
