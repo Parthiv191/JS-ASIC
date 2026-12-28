@@ -17,7 +17,7 @@ Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
 | One description runs in every role (controller, target, monitor) | [isa.md](docs/design/isa.md), [toolchain/emu/protocols/](toolchain/emu/protocols) | toolchain tests (below) |
 | The RTL matches the model on every pin, every cycle, both engines | [test/cosim/README.md](test/cosim/README.md) | co-sim (below) |
 | The tests would catch a planted bug | [verification.md](docs/design/verification.md) (RTL and model mutation rounds) | mutation testing (below) |
-| Small blocks proved (host SPI, fetch, bus detector, host FIFOs, fuzz budgets, let-go under DBG_HALT) | [formal/README.md](formal/README.md) | `MAKEFLAGS=-j1 bash formal/check.sh` (SymbiYosys, OSS CAD Suite; about 35 min, needs 10 GB of free memory) |
+| Small blocks proved (host SPI, engine 0's fetch and bus detector, fuzz budgets, let-go under DBG_HALT). The host FIFOs are searched, not proved: no counterexample in 50 minutes (12-04) | [formal/README.md](formal/README.md) | `MAKEFLAGS=-j1 bash formal/check.sh` (SymbiYosys, OSS CAD Suite; about 35 min, needs 10 GB of free memory) |
 | It runs on an FPGA against a real microcontroller, 100 times in a row | [verification.md](docs/design/verification.md) §4, [demo.md](docs/demo.md) | `host/bringup.py` on a Basys 3 ([fpga/README.md](fpga/README.md)) |
 | The library's wire decodes in a tool we didn't write (sigrok: 28 of 30 protocols) | `toolchain/tests/test_sigrok.py` | CI's `sigrok` job ([toolchain.yaml](.github/workflows/toolchain.yaml)), which builds the `sigrok-cli` it needs. To run it yourself, build that one and set `SIGROK_CLI`: with Ubuntu's 0.7.2 some of these tests fail |
 | The fuzzer's feedback helps on devices it wasn't tuned on, but it doesn't beat blind random in general | [bus-fuzzer.md](docs/design/bus-fuzzer.md) §8, test fixed before the run | `(cd toolchain && ../.venv/bin/python -m emu.fuzz.evaluate emu/fuzz/heldout/devices.json --csv runs.csv)` |
@@ -61,14 +61,14 @@ On Windows, the `PYTHONPATH` separator is `;`.
   HD44780, Wiegand, NEC, RC-5 and Sony SIRC infrared, SWD, Microwire, DALI, I2S, HDMI-CEC, J1850 VPW,
   S/PDIF, MIDI, SPI NOR flash, quadrature, servo PWM, S.BUS, SENT, EM4100 and low-speed USB.
 - **Verification:** co-sim against the model on every pin, every cycle, with both engines; random
-  programs and a rule cross-check; formal proofs (host SPI, fetch, bus detector, host FIFOs,
+  programs and a rule cross-check; formal proofs (host SPI, fetch, bus detector,
   and a whole UART transaction for every byte);
   mutation testing; oracles written apart from the repo. 100 bugs caught so far
   ([verification.md](docs/design/verification.md) §5).
-- **FPGA (Basys 3):** bring-up layers 2–6, LOOPBACK on co-sim's 15 two-engine protocol cases both ways (100 in a
-  row), 1,000 random programs and 200 fuzz programs, all against the model. Against an Arduino
-  Mega: UART both ways, SPI as controller and target, the monitor on UART and SPI, pulse widths
-  to the clock, 100 in a row each. A whole fuzz campaign runs on the chip with no host in the loop
+- **FPGA (Basys 3):** bring-up layers 2–6, with LOOPBACK on 15 UART, SPI and I2C cases both ways, 100 in a row.
+  Also under LOOPBACK: co-sim's 15 two-engine cases (11 protocols) both ways, 1,000 random programs and
+  200 fuzz programs, all against the model. Against an Arduino Mega: UART both ways, SPI as controller and
+  target, the monitor on UART and SPI, pulse widths within one clock cycle, 100 in a row each. A whole fuzz campaign runs on the chip with no host in the loop
   (~24,500 iterations a second) and matches the model cell for cell.
 - **Fuzzer:** on 12 devices it was not tuned on, learning beat the same fuzzer with feedback off on 7
   and lost to it on none. It beat blind random messages on 6 and lost on 1, so it helps where a device
@@ -80,8 +80,9 @@ On Windows, the `PYTHONPATH` separator is `;`.
 
 | Path | Contents |
 |---|---|
-| `src/` | Verilog (`project.v` top level, `host_spi.v`, `prog_mem.v` SRAM wrapper), LibreLane config, custom PDN script |
-| `test/` | cocotb tests, RTL and gate-level ([test/README.md](test/README.md)) |
+| `src/` | Verilog (`project.v` top level, `engine.v`, `fuzz.v`, `capture.v`, `host_spi.v`, `prog_mem.v` SRAM wrapper), LibreLane config, custom PDN script |
+| `test/` | cocotb tests, RTL and gate-level ([test/README.md](test/README.md)), and the co-sim ([test/cosim/README.md](test/cosim/README.md)) |
+| `formal/`, `fpga/`, `host/` | the proofs ([formal/README.md](formal/README.md)), the Basys 3 build ([fpga/README.md](fpga/README.md)), the host driver and board checks |
 | `flow/` | blackbox of the SRAM macro for the lint step |
 | `toolchain/` | Python ISA, compiler and reference model ([toolchain/README.md](toolchain/README.md)) |
 | `docs/design/` | the design docs: chip spec, architecture, the ISA v1 contract, the bus fuzzer, the decision log ([index](docs/design/README.md)) |
