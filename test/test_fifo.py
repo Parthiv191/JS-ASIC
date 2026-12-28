@@ -30,14 +30,16 @@ async def counts(host, eng=0):
     return c & 0x0F, c >> 4   # (tx, rx)
 
 
+def pushes(vals):
+    """A program that PUSHes `vals` and HALTs, in words."""
+    return words([i for v in vals for i in (li(1, v), push(1))] + [HALT])
+
+
 async def start_pushes(host, vals, run):
-    """Load a program that PUSHes `vals` and HALTs, and start the engines in `run` (RUN's bits).
+    """Load pushes(vals) and start the engines in `run` (RUN's bits).
     Host writes only: no read frame touches RXDATA's snapshot."""
-    prog = []
-    for v in vals:
-        prog += [li(1, v), push(1)]
     await host.write(RUN, [0])
-    await host.write_words(COL1, words(prog + [HALT]))
+    await host.write_words(COL1, pushes(vals))
     await host.write(RUN, [run])
 
 
@@ -46,13 +48,9 @@ async def test_push_rxdata(dut):
     """PUSH writes the RX FIFO in order; RXDATA streams it out (the low byte's read-ahead takes the
     next entry while the previous high byte is still shifting); empty reads 0 and pops nothing."""
     vals = [0x1234, 0xBEEF, 0x0001, 0x8000, 0x5A5A]
-    prog = []
-    for v in vals:
-        prog += [li(1, v), push(1)]
-    prog.append(HALT)
     await reset(dut)
     host = Host(dut)
-    await run_program(host, words(prog))
+    await run_program(host, pushes(vals))
     await wait_halted(host)
     assert await counts(host) == (0, 5)
     assert await eng_read(host, E_STATUS) == E_HALTED | E_TX_EMPTY
@@ -79,13 +77,9 @@ async def test_rx_partial_read_does_not_pop(dut):
 async def test_rx_overflow(dut):
     """The 9th PUSH into the 8-deep RX FIFO is dropped with OVERFLOW (VIOL bit 7, evt bit 4); the
     engine doesn't stall (isa §4.9)."""
-    prog = []
-    for v in range(1, 10):
-        prog += [li(1, v), push(1)]
-    prog.append(HALT)
     await reset(dut)
     host = Host(dut)
-    await run_program(host, words(prog))
+    await run_program(host, pushes(range(1, 10)))
     await wait_halted(host)
     assert await counts(host) == (0, 8)
     assert await eng_read(host, E_STATUS) & E_RX_FULL
