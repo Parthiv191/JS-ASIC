@@ -69,7 +69,7 @@ def sram_nets(run, resolved):
                 limit, value = float(m.group(2)), float(m.group(3))
                 rows.append((value / limit, kind, m.group(1), value, limit, net))
     best = {}
-    for r in sorted(rows, key=lambda r: r[5] == "(design worst)"):
+    for r in sorted(rows, key=lambda r: r[5] == "(design worst)"):  # a named net wins over the summary line
         best.setdefault((r[1], r[2]), r)
     return sorted(best.values(), reverse=True)
 
@@ -171,7 +171,7 @@ def main():
             sys.exit(f"::error title=Sign-off headroom::{run}/{name} is missing: {why}")
     resolved = json.load(open(f"{run}/resolved.json"))
     pdk_from = resolved["PDK_ROOT"]
-    resolved["PDK_ROOT"] = os.environ.get("HEADROOM_PDK_ROOT", pdk_from)
+    resolved["PDK_ROOT"] = os.environ.get("HEADROOM_PDK_ROOT", pdk_from)  # a local run
     m = json.load(open(f"{run}/final/metrics.json"))
     md = ["## Sign-off headroom", "", "| Check | Value | Gate | Note |", "|---|---|---|---|"]
     failed = []

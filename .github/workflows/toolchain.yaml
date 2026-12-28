@@ -34,7 +34,7 @@ jobs:
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
-  # bus-fuzzer.md §7.3's and §8's experiments: 3 min in one process locally, so main and manual runs only
+  # bus-fuzzer.md §6.1's and §7.3's experiments and §8's error rate: 3 min in one process locally, so main and manual runs only
   fuzz_long:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

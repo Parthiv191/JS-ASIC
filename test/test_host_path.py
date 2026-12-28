@@ -374,7 +374,7 @@ async def test_col2_busy_while_fuzzing(dut):
     """With the unit on (after FZ_CTRL.clear, MEM2_MODE 0) and engine 0 running, column 2 is busy
     though the unit's sequencer is idle (bus-fuzzer §7.2 #13): STATUS.mem2_busy is set, a raw
     write and a MEM2_MODE change set host_err and change nothing, a raw read returns 0 and sets
-    host_err (rule 5). Stopped, the column is the host's again."""
+    host_err (architecture §4). Stopped, the column is the host's again."""
     host = await fz_start(dut, words=[br_self(0)])
     await host.write_words(COL2 + 4 * PRIME, [SENTINEL])
     await host.write(RUN, [1])
