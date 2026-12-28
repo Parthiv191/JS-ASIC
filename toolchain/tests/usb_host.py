@@ -65,6 +65,7 @@ def line_states(bits):
 class Margins:
     """The worst seen, in ns or bit times."""
     reply: list = field(default_factory=list)       # bit times from the EOP's J to the reply's K
+    rate: list = field(default_factory=list)        # a packet's bit rate over 1.5 Mb/s, minus 1
     next_jitter: float = 0.0
     paired_jitter: float = 0.0
     se0: list = field(default_factory=list)         # the reply's SE0, ns
@@ -195,12 +196,15 @@ class Wire:
         m.se0.append(width)
         if not 1250 <= width <= 1500:
             raise ProtocolError(f"an EOP of {width} ns")
-        runs = []
-        for i, (a, b) in enumerate(zip(edges, edges[1:] + [se0])):
-            n = round((b - a) / self.bit)
-            if not 1 <= n <= 7:
-                raise ProtocolError(f"{n} bit times without a transition")
-            runs.append(n)
+        spans = list(zip(edges, edges[1:] + [se0]))
+        runs = [round((b - a) / self.bit) for a, b in spans]
+        if not 1 <= min(runs) <= max(runs) <= 7:
+            raise ProtocolError(f"{min(runs)} to {max(runs)} bit times without a transition")
+        # to the last J or K, as the SE0 has a tolerance of its own; 1.5e-3: the nominal bits per ns
+        m.rate.append(sum(runs[:-1]) / ((edges[-1] - start) * ns * 1.5e-3) - 1)
+        if abs(m.rate[-1]) > 0.015:
+            raise ProtocolError(f"a bit rate {m.rate[-1]:+.2%} off")
+        for i, ((a, b), n) in enumerate(zip(spans, runs)):
             off = (b - a - n * self.bit) * ns
             if b == se0:
                 m.se0_offset.append(off)
@@ -209,7 +213,7 @@ class Wire:
             else:
                 m.next_jitter = max(m.next_jitter, abs(off))
                 if i:
-                    pair = (b - edges[i - 1] - (n + runs[-2]) * self.bit) * ns
+                    pair = (b - edges[i - 1] - (n + runs[i - 1]) * self.bit) * ns
                     m.paired_jitter = max(m.paired_jitter, abs(pair))
         if m.next_jitter > 95 or m.paired_jitter > 150:
             raise ProtocolError(f"jitter {m.next_jitter:.0f} ns next, {m.paired_jitter:.0f} ns paired")

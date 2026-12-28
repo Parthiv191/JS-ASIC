@@ -49,6 +49,7 @@ def test_enumerates_and_reports():
     assert h.retries == 0
     m = h.w.margins                                 # the host holds these to the text's 2 and 6.5; ±95, ±150; -40, 100
     assert min(m.reply) > 3 and max(m.reply) < 5.1  # bit times; the slowest is the NAK after a try at the doorbell
+    assert min(m.rate) > -0.0124 and max(m.rate) < -0.0123                          # 27 cycles for 26.67; ±0.015
     assert m.next_jitter < 60 and m.paired_jitter < 118       # ns: 7 and 14 bits of 27 cycles for 26.67
     assert min(m.se0_offset) > 0 and max(m.se0_offset) < 51 and set(m.se0) == {1350.0}
 
