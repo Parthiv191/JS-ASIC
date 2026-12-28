@@ -18,7 +18,7 @@ from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_N
                   IRQ_PIN, ERR_PIN, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words,
                   br, raw)
 
-from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
+from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, reserved, role_if_operand
 
 U = 2
 UNUSED_LINES = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]  # 0x68 + i
@@ -316,14 +316,10 @@ def reserved_words():
 async def test_reserved_illegal(dut):
     """Every reserved code halts as ILLEGAL in its start cycle (isa §3): NOP at 2, the reserved
     instruction at 4 (VIOL bit 10, FIRST_VIOL at pc 1), nothing after it runs, NOW stays 4."""
-    try:
-        from emu.isa import reserved   # the model's list (verification #15), once merged
-    except ImportError:
-        reserved = None
     await reset(dut)
     host = Host(dut)
     for name, ins in reserved_words().items():
-        if reserved is not None and not isinstance(ins, int):
+        if not isinstance(ins, int):
             assert reserved(ins), f"{name}: the model does not call it reserved"
         await set_reg(host, 1, 0)
         await run_program(host, words([NOP, ins, li(1, 1), HALT]))
