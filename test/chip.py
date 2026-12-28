@@ -172,13 +172,14 @@ def check_wave(bench, pin, drives, idle, t0, t1, what=None):
             f"{what + ': ' if what else ''}pin {pin} at now {t}: out {out} oe {oe}, want {want}"
 
 
-def model(img, role, glitches=()):
-    """The model's run of `img` for a co-sim: the RTL's engine 0 in `role`, the others in every other role."""
+def model(img, role, glitches=(), tx=None):
+    """The model's run of `img` for a co-sim: the RTL's engine 0 in `role`, the others in every other role.
+    `tx`: {engine: its TX FIFO's words at the start}."""
     from emu.cosim import replay
     from emu.isa import Role
     from emu.model.system import EngineSpec
     specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
-    return replay(specs, 0, glitches=glitches)
+    return replay(specs, 0, glitches=glitches, tx=tx)
 
 
 async def host_err(host):

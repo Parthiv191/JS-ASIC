@@ -25,10 +25,9 @@ if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import cosim
     from emu.compiler import compile_desc
-    from emu.cosim import replay
     from emu.desc import Description
     from emu.isa import Role
-    from emu.model.system import EngineSpec, Glitch
+    from emu.model.system import Glitch
 
 
 async def cosim_pins(dut, rep, role, sample2=False):
@@ -305,8 +304,7 @@ async def test_fifo_xfer_bus_exit(dut, glitch):
     host. Without the glitch both bytes go."""
     img = spi_fifo()
     gl = [Glitch(0, 240, 8, 1)] if glitch else []
-    specs = [EngineSpec(img, Role.P1)] + [EngineSpec(img, r) for r in Role if r != Role.P1]
-    rep = replay(specs, 0, glitches=gl, tx={0: [0xA5, 0x3C], 1: [0x11, 0x22]})
+    rep = model(img, Role.P1, glitches=gl, tx={0: [0xA5, 0x3C], 1: [0x11, 0x22]})
     e = rep.trace.engines[0]
     assert exit_at_start(rep, SPI_FIFO_BYTE2) if glitch else "BUS" not in kinds(rep)
     assert e.tx_left == int(glitch)

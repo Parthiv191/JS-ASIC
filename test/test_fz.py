@@ -12,7 +12,7 @@ import cocotb
 from cocotb.triggers import RisingEdge
 
 from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, GL, HALT, LINE, RUN, UNUSED, K_ILLEGAL,
-                  Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables)
+                  Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables, model)
 
 from emu.isa import CondKind, Dst, FzOp, Instr, Op, Owner, Src, cond_operand, encode, li, xfer_operand
 
@@ -24,10 +24,8 @@ if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import cosim
     from emu.compiler import compile_desc
-    from emu.cosim import replay
     from emu.desc import Description
     from emu.isa import Role
-    from emu.model.system import EngineSpec
     from emu.protocols import slack
 
 
@@ -171,8 +169,7 @@ async def test_fz_cosim(dut):
     On the model first: r1 = r4 = 0, the byte sent is 0 (the echo is 0xFF), and the FZ ops cost
     48, 2 and 40."""
     img = fz_echo()
-    specs = [EngineSpec(img, Role.P0)] + [EngineSpec(img, r) for r in Role if r != Role.P0]
-    rep = replay(specs, 0)
+    rep = model(img, Role.P0)
     et = rep.trace.engines[0]
     assert et.regs[1:5] == [0, 0, 0xFF, 0]
     ins = img.instrs()
