@@ -15,11 +15,11 @@ Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
 | Claim | Where the evidence is | Reproduce it |
 |---|---|---|
 | One description runs in every role (controller, target, monitor) | [isa.md](docs/design/isa.md), [toolchain/emu/protocols/](toolchain/emu/protocols) | toolchain tests (below) |
-| The RTL matches the model on every pin, every cycle, both engines | [test/cosim/README.md](test/cosim/README.md) | co-sim (below) |
+| The RTL matches the model on every protocol pin, every cycle, both engines | [test/cosim/README.md](test/cosim/README.md) | co-sim (below) |
 | The tests would catch a planted bug | [verification.md](docs/design/verification.md) (RTL and model mutation rounds) | mutation testing (below) |
 | Small blocks proved (host SPI, engine 0's fetch and bus detector, fuzz budgets, let-go under DBG_HALT). The host FIFOs are searched, not proved: no counterexample in 50 minutes (12-04) | [formal/README.md](formal/README.md) | `MAKEFLAGS=-j1 bash formal/check.sh` (SymbiYosys, OSS CAD Suite; about 35 min, needs 10 GB of free memory) |
 | It runs on an FPGA against a real microcontroller, 100 times in a row | [verification.md](docs/design/verification.md) §4, [demo.md](docs/demo.md) | `host/bringup.py` on a Basys 3 ([fpga/README.md](fpga/README.md)) |
-| The library's wire decodes in a tool we didn't write (sigrok: 28 of 30 protocols) | `toolchain/tests/test_sigrok.py` | CI's `sigrok` job ([toolchain.yaml](.github/workflows/toolchain.yaml)), which builds the `sigrok-cli` it needs. To run it yourself, build that one and set `SIGROK_CLI`: with Ubuntu's 0.7.2 some of these tests fail |
+| The library's wire decodes in a tool we didn't write (sigrok: 28 of 30 protocols) | `toolchain/tests/test_sigrok.py` | `(cd toolchain && SIGROK_CLI=/path/to/sigrok-cli ../.venv/bin/python -m pytest tests/test_sigrok.py)`, with sigrok-cli built from its git source (we used 0.8.0-git-f44dd91; Ubuntu's 0.7.2 is too old for some of these tests). Not in CI yet: without `sigrok-cli` the tests skip |
 | The fuzzer's feedback helps on devices it wasn't tuned on, but it doesn't beat blind random in general | [bus-fuzzer.md](docs/design/bus-fuzzer.md) §8, test fixed before the run | `(cd toolchain && ../.venv/bin/python -m emu.fuzz.evaluate emu/fuzz/heldout/devices.json --csv runs.csv)` |
 | Hardens at 8x4 for 40 MHz, precheck and gate-level clean | the `gds` workflow on every `main` commit | GitHub Actions |
 
@@ -60,10 +60,10 @@ On Windows, the `PYTHONPATH` separator is `;`.
   every role from one description: UART, SPI, I2C, PS/2, 1-Wire, DMX512, LIN, JTAG, MDIO, WS2812,
   HD44780, Wiegand, NEC, RC-5 and Sony SIRC infrared, SWD, Microwire, DALI, I2S, HDMI-CEC, J1850 VPW,
   S/PDIF, MIDI, SPI NOR flash, quadrature, servo PWM, S.BUS, SENT, EM4100 and low-speed USB.
-- **Verification:** co-sim against the model on every pin, every cycle, with both engines; random
+- **Verification:** co-sim against the model on every protocol pin, every cycle, with both engines; random
   programs and a rule cross-check; formal proofs (host SPI, fetch, bus detector,
   and a whole UART transaction for every byte);
-  mutation testing; oracles written apart from the repo. 100 bugs caught so far
+  mutation testing; oracles written apart from the repo. 100 bugs caught by 12-22, and more since
   ([verification.md](docs/design/verification.md) §5).
 - **FPGA (Basys 3):** bring-up layers 2–6, with LOOPBACK on 15 UART, SPI and I2C cases both ways, 100 in a row.
   Also under LOOPBACK: co-sim's 15 two-engine cases (11 protocols) both ways, 1,000 random programs and

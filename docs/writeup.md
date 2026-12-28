@@ -15,7 +15,7 @@ program runs in any role: controller, target or monitor. That is **role switchin
 - **An on-chip learning bus fuzzer** mutates what the chip sends and keeps the inputs that make a
   device respond in new ways. It runs whole campaigns at bus speed with no host in the loop.
 - **30 protocols** are in the library today, from UART, SPI and I2C to SWD, HDMI-CEC, S/PDIF,
-  SENT, infrared remotes and low-speed USB packets. Each is a program; none has its own controller on the chip.
+  SENT, infrared remotes and low-speed USB data packets. Each is a program; none has its own controller on the chip.
 
 Scope and limits: `design/chip-spec.md`.
 
@@ -30,7 +30,7 @@ The brief puts flexibility first: can the chip run protocols it wasn't designed 
 | UART, SPI, I2C | all three in every role from one description each, on the FPGA in both directions under LOOPBACK | §9 |
 | Protocols it wasn't designed for | 27 more in the library, each in every role: from PS/2, 1-Wire, JTAG and LIN to SWD, DALI, HDMI-CEC, J1850, I2S and S/PDIF. 28 of the 30 are decoded by sigrok, which we didn't write; the first 11, and two since, are also checked against senders and decoders by agents that never saw our code. A blind trial on fixed hardware is next (`blind-trial.md`) | §4, §6 |
 | Novelty | role switching; an on-chip learning fuzzer; compiler-checked timing rules | §4, §5 |
-| Verification | the model and the RTL are two independent readings of one spec, compared every pin, every cycle; twelve layers in all; 100 defects found and fixed before silicon | §6 |
+| Verification | the model and the RTL are two independent readings of one spec, compared on every protocol pin, every cycle; twelve layers in all; 100 defects found and fixed by 12-22, before silicon | §6 |
 
 Full compliance map: `challenge.md`.
 
@@ -48,7 +48,7 @@ From `design/architecture.md` §1–3:
 | Line coder | in each engine, on any unclocked lane: NRZI, bit stuffing and a complement line, for low-speed USB (isa §4.10) |
 | Fuzz unit | on engine 0; its corpus, bitmap and findings live in SRAM column 2 |
 | Capture writer | timestamped records of the chosen engine's bus events into column 2 (the capture log) |
-| Pins | every output comes straight from a flop; each engine drives through its own flop per pin, merged as a wired-AND |
+| Pins | every output is driven from flops; each engine has its own drive flops per pin, merged as a wired-AND |
 | Host port | SPI mode 0: load the image, start and stop engines, move data through the FIFOs, read status |
 | Debug | TESTMODE (pads with no SPI), LOOPBACK (the engines talk on-chip), GPIO override, DBG_HALT with register readback, a breakpoint, single step, and running one instruction from the host |
 
@@ -65,7 +65,7 @@ a monitor on a third party, with no second program.
 | Idea | What it buys |
 |---|---|
 | Owner-labelled timed steps: `COND` (wait for an edge or level), `HOLD`, `XFER` (a frame, clocked or not) | one program per protocol instead of one per role |
-| Timing anchored to the other party's edges | a follower re-synchronises at every edge it sees, so long frames don't drift |
+| Timing anchored to the other party's edges | a follower re-anchors at each edge it waits for and at each clock edge, so drift doesn't build up from frame to frame. Inside an unclocked frame a step can also re-anchor at data edges (`RESYNC`; the library's low-speed USB does) |
 | Each step carries a profile `(min, nom, max)` | early and late edges are violations the chip reports, not silent misreads |
 | The compiler checks timing rules (isa §6: sample points, windows, latency, start-up, aborts, stalls) | an accepted program meets its timing: cross-checked against the model, and, for seven library targets, against held-out controllers at the compiler's own limits, where the rules held exactly and were tight (#113) |
 | Lead blocks, bus exits, `abort_pc` | I2C's repeated START, clock stretching, a STOP that ends a frame early |
@@ -119,7 +119,7 @@ messages on five of the six (`design/bus-fuzzer.md` §10).
 - **Built** (#100): `src/fuzz.v` on engine 0, behind a Verilog parameter. It has a 32-bit LFSR,
   seed picker, mutator (SPLICE, DUP, DELETE), fingerprint CRC, a 4096-bit coverage bitmap,
   findings and hang saves.
-- **Fit:** storage moved into SRAM column 2, so the unit costs ~49K µm² instead of ~110K. The
+- **Fit:** storage moved into SRAM column 2, so the unit costs ~53K µm² instead of ~112K (synthesis, 12-11). The
   engines were slimmed by 22.1K µm² to make room, with 8 restructures proven equivalent.
 - **Tested** draw for draw against the model (`test_fuzz.py`), at gate level, and on the FPGA
   (200 of 200 random fuzz programs, with #108's fixes).
@@ -147,7 +147,7 @@ disagree, the spec is fixed or one side is, and the ruling goes in `design/decis
 |---|---|---|
 | Model and cross-role tests | every protocol's roles talk to each other at ±2% clock drift | 3 |
 | Rule coverage | every ISA rule and event kind has a test; the code raises exactly the rules the ISA names | 1 |
-| Co-sim | the RTL against the model on every pin, every cycle, plus registers, FIFOs and status: every library protocol in every role at RTL, 11 of them also with both engines on the chip, and a subset at gate level | 10 |
+| Co-sim | the RTL against the model on every protocol pin, every cycle, plus registers, FIFOs and status: every library protocol in every role at RTL, 11 of them also with both engines on the chip, and a subset at gate level | 10 |
 | Constrained-random programs | thousands of generated programs per family (lines, I2C bus, lead blocks, CHK/RESYNC, the fuzzer), shrunk on failure | 11 |
 | Rule cross-check | no program the compiler accepts breaks a timing rule on the model | 1 |
 | Formal (SymbiYosys) | host SPI against a model of the frame; engine 0's fetch; the bus detector against isa §4.7's table; the fuzz unit's cycle budgets; a whole UART transaction on three engines, for every byte. The host FIFO paths are searched, not proved: no counterexample in 50 minutes, but the proof doesn't converge | 5 |
@@ -158,7 +158,7 @@ disagree, the spec is fixed or one side is, and the ruling goes in `design/decis
 | Held-out oracles | senders and decoders for the first 11 protocols, Wiegand and NEC, written from the standards and real drivers by agents with no access to the repo; run both ways | 5 |
 | Outside decoder (sigrok) | 28 of the 30 library protocols, run on the model and decoded by sigrok | — |
 
-With 8 found outside these layers, that's **100 defects, 16 of them in the chip's RTL or flow**, all fixed before silicon
+With 8 found outside these layers, that's **100 defects, 16 of them in the chip's RTL or flow**, counted to 12-22 and all fixed before silicon
 (`design/verification.md` §5). Most were in the compiler's timing rules, because the model and
 compiler were built and attacked first. The RTL bugs came from co-sim's pin check, gate level,
 formal, one RTL review and devOps's own tests. Two fuzz-unit bugs got past every simulation and
@@ -229,4 +229,5 @@ From chip-spec §5–6 and the library's stated limits:
   on what it reads there, so the message length is chosen when the program is built.
 - **The fuzzer** fingerprints one message per input and needs a reset prefix for stateful
   devices. It sees response time as a power-of-two bucket, so a slow device can hide a timing hint.
-- **Cut:** *to come* (chip-spec §4's cut order, applied at the gate and the rounds).
+- **Cut from this chip (12-26):** standalone boot from flash, the text report pin and a per-engine timing profile
+  (`PROF`). The host loads every program and reads the 512-record capture log (chip-spec §4). *To come:* any later cut.
