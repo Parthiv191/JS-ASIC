@@ -15,7 +15,7 @@ from emu.protocols import can
 
 HZ, P = 40_000_000, 80
 TX, RX, MON = Role.P0, Role.P1, Role.MON
-SOF = 1823          # the sender's first SOF, on D, with a quiet bus from RUN
+SOF = 1851          # the sender's first SOF, on D, with a quiet bus from RUN
 
 
 @functools.cache
@@ -87,10 +87,42 @@ def test_a_real_controllers_crc(ident, data, crc):
     assert oracle.number(oracle.body(frame(ident, bytes.fromhex(data)))[-15:]) == crc
 
 
+# Three frames that a Microchip MCP2515 received at 125 kbit/s, acknowledged on their bus: how long its
+# CAN_RX pin stayed at each level, in samples at 4 MHz, from the first SOF on. From sigrok-dumps,
+# can/microchip_mcp2515dm-bm/mcp2515dm-bm-125kbits_msg_222_5bytes.sr (github.com/sigrokproject/sigrok-dumps,
+# commit 80d38499e653), whose README says "Unless noted otherwise, all dump files are hereby released into
+# the public domain by their authors."; that folder's README notes nothing else.
+RECORDED = [
+    [64, 32, 96, 32, 96, 32, 160, 64, 32, 32, 160, 32, 160, 32, 32, 32, 97, 31, 65, 31, 97, 32,
+     96, 64, 64, 64, 32, 32, 96, 32, 64, 64, 64, 64, 32, 64, 32, 64, 32, 32, 32, 31, 32],
+    [64, 32, 96, 32, 96, 32, 160, 64, 32, 32, 160, 32, 161, 31, 33, 31, 97, 32, 64, 32, 96, 32,
+     96, 64, 64, 64, 32, 32, 96, 32, 64, 64, 64, 64, 32, 64, 32, 64, 32, 32, 32, 31, 32],
+    [65, 31, 97, 32, 96, 32, 160, 64, 32, 32, 160, 32, 160, 32, 32, 32, 96, 32, 64, 32, 96, 32,
+     96, 64, 64, 64, 32, 32, 96, 32, 65, 63, 65, 63, 33, 64, 32, 64, 32, 32, 32, 31, 32]]
+
+
+def test_frames_recorded_from_a_real_controller():
+    """Our receiver and monitor read them, 24 bits apart here (0.6 s and more on the recording)."""
+    tick, idle = HZ // 4_000_000, 24 * 32
+    wave = [(0, 1)]
+    t = idle
+    for runs in RECORDED:
+        for k, n in enumerate(runs):
+            wave.append((t * tick, k % 2))
+            t += n
+        wave.append((t * tick, 1))
+        t += idle
+    f = frame(0x222, bytes.fromhex("0011223344"))
+    nodes = [Node(RX), Node(MON)]
+    r = bus.run(image(bit_cycles=320), nodes, t * tick, [wave])
+    assert [n.rx for n in nodes] == [pushes([f] * 3)] * 2 and not any(n.kinds for n in nodes)
+    assert oracle.decode({"rxd": r}, HZ, bps=125_000) == heard([f] * 3)
+
+
 # ------------------------------------------------------------------ good frames
-@pytest.mark.parametrize("bit_cycles", [160, 320])
-def test_slower_buses(bit_cycles):
-    """250 and 125 kbit/s."""
+@pytest.mark.parametrize("bit_cycles", [64, 160, 320])
+def test_other_bit_rates(bit_cycles):
+    """625 kbit/s, the fastest, then 250 and 125 kbit/s."""
     frames = [FRAMES[8], FRAMES[10], REMOTE, FRAMES[0]]
     nodes = [Node(TX, words(frames)), Node(RX), Node(MON)]
     r = bus.run(image(bit_cycles=bit_cycles), nodes, length(frames) * bit_cycles // P)
@@ -341,6 +373,21 @@ def test_another_nodes_sof_near_ours(offset):
     assert nodes[1].rx[:4] == pushes([winner])
 
 
+@pytest.mark.parametrize("at", [0, 3000])
+@pytest.mark.parametrize("offset", [-12, -8, -4])
+def test_an_earlier_sof_wins(at, offset):
+    """Another node's SOF comes after the sender's last look at a quiet bus but is on R as its own is
+    due: it leaves the bus, though its ID is the lower one. `at`: when the host queues the frame."""
+    ours, theirs = words([frame(0x123, [9])]), frame(0x7C1, [1, 2])
+    quiet = Node(TX, ours, at=at)
+    bus.run(image(), [quiet], 80 * P)
+    sof = quiet.d[1][0]
+    nodes = [Node(TX, ours, at=at), Node(RX)]
+    r = bus.run(image(), nodes, sof + 100 * P, [outside(oracle.wire(theirs), sof + offset)])
+    assert oracle.decode({"rxd": r}, HZ) == heard([theirs])
+    assert marks(nodes[0]) == [can.LOST + 12] and nodes[0].rx == []
+
+
 def test_winning_arbitration():
     """The other node withdraws at its lost bit; our frame goes on and is acknowledged."""
     ours = frame(0x123, [9])
@@ -351,9 +398,9 @@ def test_winning_arbitration():
 # ------------------------------------------------------------------ a busy bus, a rejected frame
 @pytest.mark.parametrize("profile", ["nominal", "crystal_slow", "corner_slow", "crystal_fast"])
 def test_a_frame_queued_on_a_busy_bus(profile):
-    """The host queues a frame at any moment while another node sends back to back, 3 bits apart: every
-    frame of that node stays whole, and ours comes whole after them or gives way to one (`LOST`)."""
-    others = [frame(ident, [k, 0x5A]) for k, ident in enumerate((0x100, 0x7D4, 0x2C1))]
+    """The host queues a frame at any moment while another node sends lower IDs back to back, 3 bits
+    apart: every frame of that node stays whole, and ours loses to one (`LOST`) or comes after them."""
+    others = [frame(ident, [k, 0x5A]) for k, ident in enumerate((0x100, 0x2D4, 0x2C1))]
     ours = frame(0x555, [0x33])
     wave = [(t + SOF, v) for t, v in oracle.waveform(others, profile, HZ, rng_seed=1)["rxd"]]
     end = wave[-1][0]
@@ -364,17 +411,56 @@ def test_a_frame_queued_on_a_busy_bus(profile):
         lost = marks(nodes[0])
         assert not bad, (at, bad)
         assert got == heard(others + [ours] * (not lost))[0], (at, lost)
-        assert (nodes[0].rx, lost) in (([0], []), ([], [can.LOST + 12])), at
+        assert (nodes[0].rx, lost) == ([0], []) or (nodes[0].rx == [] and len(lost) == 1
+                                                    and can.LOST <= lost[0] <= can.LOST + 12), at
+
+
+@pytest.mark.parametrize("profile", ["nominal", "crystal_slow"])
+@pytest.mark.parametrize("loop", [3, 5])
+@pytest.mark.parametrize("theirs,lost", [(0x7D4, None), (0x155, 1), (0x2AB, 4)])
+def test_the_ids_decide_on_a_full_bus(theirs, lost, loop, profile):
+    """Two nodes wait for the end of a third one's frame, ours (ID 0x2C1) and one with `theirs`, which
+    starts 3 bits after it: the lower ID goes first, though the bus is never idle. `lost`: our bit."""
+    first, ours, rival = frame(0x100, [0x5A]), frame(0x2C1, [0x33]), frame(theirs, [1])
+    bits = oracle.wire(rival)
+    if lost is None:                                    # it lets go at its first bit that ours beats
+        bits = bits[:next(k for k, (a, b) in enumerate(zip(bits, oracle.wire(ours))) if a > b)] + [1]
+    wave = [(t + SOF, v) for t, v in oracle.render(oracle.wire(first) + [1] * 3 + bits, profile, HZ, 1)]
+    for at in range(SOF, SOF + 40 * P, 7 * P + 1):
+        nodes = [Node(TX, words([ours]), at=at), Node(RX)]
+        r = bus.run(image(), nodes, SOF + 220 * P, [wave], loop=loop)
+        assert oracle.decode({"rxd": r}, HZ) == heard([first, ours if lost is None else rival]), at
+        assert marks(nodes[0]) == ([] if lost is None else [can.LOST + lost]), at
+
+
+def flagged(f, at, answered=False):
+    """The sender's node after another node's error flag, 6 dominant bits from bit `at` of its frame.
+    `answered`: our receiver sends its own, too."""
+    flag = [(0, 1), (SOF + at * P + 4, 0), (SOF + (at + 6) * P + 4, 1)]
+    nodes = [Node(TX, words([f])), Node(RX)]
+    bus.run(image(error_flag=answered), nodes, SOF + (len(oracle.wire(f)) + 20) * P, [flag])
+    return nodes[0]
 
 
 def test_a_rejected_frame_is_never_acknowledged():
-    """Another node's error flag (6 dominant bits) begins at any bit from the DLC to the last of the end
-    of frame, over the ACK slot too. A frame is sent only if its end of frame ends without an error (4)."""
-    for k in range(20, len(CLEAN)):
-        flag = [(0, 1), (SOF + k * P + 4, 0), (SOF + (k + 6) * P + 4, 1)]
-        nodes = [Node(TX, words([SMALL])), Node(RX)]
-        bus.run(image(), nodes, SOF + (len(CLEAN) + 20) * P, [flag])
-        assert 0 not in nodes[0].rx, (k, len(CLEAN), nodes[0].rx)
+    """The flag begins at any bit from the data length's to the last of the end of frame, over the ACK
+    slot too: a frame counts as sent only if its end of frame ends without an error (4)."""
+    for at in range(16, len(CLEAN)):
+        node = flagged(SMALL, at)
+        assert (node.rx, marks(node)) in (([], [can.FLAGGED]), ([can.NO_ACK], [])), at
+        if at >= CRC_END - 5:                           # it is there in the CRC delimiter, or begins later
+            assert marks(node) == [can.FLAGGED], at
+
+
+def test_the_sender_stops_at_an_error_flag():
+    """Bytes that end in a recessive bit: it is off the bus at most 9 bits, a byte and its stuff bit,
+    after a flag begins."""
+    f = frame(0x123, [0x55, 0x01, 0xFF, 0x0F, 0x81])
+    end = len(oracle.stuff(oracle.body(f)))
+    for at in range(17, end - 16):
+        node = flagged(f, at, answered=True)
+        assert marks(node) == [can.FLAGGED] and node.rx == [], at
+        assert node.d[-1][1] == 1 and node.d[-1][0] <= SOF + (at + 9) * P, at
 
 
 # ------------------------------------------------------------------ the program
