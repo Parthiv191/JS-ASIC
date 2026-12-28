@@ -18,7 +18,7 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
+      # false also when this exact hardware tree already passed gds and every job after it on this
       # branch or on main (gds_pass below; GitHub restores a cache from no other branch): a docs fix or
       # a merge of main that changes no hardware skips the 3-5 h chain
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
@@ -263,6 +263,71 @@ jobs:
         with:
           name: cosim_gl_results-${{ matrix.shard }}
           path: test/cosim/results.xml
+
+  # a proof that the routed netlist computes what src/*.v computes (flow/netlist_equiv.py), where the GL
+  # tests and co-sim above only try it on their stimulus. Then the same check on 12 damaged copies of the
+  # netlist: each must be refused, so a check that stopped comparing fails here. It reports and doesn't gate
+  # until it has passed a few layouts here: a fix to the script changes flow/, which costs a new layout.
+  # Before a layout is submitted, its run's summary must say PROVEN and have no MISSED or REFUSED line
+  netlist_equiv:
+    needs: gds
+    runs-on: ubuntu-24.04
+    # 10 to 17 min on devOps's server on one shared core, 2.5 GB
+    timeout-minutes: 60
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - name: Download the netlist
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: tt_submission
+
+      # the artifact brings its own src/ and info.yaml, over the checkout's
+      - name: The layout's src/ is this commit's
+        run: git diff --exit-code -- src info.yaml
+
+      - name: PDK version
+        shell: bash
+        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> "$GITHUB_ENV"
+
+      - name: Install the PDK
+        uses: TinyTapeout/ciel-action@7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6  # v1
+        with:
+          pdk_name: ihp-sg13cmos5l
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: /home/runner/pdk
+
+      # yosys with the slang plugin and yosys-abc, the build formal.yaml pins
+      - name: Install the OSS CAD Suite
+        uses: YosysHQ/setup-oss-cad-suite@c7845bc0d335c8076aa22047e85972caa8a916df  # v4.1.0
+        with:
+          version: '2026-12-01'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prove the netlist equal to src/, and refuse 12 damaged copies
+        id: prove
+        continue-on-error: true
+        timeout-minutes: 50   # under the job's 60: a step that runs out counts as a failure, so the warning and the logs still come
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u flow/netlist_equiv.py tt_submission/*.v --work equiv --sabotage --liberty \
+            /home/runner/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib 2>&1 |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Say so if it was refused
+        if: steps.prove.outcome == 'failure'
+        run: echo "::warning title=netlist_equiv::NOT PROVEN. Read this job's summary before submitting this layout"
+
+      - name: Logs
+        if: steps.prove.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: netlist_equiv-logs
+          path: |
+            equiv/*.log
+            equiv/*.aig
 
   viewer:
     needs: gds
