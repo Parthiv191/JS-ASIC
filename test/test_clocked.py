@@ -17,12 +17,10 @@ from pathlib import Path
 
 import cocotb
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import (Dst, F_ABORT, F_CHK, F_MSB, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand)
-
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, UNUSED, Bench, Host, clocked_lane, eng_read, get_reg,
                   line_byte, reset, run_program, wait_halted, write_tables, nxt, after_abort, model, check_wave)
+
+from emu.isa import Dst, F_ABORT, F_CHK, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand
 
 EDGE_LAT = 3
 TIMEOUT, CLK_PHASE, ABORT, UNDERRUN = 2, 5, 6, 8
@@ -232,11 +230,8 @@ async def test_underrun(dut):
         assert bench.pin(t, DAT) == (1, 1), f"now {t}: ONES"
 
 
-# ---------------------------------------------------------------- co-sim against the model
-# The model (toolchain/emu/model) is the reference: each case runs one description on the model in
-# every party and on the RTL in one role, through verification's harness (test/cosim, imported).
-# It compares the trace port and r0-r7, not the RTL's own pin drives (the hand tests above check
-# those), so it is RTL only.
+# The co-sim harness compares the trace port and r0-r7, not the RTL's own pin drives: the hand tests
+# above check those.
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import RUN_S0, cosim

@@ -18,34 +18,25 @@ Expected values come from the model and fuzz-area.md. Only the clear test's offs
 (CLEAR_END, BUSY_AT) were found on the RTL: they also hold the SPI and RUN timing."""
 
 import os
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, Bench, Host, get_reg, reset,
-                  set_reg, wait_halted)
+from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, MEM2_MODE, Bench, Host, get_reg, reset, set_reg,
+                  wait_halted, load_image, host_err)
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
 from emu.desc import Description
+from emu.fuzz.onchip import load
 from emu.fuzz.unit import FuzzConfig, FuzzUnit
 from emu.isa import FzOp, Instr, Op, RawOp, Role, encode
 from emu.model.system import EngineSpec
 from emu.protocols import slack
 from test_fuzz import (BM_BASE, FINDING, FINDINGS_COUNT, FZ, FZ_CTRL, FZ_LEN, FZ_MODE, FZ_STATUS, K_BASE, LFSR_SEED,
-                       LP_BASE, SLOT_META, SLOT_SEL, ST_BUSY, ST_READY, fz_read, fz_setup, model_corpus,
-                       model_findings, rtl_corpus, rtl_findings, u16, wait_idle)
+                       LP_BASE, SLOT_META, SLOT_SEL, ST_BUSY, ST_READY, STAGE_SEL, STAGE_DATA, ST_ARMED, FZ_IRQ,
+                       fz_read, fz_setup, model_corpus, model_findings, rtl_corpus, rtl_findings, u16, wait_idle,
+                       rtl_staged)
 
-ST_ARMED = 8
-STAGE_SEL, STAGE_DATA = 0x14, 0x15
-MEM2_MODE = 0x000A   # global: 0 the fuzz unit, 1 the capture writer (architecture §3)
-STATUS = 0x0003      # global STATUS: host_err is bit 2
-FZ_IRQ = 1 << 2      # the fuzz unit's bit of the global IRQ register (bus-fuzzer §7.2 #12)
-
-# ---------------------------------------------------------------- FZ_CTRL.clear
 # The probe: RAW DELAY, fz.next r0, HALT. fz.next's rd is FZ_LEN while the unit is on and 0 while
 # it is off (FZ_STATUS.ready low). The clear frame starts x cycles after ACT first reads 1. At
 # x = CLEAR_END the probe's fz.next comes CLEAR_OFF cycles after the clear's write lands, the
@@ -111,7 +102,6 @@ async def test_fuzz_gl_clear(dut):
     assert (await fz_read(host, FZ_STATUS))[0] == ST_ARMED | ST_READY, "FZ_STATUS after fz.next"
 
 
-# ---------------------------------------------------------------- a campaign
 P = 8            # cycles per bit on the wire
 ITERS = 16       # the last one hangs
 MSG = 3          # FZ_LEN: bytes per message
@@ -218,9 +208,7 @@ async def test_fuzz_gl_campaign(dut):
     cfg = FuzzConfig(seed=0xBEEF, length=MSG, mask=0xFFFFFFFE, bitmap_bits=1024)
     seeds = {0: (bytes(MSG), 15, False)}
     img = fz_loop()
-    unit = Recorder(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, data, energy, pinned)
+    unit = load(Recorder(cfg), seeds)
     rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
     s = unit.stats
     assert (s.iterations, s.hangs) == (ITERS, 1) and 4 <= s.new < ITERS - 1 and s.empty_picks >= 1, s
@@ -241,9 +229,7 @@ async def test_fuzz_gl_campaign(dut):
     assert await fz_read(host, FZ_LEN, 10) == want, "FZ_LEN, FZ_MODE, LFSR_SEED, FINDINGS_COUNT, MASK"
     for k in sorted(unit.blank):   # the copy masks these bytes, but the netlist would read X
         await host.write_words(COL2 + 4 * 8 * k, [0])   # an empty slot is still its own buffer
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     dut.uio_in.value = stim[0]
     bench = Bench(dut)
     bench.at = {t: stim[t] for t in range(3, len(stim)) if stim[t] != stim[t - 1]}
@@ -271,21 +257,10 @@ async def test_fuzz_gl_campaign(dut):
     want = [MSG, mode, lf & 0xFF, lf >> 8, n & 0xFF, n >> 8, *mask]
     got = await fz_read(host, FZ_LEN, 10)
     assert got == want, f"FZ_LEN, FZ_MODE, the LFSR, FINDINGS_COUNT, MASK: {got}, model {want}"
-    f = await rtl_findings(host)
-    assert f == model_findings(unit), f"findings {f}, model {model_findings(unit)}"
-    staged = []
-    for i in range(MSG):
-        await host.write(FZ + STAGE_SEL, [i])
-        staged += await fz_read(host, STAGE_DATA)
-    assert bytes(staged) == unit.staged(), f"STAGE_DATA {bytes(staged).hex()}, model {unit.staged().hex()}"
-    for k, (g, w) in enumerate(zip(await rtl_corpus(host), model_corpus(unit))):
-        assert g == w, f"slot {k}: chip {g}, model {w}"
-    bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
-    assert bm == bytes(unit.bitmap), f"the bitmap: chip {bm.hex()}, model {bytes(unit.bitmap).hex()}"
+    await check_unit(host, unit)
     dut._log.info(f"{s}; {len(sent)} bytes on the wire; r6 {regs[6]:#06x}; coverage {unit.coverage}")
 
 
-# ---------------------------------------------------------------- runs with no device
 ECHO = 2   # FZ_LEN in the runs below
 
 
@@ -332,19 +307,14 @@ async def echo_setup(dut, cfg, seeds):
     for k in range(33):
         if k not in seeds:
             await host.write_words(COL2 + 4 * 8 * k, [0])
-    unit = FuzzUnit(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, bytes(data), energy, pinned)
-    return host, unit
+    return host, load(FuzzUnit(cfg), seeds)
 
 
 async def run_owned(host, img, unit):
     """Replay `img` with `unit` on engine 0 (P0), RUN it on the chip, and compare r0-r7."""
     rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
     await host.write(RUN, [0])
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     for i in range(8):
         await set_reg(host, i, 0)
     await host.write(RUN, [1])
@@ -364,18 +334,14 @@ async def check_unit(host, unit):
     assert f == model_findings(unit), f"findings {f}, model {model_findings(unit)}"
     lf = await u16(host, LFSR_SEED)
     assert lf == unit.lfsr >> 16, f"LFSR top half {lf:#06x}, model {unit.lfsr >> 16:#06x}"
-    staged = []
-    for i in range(unit.msg_len):
-        await host.write(FZ + STAGE_SEL, [i])
-        staged += await fz_read(host, STAGE_DATA)
-    assert bytes(staged) == unit.staged(), f"STAGE_DATA {bytes(staged).hex()}, model {unit.staged().hex()}"
+    staged = await rtl_staged(host, unit.msg_len)
+    assert staged == unit.staged(), f"STAGE_DATA {staged.hex()}, model {unit.staged().hex()}"
     for k, (g, w) in enumerate(zip(await rtl_corpus(host), model_corpus(unit))):
         assert g == w, f"slot {k}: chip {g}, model {w}"
     bm = bytes(await host.read(COL2 + 4 * BM_BASE, len(unit.bitmap)))
     assert bm == bytes(unit.bitmap), f"the bitmap: chip {bm.hex()}, model {bytes(unit.bitmap).hex()}"
 
 
-# ---------------------------------------------------------------- FZ_CTRL bit 1
 @cocotb.test()
 async def test_fuzz_gl_reset(dut):
     """FZ_CTRL bit 1 (bus-fuzzer §7.2 #15). A run logs findings, raises the IRQ and halts after an
@@ -433,7 +399,6 @@ async def test_fuzz_gl_reset_finding(dut):
     assert (await fz_read(host, FINDING + 4, 4)) == [0] * 4, "FINDING[1] after the first finding past the reset"
 
 
-# ---------------------------------------------------------------- src = FZ before any fz.next
 @cocotb.test()
 async def test_fuzz_gl_read_before_next(dut):
     """src = FZ before the first fz.next after FZ_CTRL.clear reads 0 (bus-fuzzer §7.2 #6), as the
@@ -455,7 +420,6 @@ async def test_fuzz_gl_read_before_next(dut):
     await run_owned(host, compile_desc(d, check_timing=False), unit)
 
 
-# ---------------------------------------------------------------- SLOT_META in MEM2_MODE 1
 PRIME = 0x130            # two unused column 2 words (fuzz.v's regions): a read of the first
                          # also reads the second ahead, so A_DOUT ends on the second
 GHOST_K = 0x2F2F2F20     # as K: slots 4j nonempty, unpinned, energy 0; the rest energy 15
@@ -488,7 +452,6 @@ async def test_fuzz_gl_slot_meta_mode1(dut):
     await check_unit(host, unit)
 
 
-# ---------------------------------------------------------------- STAGE_DATA and FINDING while busy
 SENTINEL = 0xEEEEEEEE   # a column 2 word the host reads before each probe
 
 
@@ -498,7 +461,7 @@ async def test_fuzz_gl_read_busy(dut, reg):
     """STAGE_DATA (byte x % 8) or FINDING[0] (byte x % 4) read while the unit runs an fz.next and an
     fz.end, the read's start swept over 140 cycles across both ops. A read that collides with the
     unit's own column 2 access is refused (§7.2 #19, decided by verification on #100): it sets
-    host_err and returns 0 for FINDING (architecture §4 rule 8) or, for STAGE_DATA, the host path's
+    host_err and returns 0 for FINDING (architecture §4) or, for STAGE_DATA, the host path's
     last column 2 word (SENTINEL, read just before each probe). Every other read sets no host_err (a read-ahead that collides doesn't either, as the
     host never gets that byte) and returns what the register held before the probe or after it;
     a STAGE_DATA read in fz.next may also return a byte of the message mid-mutation (when the
@@ -523,9 +486,6 @@ async def test_fuzz_gl_read_busy(dut, reg):
             return (await fz_read(host, STAGE_DATA))[0]
         return (await fz_read(host, FINDING + x % 4))[0]
 
-    async def host_err():
-        return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
-
     refused, midway, changed = [], [], 0
     # gate level samples every 3rd offset (still hitting refusals) to keep gl_test well inside its
     # timeout; the RTL run sweeps all 140 (READ_BUSY_STEP overrides)
@@ -535,17 +495,17 @@ async def test_fuzz_gl_read_busy(dut, reg):
             await host.write(FZ + STAGE_SEL, [x % msg])
         before = await read(x)
         assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL]
-        assert not await host_err(), f"offset {x}: host_err before the probe"
+        assert not await host_err(host), f"offset {x}: host_err before the probe"
         r0, got = await probe(dut, host, x, lambda: read(x))
         assert r0 == msg
-        err = await host_err()
+        err = await host_err(host)
         if err:
             refused.append(x)
             await host.write(ERR_CLR, [1])
         after = await read(x)   # with the unit idle: the retry, after a refusal
-        assert not await host_err(), f"offset {x}: a read with the unit idle set host_err"
+        assert not await host_err(host), f"offset {x}: a read with the unit idle set host_err"
         changed += before != after
-        if err:   # a refused FINDING reads 0 (architecture §4 rule 8), STAGE_DATA the last column 2 word
+        if err:   # a refused FINDING reads 0 (architecture §4), STAGE_DATA the last column 2 word
             want = SENTINEL & 0xFF if reg == "stage" else 0
             assert got == want, \
                 f"offset {x}: host_err, but the read returned {got:#04x}, not {want:#04x}: a read-ahead set it"

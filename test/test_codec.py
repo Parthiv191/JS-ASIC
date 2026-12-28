@@ -16,8 +16,8 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from chip import (E_NOW, E_PC, E_TB, E_VIOL, GL, HALT, RUN, Bench, Host, eng_read, even_up, get_reg, line_byte,
-                  lines_with, reset, run_program, wait_halted, wire_from, words, write_tables)
+from chip import (E_NOW, E_PC, E_TB, E_VIOL, GL, HALT, RUN, DBG_HALT, Bench, Host, eng_read, even_up, get_reg,
+                  line_byte, lines_with, reset, run_program, wait_halted, wire_from, words, write_tables)
 from emu.isa import CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, BusKind, Instr, Op, Owner, RawOp, Role, Src, li
 from test_bus import BUS_AB, BUS_CONFIRM, BUS_KIND
 from test_capture import T_BUS, cap_read, cap_start
@@ -33,7 +33,6 @@ if ON:
     from emu.isa import TX_DEPTH
     from emu.model.system import EngineSpec, Glitch
 
-DBG_HALT = 0x0008
 D, D2, X, E, E2 = range(5)                      # lines: two data lines with a complement each, and X
 PIN = {D: 3, D2: 5, X: 0, E: 6, E2: 1}
 P, LEAD = 20, 100                               # cycles: a slot; the HOLD before the first XFER
@@ -43,8 +42,6 @@ PROFS = {i: (n - 2, n, n + 2) for i, n in NOM.items()} | {EXACT: (P, P, P)}
 EDGE_LAT = 3
 MID = P // 2 + EDGE_LAT                         # a follower's sample of a slot, from the slot's start
 
-
-# ---------------------------------------------------------------- the reference
 
 @dataclass(frozen=True)
 class Lane:
@@ -181,8 +178,6 @@ class Script:
         self.tb = a + len(levels) * P
 
 
-# ---------------------------------------------------------------- running a script
-
 def table(idle, p1=()):
     """The LINE table: `idle`'s lines, push-pull and P0's, or P1's if listed in `p1`."""
     free = sorted(set(range(8)) - {PIN[i] for i in idle})
@@ -243,8 +238,6 @@ def check_pins(bench, s):
 
 ROLES = [Role.P0, Role.P1, Role.MON]
 
-
-# ---------------------------------------------------------------- the line code
 
 def runs(rng, n):
     """n bits in runs of 1 to 12, which meet every stuff_n."""
@@ -322,8 +315,6 @@ async def test_most_stuffs(dut, role):
     await play(dut, s, role)
 
 
-# ---------------------------------------------------------------- the follower's checks
-
 @cocotb.test(skip=not ON)
 @cocotb.parametrize(role=[Role.P1, Role.MON])
 async def test_stuff_errors(dut, role):
@@ -389,8 +380,6 @@ async def test_window_counts_slots(dut, late, role):
     s.viol = 1 << EDGE if late > 1 else 0
     await play(dut, s, role)
 
-
-# ---------------------------------------------------------------- the lane's state
 
 @cocotb.test(skip=not ON)
 @cocotb.parametrize(role=ROLES)
@@ -540,8 +529,6 @@ async def test_stuff_n_lowered_under_dbg_halt(dut, case):
     assert await eng_read(host, E_TB, 3) == LEAD + (ones + len(want)) * P
 
 
-# ---------------------------------------------------------------- against the model
-
 def random_image(rng):
     """Steps of every kind on two CODEC lines and their complements, not always sensible ones: the
     model says what each engine makes of them. Lanes 0 and 2 share a data line, and D and D2 may be an
@@ -664,8 +651,6 @@ async def test_od_data2_is_never_driven_high(dut):
                       [hold(D, 0, Owner.P0, 1), xfer(4, 0, Owner.P0, Src.ZERO, Dst.R2, 1)])
     await cosim(dut, replay([EngineSpec(img, Role.P0)], 0), Role.P0)
 
-
-# ---------------------------------------------------------------- SE0 (isa §4.7)
 
 SE0_IDLE = {D: 0, D2: 1, X: 1}                 # J
 
@@ -794,8 +779,6 @@ async def test_usb_packet(dut, role):
     assert await eng_read(host, E_VIOL, 2) == 0
     assert await eng_read(host, E_TB, 3) == nxt - 1
 
-
-# ---------------------------------------------------------------- without the lanes
 
 @cocotb.test(skip=BUILT)
 async def test_lanes_off(dut):

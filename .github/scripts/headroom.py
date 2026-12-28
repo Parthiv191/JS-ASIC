@@ -22,16 +22,13 @@ import re
 import subprocess
 import sys
 
-# ns, every corner. Below main (fast +0.104) and #135 (fast +0.065 with its 0.10 ns hold uncertainty,
-# which already covers jitter), with margin for both
+# below #135's fast hold, +0.065 ns on top of its 0.10 ns uncertainty (decisions 12-11)
 HOLD_MIN = 0.02
 SETUP_MIN = 1.0  # ns, every corner
-# detailed-route iterations, of DRT_OPT_ITERS (64): reported, not gated. The count is not a property
-# of the design: one src/ took 13 locally and 53 on CI (#136, run 48831791290), from threaded routing
+# threaded routing isn't repeatable: one src/ took 13 iterations locally and 53 on CI (#136, run 48831791290)
 DRT_ITERS_WARN = 40
-UTIL_WARN = 0.60  # architecture §9's target: reported, not gated
+UTIL_WARN = 0.60  # architecture §9's target
 WARN = 0.85  # of an SRAM pin's slew or cap limit: reported, not gated
-# metrics that must be reported and 0
 ZERO = {"LVS errors": "design__lvs_error__count",
         "LVS unmatched devices": "design__lvs_unmatched_device__count",
         "LVS unmatched nets": "design__lvs_unmatched_net__count",
@@ -250,7 +247,7 @@ def main():
         for ratio, kind, pin, value, limit, net in nets[:20]:
             flag = " **thin**" if ratio > WARN else ""
             md.append(f"| {ratio:.0%}{flag} | {kind} | `{pin}` | {value:.4f} | {limit:.4f} | `{net}` |")
-    except subprocess.CalledProcessError as e:  # a report only: the table says why it is empty
+    except subprocess.CalledProcessError as e:
         why = ((e.stderr or "").strip().splitlines() or [f"exit {e.returncode}"])[-1]
         md.append(f"| n/a | | could not run the timing query: {why} | | | |")
         print(f"::warning title=Sign-off headroom::SRAM-pin timing query failed: {why}")
@@ -263,8 +260,8 @@ def main():
                       f" {'yes' if clock else ''} |")
         if md[-1].startswith("|---"):
             md.append("| none | | | | | |")
-    except Exception as e:  # a report only: the table says why it is empty
-        why = f"{type(e).__name__}: {e}"  # an OSError's str keeps the file name
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"
         md.append(f"| n/a | could not read the routes: {why} | | | | |")
         print(f"::warning title=Sign-off headroom::detour census failed: {why}")
     text = "\n".join(md) + "\n"

@@ -12,19 +12,15 @@ The bench (chip.Bench) maps every pin sample to `now` through the ACT pin, so th
 at gate level too, except test_timed_trace (the RTL trace port)."""
 
 import random
-import sys
-from pathlib import Path
 
 import cocotb
-from cocotb.triggers import ClockCycles, RisingEdge
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Instr, Op, Owner, RawOp,
-                     Role, Src, cond_operand, encode, li, xfer_operand)
+from cocotb.triggers import RisingEdge
 
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, Bench, Host, eng_read, get_reg, line_byte, reset,
                   run_program, wait_halted, write_tables, nxt, after_abort, lines_with, check_wave)
+
+from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Instr, Op, Owner, RawOp, Src,
+                     cond_operand, encode, li, xfer_operand)
 
 EDGE_LAT = 3
 OVERRUN, EARLY, TIMEOUT, LEVEL, EDGE, ABORT = 0, 1, 2, 3, 4, 6
@@ -59,8 +55,6 @@ async def viol(host):
 
 PP0 = line_byte(0, od=False, owner=0, idle=1)   # pin 0, PP, owned by P0, idle 1
 
-
-# ---------------------------------------------------------------- owner: HOLD, COND, XFER
 
 @cocotb.test()
 async def test_hold_do(dut):
@@ -160,8 +154,6 @@ async def test_xfer_od_readback(dut):
     assert await get_reg(host, 3) == 0xFF
     assert await eng_read(host, E_NOW, 3) == 142
 
-
-# ---------------------------------------------------------------- follower: COND, HOLD, XFER
 
 @cocotb.test()
 async def test_cond_follow(dut):
@@ -286,8 +278,6 @@ async def test_xfer_resync_and_edge(dut):
     await wait_halted(host)
     assert await viol(host) & 1 << EDGE
 
-
-# ---------------------------------------------------------------- trace port (RTL only)
 
 @cocotb.test(skip=GL)
 async def test_timed_trace(dut):

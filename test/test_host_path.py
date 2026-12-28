@@ -2,26 +2,22 @@
 defects the 12-04 review reported there, reproduced from the host's side (bytes read and
 STATUS.host_err), so the tests survive a restructure of project.v."""
 
-import sys
-from pathlib import Path
-
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
+from chip import (ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, MEM2_MODE, CAP_CTRL, CAP_COUNT, STATUS, Host, reset,
+                  set_reg, wait_halted, host_err, load_image)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
 from emu.fuzz.unit import FuzzConfig
 from emu.isa import BrCond, FzOp, Instr, Op, RawOp, Role, encode
 
-from chip import ACT, COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, RUN, Host, reset, set_reg, wait_halted, host_err
-from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read,
+from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, NSLOTS, fz_read,
                        fz_setup, wait_idle)
 
-STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x0003, 0x000A, 0x0010, 0x0012
-FL_BASE = K_BASE + 8                 # the findings ring's two words (fuzz.v, 32 slots)
-PRIME = 0x130                        # unused column 2 words (fuzz.v's regions)
+FL_BASE = K_BASE + NSLOTS // 4       # the findings ring's two words (fuzz.v)
+PRIME = LP_BASE + NSLOTS // 2        # unused column 2 words (fuzz.v's regions)
 SENTINEL = 0xEEEEEEEE
 
 
@@ -34,7 +30,6 @@ async def wait_act(dut):
         await RisingEdge(dut.clk)
 
 
-# ---------------------------------------------------------------- (a) a high byte read alone
 @cocotb.test()
 async def test_high_byte_alone(dut):
     """Reading the low byte of a multi-byte register snapshots it (architecture §4). A frame that
@@ -52,7 +47,6 @@ async def test_high_byte_alone(dut):
     assert got == {"CAP_COUNT hi": 0, "engine 1 PC hi": 0}, f"lone high bytes: {got}"
 
 
-# ---------------------------------------------------------------- (c) column 1 refusal on read-ahead
 @cocotb.test()
 async def test_col1_readahead_no_err(dut):
     """Read-ahead never has side effects (architecture §4). With an engine running, a read of the
@@ -75,7 +69,6 @@ async def test_col1_readahead_no_err(dut):
     assert got == want, f"host_err by frame: {got}"
 
 
-# ---------------------------------------------------------------- (e) FINDING in capture mode
 async def mode1_setup(dut, word):
     """Column 2: FL[0] = word, PRIME = SENTINEL; then MEM2_MODE 1 and a raw read of PRIME, so the
     host path's last column 2 word is SENTINEL."""
@@ -125,22 +118,20 @@ async def test_finding_mode1_collision(dut):
     assert not stale, f"silent stale reads (start, byte, host_err): {stale}"
 
 
-# ---------------------------------------------------------------- (b) the fuzz registers' bytes
 FZ_PROG = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=440), Instr(Op.FZ, rd=0, sub=int(FzOp.NEXT)),
            Instr(Op.FZ, rd=1, sub=int(FzOp.END)), Instr(Op.HALT)]
 FZ_CFG = FuzzConfig(seed=0x0DD5, length=8, bitmap_bits=1024)
 SEED0 = {0: (bytes(range(3, 11)), 15, False)}
 
 
-async def fz_start(dut, img=None, words=None, force_count=None, seeds=SEED0):
+async def fz_start(dut, img=None, words=None, force_count=None, cfg=FZ_CFG):
     """Reset, FZ_CTRL.clear and the seeds, then load the program (an image, or raw words) on
     engine 0 as P0. Returns the host."""
     await reset(dut)
     host = Host(dut)
-    await fz_setup(host, FZ_CFG, seeds)
+    await fz_setup(host, cfg, SEED0)
     if img is not None:
-        for addr, data in img.host_writes():
-            await host.write(addr, data)
+        await load_image(host, img)
     else:
         await host.write_words(COL1, [encode(i) for i in words])
     await host.write(ENG0 + E_ROLE, [int(Role.P0)])
@@ -243,11 +234,10 @@ async def test_fz_finding_lost_reads_0(dut):
     assert not nonzero, f"a lost FINDING read must return 0 (start, bytes, host_err): {nonzero}"
 
 
-# ---------------------------------------------------------------- an RTL instrument: (f)'s window
 TAIL_DELAY = 400
 
 
-def fz_tail(kind, delay=TAIL_DELAY):
+def fz_tail(kind):
     """Programs that stop engine 0 right after the unit takes column 2: `xfer` a src = FZ 1-bit
     XFER then HALT; `hang` a COND that times out with ABORT, abort_pc HALT. A RAW DELAY first
     leaves the host time for a frame's address before the window."""
@@ -258,8 +248,7 @@ def fz_tail(kind, delay=TAIL_DELAY):
     lat = d.profile("LAT", nom=4, min=0, max=8)
     d.abort_to("out")
     with d.only("ctl"):
-        if delay:
-            d.raw_delay(delay)
+        d.raw_delay(TAIL_DELAY)
         d.fz_next("r0")
     if kind == "xfer":
         d.xfer(1, tx, owner="ctl", prof=b, src="fz", dst="r2")
@@ -299,7 +288,6 @@ async def test_instrument_col2_window(dut):
         dut._log.info(f"{kind}: windows {win}; last unit access {last_en}; engine 0 stops {stop}")
 
 
-# ---------------------------------------------------------------- (f) a column 2 read lost, then sampled idle
 @cocotb.test(skip=GL)
 async def test_col2_read_lost_then_idle(dut):
     """A raw column 2 read while engine 0 fuzzes returns 0 (column 2 is busy, architecture §3) or,
@@ -329,7 +317,6 @@ async def test_col2_read_lost_then_idle(dut):
     assert not unflagged, f"a refused read must set host_err, a served one none: {unflagged}"
 
 
-# ---------------------------------------------------------------- (h) SLOT_META against a refill
 def fz_stream(n):
     """fz.next, then n 1-bit src = FZ XFERs back to back: a refill every 2 cycles."""
     d = Description("fz_stream", parties=("ctl", "dev"))
@@ -351,48 +338,43 @@ async def test_slot_meta_vs_refill(dut):
     is busy (FZ_STATUS.busy) or in MEM2_MODE 1, silently; a raw column 2 write here sets
     host_err. A write in the cycle of a refill is dropped with neither. RTL: the sampled
     (pf_req, FZ_STATUS.busy, mem2_busy) at the write's cycle."""
-    global FZ_CFG
     img = fz_stream(24)
     slot, length = 5, 0x17
     top = dut.user_project
     fz = top.g_fz.u_fz
     seen = []
-    saved, FZ_CFG = FZ_CFG, FuzzConfig(seed=0x0DD5, length=32, bitmap_bits=1024)
-    try:
-        for x in range(214, 218):
-            host = await fz_start(dut, img=img)
-            await host.write(FZ + SLOT_SEL, [slot])
-            at = []
+    cfg = FuzzConfig(seed=0x0DD5, length=32, bitmap_bits=1024)
+    for x in range(214, 218):
+        host = await fz_start(dut, img=img, cfg=cfg)
+        await host.write(FZ + SLOT_SEL, [slot])
+        at = []
 
-            async def watch():
-                while not at:
-                    await RisingEdge(dut.clk)
-                    if int(top.hwr.value) and int(top.haddr.value) == FZ + SLOT_META:
-                        at.append((int(fz.pf_req.value), int(fz.busy.value), int(top.mem2_busy.value)))
-            cocotb.start_soon(watch())
-            await host.write(RUN, [1])
-            await wait_act(dut)
-            await ClockCycles(dut.clk, x)
-            await host.write(FZ + SLOT_META, [length])
-            await wait_halted(host)
-            await wait_idle(host)
-            lp = await host.read_words(COL2 + 4 * (LP_BASE + slot // 2), 1)
-            got = lp[0] >> (16 * (slot & 1)) & 0x3F
-            seen.append((x, got == length, await host_err(host), at[0] if at else None))
-    finally:
-        FZ_CFG = saved
+        async def watch():
+            while not at:
+                await RisingEdge(dut.clk)
+                if int(top.hwr.value) and int(top.haddr.value) == FZ + SLOT_META:
+                    at.append((int(fz.pf_req.value), int(fz.busy.value), int(top.mem2_busy.value)))
+        cocotb.start_soon(watch())
+        await host.write(RUN, [1])
+        await wait_act(dut)
+        await ClockCycles(dut.clk, x)
+        await host.write(FZ + SLOT_META, [length])
+        await wait_halted(host)
+        await wait_idle(host)
+        lp = await host.read_words(COL2 + 4 * (LP_BASE + slot // 2), 1)
+        got = lp[0] >> (16 * (slot & 1)) & 0x3F
+        seen.append((x, got == length, await host_err(host), at[0] if at else None))
     dut._log.info(f"(start, landed, host_err, (pf_req, FZ busy, mem2_busy) at the write): {seen}")
     silent = [s for s in seen if not s[1] and not s[2]]
     assert not silent, f"SLOT_META dropped silently (start, landed, host_err, at): {silent}"
 
 
-# ---------------------------------------------------------------- (g) column 2 busy because of the fuzz unit
 @cocotb.test()
 async def test_col2_busy_while_fuzzing(dut):
     """With the unit on (after FZ_CTRL.clear, MEM2_MODE 0) and engine 0 running, column 2 is busy
     though the unit's sequencer is idle (bus-fuzzer §7.2 #13): STATUS.mem2_busy is set, a raw
     write and a MEM2_MODE change set host_err and change nothing, a raw read returns 0 and sets
-    host_err (rule 5). Stopped, the column is the host's again."""
+    host_err (architecture §4). Stopped, the column is the host's again."""
     host = await fz_start(dut, words=[br_self(0)])
     await host.write_words(COL2 + 4 * PRIME, [SENTINEL])
     await host.write(RUN, [1])

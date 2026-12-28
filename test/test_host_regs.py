@@ -2,31 +2,21 @@
 other RTL test checks. Every check reads the host port or the pins, never the RTL's internals."""
 
 import random
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
+from chip import (COL1, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_REG_DATA, E_REG_SEL, E_ROLE,
+                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, GL, HALT, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
+                  STATUS_HOST_ERR, UNUSED, UO_RESET, STATUS, K_ILLEGAL, IRQ_PIN, ERR_PIN, ACT, Host, eng_read, get_reg,
+                  line_byte, reset, set_reg, wait_halted, words, host_err, eng_base)
 
 from emu.isa import (F_IRQ, NUM_ENGINES, NUM_LANES, NUM_PROFILES, PROG_DEPTH, U, AluOp, BrCond, Instr, Op, RawOp,
                      Role, decode, li, reserved, role_if_operand)
 
-from chip import (COL1, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_REG_DATA, E_REG_SEL, E_ROLE,
-                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, GL, HALT, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
-                  STATUS_HOST_ERR, UNUSED, UO_RESET, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted,
-                  words, host_err)
-
-STATUS, SIZES = 0x0003, 0x001A
-K_ILLEGAL = 10   # isa §7
-IRQ_PIN, ERR_PIN, ACT_PIN = 1 << 1, 1 << 2, 1 << 7
+SIZES = 0x001A
 NOP = Instr(Op.NOP)
-
-
-def eng_base(eng):
-    return ENG0 + 0x100 * eng
 
 
 async def load_run(host, prog, run, roles=(0, 0), lines=None):
@@ -39,8 +29,6 @@ async def load_run(host, prog, run, roles=(0, 0), lines=None):
         await host.write(LINE, list(lines))
     await host.write(RUN, [run])
 
-
-# ---------------------------------------------------------------- isa §3: reserved opcodes
 
 def opcode_sweep():
     """(why, word) for each opcode 0-31 with its other bits 0, then with seeded random bits
@@ -112,8 +100,6 @@ async def test_reserved_opcodes_illegal(dut, eng):
     assert not bad, f"{len(bad)} of {len(cases) + len(CONTROLS)} words:\n" + "\n".join(bad)
 
 
-# ---------------------------------------------------------------- architecture §4: one snapshot
-
 @cocotb.test(skip=GL)
 async def test_now_read_is_one_snapshot(dut):
     """architecture §4: "Reading the low byte of a multi-byte register snapshots it", so a 3-byte
@@ -157,8 +143,6 @@ async def test_now_read_is_one_snapshot(dut):
     assert 0xFF80 <= reads[0][-1][1] & 0xFFFF, f"NOW {reads[0][-1][1]:#x}: the read misses the carry into byte 2"
 
 
-# ---------------------------------------------------------------- architecture §4: REG_DATA
-
 @cocotb.test()
 @cocotb.parametrize(eng=[0, 1])
 async def test_reg_data_commits_on_high_byte(dut, eng):
@@ -176,8 +160,6 @@ async def test_reg_data_commits_on_high_byte(dut, eng):
         assert got == v, f"r{i}: {v:#06x}, then a low byte {lo:#04x} alone: reads {got:#06x}"
     assert not await host_err(host), "a REG_DATA low byte on a stopped engine set host_err"
 
-
-# ---------------------------------------------------------------- architecture §4: read-only registers
 
 # the registers the map defines only by what they report: constants, status bits and pin reads
 RO_GLOBAL = (0x00, 0x01, 0x03, 0x0C, 0x0D, 0x1A, 0x1B, 0x1C, 0x1D)   # ID, VERSION, STATUS, PINS, PIN_OE, sizes
@@ -230,8 +212,6 @@ async def test_read_only_writes_ignored(dut):
         raise RuntimeError("a TXDATA write to a full TX FIFO set no host_err: the check can't see host_err")
 
 
-# ---------------------------------------------------------------- architecture §4: SIZES
-
 @cocotb.test()
 async def test_sizes(dut):
     """architecture §4: 0x1A sizes = program / 64, profiles, lanes, engines, one byte each; isa §1
@@ -241,8 +221,6 @@ async def test_sizes(dut):
     want = [PROG_DEPTH // 64, NUM_PROFILES, NUM_LANES, NUM_ENGINES]
     assert await host.read(SIZES, 4) == want
 
-
-# ---------------------------------------------------------------- architecture §5: SOFT_RESET
 
 @cocotb.test()
 @cocotb.parametrize(e=[0, 1])
@@ -293,8 +271,6 @@ async def test_soft_reset_leaves_other_engine(dut, e):
         assert got == want, f"alignment {pre}: engine {o} {got}, want {want}"
 
 
-# ---------------------------------------------------------------- architecture §2: reset mid-run
-
 @cocotb.test()
 async def test_reset_mid_run(dut):
     """architecture §2: reset asserts asynchronously and every flop is reset. rst_n falls between
@@ -319,7 +295,7 @@ async def test_reset_mid_run(dut):
         await wait_halted(host, 1)
         await ClockCycles(dut.clk, 100)
         uo, oe = int(dut.uo_out.value), int(dut.uio_oe.value)
-        if uo & (IRQ_PIN | ERR_PIN | ACT_PIN) != IRQ_PIN | ERR_PIN | ACT_PIN or oe & 3 != 3:
+        if uo & (IRQ_PIN | ERR_PIN | ACT) != IRQ_PIN | ERR_PIN | ACT or oe & 3 != 3:
             raise RuntimeError(f"uo_out {uo:#04x}, uio_oe {oe:#04x} before the reset: the case isn't set up")
         await RisingEdge(dut.clk)
         await Timer(ns, "ns")
