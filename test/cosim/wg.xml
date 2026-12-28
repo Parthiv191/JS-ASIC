@@ -1,0 +1,1506 @@
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <property name="random_seed" value="1798456792" />
+    <testcase name="test_the_shipped_build" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="101" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_reset_state" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="110" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_untimed" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="160" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_input_at_now_1" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="191" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_idle_0_start/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="205" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_idle_0_start/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="205" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_hold_cond/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="237" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_hold_cond/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="237" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_hold_follower_at_sample" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="244" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_chk_slot0_window_with_max_inf/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="270" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_chk_slot0_window_with_max_inf/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="270" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_timeout_aborts" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="292" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_early" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="301" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas_timeout" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="343" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_meas_clamp" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="351" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_do_slack/nom=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="390" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_do_slack/nom=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="390" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_timeout_reanchors/case=follow" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="443" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_timeout_reanchors/case=abort" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="443" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_timeout_reanchors/case=late_rise" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="443" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_to_cleared_by_next_step" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="467" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fifo_src_empty/case=unclocked" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="495" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fifo_src_empty/case=clocked" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="495" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_pop_stall_rebases_once" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="523" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fifo_src_late/case=unclocked" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="547" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fifo_src_late/case=clocked" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="547" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fifo_src_late/case=underrun" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="547" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_master_runs_no_detector" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="589" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_bus_cond_bound/case=to" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="606" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_bus_cond_bound/case=edge" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="606" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_bus_confirm_0/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="631" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_bus_confirm_0/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="631" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_select_stop_mid_xfer/case=gated" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_select_stop_mid_xfer/case=open" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_owner_late" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="689" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_shared_step/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="712" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_shared_step/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="712" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_shared_step/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="712" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_rise_stretch/case=stretch" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="771" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_rise_stretch/case=timeout" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="771" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_rise_stretch/case=abort" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="771" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_rise_stretch/case=late" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="771" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_rise_stretch/case=late_abrt" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="771" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cond_rise_stretch/case=late_meas" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="771" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_clocked_follower_checks/case=phase" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="828" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_clocked_follower_checks/case=phase_abrt" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="828" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_clocked_follower_checks/case=to_start" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="828" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_clocked_follower_checks/case=to_edge" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="828" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_clocked_follower_checks/case=to_abort" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="828" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_clocked_follower_checks/case=edge_wins" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="828" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=shift" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=shift_pp" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=sample" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=last" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=last_pp" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=timeout" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=abort" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_stretch/case=stop" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="882" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=False/check=False/resync=False" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=False/check=False/resync=True" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=False/check=True/resync=False" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=False/check=True/resync=True" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=True/check=False/resync=False" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=True/check=False/resync=True" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=True/check=True/resync=False" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_xfer_follower/msb=True/check=True/resync=True" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="928" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P0/peer_clock=0/peer_phase=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P0/peer_clock=0/peer_phase=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P0/peer_clock=1/peer_phase=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P0/peer_clock=1/peer_phase=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P1/peer_clock=0/peer_phase=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P1/peer_clock=0/peer_phase=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P1/peer_clock=1/peer_phase=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=P1/peer_clock=1/peer_phase=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=MON/peer_clock=0/peer_phase=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=MON/peer_clock=0/peer_phase=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=MON/peer_clock=1/peer_phase=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_frame/role=MON/peer_clock=1/peer_phase=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="942" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_protocol/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="952" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_protocol/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="952" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_protocol/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="952" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_protocol/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="952" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_protocol/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="952" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_protocol/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="952" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_late_host" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="970" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_late_host_stop/stop=420" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="990" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_late_host_stop/stop=600" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="990" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_rxdata_polled" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="1010" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P0/mode=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P0/mode=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P0/mode=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P0/mode=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P1/mode=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P1/mode=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P1/mode=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=P1/mode=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=MON/mode=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=MON/mode=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=MON/mode=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spi_protocol/role=MON/mode=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1036" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=ack/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=ack/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=ack/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=ack/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=ack/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=ack/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=nack/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=nack/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=nack/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=nack/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=nack/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_protocol/case=nack/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1071" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=ack/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=ack/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=ack/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=ack/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=ack/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=ack/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_r/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_r/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_r/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_r/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_r/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_r/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_w/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_w/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_w/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_w/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_w/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_protocol/case=nack_w/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_map_protocol/role=P0/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1121" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_map_protocol/role=P0/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1121" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_map_protocol/role=P1/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1121" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_map_protocol/role=P1/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1121" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_map_protocol/role=MON/peer_clock=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1121" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_reg_map_protocol/role=MON/peer_clock=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1121" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1147" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1147" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1147" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_parity_error/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1161" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_parity_error/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1161" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_clock_stall_aborts/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1172" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ps2_clock_stall_aborts/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1172" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_wiegand_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1211" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_wiegand_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1211" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_wiegand_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1211" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_nec_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1226" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_nec_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1226" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_nec_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1226" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_rc5_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1243" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_rc5_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1243" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_rc5_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1243" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_swd_protocol/op=read/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1262" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_swd_protocol/op=read/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1262" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_swd_protocol/op=read/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1262" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_swd_protocol/op=write/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1262" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_swd_protocol/op=write/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1262" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_swd_protocol/op=write/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1262" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_microwire_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1286" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_microwire_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1286" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_microwire_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1286" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dali_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1300" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dali_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1300" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dali_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1300" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2s_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1316" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2s_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1316" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2s_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1316" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cec_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cec_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_cec_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1331" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_j1850_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1346" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_j1850_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1346" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_j1850_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1346" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spdif_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1361" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spdif_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1361" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spdif_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1361" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_midi_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1384" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_midi_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1384" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_midi_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1384" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=read/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=read/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=read/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=erase/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=erase/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=erase/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=program/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=program/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_spiflash_protocol/op=program/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1414" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_quadrature_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1437" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_quadrature_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1437" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_quadrature_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1437" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_servo_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1458" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_servo_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1458" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_servo_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1458" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_em4100_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1478" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_em4100_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1478" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_em4100_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1478" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sirc_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1497" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sirc_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1497" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sirc_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1497" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sbus_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1516" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sbus_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1516" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sbus_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1516" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sent_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1533" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sent_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1533" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_sent_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1533" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_onewire_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1555" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_onewire_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1555" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_onewire_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1555" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_onewire_no_device" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="1568" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ws2812_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1580" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ws2812_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1580" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_ws2812_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1580" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_hd44780_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1599" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_hd44780_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1599" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_hd44780_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1599" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_jtag_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1623" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_jtag_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1623" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_jtag_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1623" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_jtag_no_target" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="1636" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_protocol/op=read/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1665" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_protocol/op=read/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1665" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_protocol/op=read/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1665" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_protocol/op=write/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1665" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_protocol/op=write/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1665" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_protocol/op=write/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1665" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mdio_no_phy" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="1680" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_parity_protocol/role=P0/fmt=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1688" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_parity_protocol/role=P0/fmt=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1688" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_parity_protocol/role=P1/fmt=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1688" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_parity_protocol/role=P1/fmt=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1688" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_parity_protocol/role=MON/fmt=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1688" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_uart_parity_protocol/role=MON/fmt=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1688" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dmx512_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1708" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dmx512_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1708" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dmx512_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1708" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dmx512_framing_error_resyncs/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1721" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_dmx512_framing_error_resyncs/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1721" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_lin_protocol/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1741" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_lin_protocol/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1741" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_lin_protocol/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1741" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=12" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=13" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=14" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=15" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=16" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=17" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=18" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=19" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=20" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=21" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=22" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=23" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=24" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=25" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=26" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=27" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=28" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines/cf=29" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1812" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_both_engines_status" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="1825" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_short_ldelay/role=P0/ldelay=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1845" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_short_ldelay/role=P0/ldelay=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1845" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_short_ldelay/role=P1/ldelay=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1845" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_i2c_short_ldelay/role=P1/ldelay=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1845" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_glitch_on_the_receiver/case=edge" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1864" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_glitch_on_the_receiver/case=data" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1864" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_glitch_on_the_receiver/case=start" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1864" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_raw_evt" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="1876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_readback/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1895" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_readback/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1895" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_release/case=halt" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1906" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_release/case=abort" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="1906" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_letgo/case=ld6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2006" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_letgo/case=to_hi" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2006" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_letgo/case=dx1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2006" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_letgo/case=dx_to" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2006" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_letgo/case=dxnow" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2006" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_od_letgo_stretched" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2046" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_time_clamp" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2076" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_window_at_the_clamp/den=138000" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_window_at_the_clamp/den=133000" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2098" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_illegal" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2128" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc/cfg=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2142" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc/cfg=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2142" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc/cfg=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2142" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_crc_across_runs/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2233" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_raw_delay_0" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2284" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_mark_irq" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2298" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_role_branches" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2312" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_fz_program/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2511" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fz_auto_tokens" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="2557" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_both_engines/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2582" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=12" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=13" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=14" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=15" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=16" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=17" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=18" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=19" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=20" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=21" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=22" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program/k=23" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2595" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_program/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2612" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_both/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2626" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_both/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2626" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_both/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2626" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_crc_both/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2626" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_bus_program/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2638" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_late_host/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2653" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_program/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2670" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_lead_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2682" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_lead_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2682" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_lead_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2682" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_lead_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2682" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_lead_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2682" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_lead_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2682" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_lead_program/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2699" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_lead_program/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2699" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_lead_program/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2699" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_lead_program/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2699" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_lead_program/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2699" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_spi_lead_program/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2699" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=12" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=13" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=14" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_stop/k=15" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2762" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_chk_abort_late/rule=today/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2841" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_chk_abort_late/rule=today/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2841" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_chk_abort_late/rule=before_216/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2841" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_chk_abort_late/rule=before_216/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2841" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_late/rule=today/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2851" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_late/rule=today/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2851" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_late/rule=before_216/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2851" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_late/rule=before_216/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2851" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_on_time/rule=today/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2861" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_on_time/rule=today/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2861" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_on_time/rule=before_216/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2861" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_resync_on_time/rule=before_216/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2861" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=today/role=P1/flag=check" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=today/role=P1/flag=resync" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=today/role=MON/flag=check" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=today/role=MON/flag=resync" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=before_216/role=P1/flag=check" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=before_216/role=P1/flag=resync" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=before_216/role=MON/flag=check" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_in_window/rule=before_216/role=MON/flag=resync" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2876" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_late_bounded/rule=today/chk=True" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2891" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_late_bounded/rule=today/chk=False" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2891" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_late_bounded/rule=before_216/chk=True" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2891" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_a30_control_late_bounded/rule=before_216/chk=False" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="2891" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=12" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=13" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_their_controllers_into_our_targets/cr=14" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3017" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_fuzz_campaign_loops_on_the_chip" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="3051" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=4" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=5" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=6" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=7" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=8" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=9" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=10" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_random_program_captured/k=11" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3122" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_back_to_back/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3154" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_back_to_back/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3154" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_back_to_back/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3154" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_back_to_back/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3154" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_back_to_back_flags" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="3190" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_soft_reset/k=0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3248" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_soft_reset/k=1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3248" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_soft_reset/k=2" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3248" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_soft_reset/k=3" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3248" time="0" sim_time_ns="0" ratio_time="0">
+      <skipped />
+    </testcase>
+    <testcase name="test_trial/role=P0" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3348" time="17.626976013183594" sim_time_ns="1546140.0" ratio_time="87714.42128494466" />
+    <testcase name="test_trial/role=P1" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3348" time="21.03417992591858" sim_time_ns="1547440.0000000002" ratio_time="73567.87882627292" />
+    <testcase name="test_trial/role=MON" classname="test_cosim" file="D:\JS-ASIC\.venv\Lib\site-packages\cocotb\_decorators.py" lineno="3348" time="20.836398363113403" sim_time_ns="1547440.0000000005" ratio_time="74266.19385140129" />
+    <testcase name="test_no_invariant_fired" classname="test_cosim" file="C:\Users\jatwi\AppData\Local\Temp\claude\s\791783672626\scratchpad\wt-grader\test\cosim\test_cosim.py" lineno="3367" time="0.0" sim_time_ns="0.0" ratio_time="nan" />
+  </testsuite>
+</testsuites>

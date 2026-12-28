@@ -3340,8 +3340,9 @@ def trial(role):
     from emu.trial import load, load_task, rtl_words
     task = load_task(Path(TRIAL_TASK))
     img = compile_desc(load(Path(TRIAL_ATTEMPT), "trial_attempt").build())
-    words, reply = rtl_words(task)    # written before RUN, and every push fits RX (read after the run)
-    return task, words, reply, model(img, role, host=task.hosts(words, reply), max_ticks=task.max_ticks)
+    words, reply, whole = rtl_words(task)    # written before RUN; whole: every push fits RX (read after the run)
+    return task, words, reply, whole, model(img, role, host=task.hosts(words, reply), max_ticks=task.max_ticks,
+                                            settle=False)
 
 
 @cocotb.test(skip=not (TRIAL_TASK and TRIAL_ATTEMPT))
@@ -3351,12 +3352,15 @@ async def test_trial(dut, role):
     peers on the model: the sender's host writes the task's first words, and every role
     must push what the task expects, with nothing logged, on the model first. Both hosts write
     their words (a task's `reply` too), as many as fit the FIFOs (emu/trial.py's `rtl_words`)."""
-    task, words, reply, rep = trial(role)
+    task, words, reply, whole, rep = trial(role)
     et = rep.trace.engines[0]
     want = task.want(role, words, reply)
-    assert et.rx == want and not et.events, \
+    assert not whole or et.rx == want and not et.events, \
         f"on the model: pushed {et.rx}, want {want}; logged {et.events[:4]}"
-    await cosim(dut, rep, role)
+    if rep.settled:
+        await cosim(dut, rep, role)
+    else:   # a receiver that polls never goes idle (the library's Wiegand): the host stops the run near its end
+        await cosim(dut, rep, role, stop_at=task.max_ticks - 1000)
 
 
 # ---------------------------------------------------------------- last: tb.v's invariants

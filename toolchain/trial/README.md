@@ -24,13 +24,19 @@ Icarus and the cocotb venv on the PATH, as for co-sim). The checks are in `emu/t
 docstring: `compile`, `roles` (every role together on the model, at nominal clocks and with the
 sender, the receiver or the monitor off by the card's tolerance: the total between two parties,
 as in chip-spec §5), `to_oracle` (its wire into the oracle's decoder), `from_oracle` (the
-oracle's senders into its receivers; n/a where the receiver clocks or answers), `rtl`
+oracle's senders into its receivers, or into its monitor alone where the receiver clocks or
+answers, and the task's own `probe`), `rtl`
 (test/cosim's `test_trial`, with as many whole frames as fit the FIFOs). Full is every check
 passed or n/a; partial is a compile and at least one more passed; failed is less.
 
 A task where both hosts supply data gives the receiving party's words as `reply`, what each
 role pushes then depends on both (`expect`, `expect_mon`, `expect_back`), and `frame_words`
-says how many host words a frame takes on each side, so the rtl check cuts at a frame.
+says how many host words a frame takes on each side, so the rtl check cuts at a frame. For the
+rtl check to see a whole frame, put first one that takes at most 4 host words a side and at most 8
+pushes a role; a longer one is only compared up to there. A card that asks what clean frames can't
+show (refuse a bad checksum, wait for a slow device) needs a `probe`: a function of the attempt's
+image that runs its own scenario and returns what is wrong. Without it a program that ignores the
+checksum grades full. An attempt that changes the toolchain (`emu.analysis.SET_CAP = ...`) fails `compile`.
 `tests/test_trial.py`'s `spi_task` is one: SPI with the peripheral's replies. Without `--rtl` the `rtl` check
 stays "not run", so the grade is partial at best.
 

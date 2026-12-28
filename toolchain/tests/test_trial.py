@@ -245,11 +245,35 @@ def test_the_replies_are_checked(tmp_path):
 
 def test_the_rtl_check_runs_whole_frames_that_fit_the_fifos(task):
     """At most TX_DEPTH host words a side, cut at a frame, and no more pushes than RX holds (the
-    co-sim reads RX after the run): 3 pushes a word leaves 2 words; 9 can't run at all."""
-    assert trial.rtl_words(task) == (task.words[:4], [])
-    assert trial.rtl_words(spi_task()) == ([0, 0x12, 0x34], [0x81, 0x7E])
+    co-sim reads RX after the run): 3 pushes a word leaves 2 words. With 9 no frame fits, so the
+    RTL is only compared with the model, on the words that fit TX."""
+    assert trial.rtl_words(task) == (task.words[:4], [], True)
+    assert trial.rtl_words(spi_task()) == ([0, 0x12, 0x34], [0x81, 0x7E], True)
     import dataclasses
     triple = dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(3)])
-    assert trial.rtl_words(triple) == (task.words[:2], [])
-    with pytest.raises(ValueError, match="overflow"):
-        trial.rtl_words(dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(9)]))
+    assert trial.rtl_words(triple) == (task.words[:2], [], True)
+    nine = dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(9)])
+    assert trial.rtl_words(nine) == (task.words[:4], [], False)
+
+
+def test_a_monitor_is_replayed_even_where_the_receiver_answers(tmp_path):
+    """A recorded controller can't play against the peripheral, but the monitor drives nothing: it
+    must read the oracle's own SPI, and one sampling on the other edge fails there."""
+    task = spi_task(profiles=["slowest_10khz"], max_ticks=200_000)
+    assert grade(task, attempt(tmp_path, SPI_ATTEMPT)).checks["from_oracle"].status == "pass"
+    other = SPI_ATTEMPT.replace("words=2", "words=2, cpha=1")
+    assert grade(task, attempt(tmp_path, other)).checks["from_oracle"].status == "fail"
+
+
+def test_an_attempt_that_changes_the_toolchain_fails(tmp_path, monkeypatch):
+    """Graded by its own rules otherwise: one raised the checker's cap, and graded full (12-28)."""
+    from emu import analysis
+    monkeypatch.setattr(analysis, "SET_CAP", analysis.SET_CAP)      # put back afterwards
+    rep = grade(spi_task(), attempt(tmp_path, SPI_ATTEMPT + "\n\n\nimport emu.analysis\nemu.analysis.SET_CAP = 1 << 20"))
+    assert rep.checks["compile"].status == "fail" and "emu.analysis.SET_CAP" in rep.checks["compile"].detail
+    assert rep.grade == "failed"
+
+
+def test_a_tasks_own_probe_counts(tmp_path):
+    rep = grade(spi_task(probe=lambda img: ["acknowledged a bad frame"]), attempt(tmp_path, SPI_ATTEMPT))
+    assert rep.checks["from_oracle"].status == "fail" and "bad frame" in rep.checks["from_oracle"].detail

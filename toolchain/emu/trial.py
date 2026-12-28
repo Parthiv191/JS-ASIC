@@ -13,8 +13,8 @@ toolchain alone, defining `build() -> Description`.
 | `compile` | `compile_desc(build())` accepts it, with the card's parties and line names |
 | `roles` | every role at once on the model (the sender's host pushes the task's words, the other party's its `reply`): each role pushes what the task expects and logs nothing, at nominal clocks and with the sender, the receiver or the monitor off by the card's tolerance (the total difference between two parties, chip-spec §5) |
 | `to_oracle` | the attempt's wire, from that nominal run, decodes in the task's oracle to the task's frames, with no violation the task doesn't allow |
-| `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log nothing. **n/a** for a task whose receiver clocks or answers (`replay_oracle` False): a recorded sender can't follow it |
-| `rtl` | the attempt runs on the frozen RTL against the model in every role (test/cosim's `test_trial`, with as many whole frames of host words as fit the TX FIFO, written before RUN, and whose pushes fit the RX FIFO, read after it: `rtl_words`), and none of tb.v's invariants fires; `grade --rtl` runs it (Icarus and cocotb on the PATH) |
+| `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log nothing; and the task's own `probe`, if any, finds nothing wrong. Where the receiver clocks or answers (`replay_oracle` False) a recorded sender can't play against it, so only the monitor is replayed. **n/a** for a task with neither a sender nor a probe |
+| `rtl` | the attempt runs on the frozen RTL against the model in every role (test/cosim's `test_trial`, with as many whole frames of host words as fit the TX FIFO, written before RUN, and whose pushes fit the RX FIFO, read after it, or the start of one where none fits: `rtl_words`), and none of tb.v's invariants fires; `grade --rtl` runs it (Icarus and cocotb on the PATH) |
 
 **full**: every check passes or is n/a, `rtl` included. **partial**: it compiles, and at least
 one other check passes. **failed**: anything less. The report keeps every check's detail, whatever the
@@ -41,8 +41,10 @@ from pathlib import Path
 from types import ModuleType
 from typing import Callable
 
+from . import analysis  # noqa: F401  (loaded before any attempt, so `_toolchain` sees it)
 from .compiler import compile_desc
 from .desc import Description
+from .image import Image
 from .isa import RX_DEPTH, TX_DEPTH, Role
 from .model.system import EngineSpec, Glitch, System, Trace
 
@@ -75,8 +77,9 @@ class Task:
     reply: list[int] = field(default_factory=list)    # the other party's host words
     expect_back: Callable[..., list[int]] | None = None   # words -> what the sender pushes; None: nothing
     expect_mon: Callable[..., list[int]] | None = None    # words -> what the monitor pushes; None: `expect`
-    replay_oracle: bool = True                    # False: the receiver clocks or answers, so from_oracle is n/a
+    replay_oracle: bool = True                    # False: the receiver clocks or answers, so from_oracle replays into the monitor alone
     frame_words: tuple[int, int] = (1, 1)         # host words a frame takes: the sender's, the reply's
+    probe: Callable[[Image], list[str]] | None = None   # the task's own checks (a bad frame, an answering oracle): what is wrong
 
     @property
     def send_role(self) -> Role:
@@ -115,10 +118,12 @@ class Task:
         return {self.send_role: list(words), self.reply_role: list(reply)}
 
 
-def rtl_words(task: Task) -> tuple[list[int], list[int]]:
+def rtl_words(task: Task) -> tuple[list[int], list[int], bool]:
     """The host words the rtl check runs: the most whole frames (`frame_words`) whose host words
     fit the TX FIFO (the harness writes them before RUN) and whose pushes, in every role, fit the
-    RX FIFO (the harness reads RX after the run)."""
+    RX FIFO (the harness reads RX after the run), and True. Where not even one frame fits, what fits
+    of its host words, and False: the RTL must still match the model cycle for cycle, a full RX
+    FIFO's OVERFLOW included, but what is pushed is only checked on the model (`roles`)."""
     a, b = task.frame_words
     if a < 0 or b < 0 or not (a or b):
         raise ValueError(f"task {task.id}: frame_words {task.frame_words}: a frame takes host words")
@@ -126,9 +131,8 @@ def rtl_words(task: Task) -> tuple[list[int], list[int]]:
     for k in range(n, 0, -1):
         w, r = task.words[:k * a], task.reply[:k * b]
         if len(w) <= TX_DEPTH and len(r) <= TX_DEPTH and all(len(task.want(x, w, r)) <= RX_DEPTH for x in ALL):
-            return w, r
-    raise ValueError(f"task {task.id}: one frame's host words overflow the TX FIFO ({TX_DEPTH}) or its pushes the "
-                     f"RX FIFO ({RX_DEPTH}), so the rtl check can't run it")
+            return w, r, True
+    return task.words[:TX_DEPTH], task.reply[:TX_DEPTH], False
 
 
 @dataclass
@@ -280,11 +284,12 @@ def check_to_oracle(desc: Description, task: Task, trace: Trace) -> Check:
 
 def check_from_oracle(desc: Description, task: Task) -> Check:
     c = Check("from_oracle")
-    if not task.replay_oracle:
-        c.status, c.detail = "n/a", "the receiver clocks or answers, so a recorded sender can't play against it"
+    if not task.profiles and task.probe is None:
+        c.status, c.detail = "n/a", "the task names no sender to replay and no probe"
         return c
     img = compile_desc(desc)
-    roles = list(task.receivers)
+    # a receiver that clocks or answers can't follow a recorded sender; a monitor drives nothing, so it can
+    roles = list(task.receivers) if task.replay_oracle else [Role.MON]
     bad = []
     for prof in task.profiles:
         waves = task.oracle.waveform(task.oracle_frames(), prof, CLK, rng_seed=7)
@@ -293,7 +298,7 @@ def check_from_oracle(desc: Description, task: Task) -> Check:
         waves = {k: [ch[0]] + [(t - cut, lv) for t, lv in ch[1:]] for k, ch in waves.items()}
         end = max(ch[-1][0] for ch in waves.values()) + OFFSET
         s = System([EngineSpec(img, r) for r in roles], glitches=glitches(waves, img, task.lines, 10 * end + task.tail))
-        if task.reply:          # the receiving party's host supplies its words here too
+        if task.reply and task.replay_oracle:   # the receiving party's host supplies its words here too
             s.host_push(0, list(task.reply))
         t = s.run(end + task.tail)
         for i, r in enumerate(roles):
@@ -302,8 +307,18 @@ def check_from_oracle(desc: Description, task: Task) -> Check:
                 bad.append(f"{prof}: {r.name} pushed {et.rx}, want {want}")
             if et.events:
                 bad.append(f"{prof}: {r.name} logged {sorted({str(ev.kind) for ev in et.events})}")
-    c.status, c.detail = ("fail", "; ".join(bad)) if bad else ("pass", f"{len(task.profiles)} senders")
+    if task.probe is not None:
+        bad += task.probe(img)
+    what = f"{len(task.profiles)} senders" + ("" if task.replay_oracle else ", into the monitor alone") + (", the task's probe" if task.probe else "")
+    c.status, c.detail = ("fail", "; ".join(bad)) if bad else ("pass", what)
     return c
+
+
+def _toolchain() -> dict[tuple[str, str], int]:
+    """Every name in every loaded emu module, by identity: an attempt that rebinds one (a limit, a
+    check) would be graded by its own rules."""
+    return {(m, k): id(v) for m, mod in list(sys.modules.items()) if mod and m.split(".")[0] == "emu"
+            for k, v in list(vars(mod).items())}
 
 
 def grade(task: Task, attempt: Path | ModuleType) -> Report:
@@ -319,8 +334,13 @@ def grade(task: Task, attempt: Path | ModuleType) -> Report:
             return None
 
     def build():
+        before = _toolchain()
         mod = attempt if isinstance(attempt, ModuleType) else load(Path(attempt), "trial_attempt")
         desc = mod.build()
+        after = _toolchain()
+        changed = sorted(".".join(k) for k, v in before.items() if after.get(k) != v)
+        if changed:
+            raise ValueError(f"the attempt changes the toolchain: {', '.join(changed)}")
         if tuple(desc.parties) != tuple(task.parties):
             raise ValueError(f"parties {desc.parties}, the card asks {task.parties}")
         img = compile_desc(desc)
