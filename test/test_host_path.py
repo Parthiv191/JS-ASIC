@@ -124,12 +124,12 @@ FZ_CFG = FuzzConfig(seed=0x0DD5, length=8, bitmap_bits=1024)
 SEED0 = {0: (bytes(range(3, 11)), 15, False)}
 
 
-async def fz_start(dut, img=None, words=None, force_count=None, seeds=SEED0):
+async def fz_start(dut, img=None, words=None, force_count=None, cfg=FZ_CFG):
     """Reset, FZ_CTRL.clear and the seeds, then load the program (an image, or raw words) on
     engine 0 as P0. Returns the host."""
     await reset(dut)
     host = Host(dut)
-    await fz_setup(host, FZ_CFG, seeds)
+    await fz_setup(host, cfg, SEED0)
     if img is not None:
         await load_image(host, img)
     else:
@@ -237,7 +237,7 @@ async def test_fz_finding_lost_reads_0(dut):
 TAIL_DELAY = 400
 
 
-def fz_tail(kind, delay=TAIL_DELAY):
+def fz_tail(kind):
     """Programs that stop engine 0 right after the unit takes column 2: `xfer` a src = FZ 1-bit
     XFER then HALT; `hang` a COND that times out with ABORT, abort_pc HALT. A RAW DELAY first
     leaves the host time for a frame's address before the window."""
@@ -248,8 +248,7 @@ def fz_tail(kind, delay=TAIL_DELAY):
     lat = d.profile("LAT", nom=4, min=0, max=8)
     d.abort_to("out")
     with d.only("ctl"):
-        if delay:
-            d.raw_delay(delay)
+        d.raw_delay(TAIL_DELAY)
         d.fz_next("r0")
     if kind == "xfer":
         d.xfer(1, tx, owner="ctl", prof=b, src="fz", dst="r2")
@@ -339,36 +338,32 @@ async def test_slot_meta_vs_refill(dut):
     is busy (FZ_STATUS.busy) or in MEM2_MODE 1, silently; a raw column 2 write here sets
     host_err. A write in the cycle of a refill is dropped with neither. RTL: the sampled
     (pf_req, FZ_STATUS.busy, mem2_busy) at the write's cycle."""
-    global FZ_CFG
     img = fz_stream(24)
     slot, length = 5, 0x17
     top = dut.user_project
     fz = top.g_fz.u_fz
     seen = []
-    saved, FZ_CFG = FZ_CFG, FuzzConfig(seed=0x0DD5, length=32, bitmap_bits=1024)
-    try:
-        for x in range(214, 218):
-            host = await fz_start(dut, img=img)
-            await host.write(FZ + SLOT_SEL, [slot])
-            at = []
+    cfg = FuzzConfig(seed=0x0DD5, length=32, bitmap_bits=1024)
+    for x in range(214, 218):
+        host = await fz_start(dut, img=img, cfg=cfg)
+        await host.write(FZ + SLOT_SEL, [slot])
+        at = []
 
-            async def watch():
-                while not at:
-                    await RisingEdge(dut.clk)
-                    if int(top.hwr.value) and int(top.haddr.value) == FZ + SLOT_META:
-                        at.append((int(fz.pf_req.value), int(fz.busy.value), int(top.mem2_busy.value)))
-            cocotb.start_soon(watch())
-            await host.write(RUN, [1])
-            await wait_act(dut)
-            await ClockCycles(dut.clk, x)
-            await host.write(FZ + SLOT_META, [length])
-            await wait_halted(host)
-            await wait_idle(host)
-            lp = await host.read_words(COL2 + 4 * (LP_BASE + slot // 2), 1)
-            got = lp[0] >> (16 * (slot & 1)) & 0x3F
-            seen.append((x, got == length, await host_err(host), at[0] if at else None))
-    finally:
-        FZ_CFG = saved
+        async def watch():
+            while not at:
+                await RisingEdge(dut.clk)
+                if int(top.hwr.value) and int(top.haddr.value) == FZ + SLOT_META:
+                    at.append((int(fz.pf_req.value), int(fz.busy.value), int(top.mem2_busy.value)))
+        cocotb.start_soon(watch())
+        await host.write(RUN, [1])
+        await wait_act(dut)
+        await ClockCycles(dut.clk, x)
+        await host.write(FZ + SLOT_META, [length])
+        await wait_halted(host)
+        await wait_idle(host)
+        lp = await host.read_words(COL2 + 4 * (LP_BASE + slot // 2), 1)
+        got = lp[0] >> (16 * (slot & 1)) & 0x3F
+        seen.append((x, got == length, await host_err(host), at[0] if at else None))
     dut._log.info(f"(start, landed, host_err, (pf_req, FZ busy, mem2_busy) at the write): {seen}")
     silent = [s for s in seen if not s[1] and not s[2]]
     assert not silent, f"SLOT_META dropped silently (start, landed, host_err, at): {silent}"
