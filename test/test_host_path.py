@@ -13,11 +13,11 @@ from emu.desc import Description
 from emu.fuzz.unit import FuzzConfig
 from emu.isa import BrCond, FzOp, Instr, Op, RawOp, Role, encode
 
-from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, fz_read, fz_setup,
-                       wait_idle)
+from test_fuzz import (FINDING, FINDINGS_COUNT, FZ, K_BASE, LFSR_SEED, LP_BASE, SLOT_META, SLOT_SEL, NSLOTS, fz_read,
+                       fz_setup, wait_idle)
 
-FL_BASE = K_BASE + 8                 # the findings ring's two words (fuzz.v, 32 slots)
-PRIME = 0x130                        # unused column 2 words (fuzz.v's regions)
+FL_BASE = K_BASE + NSLOTS // 4       # the findings ring's two words (fuzz.v)
+PRIME = LP_BASE + NSLOTS // 2        # unused column 2 words (fuzz.v's regions)
 SENTINEL = 0xEEEEEEEE
 
 
