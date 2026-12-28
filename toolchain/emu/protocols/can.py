@@ -26,18 +26,24 @@ Host words. The sender's host pushes `words(frame)`, always 5 a frame: a header
 | Role | A good frame | A bad one |
 |---|---|---|
 | `rx`, monitor | the header, its data words, then 0 if it was acknowledged or `NO_ACK` | `ERROR` alone |
-| `tx` | 0 or `NO_ACK` | |
+| `tx` | 0 or `NO_ACK` | nothing: it halts (below) |
 
-`ERROR` is a header no legal frame has (the ID's top 7 bits may not all be 1). A stuff error also
-logs EDGE, a form error LEVEL, each with ABORT; a CRC error logs nothing.
+Only a remote frame with ID 0x7FF and DLC 15 has `ERROR`'s header, and no legal frame does (the ID's
+top 7 bits may not all be 1). A stuff error also logs EDGE, a form error LEVEL, each with ABORT; a CRC
+error logs nothing.
 
 - **Starting**: every role first wants 9.5 recessive bits (`quiet`), so RUN in mid-frame waits for
   the next one: LEVEL or EDGE with ABORT until the bus is quiet. The sender also waits for 11
   recessive bits on R before each SOF.
 - **Arbitration**: the sender sends its ID and RTR a bit at a time and reads R near the end of each
   recessive bit. If it reads dominant it has lost: it sends nothing more, logs `MARK(LOST + bit)`
-  with the IRQ, and halts. Its host starts it again and pushes the frame again. If another node's
-  SOF was already on R at its own, it leaves at once too (`LOST + 12`).
+  with the IRQ, and halts. Its host starts it again and pushes the frame again (after SOFT_RESET, if
+  words of a next one were in the FIFO). If another node's SOF was already on R at its own, it leaves
+  at once too (`LOST + 12`). The engine doesn't receive or acknowledge the frame that beat it.
+- **Another node's error flag**: the sender looks for it (R dominant where its own bit is recessive) in
+  the CRC delimiter and twice in the end of frame, which between them meet every flag that begins from
+  the ACK slot on. It then stops as if it had lost (`FLAGGED`), so 0 is never a frame that a node
+  rejected.
 - **Receiver errors**: no ACK, `ERROR`, then the wait for a quiet bus. With `error_flag` it also
   drives 6 dominant bits, where CAN 2.0 has them: from the next bit after a stuff or form error,
   after the ACK delimiter for a CRC error. It is off by default, which on the wire is an error
@@ -49,9 +55,9 @@ Limits:
   at the middle of its slot.
 - Losing at the fifth equal bit, the sender has begun the stuff bit when it sees so: it drives it
   for less than a quarter of a bit, where CAN 2.0 has it send no more.
-- The sender watches the bus only during arbitration and the ACK slot. It doesn't see a bit error
-  or another node's error flag, sends its frame to the end, and doesn't retransmit. Its frames are
-  about 8 bits apart, not the 3 the specification allows.
+- The sender doesn't see a flag before the CRC delimiter: it sends on, and the other nodes count its
+  bits as more errors. It never retransmits by itself. Its frames are about 8 bits apart, not the 3 the
+  specification allows.
 - After a stuff error a receiver waits for the next rising edge, then for the quiet bus. If the sixth
   equal bit was recessive and no node flagged the error, that edge lies in the next frame, which is
   then missed (a restart after an abort needs a followed edge, isa §5 `T5-abort`).
@@ -73,6 +79,7 @@ from . import ProtocolSpec, slack
 ERROR = 0xFFFF
 NO_ACK = 1
 LOST = 0x100            # MARK(LOST + k): lost at bit k (0 is ID-10, 11 is RTR, 12: a SOF before ours)
+FLAGGED = LOST + 13     # another node's error flag
 CRC_CFG = (15, 0x4599, 0, 0)
 IDLE = 0xFFFE           # r0 of a receiver outside a frame; no legal header
 TO_WAIT = 12            # the sender's cycles from a bit's start to `wait_k`: it then reads R at 75%
@@ -159,12 +166,28 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             else:
                 d.alu("and", "r7", "r0", 0xF)      # IDE and r0 dominant, then the DLC
 
-    def end_of_frame() -> None:
-        """The ACK delimiter and seven bits. A dominant last one isn't a receiver's error (CAN 2.0A,
-        message validation)."""
-        for _ in range(7):
+    def no_flag(at: str) -> None:
+        """The sender looks at R in the middle of the bit it is sending: dominant where its own bit is
+        recessive is another node's error flag, and it stops there."""
+        with d.only("tx"):
+            d.raw_delay(P // 2)
+            d.raw_jpin(frame, 0, f"clear_{at}")    # a dominant bit of its own hides a flag
+            d.raw_jpin(ack, 1, f"clear_{at}")
+            d.mark(FLAGGED, irq=True)
+            d.halt()
+        label(f"clear_{at}")
+
+    def end_of_frame(sent: bool) -> None:
+        """The ACK delimiter and seven bits. A dominant last one isn't a receiver's error, but it is the
+        sender's (CAN 2.0A, message validation). A flag lasts 6 bits or more, so one that begins in the
+        ACK slot or later is there at the fourth bit or at the seventh."""
+        for k in range(7):
             d.hold(frame, 1, owner="tx", prof=one, abort=True)
+            if sent and k == 4:
+                no_flag("eof4")
         d.xfer(1, frame, owner="tx", prof=one, src="ones")
+        if sent:
+            no_flag("eof7")
 
     d.abort_to("resync")
     # start: 9.5 recessive bits, or resync
@@ -240,13 +263,14 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     d.crc_feed("r6", 15)
     d.crc_get("r6")                                # 0: the CRC matches
     d.hold(frame, 1, owner="tx", prof=one, abort=True)
+    no_flag("delimiter")
     d.alu("ne", "r7", "r6", 0)
     d.xfer(1, ack, owner="rx", prof=one, src="r7", dst="r5")
     with d.only("rx"):
         d.raw_delay(P - 4)                         # the owner is done as the bit starts
         d.raw_set(ack, 1)
     d.br("bad", cond="nz", reg="r6")
-    end_of_frame()
+    end_of_frame(sent=True)
     with d.only("rx", "mon"):
         d.push("r0")
         d.alu("and", "r7", "r0", 0x10)
@@ -270,7 +294,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
         d.xfer(1, ack, owner="rx", prof=flag, src="zero")
         d.xfer(1, ack, owner="rx", prof=one, src="ones")
     else:
-        end_of_frame()
+        end_of_frame(sent=False)
     d.br("frame")
 
     d.label("extended")                            # skip it: on to a rise, then a quiet bus
