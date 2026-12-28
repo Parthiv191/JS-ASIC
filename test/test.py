@@ -7,9 +7,8 @@ import random
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from chip import (CS_N, ID, MOSI, PIN_CTRL, PIN_OE, PIN_OE_SET, PIN_OUT, PINS, SCK, STATUS_BOOT_DONE,
-                  STATUS_LOOPBACK, STATUS_TESTMODE, TM_DIR, TM_STRAP, UO_RESET, VERSION, COL1, COL2, WORDS,
-                  OVERRIDE, LOOPBACK, Host, reset)
+from chip import (CS_N, ID, MOSI, PIN_CTRL, PINS, SCK, STATUS_BOOT_DONE, STATUS_LOOPBACK, STATUS_TESTMODE, TM_DIR,
+                  TM_STRAP, UO_RESET, VERSION, COL1, COL2, WORDS, OVERRIDE, LOOPBACK, Host, reset)
 
 
 @cocotb.test()

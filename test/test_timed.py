@@ -14,13 +14,13 @@ at gate level too, except test_timed_trace (the RTL trace port)."""
 import random
 
 import cocotb
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import RisingEdge
 
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, Bench, Host, eng_read, get_reg, line_byte, reset,
                   run_program, wait_halted, write_tables, nxt, after_abort, lines_with, check_wave)
 
-from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Instr, Op, Owner, RawOp,
-                     Role, Src, cond_operand, encode, li, xfer_operand)
+from emu.isa import (BrCond, CondKind, Dst, F_ABORT, F_CHK, F_MSB, F_RESYNC, Instr, Op, Owner, RawOp, Src,
+                     cond_operand, encode, li, xfer_operand)
 
 EDGE_LAT = 3
 OVERRUN, EARLY, TIMEOUT, LEVEL, EDGE, ABORT = 0, 1, 2, 3, 4, 6

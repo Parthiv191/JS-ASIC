@@ -165,7 +165,6 @@ async def test_raw_evt_same_cycle(dut):
     high, confirm 1) is confirmed at w + 2 + 1, odd for w = 20 and even (a RAW EVT's start) for
     w = 21: either way exactly one read sees it."""
     SDA, SCL = 0, 1
-    evt = Instr(Op.RAW, sub=int(RawOp.EVT), operand=0x01)
     prog = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=20)]
     prog += [Instr(Op.RAW, sub=int(RawOp.EVT), rd=k, operand=0x01) for k in (1, 2, 3, 4)]
     prog += [Instr(Op.RAW, sub=int(RawOp.EVT), rd=5, operand=0), HALT]

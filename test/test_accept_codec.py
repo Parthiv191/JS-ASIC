@@ -14,10 +14,10 @@ import os
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from emu.isa import Dst, Instr, Op, Src
+from emu.isa import Op, Src
 
 import accept_ref as ref
-from accept_ref import CAN, CAN_LANE, DP, HALT, MON, P0, USB_LANE, Case, Codec, cases, hold, xfer
+from accept_ref import CAN, CAN_LANE, HALT, P0, USB_LANE, Case, Codec, cases, hold, xfer
 from chip import (ACT, COL1, E_NOW, E_ROLE, E_STATUS, E_TB, E_VIOL, ENG0, GL, RUN, SOFT_RESET, Bench, Host, eng_read,
                   reset, words, rx_read)
 from test_capture import T_BUS, T_DATA, cap_read, cap_start, same, show
