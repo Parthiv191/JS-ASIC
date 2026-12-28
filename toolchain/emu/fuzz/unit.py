@@ -7,17 +7,17 @@ what `fz.next`, `XFER src=FZ`, a token, an event kind, `fz.end` and a fatal abor
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 SLOTS = 32
 SLOT_BYTES = 32
 ENERGY_MAX = 15
-LFSR_BITS = 32
 LFSR_POLY = 0x80200003   # x^32 + x^22 + x^2 + x + 1, maximal length (period 2^32 - 1)
 INTERESTING = (0x00, 0x01, 0x7F, 0x80, 0xFF, 0x00, 0xFF, 0x01)
 PICK_ROUNDS = 4
 RING = 4          # round 4 of the pick keeps one of the last RING new saves (§3.2)
+LOG_DEPTH = 2
 DRAW_STEPS = 16   # LFSR steps per draw: 16 fresh bits (one step only shifts the old ones)
 
 # event kinds of isa.md §7, as the model's Event.kind strings; the bit index is the code
@@ -130,7 +130,7 @@ class FuzzUnit:
         self.ring: list[int | None] = [None] * RING   # the last RING new saves' slots, newest first; None: empty
         self.bitmap_bits = min(cfg.bitmap_bits, bitmap_max())
         self.bitmap = bytearray(self.bitmap_bits // 8)
-        self.log: list[Finding] = []         # the chip's 2-entry log: the 2 newest findings
+        self.log: list[Finding] = []         # the chip's log, newest last
         self.findings_count = 0
         self.history: list[Finding] = []     # every finding (model only, for experiments)
         self.stats = Stats()
@@ -320,7 +320,7 @@ class FuzzUnit:
         self.stats.saves += 1
 
     def _finding(self, f: Finding) -> None:
-        self.log = (self.log + [f])[-2:]
+        self.log = (self.log + [f])[-LOG_DEPTH:]
         self.findings_count += 1
         self.history.append(f)
 

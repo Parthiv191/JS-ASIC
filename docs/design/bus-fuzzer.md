@@ -127,8 +127,8 @@ RTL requirements:
 
 **Auto-tokens.** While armed, engine 0's completed steps queue data tokens, at most 2 per step:
 XFER bytes first, then COND latency.
-- If the queue overflows, the token is dropped and `FZ_STATUS.token_lost` is set. The model
-  does exactly the same.
+- If the queue overflows, the token is dropped and `FZ_STATUS.token_lost` is set. The
+  model has no queue and never loses a token (§3.2).
 - Every event kind raised during the iteration (`isa.md` §7, bus exits included) sets its bit
   in the event mask. `fz.end` folds the mask in as 2 bytes, so *which* things went wrong counts,
   and *when* doesn't.
@@ -154,7 +154,7 @@ message length.
 
 | Topic | Reading |
 |---|---|
-| LFSR width | **32 bits, not 16.** At 16 bits, each iteration's mutation is fixed by the LFSR state at `fz.next`, and the draw stream repeats every 65 535 draws. After ~5K iterations the unit replays the same ~5 200 mutations (5 236 distinct start states in 100K iterations), so a 3-byte unlock was found in 1 of 5 seeds in 100K. At 32 bits, 5 of 5 in 30K. Cost: +16 flops. |
+| LFSR width | **32 bits, not 16.** At 16 bits, each iteration's mutation is fixed by the LFSR state at `fz.next`, and the draw stream repeats every 65 535 draws. After ~5K iterations the unit replays the same ~5 200 mutations (5 236 distinct start states in 100K iterations), so a 3-byte unlock was found in 1 of 5 seeds in 100K. At 32 bits, 5 of 5 in 30K. Cost: +16 flops. The polynomial is maximal-length: a state repeats only after 2³² − 1 steps (`toolchain/tests/test_fuzz_unit.py`), and after as many draws, since 16 shares no factor with that. |
 | Steps per draw | **16, not 1.** One Galois step only shifts the state, so with one step `d & 3`, `pos` and the operand of a point op are almost the same bits: a random byte could reach only 256 of the 1 024 (position, value) pairs at length 4, and the keep draw was a function of the slot draw. |
 | Seed | LFSR_SEED stays 16 bits; the unit loads `{seed, ~seed}`. A seed of 0 is invalid. |
 | Energy decay | Only a slot with energy > 1 loses energy. An empty slot stays at 0. |
@@ -165,7 +165,7 @@ message length.
 | Hang | The slot is saved pinned at **energy 1**: a mutated hang input mostly hangs again, and at energy 15 hang inputs would crowd out the rest of the corpus. `fz.end` while disarmed does nothing (`rd := 0`). |
 | New, but every slot pinned | The finding is logged as new with no slot. |
 | Findings log | It keeps the 2 newest entries; FINDINGS_COUNT counts every finding. |
-| Token queue | The stage 1 model feeds tokens in order and doesn't model the queue, so it never sets `token_lost`. That needs the FZ ops in the engine. |
+| Token queue | The model feeds tokens in order and has no queue, so it never sets `token_lost`. At most 3 tokens wait at once if the queue drains one a cycle, and the RTL must keep up (isa §4.6). |
 
 **The ring (2026-12-11).** Once energies reach their floor of 1, which takes about 1K iterations,
 round 4 decides most picks, and a drawn slot is often empty or stale. Round 4 keeps a recent new
@@ -219,9 +219,9 @@ These ran the pick of the time, whose round 4 kept its drawn slot; §7.3 has the
   fuzzer (`ctrl`) and engine 1 is the device (`dev`). The bus is SPI with a ready line: per
   message byte, the controller clocks the byte out, the device toggles RDY (a bounded COND with
   ABORT on the controller), and the controller clocks the reply in.
-- **Iteration:** every iteration runs on a fresh `System`, which is the reset prefix. The model
-  has no FZ ops yet, so the TX FIFO stands in for `src=FZ`. The tokens are derived from engine
-  0's trace by the §3 auto-token rules (the host-driven loop of stage 2). The observation is
+- **Iteration:** every iteration runs on a fresh `System`, which is the reset prefix. The TX
+  FIFO stands in for `src=FZ`; `onchip.py` runs the same devices with the FZ ops. The tokens are derived from engine 0's trace by the §3 auto-token rules
+  (the host-driven loop of stage 2). The observation is
   cached per device state path and matched rule bytes, and a test checks the cache against fresh runs. The tokens are
   identical with a 2% clock difference and phase offsets.
 - **Run:** messages are 4 bytes, and the corpus starts as one all-zero seed. A run is 30K
@@ -265,7 +265,7 @@ within 30K), then the distinct fingerprints at the end.
 
 ## 7. Stage 3: the RTL, as built (2026-12-03)
 
-`src/fuzz.v`, attached to engine 0, behind `localparam FUZZ` in `project.v` (0: FZ ops only take
+`src/fuzz.v`, attached to engine 0, behind the parameter `FUZZ` in `project.v` (0: FZ ops only take
 their cycles, isa §4.6). Storage is in column 2 (`SRAM_STORE = 1`, the only value that builds: the
 flop-storage path, `SRAM_STORE = 0`, was removed on 12-16), with 32 slots.
 

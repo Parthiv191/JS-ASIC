@@ -36,7 +36,7 @@ from ..image import Image
 from ..isa import INF, Role
 from ..model.system import EngineSpec, System
 from ..protocols import slack
-from .devices import DEVICES, H, LEAK_RDY_MAX, RDY_MAX, TableDevice, key
+from .devices import H, TableDevice, key
 from .unit import ENERGY_MAX, SLOTS, FuzzConfig, FuzzUnit
 
 ITER_REG = "r6"
@@ -63,13 +63,9 @@ def timing(dev: TableDevice, external: bool = False) -> Timing:
         # RDY's nominal is a half period, as for the on-chip devices that answer at once; only
         # its bound matters to ctrl. No stall: a hang is the real device's, in the sketch.
         return Timing(EXT_HALF, EXT_RDY_MAX, 0, EXT_RECOVER, half=EXT_HALF)
-    if dev.delay:
-        nom, mx = H, LEAK_RDY_MAX
-    else:
-        nom = dev._rdy_nom()
-        mx = RDY_MAX * nom
-    hang = mx + HANG_MARGIN
-    return Timing(nom, mx, hang, hang + HANG_MARGIN)
+    nom, timeout = dev.rdy_times()
+    hang = timeout + HANG_MARGIN
+    return Timing(nom, timeout, hang, hang + HANG_MARGIN)
 
 
 def build(dev: TableDevice, iters: int, ppm: int = 20000, external: bool = False) -> Description:
@@ -196,7 +192,7 @@ class _Probe(FuzzUnit):
 
     def __init__(self, cfg: FuzzConfig, msg: bytes):
         super().__init__(cfg)
-        self.msg, self.reads, self.toks, self.kinds, self.hung, self.ended = bytes(msg), 0, [], [], False, False
+        self.msg, self.reads, self.kinds, self.hung, self.ended = bytes(msg), 0, [], False, False
 
     def next(self) -> int:
         self.staging[:len(self.msg)] = self.msg
@@ -207,10 +203,6 @@ class _Probe(FuzzUnit):
     def read_byte(self) -> int:
         self.reads += 1
         return super().read_byte()
-
-    def tok(self, b: int) -> None:
-        if self.armed:
-            self.toks.append(b & 0xFF)
 
     def event(self, kind: str) -> None:
         if self.armed:
@@ -241,7 +233,7 @@ class Oracle:
         if not tr.quiescent or probe.hung == probe.ended:
             raise RuntimeError(f"{self.dev.name}: {msg.hex()}: settled {tr.quiescent}, "
                                f"hang {probe.hung}, fz.end {probe.ended}")
-        return Seen(probe.reads, tuple(probe.toks), tuple(probe.kinds), probe.hung)
+        return Seen(probe.reads, tuple(probe.tokens), tuple(probe.kinds), probe.hung)
 
     def observe(self, msg: bytes) -> Seen:
         k = key(self.dev, msg)

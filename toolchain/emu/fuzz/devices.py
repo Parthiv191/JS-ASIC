@@ -7,9 +7,10 @@ toggles RDY, and the controller clocks the reply in. RDY is a bounded followed C
 on the controller, so a device that stops answering is a fatal abort: a hang.
 
 Every iteration runs on a fresh `System`: that is the reset prefix (§4), so the device is
-stateless across iterations. The controller's TX FIFO stands in for `XFER src=FZ` (the model
-has no FZ ops yet), and the fingerprint tokens are derived from engine 0's trace exactly as the
-auto-tokens of §3 define them. This is the host-driven loop of stage 2, run on the model.
+stateless across iterations. The controller's TX FIFO stands in for `XFER src=FZ`, and the
+fingerprint tokens are derived from engine 0's trace exactly as the auto-tokens of §3 define them.
+This is the host-driven loop of stage 2, run on the model. onchip.py runs the same devices with
+the FZ ops.
 
 A device's observable behaviour depends only on its `key` (the states it passes through and the
 rule bytes that matched), so `Target` runs the model once per distinct key and caches the
@@ -90,11 +91,8 @@ class TableDevice:
         half = d.profile("HALF", nom=H, min=max(1, H - slack(H, ppm)), max=INF)
         su = d.profile("CS_SU", nom=2 * H)
         go = d.profile("GO", nom=H, min=0, max=INF)   # min 0: abort_pc's first step re-anchors (T5-abort)
-        if self.delay:   # a slow device: RDY leaves when the compute is done (the owner is late)
-            rp = d.profile("RDY", nom=H, min=1, max=LEAK_RDY_MAX)
-        else:
-            nom = self._rdy_nom()
-            rp = d.profile("RDY", nom=nom, min=1, max=RDY_MAX * nom)
+        rdy_nom, rdy_max = self.rdy_times()
+        rp = d.profile("RDY", nom=rdy_nom, min=1, max=rdy_max)
         out_l = d.lane("out", data=mosi, clk=sck)
         in_l = d.lane("in", data=miso, clk=sck)
         d.abort_to("txn")
@@ -120,12 +118,17 @@ class TableDevice:
         d.halt()
         return d
 
-    def _rdy_nom(self) -> int:
-        """RDY's nominal time covers the device's longest compute path (U = 2 per instruction)."""
+    def rdy_times(self) -> tuple[int, int]:
+        """RDY's nominal time and the controller's timeout, in cycles. The nominal time covers the
+        device's longest compute path (U = 2 per instruction). A device with delays misses its
+        nominal time by design: RDY leaves when the compute is done."""
+        if self.delay:
+            return H, LEAK_RDY_MAX
         n_rules = sum(len(r) for r in self.rules.values())
         states = len(self.states())
-        instrs = 4 * states + 2 * n_rules + 4 * states + 3 * len(self.halt) + 3 * len(self.delay) + 8
-        return 2 * instrs + max(self.delay.values(), default=0) + 16
+        instrs = 4 * states + 2 * n_rules + 4 * states + 3 * len(self.halt) + 8
+        nom = 2 * instrs + 16
+        return nom, RDY_MAX * nom
 
     def _logic(self, d: Description, i: int, stall: int = 0) -> None:
         """r1 = the byte, r2 = the state; leaves the new state in r2 and the reply in r4. A state
