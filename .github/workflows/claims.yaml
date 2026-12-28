@@ -23,6 +23,7 @@ jobs:
         run: |
           sudo apt-get install -y iverilog python3-venv
           sudo rm -f /usr/bin/python /usr/local/bin/python
+          if command -v python; then echo "::warning::python is on PATH here (above), so a README command that needs it would pass"; fi
 
       - name: Run the README's commands
         run: python3 .github/claims/run.py

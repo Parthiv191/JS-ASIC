@@ -1,8 +1,8 @@
 """pytest plugin for toolchain/tests/test_sigrok.py on CI: `-p sigrok_gate`, with this folder on PYTHONPATH.
 
 Fails the run if any test is skipped (test_sigrok.py skips quietly without sigrok-cli, or with
-decoders too old for three of its tests), or if fewer protocols pass than README.md says sigrok
-decodes. A protocol counts when a test that builds it passes. i2c_reg is I2C again, with a register
+decoders too old for three of its tests), or if README.md's "sigrok: N of M protocols" says too much:
+fewer than N pass, or more than M - N of the library don't. A protocol counts when a test that builds it passes. i2c_reg is I2C again, with a register
 map, so it isn't counted.
 """
 import re
@@ -11,7 +11,7 @@ from pathlib import Path
 import emu.protocols
 
 README = Path(__file__).resolve().parents[2] / "README.md"
-CLAIM = re.compile(r"sigrok: (\d+) of \d+ protocols")
+CLAIM = re.compile(r"sigrok: (\d+) of (\d+) protocols")
 LIBRARY = set(emu.protocols.PROTOCOLS) - {"i2c_reg"}
 
 _get = emu.protocols.get
@@ -47,8 +47,8 @@ def pytest_sessionfinish(session):
     claim = CLAIM.search(README.read_text(encoding="utf-8"))
     if claim is None:
         problems.append(f"README.md has no '{CLAIM.pattern}' to check")
-    elif len(decoded) < int(claim[1]):
-        problems.append(f"README.md says sigrok decodes {claim[1]} protocols, {len(decoded)} pass")
+    elif len(decoded) < int(claim[1]) or len(LIBRARY - decoded) > int(claim[2]) - int(claim[1]):
+        problems.append(f"README.md says '{claim[0]}', but {len(decoded)} of {len(LIBRARY)} pass")
     print(f"\nsigrok decodes {len(decoded)} of the library's {len(LIBRARY)} protocols; "
           f"not {', '.join(sorted(LIBRARY - decoded))}")
     for p in problems:
