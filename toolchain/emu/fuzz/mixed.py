@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from .unit import FuzzConfig, FuzzUnit
 
-SHARE = 12   # of 16: how often a pick that isn't empty gets a random tail
+RANDOM_TAILS_IN_16 = 12
 
 
 class _Random(Exception):
@@ -22,7 +22,7 @@ class _Random(Exception):
 
 
 class MixedUnit(FuzzUnit):
-    def __init__(self, cfg: FuzzConfig = FuzzConfig(), share: int = SHARE):
+    def __init__(self, cfg: FuzzConfig = FuzzConfig(), share: int = RANDOM_TAILS_IN_16):
         """`share` 0 sends no random message at all: the golden unit, draw for draw."""
         super().__init__(cfg)
         self.share = share
@@ -61,4 +61,4 @@ class MixedUnit(FuzzUnit):
         return new
 
 
-__all__ = ["MixedUnit", "SHARE"]
+__all__ = ["MixedUnit", "RANDOM_TAILS_IN_16"]

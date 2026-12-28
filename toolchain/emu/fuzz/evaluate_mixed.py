@@ -35,8 +35,8 @@ PAIRS = 40
 BUDGET = 30_000
 ALPHA = 0.05
 KEEP = 0.8             # the pooled speed against today's learning that the mixed fuzzer must show it exceeds
-SEEN = 0.1             # a device enters the pooled speed if either arm found it in this share of runs
-SLOWER = 2             # and how many times slower than blind random no device may show it to be
+MIN_FOUND_SHARE = 0.1
+MAX_SLOWDOWN_VS_RANDOM = 2
 DEVELOPMENT_SEEDS = range(0x4000, 0x10000, 257)
 
 
@@ -56,7 +56,6 @@ def campaign(target: Target, arm: str, seed: int) -> Report:
     return run(dev, BUDGET, seed, arm == TODAY, target, unit=unit)
 
 
-# ---- statistics --------------------------------------------------------------------------
 def speed(a: list[int | None], b: list[int | None]) -> float:
     """b's mean iterations over a's, each run counted up to its find or the budget; above 1, a is faster."""
     return math.prod(statistics.mean(BUDGET if t is None else t for t in v) ** s for v, s in ((a, -1), (b, 1)))
@@ -74,7 +73,7 @@ def pooled(speeds: list[float]) -> tuple[float, float]:
     return math.exp(statistics.mean(map(math.log, speeds))), at_least / 2 ** len(d)
 
 
-# ---- the rules (§9.4) --------------------------------------------------------------------
+# the rules, bus-fuzzer.md §9.4: Comparison to claim
 @dataclass(frozen=True)
 class Comparison:
     """The mixed fuzzer against one baseline on one device."""
@@ -98,9 +97,9 @@ def compare(times: Times) -> dict[tuple[str, str], Comparison]:
 
 def pooled_speeds(times: Times) -> list[float]:
     """The speed against today's learning on each device that either of the two arms found in at least
-    SEEN of its runs. The others have no speed to compare."""
+    MIN_FOUND_SHARE of its runs. The others have no speed to compare."""
     return [speed(t[MIXED], t[TODAY]) for t in times.values()
-            if max(sum(x is not None for x in t[a]) for a in (MIXED, TODAY)) >= SEEN * PAIRS]
+            if max(sum(x is not None for x in t[a]) for a in (MIXED, TODAY)) >= MIN_FOUND_SHARE * PAIRS]
 
 
 def ahead(outcomes: list[str]) -> bool:
@@ -110,11 +109,13 @@ def ahead(outcomes: list[str]) -> bool:
 
 
 def too_slow(times: Times) -> list[str]:
-    """The devices on which mixed is more than SLOWER times slower than blind random: the paired test
-    against the random arm's times times SLOWER, each at 5% with no correction, which can only stop a build."""
+    """The devices on which mixed is more than MAX_SLOWDOWN_VS_RANDOM times slower than blind random: the
+    paired test against the random arm's times multiplied by it, each at 5% with no correction, which can
+    only stop a build."""
     out = []
     for n, t in times.items():
-        slowed = [None if x is None or x * SLOWER > BUDGET else x * SLOWER for x in t[RAND]]
+        slowed = [None if x is None or x * MAX_SLOWDOWN_VS_RANDOM > BUDGET else x * MAX_SLOWDOWN_VS_RANDOM
+                  for x in t[RAND]]
         p, score = ev.signflip(t[MIXED], slowed)
         if p <= ALPHA and score < 0:
             out.append(n)
@@ -130,7 +131,7 @@ def decide(times: Times, comps: dict[tuple[str, str], Comparison]) -> tuple[list
              ("loses to today's learning on no device", LOSS not in today),
              (f"keeps more than {KEEP} of today's speed (pooled {mean:.2f}, p = {p:.2g})", p <= ALPHA),
              ("beats feedback off on more devices than it loses to, by the sign test", ahead(off)),
-             (f"is more than {SLOWER} times slower than blind random on no device"
+             (f"is more than {MAX_SLOWDOWN_VS_RANDOM} times slower than blind random on no device"
               + (f" ({', '.join(slow)})" if slow else ""), not slow)]
     return rules, all(met for _, met in rules)
 
@@ -140,7 +141,6 @@ def claim(outcomes: list[str], fixtures: int) -> bool:
     return outcomes.count(WIN) > fixtures / 2 and ahead(outcomes)
 
 
-# ---- the report --------------------------------------------------------------------------
 def report(results: dict[str, dict[str, list[Report]]], devices: dict[str, TableDevice], excluded: dict[str, str]) -> str:
     for arms in results.values():
         assert len({tuple(r.seed for r in rs) for rs in arms.values()}) == 1, "the arms' runs are not paired"
