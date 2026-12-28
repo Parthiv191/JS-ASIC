@@ -651,6 +651,27 @@ async def test_bus_confirm_0(dut, role):
 
 
 @cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_bus_confirm_255(dut, role):
+    """isa §4.7: bus_confirm 255, the field's largest: a candidate is confirmed once its count reaches 255,
+    which is also where the RTL's count saturates. START, STOP, START, STOP on SELECT, 400 cycles apart,
+    followed. No co-sim test had a confirm above 8: a count saturating one short, at 254, which never
+    confirms, survived RTL mutation testing (12-27, #3378)."""
+    d = Description("bc255", parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=255)
+    w = d.profile("W", nom=400, min=0, max=INF)
+    for k, kind in enumerate(["start", "stop", "start", "stop"]):
+        d.cond(kind, owner="a", prof=w, meas=f"r{k + 1}")
+    d.halt()
+    rep = model(compile_desc(d), role)
+    et = rep.trace.engines[0]
+    assert [k for _, k in et.bus_events] == ["START", "STOP"] * 2, et.bus_events
+    assert et.halted and not et.events, (et.regs, et.events)
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
 @cocotb.parametrize(case=gl_one(["gated", "open"]))
 async def test_select_stop_mid_xfer(dut, case):
     """isa §2, §4.7: a SELECT STOP shuts the gate, and drives to gated lines do nothing until the next

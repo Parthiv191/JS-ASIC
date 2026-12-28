@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import cocotb
 
-from harness import CODEC, DEBUG, GATES, Script, check_debug, cosim
+from harness import CODEC, DEBUG, GATES, CosimMismatch, E_HALTED, E_RUNNING, Script, check_debug, cosim, frames
 import test_cosim   # as a module: a test imported by name would run here too
 from test_cosim import low_runs, random_both_case, random_case, SEED_BASE
 
@@ -127,6 +127,42 @@ async def test_halt_before_run(dut, eng):
     et = mine(rep, eng)
     assert et.stops[0] == (3, 0) and et.stopped and len(et.stops) == 2, et.stops
     await cosim(dut, rep, rep.trace.engines[0].role)
+
+
+@cocotb.test(skip=SKIP)
+@cocotb.parametrize(out=["run", "soft_reset"])
+async def test_rerun_after_a_debug_stop(dut, out):
+    """A run that ends stopped by DBG_HALT, then a RUN stop (and SOFT_RESET) and DBG_HALT cleared: the engine
+    reads neither running nor halted, and the next RUN, with no chip reset, starts at pc 0 as a fresh run
+    does, tick for tick, from the registers the RUN stop kept (SOFT_RESET clears them). A stop that left the
+    engine's debug halt set would read as halted, or start the next run as a resume, 2 cycles late. Engine 0
+    only: a run without a reset is one engine (harness). RTL mutation testing (12-27) found no test that ran
+    again after a debug stop."""
+    from chip import E_STATUS, SOFT_RESET, eng_read
+    img = loop_img()
+    s = Script(img, (HALT, 1))
+    s.add(HALT, 0)
+    s.add(HALT, 1)
+    rep_a = play(img, 0, s)
+    ea = mine(rep_a, 0)
+    assert ea.stopped and len(ea.stops) == 2 and ea.regs[1] and ea.regs[2], (ea.stops, ea.regs)
+    kept = (EngineSpec(img, A) if out == "soft_reset" else
+            EngineSpec(img, A, regs=tuple(ea.regs), evt=ea.evt))
+    rep_b = replay([kept, EngineSpec(img, B)], 0, tx={0: []})
+    assert mine(rep_b, 0).halted and not mine(rep_b, 0).stops, mine(rep_b, 0).stops
+
+    async def clear(host):
+        if out == "soft_reset":
+            await host.write(SOFT_RESET, [1])
+        st = await eng_read(host, E_STATUS, 1, 0) & (E_RUNNING | E_HALTED)
+        if st:
+            raise CosimMismatch(f"after a {out} stop of a debug-halted engine, STATUS reads {st:#x}: "
+                                "neither running nor halted expected")
+        for addr, data in frames(HALT, 0, 0, img)[0]:
+            await host.write(addr, data)
+
+    await cosim(dut, rep_a, A)
+    await cosim(dut, rep_b, A, fresh=False, before_run=clear)
 
 
 def inside_img(kind):
