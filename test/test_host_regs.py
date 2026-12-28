@@ -8,19 +8,15 @@ from cocotb.triggers import ClockCycles, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
 from chip import (COL1, E_FIFO_COUNTS, E_FV_KIND, E_FV_PC, E_HALTED, E_NOW, E_PC, E_REG_DATA, E_REG_SEL, E_ROLE,
-                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, ENG0, GL, HALT, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
+                  E_RUNNING, E_STATUS, E_TXDATA, E_VIOL, GL, HALT, LINE, OVERRIDE, PIN_CTRL, RUN, SOFT_RESET,
                   STATUS_HOST_ERR, UNUSED, UO_RESET, STATUS, K_ILLEGAL, IRQ_PIN, ERR_PIN, ACT, Host, eng_read, get_reg,
-                  line_byte, reset, set_reg, wait_halted, words, host_err)
+                  line_byte, reset, set_reg, wait_halted, words, host_err, eng_base)
 
 from emu.isa import (F_IRQ, NUM_ENGINES, NUM_LANES, NUM_PROFILES, PROG_DEPTH, U, AluOp, BrCond, Instr, Op, RawOp,
                      Role, decode, li, reserved, role_if_operand)
 
 SIZES = 0x001A
 NOP = Instr(Op.NOP)
-
-
-def eng_base(eng):
-    return ENG0 + 0x100 * eng
 
 
 async def load_run(host, prog, run, roles=(0, 0), lines=None):

@@ -15,7 +15,8 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
                   E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, DBG_HALT, K_ILLEGAL,
-                  IRQ_PIN, ERR_PIN, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words)
+                  IRQ_PIN, ERR_PIN, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words,
+                  br, raw)
 
 from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
@@ -25,14 +26,6 @@ UNUSED_LINES = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]  # 0x6
 
 def alu(op, rd, ra, b, reg=False):
     return Instr(Op.ALU, rd=rd, ra=ra, sub=int(op), operand=b, flags=F_REG if reg else 0)
-
-
-def br(cond, target, ra=0):
-    return Instr(Op.BR, ra=ra, sub=int(cond), operand=target)
-
-
-def raw(op, line=0, rd=0, operand=0):
-    return Instr(Op.RAW, rd=rd, ra=line, sub=int(op), operand=operand)
 
 
 NOP = Instr(Op.NOP)

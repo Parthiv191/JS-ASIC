@@ -16,8 +16,9 @@ from emu.isa import CrcOp, Instr, Op, li
 
 from accept_ref import (CATALOGUE, CHUNKS, HALT, ILLEGAL, LIFE, LIFE_FED, MON, ODD, P0, P1, PARITY, STOP, lifetime_program,
                         message_program, stop_program, stop_state, tokens_program, tokens_want)
-from chip import ACT, COL1, E_FV_KIND, E_FV_PC, E_NOW, E_ROLE, E_VIOL, ENG0, RUN, SOFT_RESET, Host, eng_read, reset, words
-from test_fifo import counts, rx_read
+from chip import (ACT, COL1, E_FV_KIND, E_FV_PC, E_NOW, E_ROLE, E_VIOL, ENG0, RUN, SOFT_RESET, Host, eng_read, reset,
+                  words, rx_read)
+from test_fifo import counts
 
 NO_CRC = "crc" in os.environ.get("CUT", "").split(",")
 CRC_TABLE, DBG_HALT = 0x044C, 0x08

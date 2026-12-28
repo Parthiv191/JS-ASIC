@@ -8,7 +8,7 @@ from cocotb.triggers import ClockCycles
 from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
                   E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, HALT, MOSI, RUN, SCK, SOFT_RESET,
                   STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
-                  write_tables, words, lines_with)
+                  write_tables, words, lines_with, push, pop, rx_read)
 
 from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
 from emu.isa import CondKind, cond_operand
@@ -17,26 +17,12 @@ OVERRUN, OVERFLOW = 0, 7
 PP0 = line_byte(0, od=False, owner=0, idle=1)
 
 
-def push(ra):
-    return Instr(Op.PUSH, ra=ra)
-
-
-def pop(rd):
-    return Instr(Op.POP, rd=rd)
-
-
 async def tx_write(host, values):
     """TXDATA in one pair-mode frame: each word pushes on its high byte."""
     data = []
     for v in values:
         data += [v & 0xFF, v >> 8]
     await host.write(ENG0 + E_TXDATA, data, pair=True)
-
-
-async def rx_read(host, n, eng=0):
-    """n words of RXDATA in one pair-mode frame; each pops once its high byte has shifted out."""
-    b = await host.read(ENG0 + 0x100 * eng + E_RXDATA, 2 * n, pair=True)
-    return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
 
 
 async def counts(host, eng=0):

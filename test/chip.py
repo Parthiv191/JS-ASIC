@@ -120,6 +120,22 @@ def lines_with(**cfg):
     return t
 
 
+def br(cond, target, ra=0):
+    return Instr(Op.BR, ra=ra, sub=int(cond), operand=target)
+
+
+def raw(op, line=0, rd=0, operand=0):
+    return Instr(Op.RAW, rd=rd, ra=line, sub=int(op), operand=operand)
+
+
+def push(ra):
+    return Instr(Op.PUSH, ra=ra)
+
+
+def pop(rd):
+    return Instr(Op.POP, rd=rd)
+
+
 def words(prog):
     """Encode a program; a plain int is a raw word (e.g. a free opcode the encoder refuses)."""
     return [i if isinstance(i, int) else encode(i) for i in prog]
@@ -169,19 +185,29 @@ async def host_err(host):
     return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
 
 
+def eng_base(eng):
+    return ENG0 + 0x100 * eng
+
+
 async def eng_read(host, off, n=1, eng=0):
     """An engine register, little-endian."""
-    return int.from_bytes(bytes(await host.read(ENG0 + 0x100 * eng + off, n)), "little")
+    return int.from_bytes(bytes(await host.read(eng_base(eng) + off, n)), "little")
 
 
 async def get_reg(host, i, eng=0):
-    await host.write(ENG0 + 0x100 * eng + E_REG_SEL, [i])
+    await host.write(eng_base(eng) + E_REG_SEL, [i])
     return await eng_read(host, E_REG_DATA, 2, eng)
 
 
 async def set_reg(host, i, v, eng=0):
-    await host.write(ENG0 + 0x100 * eng + E_REG_SEL, [i])
-    await host.write(ENG0 + 0x100 * eng + E_REG_DATA, [v & 0xFF, v >> 8])
+    await host.write(eng_base(eng) + E_REG_SEL, [i])
+    await host.write(eng_base(eng) + E_REG_DATA, [v & 0xFF, v >> 8])
+
+
+async def rx_read(host, n, eng=0):
+    """n words of RXDATA in one pair-mode frame; each pops once its high byte has shifted out."""
+    b = await host.read(eng_base(eng) + E_RXDATA, 2 * n, pair=True)
+    return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
 
 
 async def wait_halted(host, eng=0, tries=50):
