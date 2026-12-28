@@ -33,8 +33,8 @@ top 7 bits may not all be 1). A stuff error also logs EDGE, a form error LEVEL, 
 error logs nothing.
 
 - **Starting**: every role first wants 9.5 recessive bits (`quiet`), so RUN in mid-frame waits for
-  the next one: LEVEL or EDGE with ABORT until the bus is quiet. The sender also waits for 11
-  recessive bits on R before each SOF.
+  the next one: LEVEL or EDGE with ABORT until the bus is quiet. The sender takes a frame's words,
+  then waits for 11 recessive bits on R, so its SOF comes when a waiting controller's does.
 - **Arbitration**: the sender sends its ID and RTR a bit at a time and reads R near the end of each
   recessive bit. If it reads dominant it has lost: it sends nothing more, logs `MARK(LOST + bit)`
   with the IRQ, and halts. Its host starts it again and pushes the frame again (after SOFT_RESET, if
@@ -50,14 +50,23 @@ error logs nothing.
   passive node: the chip has no error counters, so one at the wrong bit rate would jam the bus.
 
 Limits:
-- R follows D by 3 to 18 cycles (75 to 450 ns at 40 MHz, 500 kbit/s, the clocks 1% apart): the
-  sender must read the bus before its own next bit is back, and find the ACK, two such delays late,
-  at the middle of its slot.
+- Simulated only, never on a live bus.
+- Never set a breakpoint or DBG_HALT on a live bus: D stays as it was, and a dominant D stops every
+  node. RUN 0 lets go.
+- R must follow D by 50 to 400 ns (40 MHz, 500 kbit/s, clocks up to 0.5% apart). An SN65HVD230 fits with
+  RS at 0 to 10 kOhm, not 100 kOhm. The sender worked over 55 m of cable at RS 0 and 40 m at 10 kOhm
+  (simulated). With clocks 1% apart, only controllers that sample at 75% follow it, and R has 350 ns.
+- A bit is 64 cycles at the least (625 kbit/s at 40 MHz): the look for an error flag takes the time.
+- On a full bus the sender may give way to a higher ID, whose SOF came first, when R is slow (its SOF is
+  12 cycles late with R at 18) or the clocks differ: in about one contest in three with clocks up to
+  0.45% apart (simulated). It stops cleanly (`LOST + 12`).
 - Losing at the fifth equal bit, the sender has begun the stuff bit when it sees so: it drives it
   for less than a quarter of a bit, where CAN 2.0 has it send no more.
 - The sender sees a flag late: once a byte, and not where the byte's last bit is dominant (a 0). Until
-  then it sends on, and the other nodes count its bits as more errors.
-- It never retransmits by itself. Its frames are about 8 bits apart, not the 3 the specification allows.
+  then it sends on, and the other nodes count its bits as more errors. Simulated, for one flag in a
+  random frame: 1.6 errors a node on average, where a controller as the sender costs them 1. At worst
+  (every data byte ends in a 0) 8 errors, and receive error counts up to 63.
+- It never retransmits by itself. Its frames are 11 bits apart, not the 3 the specification allows.
 - After a stuff error a receiver waits for the next rising edge, then for the quiet bus. If the sixth
   equal bit was recessive and no node flagged the error, that edge lies in the next frame, which is
   then missed (a restart after an abort needs a followed edge, isa §5 `T5-abort`).
@@ -200,8 +209,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     with d.only("tx"):
         d.raw_delay(10 * P)                        # past the quiet check, so SOF comes right after its own
     # Up to and with SOF. The sender takes its words and waits for 11 recessive bits, 6 cycles a turn: SOF
-    # then comes within 3 cycles of where a controller that waits too has its own (R 5 cycles after D),
-    # so the IDs decide
+    # then comes within 3 cycles of where a controller that waits too has its own (R 5 cycles after D)
     label("frame")
     with d.only("tx"):
         for r in ("r0", "r1", "r2", "r3", "r4"):
