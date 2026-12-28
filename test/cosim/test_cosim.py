@@ -3332,35 +3332,39 @@ async def test_soft_reset(dut, k):
 
 # ---------------------------------------------------------------- the blind trial's rtl check
 # emu/trial.py grades an attempt at a pool task on the model; `grade --rtl` runs this with
-# COSIM_TRIAL_TASK (the task's directory) and COSIM_TRIAL_ATTEMPT (the attempt's file) set
-TRIAL_TASK, TRIAL_ATTEMPT = os.environ.get("COSIM_TRIAL_TASK"), os.environ.get("COSIM_TRIAL_ATTEMPT")
+# COSIM_TRIAL_TASK (the task's directory) and COSIM_TRIAL_IMAGE (the graded image's JSON file) set
+TRIAL_TASK, TRIAL_IMAGE = os.environ.get("COSIM_TRIAL_TASK"), os.environ.get("COSIM_TRIAL_IMAGE")
 
 
 def trial(role):
-    from emu.trial import load, load_task, rtl_words
+    from emu.image import Image
+    from emu.trial import load_task, rtl_words
     task = load_task(Path(TRIAL_TASK))
-    img = compile_desc(load(Path(TRIAL_ATTEMPT), "trial_attempt").build())
+    img = Image.from_json(Path(TRIAL_IMAGE).read_text(encoding="utf-8"))
     words, reply, whole = rtl_words(task)    # written before RUN; whole: every push fits RX (read after the run)
     return task, words, reply, whole, model(img, role, host=task.hosts(words, reply), max_ticks=task.max_ticks,
                                             settle=False)
 
 
-@cocotb.test(skip=not (TRIAL_TASK and TRIAL_ATTEMPT))
+@cocotb.test(skip=not (TRIAL_TASK and TRIAL_IMAGE))
 @cocotb.parametrize(role=[Role.P0, Role.P1, Role.MON])
 async def test_trial(dut, role):
     """A blind-trial attempt (emu/trial.py) on the RTL against the model in every role, the RTL's
     peers on the model: the sender's host writes the task's first words, and every role
-    must push what the task expects, with nothing logged, on the model first. Both hosts write
-    their words (a task's `reply` too), as many as fit the FIFOs (emu/trial.py's `rtl_words`)."""
+    must push what the task expects, with no violation, on the model first (not where the FIFOs
+    hold no whole frame: then the RTL is only compared with the model). Both hosts write their
+    words (a task's `reply` too), as many as fit the FIFOs (emu/trial.py's `rtl_words`)."""
     task, words, reply, whole, rep = trial(role)
     et = rep.trace.engines[0]
     want = task.want(role, words, reply)
-    assert not whole or et.rx == want and not et.events, \
-        f"on the model: pushed {et.rx}, want {want}; logged {et.events[:4]}"
+    assert not whole or et.rx == want and not et.violations, \
+        f"on the model: pushed {et.rx}, want {want}; logged {et.violations[:4]}"
     if rep.settled:
         await cosim(dut, rep, role)
-    else:   # a receiver that polls never goes idle (the library's Wiegand): the host stops the run near its end
-        await cosim(dut, rep, role, stop_at=task.max_ticks - 1000)
+    else:   # a receiver that polls never goes idle (the library's Wiegand): the host stops the run near its
+        # end, or this role's own if it HALTs before that (a stop must land while it runs)
+        end = rep.trace.ticks if et.halt_cycle is None else et.cycle_tick[et.halt_cycle]
+        await cosim(dut, rep, role, stop_at=end - 1000)
 
 
 # ---------------------------------------------------------------- last: tb.v's invariants

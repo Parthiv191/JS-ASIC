@@ -10,19 +10,21 @@ toolchain alone, defining `build() -> Description`.
 
 | Check | Passes when |
 |---|---|
-| `compile` | `compile_desc(build())` accepts it, with the card's parties and line names |
-| `roles` | every role at once on the model (the sender's host pushes the task's words, the other party's its `reply`): each role pushes what the task expects and logs nothing, at nominal clocks and with the sender, the receiver or the monitor off by the card's tolerance (the total difference between two parties, chip-spec §5) |
+| `compile` | `compile_desc(build())` accepts it, with the card's parties and line names and no other line, and with the card's open-drain lines open drain where the task gives them (`od`) |
+| `roles` | every role at once on the model (the sender's host pushes the task's words, the other party's its `reply`): each role pushes what the task expects and logs no violation (a MARK or a bus exit is none, isa §7), at nominal clocks and with the sender, the receiver or the monitor off by the card's tolerance (the total difference between two parties, chip-spec §5) |
 | `to_oracle` | the attempt's wire, from that nominal run, decodes in the task's oracle to the task's frames, with no violation the task doesn't allow |
-| `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log nothing; and the task's own `probe`, if any, finds nothing wrong. Where the receiver clocks or answers (`replay_oracle` False) a recorded sender can't play against it, so only the monitor is replayed. **n/a** for a task with neither a sender nor a probe |
+| `from_oracle` | each of the oracle's named senders, forced onto the lines, into the attempt's receivers and monitor alone: they push what the task expects and log no violation; and the task's own `probe`, if any, finds nothing wrong. Where the receiver clocks or answers (`replay_oracle` False) a recorded sender can't play against it, so only the monitor is replayed. **n/a** for a task with neither a sender nor a probe |
 | `rtl` | the attempt runs on the frozen RTL against the model in every role (test/cosim's `test_trial`, with as many whole frames of host words as fit the TX FIFO, written before RUN, and whose pushes fit the RX FIFO, read after it, or the start of one where none fits: `rtl_words`), and none of tb.v's invariants fires; `grade --rtl` runs it (Icarus and cocotb on the PATH) |
 
 **full**: every check passes or is n/a, `rtl` included. **partial**: it compiles, and at least
-one other check passes. **failed**: anything less. The report keeps every check's detail, whatever the
+one of `roles`, `to_oracle` and `from_oracle` passes; `rtl` alone doesn't count, as a program that
+does nothing matches the model too. **failed**: anything less. The report keeps every check's detail, whatever the
 grade, as the rules ask that every attempt is reported.
 
 Commands (`python -m emu.trial ...`): `grade TASK_DIR ATTEMPT.py [--rtl] [--out report.json]`,
 `hash POOL_DIR` (the SHA-256 published before the draw), `draw POOL_DIR RANDOMNESS K` (the K
-tasks a drand round's randomness picks, in order), and `card TASK_DIR` (what a session gets).
+tasks a drand round's randomness picks, in order), `check TASK_DIR` (refuses a task that would
+grade wrongly: `check_task`), and `card TASK_DIR` (what a session gets).
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 import traceback
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -79,6 +82,7 @@ class Task:
     expect_mon: Callable[..., list[int]] | None = None    # words -> what the monitor pushes; None: `expect`
     replay_oracle: bool = True                    # False: the receiver clocks or answers, so from_oracle replays into the monitor alone
     frame_words: tuple[int, int] = (1, 1)         # host words a frame takes: the sender's, the reply's
+    od: set[str] | None = None                    # the card's open-drain lines (the oracle's names), every other one push-pull; None: not checked
     probe: Callable[[Image], list[str]] | None = None   # the task's own checks (a bad frame, an answering oracle): what is wrong
 
     @property
@@ -147,13 +151,14 @@ class Report:
     task: str
     attempt: str
     checks: dict[str, Check]
+    image: Image | None = None  # what the model checks graded, for the co-sim to run
 
     @property
     def grade(self) -> str:
         st = {k: c.status for k, c in self.checks.items()}
         if all(s in ("pass", "n/a") for s in st.values()):
             return "full"
-        if st["compile"] == "pass" and any(st[k] == "pass" for k in CHECKS[1:]):
+        if st["compile"] == "pass" and any(st[k] == "pass" for k in ("roles", "to_oracle", "from_oracle")):
             return "partial"
         return "failed"
 
@@ -189,6 +194,36 @@ def load_task(task_dir: Path) -> Task:
     if not isinstance(task, Task):
         raise TypeError(f"{task_dir}/task.py: TASK is not a Task")
     return task
+
+
+class TaskError(Exception):
+    """The task's own fault: it stops the grading, rather than cost the attempt."""
+
+
+def check_task(task: Task) -> None:
+    """Refuse a task whose grades would mean nothing, or that would charge its own fault to the
+    attempt. `grade` and `check` (the commands) run it; run `check` on every task before the hash."""
+    def need(ok, what):
+        if not ok:
+            raise TaskError(f"task {task.id}: {what}")
+    (a, b), w, r = task.frame_words, task.words, task.reply
+    need(w and all(isinstance(x, int) and 0 <= x <= 0xFFFF for x in list(w) + list(r)), "words: at least one, 16 bits each")
+    need(a > 0 and len(w) % a == 0, f"{len(w)} words aren't whole frames of {a} (frame_words)")
+    need(not r or b > 0 and len(r) % b == 0 and len(r) // b == len(w) // a,
+         f"{len(r)} reply words aren't {len(w) // a} frames of {b} (frame_words)")
+    need(task.lines and (task.od is None or task.od <= set(task.lines)), "lines: at least one, and `od` among them")
+    need(task.max_ticks >= 10_000, "max_ticks under 10000: the co-sim stops a run that polls 1000 before the end")
+    need(task.profiles or task.probe is not None, "no oracle sender (profiles) and no probe: nothing apart from the attempt checks its receivers")
+    need(task.replay_oracle or task.probe is not None, "replay_oracle is False and there is no probe: the party that "
+         "clocks or answers would only ever meet the attempt's own other half")
+    for role in ALL:
+        got = task.want(role)
+        need(isinstance(got, list) and all(isinstance(x, int) for x in got), f"what {role.name} pushes is {got!r}, not a list of words")
+    for prof in task.profiles:
+        waves = task.oracle.waveform(task.oracle_frames(), prof, CLK, rng_seed=7)
+        need(set(waves) <= set(task.lines), f"{prof}: the oracle's lines {sorted(waves)}, the task's {sorted(task.lines)}")
+        got, _ = task.oracle.decode({n: [(0, 1)] for n in task.lines} | waves, CLK, **task.decode_opts)   # a line it leaves reads 1
+        need(got == task.oracle_frames(), f"{prof}: the oracle reads its own sender as {got}, not {task.oracle_frames()}")
 
 
 def kinds(viol) -> set[str]:
@@ -229,6 +264,11 @@ def wire(trace: Trace, img, names, start: int = 4) -> dict[str, list[tuple[int, 
     return out
 
 
+def violations(et) -> list[str]:
+    """The kinds a role logged that are faults: a MARK and a bus exit are not (isa §4.7, §7)."""
+    return sorted({ev.kind for ev in et.violations})
+
+
 def off_by(ppm: int) -> tuple[int, int]:
     """A clock slow by `ppm`: a card's tolerance, like chip-spec §5's and the compiler's
     `tolerance_ppm`, is the total difference between two parties, so one side off by all of it."""
@@ -261,8 +301,8 @@ def check_roles(desc: Description, task: Task) -> tuple[Check, Trace | None]:
             who = "the sender" if i == task.send_role else ALL[i].name
             if et.rx != want:
                 bad.append(f"{what}: {who} pushed {et.rx}, want {want}")
-            if et.events:
-                bad.append(f"{what}: {who} logged {sorted({str(ev.kind) for ev in et.events})}")
+            if violations(et):
+                bad.append(f"{what}: {who} logged {violations(et)}")
         for r in task.hosts():
             if t.engines[r].tx_left:
                 who = "the sender" if r == task.send_role else ALL[r].name
@@ -293,9 +333,6 @@ def check_from_oracle(desc: Description, task: Task) -> Check:
     bad = []
     for prof in task.profiles:
         waves = task.oracle.waveform(task.oracle_frames(), prof, CLK, rng_seed=7)
-        lead = min((ch[1][0] for ch in waves.values() if len(ch) > 1), default=0)
-        cut = max(0, lead - 2000)
-        waves = {k: [ch[0]] + [(t - cut, lv) for t, lv in ch[1:]] for k, ch in waves.items()}
         end = max(ch[-1][0] for ch in waves.values()) + OFFSET
         s = System([EngineSpec(img, r) for r in roles], glitches=glitches(waves, img, task.lines, 10 * end + task.tail))
         if task.reply and task.replay_oracle:   # the receiving party's host supplies its words here too
@@ -305,10 +342,13 @@ def check_from_oracle(desc: Description, task: Task) -> Check:
             et, want = t.engines[i], task.want(r)
             if et.rx != want:
                 bad.append(f"{prof}: {r.name} pushed {et.rx}, want {want}")
-            if et.events:
-                bad.append(f"{prof}: {r.name} logged {sorted({str(ev.kind) for ev in et.events})}")
+            if violations(et):
+                bad.append(f"{prof}: {r.name} logged {violations(et)}")
     if task.probe is not None:
-        bad += task.probe(img)
+        wrong = task.probe(img)
+        if not isinstance(wrong, list):
+            raise TaskError(f"task {task.id}: its probe returned {wrong!r}, not a list of what is wrong")
+        bad += wrong
     what = f"{len(task.profiles)} senders" + ("" if task.replay_oracle else ", into the monitor alone") + (", the task's probe" if task.probe else "")
     c.status, c.detail = ("fail", "; ".join(bad)) if bad else ("pass", what)
     return c
@@ -329,7 +369,9 @@ def grade(task: Task, attempt: Path | ModuleType) -> Report:
     def guard(key, fn):
         try:
             return fn()
-        except Exception as e:      # an attempt's crash is its result, not the harness's
+        except TaskError:
+            raise
+        except (Exception, SystemExit) as e:      # an attempt's crash is its result, not the harness's
             rep.checks[key] = Check(key, "fail", f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=3)}")
             return None
 
@@ -344,11 +386,18 @@ def grade(task: Task, attempt: Path | ModuleType) -> Report:
         if tuple(desc.parties) != tuple(task.parties):
             raise ValueError(f"parties {desc.parties}, the card asks {task.parties}")
         img = compile_desc(desc)
-        names = {ln.name for ln in img.lines}
-        missing = sorted(set(task.lines.values()) - names)
-        if missing:
-            raise ValueError(f"no line named {missing}; the card names {sorted(task.lines.values())}")
-        rep.checks["compile"] = Check("compile", "pass", f"{len(img.words)} words")
+        names, card = {ln.name for ln in img.lines}, set(task.lines.values())
+        if card - names:
+            raise ValueError(f"no line named {sorted(card - names)}; the card names {sorted(card)}")
+        if names - card:        # the two parties could talk past the wires another maker's part has
+            raise ValueError(f"lines {sorted(names - card)} aren't on the card, which names {sorted(card)}")
+        od = None if task.od is None else {task.lines[n] for n in task.od}
+        bad = [ln.name for ln in img.lines if od is not None and (ln.kind == "od") != (ln.name in od)]
+        if bad:
+            raise ValueError(f"lines {bad}: the wrong kind; the card's open-drain lines are {sorted(od)}")
+        rep.image = img
+        rep.checks["compile"] = Check("compile", "pass", f"{len(img.words)} words, lines "
+                                      + ", ".join(f"{ln.name} ({ln.kind})" for ln in img.lines))
         return desc
 
     desc = guard("compile", build)
@@ -365,16 +414,23 @@ def grade(task: Task, attempt: Path | ModuleType) -> Report:
 RTL_FILTER = r"test_cosim\.test_(trial|no_invariant_fired)\b"
 
 
-def check_rtl(task_dir: Path, attempt: Path, cosim: Path) -> Check:
-    """Run test/cosim's `test_trial` on the attempt, and read its results."""
+def check_rtl(task_dir: Path, image: Image, cosim: Path) -> Check:
+    """Run test/cosim's `test_trial` on the graded image, and read its results. The co-sim is
+    another process: it gets the image, not the attempt, so the RTL runs what the model checks graded."""
     c = Check("rtl")
-    env = dict(os.environ, COSIM_TRIAL_TASK=str(Path(task_dir).resolve()), COSIM_TRIAL_ATTEMPT=str(Path(attempt).resolve()),
-               PWD=str(cosim.resolve()))
+    words, reply, whole = rtl_words(load_task(task_dir))
+    ran = f"{len(words)} + {len(reply)} host words, " + (
+        "whole frames" if whole else "the start of a frame longer than the FIFOs: its end, and what is pushed, only on the model")
     results = cosim / "results.xml"
     results.unlink(missing_ok=True)
-    # quoted: make hands the filter to a shell
-    run = subprocess.run(["make", "WAVES=0", f"COCOTB_TEST_FILTER='{RTL_FILTER}'"], cwd=cosim, env=env,
-                         capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        img = Path(tmp) / "image.json"
+        img.write_text(image.to_json(), encoding="utf-8")
+        env = dict(os.environ, COSIM_TRIAL_TASK=str(Path(task_dir).resolve()), COSIM_TRIAL_IMAGE=str(img),
+                   PWD=str(cosim.resolve()))
+        # quoted: make hands the filter to a shell
+        run = subprocess.run(["make", "WAVES=0", f"COCOTB_TEST_FILTER='{RTL_FILTER}'"], cwd=cosim, env=env,
+                             capture_output=True, text=True)
     if not results.exists():
         c.status, c.detail = "fail", f"no results.xml (make exited {run.returncode}): {run.stderr[-800:]}"
         return c
@@ -385,7 +441,7 @@ def check_rtl(task_dir: Path, attempt: Path, cosim: Path) -> Check:
     if len(mine) != len(ALL) + 1 or bad:
         c.status, c.detail = "fail", f"ran {sorted(mine)}; not passed: {bad}"
     else:
-        c.status, c.detail = "pass", f"{len(ALL)} roles on the RTL, no invariant fired"
+        c.status, c.detail = "pass", f"{len(ALL)} roles on the RTL ({ran}), no invariant fired"
     return c
 
 
@@ -434,13 +490,17 @@ def main(argv=None) -> int:
     d.add_argument("pool", type=Path)
     d.add_argument("randomness")
     d.add_argument("k", type=int)
+    k = sub.add_parser("check")
+    k.add_argument("task_dir", type=Path)
     c = sub.add_parser("card")
     c.add_argument("task_dir", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "grade":
-        report = grade(load_task(a.task_dir), a.attempt)
+        task = load_task(a.task_dir)
+        check_task(task)
+        report = grade(task, a.attempt)
         if a.rtl and report.checks["compile"].status == "pass":
-            report.checks["rtl"] = check_rtl(a.task_dir, a.attempt, a.cosim)
+            report.checks["rtl"] = check_rtl(a.task_dir, report.image, a.cosim)
         rep = report.to_json()
         text = json.dumps(rep, indent=2)
         if a.out:
@@ -449,6 +509,8 @@ def main(argv=None) -> int:
         return 0 if rep["grade"] != "failed" else 1
     if a.cmd == "hash":
         print(pool_hash(a.pool))
+    elif a.cmd == "check":
+        check_task(load_task(a.task_dir))
     elif a.cmd == "draw":
         print("\n".join(draw(a.pool, a.randomness, a.k)))
     else:

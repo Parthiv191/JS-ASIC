@@ -277,3 +277,92 @@ def test_an_attempt_that_changes_the_toolchain_fails(tmp_path, monkeypatch):
 def test_a_tasks_own_probe_counts(tmp_path):
     rep = grade(spi_task(probe=lambda img: ["acknowledged a bad frame"]), attempt(tmp_path, SPI_ATTEMPT))
     assert rep.checks["from_oracle"].status == "fail" and "bad frame" in rep.checks["from_oracle"].detail
+
+
+# ---- the third review of 12-28 ----------------------------------------------------------------------
+def test_a_mark_and_a_bus_exit_are_no_fault(tmp_path, task):
+    """isa §7: neither sets a VIOL bit. The library's SPI flash ends every READ with a bus exit."""
+    marked = """    return marked()
+
+
+def marked():
+    d = Description("uart", ("tx", "rx"))
+    line, bit = d.line("line", owner="tx", idle=1), d.profile("BIT", nom=347, min=332, max=362)
+    d.label("frame")
+    with d.only("tx"):
+        d.pop("r0")
+    with d.only("rx"):
+        d.mark(1)
+    d.cond("fall", line, owner="tx")
+    d.hold(line, 0, owner="tx", prof=bit)
+    d.xfer(8, line, owner="tx", prof=bit, src="r0", dst="fifo")
+    d.hold(line, 1, owner="tx", prof=bit)
+    d.br("frame")
+    return d
+"""
+    rep = grade(task, attempt(tmp_path, marked))
+    assert statuses(rep) == {"compile": "pass", "roles": "pass", "to_oracle": "pass", "from_oracle": "pass",
+                             "rtl": "not run"}, rep.to_json()
+    import random
+    from emu.protocols import get, run_roles
+    flash = get("spiflash")
+    t = run_roles(flash.build(), trial.ALL, flash.payload(random.Random(1), 3))
+    assert any(ev.kind == "BUS" for et in t.engines for ev in et.events)
+    assert [trial.violations(et) for et in t.engines] == [[], [], []]
+
+
+def test_the_oracles_idle_before_the_first_frame_is_kept(tmp_path, task):
+    """A receiver that must see the line idle before it listens is right: here for 10000 ticks."""
+    import dataclasses
+    from types import SimpleNamespace
+    def late(frames, prof, hz, rng_seed=None):
+        ch = task.oracle.waveform(frames, prof, hz, rng_seed=rng_seed)["tx"]
+        return {"tx": [ch[0]] + [(t - ch[1][0] + 12_000, lv) for t, lv in ch[1:]]}
+    quiet = dataclasses.replace(task, oracle=SimpleNamespace(waveform=late, decode=task.oracle.decode))
+    listens = ("    d = Description('uart', ('tx', 'rx'))\n    line = d.line('line', owner='tx', idle=1)\n"
+               "    bit = d.profile('BIT', nom=347, min=332, max=362)\n    with d.only('rx', 'mon'):\n"
+               "        for _ in range(4):\n            d.raw_delay(2500)\n    d.label('frame')\n    with d.only('tx'):\n"
+               "        for _ in range(4):\n            d.raw_delay(4000)\n        d.pop('r0')\n    d.cond('fall', line, owner='tx')\n    d.hold(line, 0, owner='tx', prof=bit)\n"
+               "    d.xfer(8, line, owner='tx', prof=bit, src='r0', dst='fifo')\n    d.hold(line, 1, owner='tx', prof=bit)\n"
+               "    d.br('frame')\n    return d")
+    rep = grade(quiet, attempt(tmp_path, listens))
+    assert rep.checks["from_oracle"].status == "pass" and rep.checks["roles"].status == "pass", rep.to_json()
+
+
+def test_the_lines_are_the_cards_and_no_other(tmp_path, task):
+    """A private line lets the attempt's two parties talk past the wires another maker's part has."""
+    import dataclasses
+    rep = grade(task, attempt(tmp_path, f"    d = get('uart').build(bit_cycles={BIT})\n    d.line('ready', owner='rx')\n    return d"))
+    assert rep.checks["compile"].status == "fail" and "ready" in rep.checks["compile"].detail
+    od = dataclasses.replace(task, od={"tx"})
+    rep = grade(od, PRACTICE / "attempt_library.py")
+    assert rep.checks["compile"].status == "fail" and "open-drain" in rep.checks["compile"].detail
+
+
+def test_the_rtl_check_alone_is_no_partial(tmp_path, task):
+    """A program that does nothing matches the model on the RTL too."""
+    rep = grade(task, attempt(tmp_path, "    d = Description('x', ('tx', 'rx'))\n    d.line('line', owner='tx')\n    d.halt()\n    return d"))
+    rep.checks["rtl"].status = "pass"
+    assert rep.checks["compile"].status == "pass" and rep.grade == "failed", rep.to_json()
+
+
+@pytest.mark.parametrize("kw, what", [
+    (dict(words=[]), "at least one"), (dict(frame_words=(3, 1)), "whole frames"), (dict(reply=[1, 2]), "reply words"),
+    (dict(profiles=[]), "no probe"), (dict(max_ticks=2_000), "max_ticks"), (dict(replay_oracle=False), "other half"), (dict(od={"sda"}), "od"),
+    (dict(expect=tuple), "not a list"), (dict(frames=lambda w: w[:-1] + [0x77]), None), (dict(lines={"rx": "line"}), "lines")])
+def test_a_task_that_would_grade_wrongly_is_refused(task, kw, what):
+    import dataclasses
+    trial.check_task(task)
+    if what is None:        # an oracle that doesn't read its own sender
+        from types import SimpleNamespace
+        kw = dict(oracle=SimpleNamespace(waveform=task.oracle.waveform, decode=lambda *a, **k: ([], [])))
+        what = "its own sender"
+    if "reply" in kw:
+        kw |= {n: (lambda w, r: w) for n in ("frames", "expect")}
+    with pytest.raises(trial.TaskError, match=what):
+        trial.check_task(dataclasses.replace(task, **kw))
+
+
+def test_a_probe_that_returns_nothing_is_the_tasks_fault(tmp_path):
+    with pytest.raises(trial.TaskError, match="probe"):
+        grade(spi_task(probe=lambda img: None), attempt(tmp_path, SPI_ATTEMPT))
