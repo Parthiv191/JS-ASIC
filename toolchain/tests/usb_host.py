@@ -2,8 +2,8 @@
 `emu`, its own CRCs, NRZI, stuffing and descriptor parsing. `Wire` ties it to one device engine, tick by
 tick; time is in the device's clock ticks, and the host's bit is any real number of them.
 
-What it holds the device to (USB 2.0 section): the reply starts 2 to 7.5 bit times after the EOP's SE0-to-J
-(§7.1.18); each transition within 95 ns of its bit time and each pair within 150 ns (table 7-10); an SE0 of
+What it holds the device to (USB 2.0 section): the reply starts 2 to 6.5 bit times after the EOP's SE0-to-J
+(§7.1.18.1); each transition within 95 ns of its bit time and each pair within 150 ns (table 7-10); an SE0 of
 1.25 to 1.5 us that starts -40 to +100 ns after the last bit ends (table 7-10); SYNC, stuffing, PID check,
 CRC16 and packet sizes (§7.1.9, §8.3, §8.4); DATA0/1 (§8.6); and nobody drives while the other does."""
 import random
@@ -80,10 +80,11 @@ class Wire:
         self.phase, self.jitter, self.skew = phase, jitter_ns / tick_ns, skew_ns / tick_ns
         self.rng = random.Random(seed)
         self.t = 0
-        self.log = []                  # per tick: the wire, and who drives it
+        self.log, self._same = [], {}  # per tick: the wire, and which lines the device drives
         self.wave = []                 # the host's own drive to come: (time, line, level or None)
         self.host = [None, None]
         self.margins = Margins()
+        self.eop_j = 0                 # when the last EOP's SE0 ended
         self.packets = []              # (tick, who, text)
         self.feed = {}                 # tick: a word the chip's own host writes into its TX FIFO
 
@@ -101,7 +102,8 @@ class Wire:
             if dev[i] is not None and self.host[i] is not None:
                 raise ProtocolError(f"tick {self.t}: both drive line {i}")
             w.append(next((v for v in (dev[i], self.host[i]) if v is not None), pull))
-        self.log.append((tuple(w), tuple(d is not None for d in dev[:2])))
+        seen = tuple(w), (dev[0] is not None, dev[1] is not None)
+        self.log.append(self._same.setdefault(seen, seen))
         self.e.cycle(w + [1 if dev[2] is None else dev[2], 1])
         self.t += 1
 
@@ -145,8 +147,9 @@ class Wire:
             self.tick()
 
     def se0(self, ticks):
+        self.eop_j = self.t + ticks
         self._drive(self.t, SE0)
-        self._drive(self.t + ticks, J)
+        self._drive(self.eop_j, J)
         self._drive(self.t + ticks + self.bit, None)
         while self.wave:
             self.tick()
@@ -181,7 +184,7 @@ class Wire:
         m, ns = self.margins, self.ns
         reply = (start - self._reply_from) / self.bit
         m.reply.append(reply)
-        if not 2 <= reply <= 7.5:
+        if not 2 <= reply <= 6.5:
             raise ProtocolError(f"the reply starts {reply:.2f} bit times after the EOP")
         states = [s for s, _ in self.log[start:end]]
         if (1, 1) in states:
@@ -245,34 +248,42 @@ class Stall(Exception):
 class Host:
     """Transactions and transfers (USB 2.0 §8.5, §8.6, §9.4), three tries each."""
 
-    def __init__(self, wire: Wire, gap=2.0, spare_ticks=400):
+    def __init__(self, wire: Wire, gap=2.0, spare_ticks=400, recovery=400, address_recovery=400):
         self.w, self.gap, self.spare = wire, gap, spare_ticks   # gap: bit times between a transaction's packets
+        self.recovery, self.address_recovery = recovery, address_recovery   # ticks: 10 and 2 ms on a real bus
         self.addr, self.toggle = 0, {}
         self.naks = self.retries = 0
         self.drop_acks = 0                                       # the next n ACKs never reach the device
+        self.frame = self.next_frame = 0                         # ticks between keep-alives, 0 for none
         self.corrupt = []                                        # line bits to flip in the next packets sent
 
     def _packet(self, name, bits, text=""):
         # the packet's EOP J ends a bit time after eop_j; the next SYNC at `gap`
         w = self.w
-        while w.t < getattr(w, "eop_j", 0) + self.gap * w.bit:
+        while w.t < w.eop_j + self.gap * w.bit:
             w.tick()
         w.send(bits, text=f"{name} {text}".strip(), flip=self.corrupt.pop(0) if self.corrupt else None)
         w._reply_from = w.eop_j
 
     def _token(self, name, ep):
+        if self.frame and self.w.t >= self.next_frame:
+            self.keep_alive()
         self._packet(name, token_bits(name, self.addr, ep), f"{self.addr}.{ep}")
 
     def _data(self, name, data):
         self._packet(name, data_bits(name, data), bytes(data).hex())
 
-    def _idle(self):
-        self.w.run(self.spare)
+    def pause(self, ticks):
+        end = self.w.t + ticks
+        while self.w.t < end:
+            if self.frame and self.w.t >= self.next_frame:
+                self.keep_alive()
+            self.w.tick()
 
     def _try(self, once):
         for _ in range(3):
             r = once()
-            self._idle()
+            self.pause(self.spare)
             if r is not None:
                 return r
             self.retries += 1
@@ -361,20 +372,20 @@ class Host:
     def reset(self, ms=10):
         self.w.se0(ms * 1e6 / self.w.ns)
         self.addr, self.toggle = 0, {}
-        self.w.run(400)
+        self.next_frame = self.w.t
+        self.pause(self.recovery)
 
     def keep_alive(self):
-        """Low speed has no SOF: the hub sends an EOP every frame (§7.1.7.1)."""
+        """Low speed has no SOF: the hub sends an EOP every frame (§11.8.4.1)."""
+        self.next_frame = max(self.next_frame + self.frame, self.w.t)
         self.w.se0(2 * self.w.bit)
 
     def set_address(self, a):
         self.control_write(0x00, 5, a, 0)
-        self.w.ms(self.recovery_ms)
+        self.pause(self.address_recovery)
         self.addr = a
 
-    recovery_ms = 2
-
-    def enumerate(self, addr=5, reset_ms=10):
+    def enumerate(self, addr=5, reset_ms=0.01):
         """The requests Linux makes of a new low-speed HID device, in its order: a 64-byte read of the device
         descriptor at address 0, a second reset, then the address and the rest."""
         while self.w.log[-1:] != [(J, (False, False))]:   # plugged: D- up

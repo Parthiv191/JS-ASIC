@@ -29,7 +29,6 @@ def session(play, **wire):
     w = Wire(e, **wire)
     w.feed = LATE
     h = Host(w)
-    h.recovery_ms = 0.01
     play(h)
     return w
 
@@ -58,13 +57,13 @@ def reads(h):
 
 
 def everything(h):
-    assert h.enumerate(reset_ms=0.01) == (DEVICE, CONFIG, REPORT)
+    assert h.enumerate() == (DEVICE, CONFIG, REPORT)
     reads(h)
 
 
 def trouble(h):
     """The host 500 ppm fast with jitter: corrupted packets, lost ACKs, a STALL."""
-    assert h.enumerate(addr=77, reset_ms=0.01)[0] == DEVICE
+    assert h.enumerate(addr=77)[0] == DEVICE
     h.corrupt = [25]
     h.drop_acks = 2
     reads(h)

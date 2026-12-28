@@ -124,7 +124,6 @@ def build(bit_cycles: int = 27, turn: int = 110) -> Image:
     """`bit_cycles`: 27 at 40 MHz (1.23 % slow; ±1.5 % is allowed), 26 at 39 MHz (exact). `turn`: cycles
     from the PC's SE0 to the J the chip drives a bit before its SYNC."""
     a, (pkts, first) = _Asm(), _packets()
-    A = AluOp
 
     def packet():                       # the next packet's PID into r0; an SE0 while waiting goes to `se0`
         a.cond(CondKind.RISE, DP, PC, P_IDLE, F_ABORT)
@@ -367,7 +366,6 @@ def build(bit_cycles: int = 27, turn: int = 110) -> Image:
     a.alur("OR", 7, 5, 0)
     a.br("main")
 
-    pcs: dict[int, str] = {v: k for k, v in a.labels.items()}
     return Image(
         name="usb_device", parties=("pc", "device"), words=a.words(),
         profiles=[IDLE, Profile("BIT", bit_cycles - 2, bit_cycles, bit_cycles + 1), Profile("TURN", 0, turn, INF),
@@ -375,5 +373,5 @@ def build(bit_cycles: int = 27, turn: int = 110) -> Image:
         lines=[LineCfg("dp", "pp", PC, idle=0), LineCfg("dm", "pp", PC, idle=1), LineCfg("pullup", "pp", ME, idle=1),
                LineCfg("spare", "pp", PC, idle=1)],
         lanes=[LaneCfg(DP, data2=DM, nrzi=1, stuff_n=7, d2_comp=1), LaneCfg(SPARE, clk=SPARE, cpol=1, cpha=1)],
-        abort_pc=a.labels["se0"], debug=pcs, crc=CrcCfg(16, 0x8005, 0xFFFF, RESIDUE, True),
+        abort_pc=a.labels["se0"], debug={v: k for k, v in a.labels.items()}, crc=CrcCfg(16, 0x8005, 0xFFFF, RESIDUE, True),
         bus=BusCfg(BusKind.SE0, DP, DM, confirm=14))
