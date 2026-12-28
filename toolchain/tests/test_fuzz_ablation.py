@@ -66,6 +66,11 @@ def test_every_seed_has_its_own_base():
     assert all(400 <= b <= 800 for b in bases) and len(set(bases)) > 30
 
 
+def test_the_report_is_what_the_committed_runs_give():
+    want = (ab.HELDOUT.parent / "ablation_output.txt").read_text().rstrip("\n")
+    assert ab.report(ab.HELDOUT / "runs_timing.csv") == want
+
+
 def test_jitter_is_seeded_and_bounded(slow):
     a, b = (ab.View(slow, lambda m: m, 0, 64, SEED).observe(bytes(4)).tokens for _ in range(2))
     assert a == b
@@ -75,8 +80,8 @@ def test_jitter_is_seeded_and_bounded(slow):
 
 def timing_attack(dev: TableDevice) -> int | None:
     """The message at which a plain timing attack reaches the planted state: byte by byte, zeros behind, it tries
-    the 256 values and keeps the one whose waits and replies differ from the usual ones."""
-    target, sent, prefix = ab.ExactTarget(dev), 0, b""
+    the 256 values and keeps the one whose tokens, the fuzzer's own, differ from the usual ones."""
+    view, sent, prefix = ab.View(ab.ExactTarget(dev), ab.stock), 0, b""
     for _ in range(dev.length):
         seen = {}
         for b in range(256):
@@ -84,7 +89,7 @@ def timing_attack(dev: TableDevice) -> int | None:
             sent += 1
             if dev.reached(msg):
                 return sent
-            seen[b] = target.observe(msg).steps
+            seen[b] = view.observe(msg).tokens
         usual = Counter(seen.values()).most_common(1)[0][0]
         prefix += bytes([next((b for b in seen if seen[b] != usual), 0)])
     return None
@@ -138,11 +143,15 @@ def real_hold(dev: TableDevice, base: int, msgs: list[bytes]) -> list[onchip.See
 
 @pytest.mark.parametrize("name", TESTED)
 def test_a_real_hold_shows_progress_on_a_slow_device(name, monkeypatch):
-    """10 us slower: every two messages that take the device through different states give different tokens."""
+    """10 and 52 us slower: messages that take the device through different states give different tokens. At 52 us
+    the image without the HOLD hides some of them on every device."""
     monkeypatch.setattr(devices, "LEAK_RDY_MAX", 3900)   # a longer wait than the image's own limit
     msgs = one_message_per_state_sequence(TESTED[name])
-    seen = real_hold(TESTED[name], 400, msgs)
-    assert len({s.tokens for s in seen}) == len(msgs) and not any(s.hang for s in seen)
+    for base in (400, 2100):
+        seen = real_hold(TESTED[name], base, msgs)
+        assert len({s.tokens for s in seen}) == len(msgs) and not any(s.hang for s in seen)
+    stock = ab.View(ab.ExactTarget(TESTED[name]), ab.stock, 2100)
+    assert len({stock.observe(m).tokens for m in msgs}) < len(msgs)
 
 
 def test_an_answer_before_half_the_hold_is_a_false_hang():

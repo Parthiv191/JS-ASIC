@@ -814,8 +814,9 @@ Excluded: 0 of 16.
 ## 10. Is response time why it wins on timing-only devices? (2026-12-28)
 
 On these devices every answer is the same until the planted state, and only the time to answer changes. The plan and
-the rules are in `toolchain/emu/fuzz/ablation_plan.md`, committed before the runs. The six devices had already been
-used in §8 and §9, so this explains a known result. It is not new evidence on unseen devices.
+the rules are in `toolchain/emu/fuzz/ablation_plan.md`, committed before the runs (this change's PR
+keeps both commits; `main` has them squashed). The six devices had already been used in §8 and §9, so this explains a
+known result. It is not new evidence on unseen devices.
 
 > In our model, on six emulated devices whose only clue is response time, the fuzzer did better with response time fed
 > back than without it on all six. It beat blind random messages on five and lost on none.

@@ -85,8 +85,10 @@ Run: `cd toolchain`, `python -m emu.fuzz.ablation run DEVICE --csv runs.csv` for
 `emu/fuzz/heldout/runs_timing.csv`.
 
 ## Result (added after the run)
-The printed report is `ablation_output.txt`, the runs are `heldout/runs_timing.csv`. The plan and its code are the
-commit "fuzz: the timing ablation's plan and code, before any run", and the runs are the one after it.
+The printed report is `ablation_output.txt`, the runs are `heldout/runs_timing.csv`. In this change's PR,
+the plan and its code are the commit "fuzz: the timing ablation's plan and code, before any run" (author time 03:33
+UTC), and the runs are the one after it (04:56). `main` has them squashed. Both were pushed after the runs, so only our
+own clock shows the order.
 
 - **Part 1 holds, both ways.** Timing in beats timing out on 6 of 6. It beats blind random on 5 of 6 and loses on
   none. As expected, `temperature_sensor_busy_window` shows no difference against blind random.
@@ -98,7 +100,7 @@ commit "fuzz: the timing ablation's plan and code, before any run", and the runs
 - **Aimed with 1.6 µs of jitter does not hold** by the rule: 5 wins, but one loss (`temperature_sensor_busy_window`).
   It finds more on two devices than without jitter and less on one. I have not looked into why. The jitter itself
   looks like new behaviour: median fingerprints rise from 4 to 153 on `pin_early_exit_compare`.
-- **A real `HOLD` image,** with the device 10 µs slower, gives different tokens for any two messages that take the
+- **A real `HOLD` image,** with the device 10 or 52 µs slower, gives different tokens for any two messages that take the
   device through different states, on all six devices. Two bytes that match different rules but lead to the same state
   can be split otherwise than in part 1. On a device that can answer in under half the `HOLD`, it logs a false hang.
   `test_fuzz_ablation.py` checks the first and the last. No campaign was run with it.
