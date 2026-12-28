@@ -3,14 +3,16 @@ USB 2.0 text that raises on anything the text forbids. Host clocks from table 7-
 moves the ratio by less than the sweep's steps."""
 import os
 import random
+from dataclasses import replace
 
 import pytest
 
 from emu import sigrok
-from emu.isa import NUM_PROFILES, PROG_DEPTH, Role
+from emu.image import Profile
+from emu.isa import INF, NUM_PROFILES, PROG_DEPTH, Role
 from emu.model.engine import Engine
 from emu.usb_device import CONFIG, DEVICE, REPORT, build, report
-from usb_host import Host, ProtocolError, Stall, Wire, crc, lsb, token_bits
+from usb_host import J, K, SE0, Host, ProtocolError, Stall, Wire, crc, data_bits, line_states, lsb, pid_bits, token_bits
 
 
 def plug(img=None, **wire):
@@ -30,6 +32,138 @@ def test_the_host_is_right():
     for name, addr, ep, want in (("SETUP", 0x15, 0xE, "10111"), ("OUT", 0x3A, 0xA, "11100"), ("IN", 0x70, 4, "01110")):
         assert token_bits(name, addr, ep)[-5:] == [int(b) for b in want]
     assert crc([b for v in range(4) for b in lsb(v, 8)], 16, 0x8005) == [int(b) for b in "1111011101011110"]
+
+
+class Script:
+    """A device that answers the host's packets, one after the other, with the waves of a list: each is
+    [(bit times from the packet's EOP J, line state or None to let go)]."""
+
+    def __init__(self, waves, bit):
+        self.waves, self.bit = list(waves), bit
+        self.drv, self.tx = [None, None, 1, None], []
+        self.t = self.low = 0
+        self.wave = []
+
+    def cycle(self, wire):
+        self.t += 1
+        low = self.drv[0] is None and tuple(wire[:2]) == SE0
+        if self.low > self.bit and not low and self.waves:
+            self.wave = [(self.t + at * self.bit, x) for at, x in self.waves.pop(0)]
+        self.low = self.low + 1 if low else 0
+        while self.wave and self.wave[0][0] <= self.t:
+            self.drv[:2] = self.wave.pop(0)[1] or (None, None)
+
+
+DESC, ONES, ZEROS = DEVICE[:8], b"\xff" * 8, bytes(8)
+NS = 1.5e-3                                          # bit times in a ns
+
+
+def wave(data=DESC, pid="DATA0", bits=None, states=None, start=4.0, rate=0.0, se0=2.0, se0_ns=0, j=1.0, edge_ns=0):
+    """A data packet, or `bits` after the SYNC, or bare line states, `start` bit times after the host's.
+    `rate`: the error of the bit rate; `edge_ns` moves the 20th edge."""
+    states = states or line_states(bits or data_bits(pid, data))
+    at = [start + i / (1 + rate) for i in range(len(states))]
+    edges = [i for i, s in enumerate(states) if i == 0 or s != states[i - 1]]
+    end = at[edges[-1]] + len(states) - edges[-1] + se0_ns * NS     # on time after the last edge, whatever the rate
+    if edge_ns:
+        at[edges[19]] += edge_ns * NS
+    packet = [(at[i], states[i]) for i in edges]
+    return [(start - 0.5, J)] + packet + [(end, SE0), (end + se0, J), (end + se0 + j, None)]
+
+
+def flipped(n):
+    bits = data_bits("DATA0", DESC)
+    bits[n] ^= 1
+    return bits
+
+
+GOOD = wave()
+END = GOOD[-1][0]
+FAULTS = {   # name: the device's waves, what the host says. Of two waves the first one's ACK is lost.
+    "no answer": ([], "three tries"),
+    "too early": ([wave(start=1.9)], "the reply starts"),
+    "too late": ([wave(start=6.6)], "the reply starts"),
+    "after the host gave up": ([wave(start=25)], "unasked"),
+    **{f"rate {rate:+.1%}, {name}": ([wave(bits=bits, rate=rate)], "a bit rate") for rate in (-0.016, 0.016)
+       for name, bits in (("text", data_bits("DATA0", DESC)), ("ones", data_bits("DATA0", ONES)),
+                          ("zeros", data_bits("DATA0", ZEROS)), ("a NAK", pid_bits("NAK")))},
+    "an edge 100 ns late": ([wave(edge_ns=100)], "jitter"),
+    "a short SE0": ([wave(se0=1.8)], "an EOP of"),
+    "a long SE0": ([wave(se0=2.3)], "an EOP of"),
+    "the SE0 early": ([wave(se0_ns=-50)], "the SE0 starts"),
+    "the SE0 late": ([wave(se0_ns=110)], "the SE0 starts"),
+    "no J after the SE0": ([wave(j=0)], "not driven"),
+    "a quarter bit of J": ([wave(j=0.25)], "not driven"),
+    "lets go in the packet": ([GOOD[:10] + [(GOOD[10][0], None)] + GOOD[11:]], "not driven"),
+    "holds the bus": ([wave(j=3)], "holds the bus"),
+    "SYNC two bits short": ([wave(states=line_states(data_bits("DATA0", DESC))[2:])], "a bad SYNC"),
+    "ends in half a byte": ([wave(bits=data_bits("DATA0", DESC) + [0, 1, 0, 1])], "a bad SYNC or length"),
+    "no bit stuffing": ([wave(states=line_states(pid_bits("DATA0")) + [J] * 8)], "without a transition"),
+    "a wrong PID check": ([wave(bits=flipped(5))], "a bad PID"),
+    "a wrong data bit": ([wave(bits=flipped(12))], "a bad CRC16"),
+    "a wrong CRC16": ([wave(bits=flipped(-1))], "a bad CRC16"),
+    "nine bytes": ([wave(DEVICE[:9])], "IN answered"),
+    "an ACK for data": ([wave(bits=pid_bits("ACK"))], "IN answered"),
+    "a wrong toggle": ([wave(pid="DATA1")], "wanted DATA0"),
+    "a wrong toggle, its ACK lost": ([wave(pid="DATA1")] * 2, "wanted DATA0"),
+    "no repeat after a lost ACK": ([GOOD, wave(ONES, "DATA1")], "wanted"),
+    "a repeat with other data": ([GOOD, wave(ONES)], "wanted"),
+    "talks while the host does": ([GOOD + [(END + 3, K), (END + 8, None)]], "both drive"),
+    "talks when nobody asked": ([GOOD + [(END + 40, K), (END + 48, None)]], "unasked"),
+}
+
+
+def ask(waves):
+    """One IN to a scripted device, with 5 ns ticks so that a rate is what it says."""
+    w = Wire(Script(waves, 1 / NS / 5), tick_ns=5)
+    h = Host(w, spare_ticks=100 * w.bit)
+    w.run(100)
+    h.drop_acks = max(0, len(waves) - 1)
+    return h.in_(0)
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_the_host_rejects(fault):
+    waves, says = FAULTS[fault]
+    with pytest.raises(ProtocolError, match=says):
+        ask(waves)
+
+
+def lane(**bits):
+    img = build()
+    img.lanes[0] = replace(img.lanes[0], **bits)
+    return img
+
+
+def short_eop():
+    img = build()
+    img.profiles[3] = Profile("EOP", 0, 40, INF)
+    return img
+
+
+@pytest.mark.parametrize("img, says", [(build(turn=20), "both drive"), (build(turn=230), "the reply starts"),
+                                       (lane(stuff_n=0), "a bad SYNC or length"), (lane(stuff_n=6), "a bad SYNC or length"),
+                                       (short_eop(), "an EOP of")],
+                         ids=["answers early", "answers late", "no stuffing", "stuffs after five", "a short SE0"])
+def test_the_host_rejects_broken_firmware(img, says):
+    e, h = plug(img)
+    with pytest.raises(ProtocolError, match=says):
+        h.enumerate()
+
+
+@pytest.mark.parametrize("ok", [{}, dict(rate=0.014), dict(rate=-0.014), dict(edge_ns=80), dict(start=2.1),
+                                dict(start=6.4)])
+def test_the_host_accepts(ok):
+    """What the text still allows, so a rejection above is for its fault alone."""
+    assert ask([wave(**ok)]) == DESC
+    assert ask([wave(**ok)] * 2) == DESC            # a repeat after a lost ACK
+
+
+@pytest.mark.parametrize("rate", [-0.016, 0.016])
+def test_the_firmware_at_a_wrong_rate(rate):
+    e, h = plug(tick_ns=1 / NS / 27 / (1 + rate))
+    with pytest.raises(ProtocolError, match="a bit rate"):
+        h.enumerate()
 
 
 def test_it_fits():
