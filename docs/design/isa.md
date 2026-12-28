@@ -83,7 +83,7 @@ The chip reports its sizes (architecture §4). The compiler rejects images that 
     `bus_confirm` (cycles; default 15 for I2C, 1 for SELECT, 33 for SE0);
   - `tolerance_ppm` (compiler only).
 - **Shared vs per-engine:** both engines run one image, so the header tables are one shared
-  copy. Per engine: the role, profile 7, and all execution state.
+  copy (profile 7 too, as `PROF` is not built: §4.8). Per engine: the role and all execution state.
 
 ## 3. Instruction word
 

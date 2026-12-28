@@ -100,7 +100,7 @@ H = a clock half-period, in engine cycles.
 | Engines | 2, identical, any role |
 | Program memory | 512 instructions, shared, interleaved fetch |
 | Fuzzer / capture memory | 2 KB SRAM: 32 corpus slots + 8K-bit bitmap, or 512 capture records |
-| Per engine | 8 registers, profile 7, TX FIFO 4, RX FIFO 8 |
+| Per engine | 8 registers, TX FIFO 4, RX FIFO 8 |
 | Shared by both engines | 8 profiles, 4 lanes, 8 lines, CRC and bus config |
 | Area | ~46% of the 8x4 core (estimate, architecture §9) |
 
