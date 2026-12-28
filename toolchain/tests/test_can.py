@@ -79,7 +79,25 @@ def test_the_references_crc_is_can():
     assert oracle.number(oracle.crc([b for c in b"123456789" for b in oracle.field(c, 8)])) == 0x059E
 
 
+@pytest.mark.parametrize("ident,data,crc", [(0x110, "0011", 0x4C12), (0x222, "0011223344", 0x66DA),
+                                            (0x550, "aabbccddeeff0a0b", 0x4FBC)])
+def test_a_real_controllers_crc(ident, data, crc):
+    """The CRC sequences a Microchip MCP2515 sent, from sigrok-dumps' captures of its demo board
+    (can/microchip_mcp2515dm-bm). They cover which bits the CRC runs over, too."""
+    assert oracle.number(oracle.body(frame(ident, bytes.fromhex(data)))[-15:]) == crc
+
+
 # ------------------------------------------------------------------ good frames
+@pytest.mark.parametrize("bit_cycles", [160, 320])
+def test_slower_buses(bit_cycles):
+    """250 and 125 kbit/s."""
+    frames = [FRAMES[8], FRAMES[10], REMOTE, FRAMES[0]]
+    nodes = [Node(TX, words(frames)), Node(RX), Node(MON)]
+    r = bus.run(image(bit_cycles=bit_cycles), nodes, length(frames) * bit_cycles // P)
+    assert [n.rx for n in nodes] == [[0] * 4, pushes(frames), pushes(frames)] and not any(n.kinds for n in nodes)
+    assert oracle.decode({"rxd": r}, HZ, bps=HZ // bit_cycles) == heard(frames)
+
+
 @pytest.mark.parametrize("loop,error_flag", [(2, False), (4, True), (20, False)])
 def test_three_roles_on_one_bus(loop, error_flag):
     """`loop`: a transceiver's delay, D to R, 50 to 500 ns."""
@@ -90,11 +108,13 @@ def test_three_roles_on_one_bus(loop, error_flag):
     assert oracle.decode({"rxd": r}, HZ) == heard(FRAMES)
 
 
+@pytest.mark.parametrize("loop", [3, 18])
 @pytest.mark.parametrize("slow", [TX, RX])
-def test_crystals_one_percent_apart(slow):
-    """Twice the 0.5% of the specification's first condition (3.1.1, 9), over full frames."""
+def test_crystals_one_percent_apart(slow, loop):
+    """Each party 0.5% off, the most CAN 2.0 allows without its section 9, over full frames, at the
+    shortest and the longest transceiver delay that still work then."""
     nodes = [Node(r, words(FRAMES) if r == TX else [], clock=(99, 100) if r == slow else (1, 1)) for r in (TX, RX)]
-    bus.run(image(), nodes, length(FRAMES) * 102 // 100)
+    bus.run(image(), nodes, length(FRAMES) * 102 // 100, loop=loop)
     assert [n.rx for n in nodes] == [[0] * len(FRAMES), pushes(FRAMES)]
     assert not any(n.kinds for n in nodes)
 
@@ -307,7 +327,7 @@ def test_losing_arbitration(ident, bits):
 def test_a_lost_stuff_bit_is_short():
     """Lost at a fifth equal bit: the stuff bit has begun, and is let go within a quarter of a bit."""
     nodes, got, _ = contest(frame(0x7EF, [9]), oracle.wire(frame(0x7D5, [1])))
-    assert marks(nodes[0]) == [can.LOST + 5] or marks(nodes[0]) == [can.LOST + 4]
+    assert marks(nodes[0]) == [can.LOST + 5]
     runs = [t1 - t for (t, v), (t1, _) in zip(nodes[0].d, nodes[0].d[1:]) if v == 0]
     assert all(n >= P or n <= P // 4 for n in runs)
 

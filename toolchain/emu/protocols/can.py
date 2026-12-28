@@ -44,8 +44,9 @@ logs EDGE, a form error LEVEL, each with ABORT; a CRC error logs nothing.
   passive node: the chip has no error counters, so one at the wrong bit rate would jam the bus.
 
 Limits:
-- R follows D by 2 to 20 cycles (50 to 500 ns at 40 MHz): the sender must read the bus before its
-  own next bit is back, and find the ACK, two such delays late, at the middle of its slot.
+- R follows D by 3 to 18 cycles (75 to 450 ns at 40 MHz, 500 kbit/s, the clocks 1% apart): the
+  sender must read the bus before its own next bit is back, and find the ACK, two such delays late,
+  at the middle of its slot.
 - Losing at the fifth equal bit, the sender has begun the stuff bit when it sees so: it drives it
   for less than a quarter of a bit, where CAN 2.0 has it send no more.
 - The sender watches the bus only during arbitration and the ACK slot. It doesn't see a bit error
