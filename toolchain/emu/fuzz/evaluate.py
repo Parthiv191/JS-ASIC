@@ -203,7 +203,7 @@ def binomial_p(k: int, n: int, p: float) -> float:
     return min(1.0, 2 * tail)
 
 
-# bus-fuzzer.md §8.4
+# the decision rule, bus-fuzzer.md §8.4: Comparison to claim_holds
 @dataclass(frozen=True)
 class Comparison:
     """Learning against one baseline on one device."""

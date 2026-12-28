@@ -127,8 +127,8 @@ RTL requirements:
 
 **Auto-tokens.** While armed, engine 0's completed steps queue data tokens, at most 2 per step:
 XFER bytes first, then COND latency.
-- If the queue overflows, the token is dropped and `FZ_STATUS.token_lost` is set. The
-  model has no queue and never loses a token (§3.2).
+- If the queue overflows, the token is dropped and `FZ_STATUS.token_lost` is set. The model has
+  no queue and never loses a token (§3.2).
 - Every event kind raised during the iteration (`isa.md` §7, bus exits included) sets its bit
   in the event mask. `fz.end` folds the mask in as 2 bytes, so *which* things went wrong counts,
   and *when* doesn't.
@@ -165,7 +165,7 @@ message length.
 | Hang | The slot is saved pinned at **energy 1**: a mutated hang input mostly hangs again, and at energy 15 hang inputs would crowd out the rest of the corpus. `fz.end` while disarmed does nothing (`rd := 0`). |
 | New, but every slot pinned | The finding is logged as new with no slot. |
 | Findings log | It keeps the 2 newest entries; FINDINGS_COUNT counts every finding. |
-| Token queue | The model feeds tokens in order and has no queue, so it never sets `token_lost`. At most 3 tokens wait at once if the queue drains one a cycle, and the RTL must keep up (isa §4.6). |
+| Token queue | The model feeds tokens in order and has no queue, so it never sets `token_lost`. No program sets it in the RTL either: its 4-entry queue drains one a cycle, so at most 3 tokens wait at once (isa §4.6; `test/test_fuzz.py` asserts it). |
 
 **The ring (2026-12-11).** Once energies reach their floor of 1, which takes about 1K iterations,
 round 4 decides most picks, and a drawn slot is often empty or stale. Round 4 keeps a recent new
@@ -219,11 +219,11 @@ These ran the pick of the time, whose round 4 kept its drawn slot; §7.3 has the
   fuzzer (`ctrl`) and engine 1 is the device (`dev`). The bus is SPI with a ready line: per
   message byte, the controller clocks the byte out, the device toggles RDY (a bounded COND with
   ABORT on the controller), and the controller clocks the reply in.
-- **Iteration:** every iteration runs on a fresh `System`, which is the reset prefix. The TX
-  FIFO stands in for `src=FZ`; `onchip.py` runs the same devices with the FZ ops. The tokens are derived from engine 0's trace by the §3 auto-token rules
-  (the host-driven loop of stage 2). The observation is
-  cached per device state path and matched rule bytes, and a test checks the cache against fresh runs. The tokens are
-  identical with a 2% clock difference and phase offsets.
+- **Iteration:** every iteration runs on a fresh `System`, which is the reset prefix. The TX FIFO
+  stands in for `src=FZ`; `onchip.py` runs the same devices with the FZ ops. The tokens are derived
+  from engine 0's trace by the §3 auto-token rules (the host-driven loop of stage 2). The
+  observation is cached per device state path and matched rule bytes, and a test checks the cache
+  against fresh runs. The tokens are identical with a 2% clock difference and phase offsets.
 - **Run:** messages are 4 bytes, and the corpus starts as one all-zero seed. A run is 30K
   iterations, ~0.8 s of chip time at ~1 300 cycles each. The bitmap was 8K bits then; the chip's
   configuration (4K) is in §7.3.
@@ -300,7 +300,7 @@ flop-storage path, `SRAM_STORE = 0`, was removed on 12-16), with 32 slots.
 | 16 | §3.1 stage budgets (fz.next 29, fz.end 22) | the stages run serially on one port: fz.next takes up to 47 of its 48 cycles, fz.end up to 24 of 40, proven from every idle state (`formal/fuzz_budget`, 12-10) |
 | 17 | FZ ops take fixed cycles | still true for the program. An fz.next or fz.end that arrives while the unit is busy waits inside the unit; that happens only right after a hang, or in an FZ_CTRL bit 1 reset's writes (#15). The tightest legal path (`test_fuzz_next_after_hang_legal`, compiled with every rule: at abort_pc a COND START the fuzzer does, 2 cycles, then fz.next's ROLE_IF, then the slowest fz.next, then `src = FZ` XFERs): the hang's save is done 2 or 3 cycles (by abort parity) before fz.next's command, and fz.next keeps its 48 cycles, rd and bytes, as the model. With the save slowed on a scratch copy, the test still passes at +2 (0 to spare), fails at +3 (fz.next waits, one parity) and at +4 (both; the unit is idle only at s + 49). Illegal paths (`test_fuzz_next_after_hang`): with fz.next's ROLE_IF first, 0–1 to spare; an fz.next at abort_pc itself (a hand-written image) waits up to 2 cycles and ends at s + 49, its rd and src = FZ elements still in time |
 | 18 | Bit-masked column 2 writes | byte enables (4 wires, not a 32-bit mask). A bitmap set and an energy decay rewrite their byte from the word just read; a K or LP byte write sets its spare bits [7:6] to 0, which the unit never reads |
-| 19 | FINDING and STAGE_DATA are registers | they read column 2 through the host path. A read in a cycle the unit holds the port is refused (decided by verification on #100): it sets `host_err` once that byte has shifted out. FINDING returns 0 (architecture §4 rule 8, 12-11); STAGE_DATA returns the host path's previous column 2 word. A read-ahead that loses sets nothing. The host clears host_err and retries (`test_fuzz_gl_read_busy`). A STAGE_DATA read during fz.next may see the message mid-mutation |
+| 19 | FINDING and STAGE_DATA are registers | they read column 2 through the host path. A read in a cycle the unit holds the port is refused (decided by verification on #100): it sets `host_err` once that byte has shifted out. FINDING returns 0 (architecture §4, 12-11); STAGE_DATA returns the host path's previous column 2 word. A read-ahead that loses sets nothing. The host clears host_err and retries (`test_fuzz_gl_read_busy`). A STAGE_DATA read during fz.next may see the message mid-mutation |
 
 Measured cycles, from an op's start cycle (the budget is when its successor starts):
 - **fz.next:** rd lands at s+32 and the unit is idle at s+47 on the slowest path (4 pick rounds, a SPLICE that splits a word, 4 active point ops; `test_fuzz_burst`). Budget 48.

@@ -73,7 +73,7 @@ def pooled(speeds: list[float]) -> tuple[float, float]:
     return math.exp(statistics.mean(map(math.log, speeds))), at_least / 2 ** len(d)
 
 
-# bus-fuzzer.md §9.4
+# the rules, bus-fuzzer.md §9.4: Comparison to claim
 @dataclass(frozen=True)
 class Comparison:
     """The mixed fuzzer against one baseline on one device."""
