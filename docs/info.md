@@ -21,15 +21,14 @@ owner-labelled description. The same program runs in any role: controller, targe
 - **A host** (the demo board's microcontroller, or a PC through an FPGA bridge) loads the program
   and tables over SPI, starts the engines and moves data through the FIFOs.
 - **Learning bus fuzzer** on engine 0: it mutates the bytes the chip sends and keeps the inputs
-  that make the device respond in a new way (reply, ACK, timing). Its corpus and coverage bitmap
+  that make the device respond in a new way (reply, ACK, response time as a power-of-two bucket). Its corpus and coverage bitmap
   live in the second SRAM. The Dec 15 gate kept it in the build; a `FUZZ` parameter of 0 builds
   the chip without it, and the host then runs the same algorithm over SPI.
 - **CRC unit** in each engine: any CRC up to 16 bits, set up by the host, fed by the program.
 - **Capture log:** timestamped records of one engine's bus events, read back by the host.
 - **Debug:** TESTMODE pad test, LOOPBACK (the two engines talk on-chip), GPIO override, DBG_HALT
-  and register readback.
-- **In the RTL, off in this build:** line coding for low-speed USB (`CODEC`) and three more debug
-  commands (`DEBUG`: breakpoint, single step, run one instruction).
+  and register readback, a breakpoint, single step, and running one instruction from the host.
+- **Line coding** for low-speed USB (`CODEC`: NRZI, bit stuffing, a complement line).
 - **Planned, behind build parameters:** standalone boot from SPI flash with a text report on
   `uo[6]`.
 
