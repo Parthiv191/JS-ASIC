@@ -51,6 +51,9 @@ Limits:
 - The sender watches the bus only during arbitration and the ACK slot. It doesn't see a bit error
   or another node's error flag, sends its frame to the end, and doesn't retransmit. Its frames are
   about 8 bits apart, not the 3 the specification allows.
+- After a stuff error a receiver waits for the next rising edge, then for the quiet bus. If the sixth
+  equal bit was recessive and no node flagged the error, that edge lies in the next frame, which is
+  then missed (a restart after an abort needs a followed edge, isa §5 `T5-abort`).
 - No error counters, bus-off or overload frames. A frame with IDE recessive (CAN 2.0B, 29 bits) is
   skipped, neither pushed nor acknowledged.
 - Samples lie at 50% of a bit after the last edge of either polarity (isa §4.3). CAN controllers
@@ -72,7 +75,7 @@ ERROR = 0xFFFF
 NO_ACK = 1
 LOST = 0x100            # MARK(LOST + k): lost at bit k (0 is ID-10, 11 is RTR, 12: a SOF before ours)
 CRC_CFG = (15, 0x4599, 0, 0)
-IDLE = 0xFFFE           # r0 of a receiver outside a frame; no partial header equals it
+IDLE = 0xFFFE           # r0 of a receiver outside a frame; no legal header
 TO_WAIT = 12            # the sender's cycles from a bit's start to `wait_k`: it then reads R at 75%
 
 
@@ -142,7 +145,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             d.alu("sub", "r7", "r7", 1)
             d.br(f"idle_{g}", cond="nz", reg="r7")
         d.cond("fall", frame, owner="tx", prof=ifs)
-        d.xfer(1, stuffed, owner="tx", prof=one, src="zero")
+        d.xfer(1, stuffed, owner="tx", prof=one, src="zero", dst="r7")
         d.raw_get("r5", ack)                       # before the sender's own SOF is back on R
 
     def lose(k: int) -> None:
@@ -240,6 +243,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     wait_for_frame("short")
 
     d.label("sof")
+    d.br("quiet", cond="nz", reg="r7")             # gone by its sample point: a glitch
     d.crc_reset()                                  # SOF's 0 leaves a CRC of 0 at 0
     d.li("r6", 0)
     with d.only("tx"):
@@ -247,6 +251,8 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
         lose(12)
         d.label("first")
         d.alu("shr", "r7", "r0", 15)
+    with d.only("rx", "mon"):
+        d.li("r0", 0)                              # in a frame: `resync` reports it
     for k in range(12):
         arbitrate(k)
     send(6, "r7", "r5")

@@ -132,13 +132,15 @@ EXE = sigrok.find()
 @pytest.mark.skipif(EXE is None and not os.environ.get("SIGROK_CLI"), reason="sigrok-cli not found")
 @pytest.mark.parametrize("acked", [True, False])
 def test_sigrok(acked):
-    """Its decoder reads the fields and the stuffing; it doesn't check the CRC, so that is compared."""
-    r = bus.run(image(), [Node(TX, words(FRAMES))] + [Node(RX)] * acked, length(FRAMES))
+    """Its decoder reads the fields and the stuffing; it doesn't check the CRC, so that is compared.
+    It looks for data in a remote frame of a length above 0, which CAN 2.0A says has none (3.1.2)."""
+    frames = [f for f in FRAMES if not f["rtr"]] + [frame(0x5C5, rtr=1)]
+    r = bus.run(image(), [Node(TX, words(frames))] + [Node(RX)] * acked, length(frames))
     got = [text for _, text in sigrok.decode(
-        {"rxd": r}, length(FRAMES), ["can:can_rx=rxd:nominal_bitrate=500000:sample_point=75"],
+        {"rxd": r}, length(frames), ["can:can_rx=rxd:nominal_bitrate=500000:sample_point=75"],
         "can=id:rtr:dlc:data:crc-sequence:crc-delimiter:ack-slot:ack-delimiter:eof:warnings", exe=EXE)]
     want = []
-    for f in FRAMES:
+    for f in frames:
         want += [f"Identifier: {f['id']} (0x{f['id']:x})",
                  f"Remote transmission request: {'remote' if f['rtr'] else 'data'} frame",
                  f"Data length code: {f['dlc']}"]
@@ -151,6 +153,21 @@ def test_sigrok(acked):
 # ------------------------------------------------------------------ errors
 CLEAN = oracle.wire(SMALL)
 CRC_END = len(oracle.stuff(oracle.body(SMALL)))         # the CRC delimiter's bit
+
+
+def reads_as_extended(bits):
+    """Whether these bits, destuffed, have a recessive IDE."""
+    out, run = [], 0
+    for k, b in enumerate(bits):
+        if run == 5:
+            if b == bits[k - 1]:
+                return False                            # a stuff error first
+            run = 1
+            continue
+        run = run + 1 if k and b == bits[k - 1] else 1
+        out.append(b)
+        if len(out) == 14:
+            return out[13] == 1
 
 
 @pytest.mark.parametrize("group", range(4))
@@ -170,7 +187,7 @@ def test_one_wrong_bit_is_never_a_good_frame(group):
             got, errors = received(n.rx)
             assert all(g in received(pushes(after))[0] for g in got), (k, n.role, got)
             assert got and got[-1] == received(pushes(after[1:]))[0][0], (k, n.role, got)
-            assert errors == (k != 13), (k, n.role)     # bit 13: the frame reads as an extended one
+            assert errors == (not reads_as_extended(bits)), (k, n.role)
 
 
 def damaged(how):
@@ -181,35 +198,58 @@ def damaged(how):
     stuffed = oracle.stuff(bits)
     if how == "stuff_low":
         return stuffed[:33] + [0] * 6
+    if how == "early_low":
+        return stuffed[:4] + [0] * 6                    # in the ID
     if how == "stuff_high":
-        return stuffed[:13] + [1] * 6
+        return stuffed[:33] + [1] * 6
     return {"delimiter": stuffed + [0] + [1] * 9, "ack_delimiter": stuffed + [1, 1, 0] + [1] * 7,
             "end": stuffed + [1] * 6 + [0] + [1] * 3}[how]
 
 
+def sixth(bits):
+    """The bit after the sixth equal one."""
+    return next(k for k in range(6, len(bits)) if len(set(bits[k - 6:k])) == 1)
+
+
 # (the error, the bits from SOF to where the specification starts the error flag (6.2), events)
-ERRORS = [("crc", len(damaged("crc")) - 7, []), ("stuff_low", 39, ["EDGE", "ABORT"]),
-          ("stuff_high", 19, ["EDGE", "ABORT"]), ("delimiter", CRC_END + 1, ["LEVEL", "ABORT"]),
+ERRORS = [("crc", len(damaged("crc")) - 7, []), ("stuff_low", sixth(damaged("stuff_low") + [1]), ["EDGE", "ABORT"]),
+          ("early_low", sixth(damaged("early_low") + [1]), ["EDGE", "ABORT"]),
+          ("stuff_high", sixth(damaged("stuff_high") + [1]), ["EDGE", "ABORT"]), ("delimiter", CRC_END + 1, ["LEVEL", "ABORT"]),
           ("ack_delimiter", CRC_END + 3, ["LEVEL", "ABORT"]), ("end", CRC_END + 7, ["LEVEL", "ABORT"])]
 
 
 @pytest.mark.parametrize("how,flag_at,kinds", ERRORS)
 @pytest.mark.parametrize("error_flag", [False, True])
 def test_an_error(how, flag_at, kinds, error_flag):
-    bits = damaged(how) + [1] * 20 + oracle.wire(SMALL)
+    after = [frame(0x2AA, [0x55]), SMALL]
+    bits = damaged(how) + [1] * 20 + [b for f in after for b in oracle.wire(f) + [1] * 3]
+    if how.endswith("high") and not error_flag:
+        after = after[1:]                               # can.py's limits: nobody made a rising edge
     start = 25 * P
     nodes = [Node(RX), Node(MON)]
     bus.run(image(error_flag=error_flag), nodes, start + (len(bits) + 20) * P, [outside(bits, start)])
     for n in nodes:
-        assert n.rx == [can.ERROR] + pushes([SMALL]) and n.kinds == kinds
+        assert n.rx == [can.ERROR] + pushes(after)
+        # a monitor logs the flag too, as a bus that isn't quiet yet
+        assert n.kinds[:2] == kinds and set(n.kinds) <= {"EDGE", "LEVEL", "ABORT"}
     lows = [(t, t1 - t) for (t, v), (t1, _) in zip(nodes[0].d, nodes[0].d[1:]) if v == 0]
     if how == "ack_delimiter" or how == "end":
         assert lows.pop(0)[0] < start + flag_at * P     # the frame had its ACK by then
     if error_flag:
         at, n = lows.pop(0)
         assert 0 <= at - start - flag_at * P <= P // 4 and abs(n - 6 * P) <= 2
-    assert len(lows) == 1                               # the good frame's ACK
-    assert abs(lows[0][1] - P) <= 2
+    assert len(lows) == len(after)                      # the good frames' ACKs
+    assert all(abs(n - P) <= 2 for _, n in lows)
+
+
+@pytest.mark.parametrize("ns", [200, 800])
+def test_a_glitch_is_not_a_frame(ns):
+    """Dominant, but recessive again by the sample point: no error, no flag, and the next frame is read."""
+    start, glitch = 40 * P, (22 * P, ns * HZ // 10**9, 0)
+    nodes = [Node(RX), Node(MON)]
+    bus.run(image(error_flag=True), nodes, start + 90 * P, [outside(oracle.wire(SMALL), start)], noise=[glitch])
+    assert [n.rx for n in nodes] == [pushes([SMALL])] * 2 and not any(n.kinds for n in nodes)
+    assert len([1 for _, v in nodes[0].d if v == 0]) == 1
 
 
 def test_an_extended_frame_is_skipped():

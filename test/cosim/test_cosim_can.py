@@ -57,6 +57,8 @@ def damaged(f, how):
         bits[25] ^= 1
         return oracle.stuff(bits) + [1] * 3 + [1] * 10
     stuffed = oracle.stuff(bits)
+    if how == "early":
+        return stuffed[:4] + [0] * 7 + [1] * 11
     if how == "stuff":
         return stuffed[:30] + [0] * 7 + [1] * 11
     assert how == "form"
@@ -91,20 +93,23 @@ def case(name, role):
         bits = oracle.wire(FULL, 0) + [1] * 3 + oracle.wire(SMALL, int(role == RX))
         nodes = [Node(role)] + ([Node(RX)] if role == MON else [])
         return img, nodes, [at(bits, -40 * P)], 210 * P, ok[role], [], None
+    if name == "glitch":
+        wave = [(0, 1), (20 * P, 0), (20 * P + 30, 1)] + at(oracle.wire(SMALL, 1), 40 * P)[1:]
+        return img, [Node(role)] + ([Node(RX)] if role == MON else []), [wave], 130 * P, ok[role], [], []
     how = name.split("_")[-1]
     # after an error flag nobody here starts again for a while, as on a real bus
     bits = damaged(SMALL, how) + [1] * (20 if flag else 0) + oracle.wire(SMALL, 1)
     nodes = [Node(role)] + ([Node(RX)] if role == MON else [])
-    kinds = {"crc": [], "stuff": ["EDGE", "ABORT"], "form": ["LEVEL", "ABORT"]}[how]
+    kinds = {"crc": [], "stuff": ["EDGE", "ABORT"], "early": ["EDGE", "ABORT"], "form": ["LEVEL", "ABORT"]}[how]
     return img, nodes, [at(bits, 25 * P)], 250 * P, [can.ERROR] + ok[role], [], kinds
 
 
 CASES = ([(n, r) for n in ("small", "full", "remote") for r in Role]
          + [("no_ack", TX), ("no_ack", MON)]
          + [(n, TX) for n in ("lost2", "lost4", "lost10", "late_sof", "wins")]
-         + [("mid_frame", RX), ("mid_frame", MON)]
-         + [(f"bad_{e}", r) for e in ("crc", "stuff", "form") for r in (RX, MON)]
-         + [(f"flag_{e}", RX) for e in ("crc", "stuff", "form")])
+         + [(n, r) for n in ("mid_frame", "glitch") for r in (RX, MON)]
+         + [(f"bad_{e}", r) for e in ("crc", "stuff", "early", "form") for r in (RX, MON)]
+         + [(f"flag_{e}", RX) for e in ("crc", "stuff", "early", "form")])
 
 
 def on_the_bus(name, role):
@@ -127,12 +132,11 @@ def on_the_bus(name, role):
 
 
 @cocotb.test(skip=not ON)
-@cocotb.parametrize(cr=CASES)
-async def test_can_on_a_bus(dut, cr):
+@cocotb.parametrize((("name", "role"), CASES))
+async def test_can_on_a_bus(dut, name, role):
     """Good frames (stuffing-heavy and remote ones too), a missing ACK, arbitration lost at a plain
-    and at a stuffed bit, to an earlier SOF, and won, RUN in mid-frame, and a CRC, a stuff and a
-    form error with and without error flags."""
+    and at a stuffed bit, to an earlier SOF, and won, RUN in mid-frame, a glitch, and a CRC, a stuff
+    (in the ID too) and a form error with and without error flags."""
     if not ON:
         raise RuntimeError("needs an RTL build with the CODEC")
-    name, role = cr
     await cosim(dut, on_the_bus(name, role), role)
