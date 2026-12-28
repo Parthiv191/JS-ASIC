@@ -22,8 +22,8 @@ import os
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_HOST_ERR, MEM2_MODE, STATUS, Bench, Host,
-                  get_reg, reset, set_reg, wait_halted, load_image)
+from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, MEM2_MODE, Bench, Host, get_reg, reset, set_reg,
+                  wait_halted, load_image, host_err)
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
 from emu.desc import Description
@@ -486,9 +486,6 @@ async def test_fuzz_gl_read_busy(dut, reg):
             return (await fz_read(host, STAGE_DATA))[0]
         return (await fz_read(host, FINDING + x % 4))[0]
 
-    async def host_err():
-        return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
-
     refused, midway, changed = [], [], 0
     # gate level samples every 3rd offset (still hitting refusals) to keep gl_test well inside its
     # timeout; the RTL run sweeps all 140 (READ_BUSY_STEP overrides)
@@ -498,15 +495,15 @@ async def test_fuzz_gl_read_busy(dut, reg):
             await host.write(FZ + STAGE_SEL, [x % msg])
         before = await read(x)
         assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL]
-        assert not await host_err(), f"offset {x}: host_err before the probe"
+        assert not await host_err(host), f"offset {x}: host_err before the probe"
         r0, got = await probe(dut, host, x, lambda: read(x))
         assert r0 == msg
-        err = await host_err()
+        err = await host_err(host)
         if err:
             refused.append(x)
             await host.write(ERR_CLR, [1])
         after = await read(x)   # with the unit idle: the retry, after a refusal
-        assert not await host_err(), f"offset {x}: a read with the unit idle set host_err"
+        assert not await host_err(host), f"offset {x}: a read with the unit idle set host_err"
         changed += before != after
         if err:   # a refused FINDING reads 0 (architecture §4), STAGE_DATA the last column 2 word
             want = SENTINEL & 0xFF if reg == "stage" else 0

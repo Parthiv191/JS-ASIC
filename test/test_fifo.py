@@ -7,8 +7,8 @@ from cocotb.triggers import ClockCycles
 
 from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
                   E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, HALT, MOSI, RUN, SCK, SOFT_RESET,
-                  STATUS_HOST_ERR, UNUSED, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
-                  write_tables, words, lines_with, push, pop, rx_read)
+                  UNUSED, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted, write_tables,
+                  words, lines_with, push, pop, rx_read, host_err)
 
 from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
 from emu.isa import CondKind, cond_operand
@@ -105,7 +105,7 @@ async def test_txdata_pop(dut):
     assert await counts(host) == (4, 0)
     assert await eng_read(host, E_STATUS) & E_TX_FULL
     await tx_write(host, [0x5555])
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     assert await counts(host) == (4, 0)
     await run_program(host, words([pop(1), pop(2), pop(3), pop(4), HALT]))
     await wait_halted(host)

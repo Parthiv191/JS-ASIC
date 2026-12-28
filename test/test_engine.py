@@ -14,9 +14,9 @@ import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
-                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, DBG_HALT, K_ILLEGAL,
-                  IRQ_PIN, ERR_PIN, UNUSED, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg,
-                  wait_halted, words, br, raw, lines_with)
+                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, DBG_HALT, K_ILLEGAL, IRQ_PIN, ERR_PIN,
+                  UNUSED, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words, br, raw,
+                  lines_with, host_err)
 
 from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, reserved, role_if_operand
 
@@ -244,17 +244,17 @@ async def test_host_err(dut):
     await ClockCycles(dut.clk, 20)
     assert await eng_read(host, E_STATUS) == E_RUNNING | FIFOS_EMPTY
     await host.write_words(COL1 + 4 * 8, [0x12345678])
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     await host.write(ERR_CLR, [1])
-    assert not (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert not await host_err(host)
     await set_reg(host, 1, 0x0000)
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     await host.write(ERR_CLR, [1])
     await host.write(LINE, [0x00])
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     await host.write(ERR_CLR, [1])
     await host.read_words(COL1, 1)   # a column 1 read while running: unspecified data (architecture §4)
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR, "column 1 read while running"
+    assert await host_err(host), "column 1 read while running"
     await host.write(RUN, [0])
     await ClockCycles(dut.clk, 4)
     assert await get_reg(host, 1) == 0x4242, "REG_DATA write landed while running"
