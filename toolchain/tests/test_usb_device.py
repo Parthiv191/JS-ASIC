@@ -232,6 +232,16 @@ def test_a_corrupted_packet_is_not_answered():
         assert h.retries == n + 1
 
 
+def test_suspend_and_resume():
+    """3 ms without a keep-alive, then a resume (1 ms here; test_real_time has the 20) and a token at once."""
+    e, h = enumerated()
+    h.w.ms(3.1)
+    h.w.resume(1)
+    assert h.control_read(0x80, 6, 0x0100, 0, 18) == DEVICE
+    move(e, h, 1)
+    assert h.retries == 0
+
+
 def test_other_addresses():
     """Traffic for another device: no answer, and ours goes on."""
     e, h = enumerated()
@@ -381,7 +391,7 @@ def test_sigrok_reads_the_session():
 def test_real_time():
     """Real durations (USB 2.0 table 7-14, §9.2.6.3): 100 ms from attach, 50 ms and 10 ms resets with 10 ms after
     each, 2 ms after SET_ADDRESS, a keep-alive every 1 ms with tokens 2 bit times behind some, polls 10 ms
-    apart, and idle long enough that `now` wraps its 24 bits (419 ms)."""
+    apart, a suspend of 5 ms with a resume of 20 ms, and idle long enough that `now` wraps its 24 bits (419 ms)."""
     ms = 40_000
     e, h = plug(host_ppm=300)
     h.recovery, h.address_recovery, h.frame = 10 * ms, 2 * ms, ms
@@ -399,6 +409,10 @@ def test_real_time():
             assert h.in_(1) == want
     h.pause(120 * ms)                               # past the 2^22-cycle clamp
     assert h.control_read(0x80, 6, 0x0100, 0, 18) == DEVICE
+    h.w.ms(5)                                       # suspend
+    h.w.resume(20)
+    h.next_frame = h.w.t
+    h.pause(10 * ms)
     h.pause(max(0, (1 << 24) + ms - h.w.t))
     e.tx.extend(report(1, 2))
     assert h.in_(1) is None and h.in_(1) == bytes([0, 0x21])

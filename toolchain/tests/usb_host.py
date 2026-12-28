@@ -159,6 +159,12 @@ class Wire:
         while self.wave:
             self.tick()
 
+    def resume(self, ms=20):
+        """K, then an EOP (§7.1.7.7). The text wants at least 20 ms of it."""
+        self._drive(self.t, K)
+        self.ms(ms)
+        self.se0(2 * self.bit)
+
     # ---- the host's receiver
     def receive(self, timeout_bits=16):
         """The next packet's bytes, or None after `timeout_bits` of silence from the last EOP."""
