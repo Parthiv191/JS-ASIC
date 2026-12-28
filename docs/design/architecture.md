@@ -479,7 +479,7 @@ engine 0's prefetch bits `pf_li` or `pf_pi`. The gate is +1.00 ns, slow corner, 
   flops, and 3,585 always exceed it. 3,575 did in 2 of 4 runs of one variant, so any new block is likely to.
 
 **The netlist equals the RTL, proven** (`flow/netlist_equiv.py`, the `netlist_equiv` job after every gds). It held on
-seven layouts, runs 52179684070, 51870721979, 52141911686, 51169394083, 50965897971, 47279881406 and 47084970940, each
+eight layouts, runs 52220258752 (`main` at 722dda4), 52179684070, 51870721979, 52141911686, 51169394083, 50965897971, 47279881406 and 47084970940, each
 against its own `src/`. The job reports and doesn't gate until it has passed a few layouts on CI. Yosys reads both sides, ABC proves
 them equal. The netlist is the final routed one, with the PDK's Liberty functions for its cells; `src/` is read without
 `TECH_CELLS`, as simulation and `formal/` read it.
