@@ -82,13 +82,13 @@ def test_the_references_crc_is_can():
 @pytest.mark.parametrize("ident,data,crc", [(0x110, "0011", 0x4C12), (0x222, "0011223344", 0x66DA),
                                             (0x550, "aabbccddeeff0a0b", 0x4FBC)])
 def test_a_real_controllers_crc(ident, data, crc):
-    """The CRC sequences a Microchip MCP2515 sent, from sigrok-dumps' captures of its demo board
+    """The CRC sequences on a Microchip MCP2515's CAN_RX pin, from sigrok-dumps' captures of its demo board
     (can/microchip_mcp2515dm-bm). They cover which bits the CRC runs over, too."""
     assert oracle.number(oracle.body(frame(ident, bytes.fromhex(data)))[-15:]) == crc
 
 
-# Three frames that a Microchip MCP2515 received at 125 kbit/s, acknowledged on their bus: how long its
-# CAN_RX pin stayed at each level, in samples at 4 MHz, from the first SOF on. From sigrok-dumps,
+# Three frames on a Microchip MCP2515's CAN_RX pin at 125 kbit/s, acknowledged on their bus: how long the
+# pin stayed at each level, in samples at 4 MHz, from the first SOF on. From sigrok-dumps,
 # can/microchip_mcp2515dm-bm/mcp2515dm-bm-125kbits_msg_222_5bytes.sr (github.com/sigrokproject/sigrok-dumps,
 # commit 80d38499e653), whose README says "Unless noted otherwise, all dump files are hereby released into
 # the public domain by their authors."; that folder's README notes nothing else.

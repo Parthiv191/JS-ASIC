@@ -43,7 +43,8 @@ error logs nothing.
 - **Another node's error flag**: the sender looks for it (R dominant where its own bit is recessive) in
   the last bit of the DLC and of each byte, in the CRC delimiter, and twice in the end of frame, which
   between them meet every flag that begins from the ACK slot on. It then stops as if it had lost
-  (`FLAGGED`), so 0 is never a frame that a node rejected.
+  (`FLAGGED`), so 0 is never a frame that a node rejected with an error flag. An error passive node's
+  flag, and our own receiver's without `error_flag`, can't be seen, here as from any controller.
 - **Receiver errors**: no ACK, `ERROR`, then the wait for a quiet bus. With `error_flag` it also
   drives 6 dominant bits, where CAN 2.0 has them: from the next bit after a stuff or form error,
   after the ACK delimiter for a CRC error. It is off by default, which on the wire is an error
@@ -57,15 +58,18 @@ Limits:
   RS at 0 to 10 kOhm, not 100 kOhm. The sender worked over 55 m of cable at RS 0 and 40 m at 10 kOhm
   (simulated). With clocks 1% apart, only controllers that sample at 75% follow it, and R has 350 ns.
 - A bit is 64 cycles at the least (625 kbit/s at 40 MHz): the look for an error flag takes the time.
-- On a full bus the sender may give way to a higher ID, whose SOF came first, when R is slow (its SOF is
-  12 cycles late with R at 18) or the clocks differ: in about one contest in three with clocks up to
-  0.45% apart (simulated). It stops cleanly (`LOST + 12`).
+- On a full bus the sender gives way to a higher ID whose SOF is on R when its own is due (`LOST + 12`),
+  where a controller would join in and win. Simulated: about 4 contests in 5 against a node whose clock
+  is 0.45% faster, 1 in 50 with equal clocks. A controller with SJW 1 that sends back to back wins every
+  one with R 300 ns late, so it can keep the sender off the bus for as long as it sends. The sender
+  stops cleanly, and never beats a lower ID.
 - Losing at the fifth equal bit, the sender has begun the stuff bit when it sees so: it drives it
   for less than a quarter of a bit, where CAN 2.0 has it send no more.
 - The sender sees a flag late: once a byte, and not where the byte's last bit is dominant (a 0). Until
-  then it sends on, and the other nodes count its bits as more errors. Simulated, for one flag in a
-  random frame: 1.6 errors a node on average, where a controller as the sender costs them 1. At worst
-  (every data byte ends in a 0) 8 errors, and receive error counts up to 63.
+  then it sends on, sometimes to the end of the frame (then it pushes `NO_ACK`), and the other nodes
+  count its bits as more errors. Simulated, for one flag in a random frame: 1.6 errors a node on
+  average, where a controller as the sender costs them 1. At worst (every data byte ends in a 0)
+  about 9 errors, and receive error counts of about 65.
 - It never retransmits by itself. Its frames are 11 bits apart, not the 3 the specification allows.
 - After a stuff error a receiver waits for the next rising edge, then for the quiet bus. If the sixth
   equal bit was recessive and no node flagged the error, that edge lies in the next frame, which is
