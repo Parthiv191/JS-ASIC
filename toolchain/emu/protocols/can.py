@@ -60,14 +60,14 @@ from dataclasses import replace
 from ..desc import Description
 from ..image import Image
 from ..isa import INF, Role
-from . import ProtocolSpec
+from . import ProtocolSpec, slack
 
 ERROR = 0xFFFF
 NO_ACK = 1
 LOST = 0x100            # MARK(LOST + k): arbitration lost at bit k (0 is ID-10, 11 is RTR)
 CRC_CFG = (15, 0x4599, 0, 0)
 IDLE = 0xFFFE           # r0 of a receiver outside a frame; no partial header equals it
-SENT_LAG = 18           # the sender's cycles from a bit's start to the next one's, less its delay
+TO_WAIT = 12            # the sender's cycles from a bit's start to `wait_k`: it then reads R at 75%
 
 
 def header(ident: int, dlc: int, rtr: int = 0) -> int:
@@ -103,16 +103,20 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     stuffed = d.lane("STUFFED", frame, stuff_n=5)
     d.crc(*CRC_CFG)
 
-    def bits(name: str, n: int):
+    def bits(name: str, n: float):
         """`n` bits long; a quarter either way, for a transceiver's unequal edges."""
-        return d.profile(name, nom=n * P, min=n * P - n * P // 4, max=n * P + n * P // 4)
+        nom = int(n * P)
+        return d.profile(name, nom=nom, min=nom - nom // 4, max=nom + nom // 4)
 
-    one, eof4, eof3, quiet = bits("ONE", 1), bits("EOF4", 4), bits("EOF3", 3), bits("QUIET", 15)
+    one, eof, quiet = bits("ONE", 1), bits("EOF", 3.5), bits("QUIET", 16)
+    # The quiet check starts in mid-bit, with a window too narrow for an edge at either end of the bit
+    s = slack(P, tolerance_ppm)
+    half = d.profile("HALF", nom=P // 2, min=P // 2 - s, max=P // 2 + s)
     flag = bits("FLAG", 6) if error_flag else None
     ifs = d.profile("IFS", nom=3 * P, min=0, max=INF)
 
     def send(n: int, src: str, dst: str) -> None:
-        d.xfer(n, stuffed, owner="tx", prof=one, src=src, dst=dst, msb_first=True, resync=True)
+        d.xfer(n, stuffed, owner="tx", prof=one, src=src, dst=dst, msb_first=True, resync=True, abort=True)
 
     def label(name: str) -> None:
         """A label before a role block: no branch may go into one (isa §5 R3-escape)."""
@@ -133,6 +137,12 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             d.br(f"idle_{g}", cond="nz", reg="r7")
         d.cond("fall", frame, owner="tx", prof=ifs)
         d.xfer(1, stuffed, owner="tx", prof=one, src="zero")
+        d.raw_get("r5", ack)                       # before the sender's own SOF is back on R
+
+    def lose(k: int) -> None:
+        d.raw_set(frame, 1)
+        d.mark(LOST + k, irq=True)
+        d.halt()
 
     def arbitrate(k: int) -> None:
         """Bit k of the ID and RTR, sent alone so the sender can stop before the next one."""
@@ -144,14 +154,11 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             d.br(f"won_{k}", cond="z", reg="r7")   # a dominant bit can't lose
             d.raw_jpin(frame, 1, f"wait_{k}")      # the pin is low: a stuff bit follows already
             d.br(f"won_{k}", cond="nz", reg="r5")
-            d.br(f"lost_{k}")
-            d.label(f"wait_{k}")
-            d.raw_delay(P - SENT_LAG)
-            d.raw_jpin(ack, 1, f"won_{k}")
             d.label(f"lost_{k}")
-            d.raw_set(frame, 1)
-            d.mark(LOST + k, irq=True)
-            d.halt()
+            lose(k)
+            d.label(f"wait_{k}")
+            d.raw_delay(3 * P // 4 - TO_WAIT)
+            d.raw_jpin(ack, 0, f"lost_{k}")
             d.label(f"won_{k}")
             if k < 11:
                 d.alu("shr", "r7", "r0", 14 - k)
@@ -172,8 +179,8 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
         d.xfer(2, ack, owner="rx", prof=one, src="r7", dst="r7", msb_first=True)   # ACK slot and delimiter
         d.alu("shr", "r5", "r7", 1)
         d.br(f"bad_{g}", cond="nz", reg="r6")
-        d.hold(frame, 1, owner="tx", prof=eof4, abort=True)
-        d.hold(frame, 1, owner="tx", prof=eof3, abort=True)
+        d.hold(frame, 1, owner="tx", prof=eof, abort=True)
+        d.hold(frame, 1, owner="tx", prof=eof, abort=True)
         with d.only("rx", "mon"):
             d.push("r0")
             if g == "short":
@@ -205,8 +212,8 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             d.xfer(1, ack, owner="rx", prof=flag, src="zero")
             d.xfer(1, ack, owner="rx", prof=one, src="ones")
         else:
-            d.hold(frame, 1, owner="tx", prof=eof4, abort=True)
-            d.hold(frame, 1, owner="tx", prof=eof3, abort=True)
+            d.hold(frame, 1, owner="tx", prof=eof, abort=True)
+            d.hold(frame, 1, owner="tx", prof=eof, abort=True)
 
     d.abort_to("resync")
     # start: 9.5 recessive bits, or resync
@@ -214,14 +221,19 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     label("quiet")
     with d.only("rx", "mon"):
         d.li("r0", IDLE)
-    d.hold(frame, 1, owner="tx", prof=one, abort=True)
+    d.hold(frame, 1, owner="tx", prof=half, abort=True)
     d.xfer(1, frame, owner="tx", prof=quiet, src="ones", check=True, abort=True)
+    with d.only("tx"):
+        d.raw_delay(10 * P)                        # past the quiet check, so SOF comes right after its own
     wait_for_frame("short")
 
     d.label("sof")
     d.crc_reset()                                  # SOF's 0 leaves a CRC of 0 at 0
     d.li("r6", 0)
     with d.only("tx"):
+        d.br("first", cond="nz", reg="r5")
+        lose(12)
+        d.label("first")
         d.alu("shr", "r7", "r0", 15)
     for k in range(12):
         arbitrate(k)
