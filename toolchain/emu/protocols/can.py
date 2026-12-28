@@ -60,8 +60,6 @@ Limits:
 - Samples lie at 50% of a bit after the last edge of either polarity (isa §4.3). CAN controllers
   sample at 75 to 87.5% and take only recessive to dominant edges.
 - DLC 9 to 15 (not legal in 2.0A) are taken as 8 bytes and keep their DLC in the header.
-- One tail for DLC 0 to 4 and one for 5 to 8 (`tail`): with one for all, more than the checker's 64
-  anchor states would meet there (isa §6).
 """
 from __future__ import annotations
 
@@ -133,22 +131,6 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
         d.label(name)
         d.nop()
 
-    def wait_for_frame(g: str) -> None:
-        """Up to and with SOF. The sender takes its words and waits for 11 recessive bits on R."""
-        label(f"frame_{g}")
-        with d.only("tx"):
-            for r in ("r0", "r1", "r2", "r3", "r4"):
-                d.pop(r)
-            d.label(f"busy_{g}")
-            d.li("r7", 11 * P // 6 + 1)
-            d.label(f"idle_{g}")
-            d.raw_jpin(ack, 0, f"busy_{g}")
-            d.alu("sub", "r7", "r7", 1)
-            d.br(f"idle_{g}", cond="nz", reg="r7")
-        d.cond("fall", frame, owner="tx", prof=ifs)
-        d.xfer(1, stuffed, owner="tx", prof=one, src="zero", dst="r7")
-        d.raw_get("r5", ack)                       # before the sender's own SOF is back on R
-
     def lose(k: int) -> None:
         d.raw_set(frame, 1)
         d.mark(LOST + k, irq=True)
@@ -182,55 +164,6 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
             d.hold(frame, 1, owner="tx", prof=one, abort=True)
         d.xfer(1, frame, owner="tx", prof=one, src="ones")
 
-    def tail(g: str) -> None:
-        """The CRC to the end of frame, then the pushes."""
-        d.label(f"crc_{g}")
-        d.crc_get("r7")
-        send(15, "r7", "r6")
-        d.crc_feed("r6", 15)
-        d.crc_get("r6")                            # 0: the CRC matches
-        d.hold(frame, 1, owner="tx", prof=one, abort=True)
-        d.alu("ne", "r7", "r6", 0)
-        d.xfer(1, ack, owner="rx", prof=one, src="r7", dst="r5")
-        with d.only("rx"):
-            d.raw_delay(P - 4)                     # the owner is done as the bit starts
-            d.raw_set(ack, 1)
-        d.br(f"bad_{g}", cond="nz", reg="r6")
-        end_of_frame()
-        with d.only("rx", "mon"):
-            d.push("r0")
-            if g == "short":
-                d.alu("and", "r7", "r0", 0x10)
-                d.br("pushed_short", cond="nz", reg="r7")
-            else:
-                d.push("r1")
-                d.push("r2")
-                d.push("r3")
-            d.alu("and", "r7", "r0", 0xF)
-            if g == "short":
-                d.br("pushed_short", cond="z", reg="r7")
-                d.push("r1")
-            d.alu("lt", "r7", "r7", 3 if g == "short" else 7)
-            d.br(f"pushed_{g}", cond="nz", reg="r7")
-            d.push("r2" if g == "short" else "r4")
-            d.label(f"pushed_{g}")
-            d.li("r0", IDLE)
-        d.push("r5")
-        d.br(f"frame_{g}")
-        # A bad CRC: as many bits as the end of frame, so both ways reach the next SOF in the same
-        # anchor states
-        label(f"bad_{g}")
-        with d.only("rx", "mon"):
-            d.li("r0", ERROR)
-            d.push("r0")
-            d.li("r0", IDLE)
-        if error_flag:
-            d.xfer(1, frame, owner="tx", prof=one, src="ones")
-            d.xfer(1, ack, owner="rx", prof=flag, src="zero")
-            d.xfer(1, ack, owner="rx", prof=one, src="ones")
-        else:
-            end_of_frame()
-
     d.abort_to("resync")
     # start: 9.5 recessive bits, or resync
     d.xfer(1, frame, owner="tx", prof=one, src="ones")
@@ -241,9 +174,20 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     d.xfer(1, frame, owner="tx", prof=quiet, src="ones", check=True, abort=True)
     with d.only("tx"):
         d.raw_delay(10 * P)                        # past the quiet check, so SOF comes right after its own
-    wait_for_frame("short")
-
-    d.label("sof")
+    # up to and with SOF: the sender takes its words and waits for 11 recessive bits on R
+    label("frame")
+    with d.only("tx"):
+        for r in ("r0", "r1", "r2", "r3", "r4"):
+            d.pop(r)
+        d.label("busy")
+        d.li("r7", 11 * P // 6 + 1)
+        d.label("idle")
+        d.raw_jpin(ack, 0, "busy")
+        d.alu("sub", "r7", "r7", 1)
+        d.br("idle", cond="nz", reg="r7")
+    d.cond("fall", frame, owner="tx", prof=ifs)
+    d.xfer(1, stuffed, owner="tx", prof=one, src="zero", dst="r7")
+    d.raw_get("r5", ack)                           # before the sender's own SOF is back on R
     d.br("quiet", cond="nz", reg="r7")             # gone by its sample point: a glitch
     d.crc_reset()                                  # SOF's 0 leaves a CRC of 0 at 0
     d.li("r6", 0)
@@ -272,7 +216,7 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     d.label("data")
     for k in range(8):
         r, high = f"r{1 + k // 2}", k % 2 == 0
-        d.br("crc_short" if k < 5 else "crc_long", cond="z", reg="r5")
+        d.br("crc", cond="z", reg="r5")
         if high:
             with d.only("tx"):
                 d.alu("shr", "r7", r, 8)
@@ -284,11 +228,45 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
                 d.alu("shl", r, "r6", 8)
             else:
                 d.alu("or", r, r, "r6")
-    tail("long")
-    wait_for_frame("long")
-    d.br("sof")
-    tail("short")
-    d.br("frame_short")
+
+    d.label("crc")                                 # to the end of frame, then the pushes
+    d.crc_get("r7")
+    send(15, "r7", "r6")
+    d.crc_feed("r6", 15)
+    d.crc_get("r6")                                # 0: the CRC matches
+    d.hold(frame, 1, owner="tx", prof=one, abort=True)
+    d.alu("ne", "r7", "r6", 0)
+    d.xfer(1, ack, owner="rx", prof=one, src="r7", dst="r5")
+    with d.only("rx"):
+        d.raw_delay(P - 4)                         # the owner is done as the bit starts
+        d.raw_set(ack, 1)
+    d.br("bad", cond="nz", reg="r6")
+    end_of_frame()
+    with d.only("rx", "mon"):
+        d.push("r0")
+        d.alu("and", "r7", "r0", 0x10)
+        d.br("pushed", cond="nz", reg="r7")
+        d.alu("and", "r6", "r0", 0xF)
+        for k in range(4):                         # the words that hold data
+            d.alu("lt", "r7", "r6", 2 * k + 1)
+            d.br("pushed", cond="nz", reg="r7")
+            d.push(f"r{k + 1}")
+        d.label("pushed")
+        d.li("r0", IDLE)
+    d.push("r5")
+    d.br("frame")
+    label("bad")                                   # as many bits as the end of frame, for the same anchor states
+    with d.only("rx", "mon"):
+        d.li("r0", ERROR)
+        d.push("r0")
+        d.li("r0", IDLE)
+    if error_flag:
+        d.xfer(1, frame, owner="tx", prof=one, src="ones")
+        d.xfer(1, ack, owner="rx", prof=flag, src="zero")
+        d.xfer(1, ack, owner="rx", prof=one, src="ones")
+    else:
+        end_of_frame()
+    d.br("frame")
 
     d.label("extended")                            # skip it: on to a rise, then a quiet bus
     d.xfer(1, frame, owner="tx", prof=one, src="zero")
