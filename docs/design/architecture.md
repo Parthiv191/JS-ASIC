@@ -478,6 +478,18 @@ engine 0's prefetch bits `pf_li` or `pf_pi`. The gate is +1.00 ns, slow corner, 
 - **The clock tree gets a 7th level above 448 clusters** of at most 8 flops, about 130 more buffers. The chip has 3,575
   flops, and 3,585 always exceed it. 3,575 did in 2 of 4 runs of one variant, so any new block is likely to.
 
+**The netlist equals the RTL, proven** (`flow/netlist_equiv.py`, the `netlist_equiv` job after every gds; first on the
+layout of run 52179684070). Yosys reads both sides, ABC proves them equal. The netlist is the final routed one, with the
+PDK's Liberty functions for its cells; `src/` is read without `TECH_CELLS`, as simulation and `formal/` read it.
+
+| | |
+|---|---|
+| Proven | from any pair of matched states and for every input: the same 24 output bits, the same 312 SRAM input pins, and for each of the 3,575 flops the same clock, the same reset and the same next value. Reset puts both sides in a matched state, so they stay equal from the first reset on |
+| Flops that aren't one RTL bit | synthesis made `u_spi.phase` one-hot (2 bits to 4 flops), and holds 110 bits that reset to 1 inverted. 22 RTL bits have no flop: 10 are constant, and 12 always equal another bit (in each engine, 3 of `pf` are `pf_pi` and `pf_li`, 2 of the CRC's `sub` are `pf_pi`, and `cand_stop` is `cand_lvl`). The proof covers each of these too |
+| Not trusted | which flop is which bit. Names and random simulation guess it, and a wrong guess fails the proof |
+| Assumed | Yosys and ABC; the Liberty functions; that both SRAMs return the same data for the same inputs. Timing is STA's, the layout is LVS's |
+| Can it fail | each run also damages the netlist in 11 ways (a wrong gate, an inverted net, a lost reset, swapped SRAM address pins, a bit that goes wrong in one state of 2³²) and fails unless every copy is refused |
+
 ## 10. Open
 
 | Item | Decide by |
