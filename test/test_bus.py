@@ -47,6 +47,17 @@ async def cosim_pins(dut, rep, role, sample2=False):
             assert got == want, f"line {i} at now {t}: RTL {got}, model {want}"
 
 
+def finish(d, **kw):
+    """MARK 1 and HALT; an abort goes to MARK 2 and HALT."""
+    d.mark(1)
+    d.halt()
+    d.label("exit")
+    d.mark(2)
+    d.halt()
+    d.abort_to("exit")
+    return compile_desc(d, **kw)
+
+
 def i2c_write(confirm=None):
     """A master writes 0xA4 (MSB first) and the target ACKs, between a START and a STOP. The
     master holds sda low 40 cycles after START, so the targets have confirmed it (15 cycles)."""
@@ -67,13 +78,7 @@ def i2c_write(confirm=None):
     d.hold(sda, 0, owner="m", prof=bit)
     d.hold(scl, 1, owner="m", prof=bit)
     d.cond("stop", owner="m", prof=cnd, meas="r6")
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d)
+    return finish(d)
 
 
 def spi_select():
@@ -97,13 +102,7 @@ def spi_select():
     d.hold(cs, 0, owner="m", prof=setup)
     d.xfer(8, lane, owner="m", prof=bit, src="r0", dst="r1", abort=True)
     d.cond("stop", owner="m", prof=cnd)
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d)
+    return finish(d)
 
 
 def kinds(rep):
@@ -211,13 +210,7 @@ def i2c_scl_first(stretch):
     d.hold(sda, 0, owner="m", prof=bit)
     d.cond("rise", scl, owner="m", prof=cnd)
     d.cond("stop", owner="m", prof=cnd, meas="r6")
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d)
+    return finish(d)
 
 
 @cocotb.test(skip=GL)
@@ -294,13 +287,7 @@ def spi_fifo():
     d.raw_delay(60)
     d.xfer(8, lane, owner="m", prof=bit, src="fifo", dst="r2", abort=True)
     d.cond("stop", owner="m", prof=cnd)
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d, check_timing=False)
+    return finish(d, check_timing=False)
 
 
 SPI_FIFO_BYTE2 = 4   # COND START, HOLD, byte 1, DELAY, byte 2
@@ -345,13 +332,7 @@ def late_follow():
     d.raw_delay(60)
     d.xfer(8, dat, owner="m", prof=bit, src="r0", dst="r1", abort=True)
     d.cond("stop", owner="m", prof=cnd)
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d, check_timing=False)
+    return finish(d, check_timing=False)
 
 
 LATE_BYTE = 4   # LI, COND START, HOLD, DELAY, the byte
