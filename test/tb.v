@@ -66,7 +66,6 @@ module inv_engine #(
     input wire        bus_x,
     input wire        rx_push,
     input wire        tx_pop,
-    input wire        tx_in,
     input wire [2:0]  tx_n,
     input wire [3:0]  rx_n,
     input wire [15:0] viol,
@@ -114,7 +113,7 @@ module inv ();
 `define INV_ENG(I, P) \
   inv_engine #(.E(I)) u_e``I ( \
       .clk(P.clk), .rst_n(P.rst_n), .run(P.run), .soft_reset(P.soft_reset), .c_on(P.c_on), .st(P.st), \
-      .busy(P.busy), .bus_x(P.bus_x), .rx_push(P.rx_push), .tx_pop(P.tx_pop), .tx_in(P.tx_in), \
+      .busy(P.busy), .bus_x(P.bus_x), .rx_push(P.rx_push), .tx_pop(P.tx_pop), \
       .tx_n(P.tx_n), .rx_n(P.rx_n), .viol(P.viol), .fv_valid(P.fv_valid), .drv_low(P.drv_low), \
       .drv_high(P.drv_high), .pads_x(I == 0 && (^{tb.uo_out[7:1], tb.uio_out, tb.uio_oe}) === 1'bx));
   `INV_ENG(0, tb.user_project.u_eng0)
