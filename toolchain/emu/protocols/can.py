@@ -121,7 +121,9 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     s = slack(P, tolerance_ppm)
     half = d.profile("HALF", nom=P // 2, min=P // 2 - s, max=P // 2 + s)
     flag = bits("FLAG", 6) if error_flag else None
-    ifs = d.profile("IFS", nom=3 * P, min=0, max=INF)
+    # SOF comes at once: after a POP's stall `nom` counts from the COND's start (isa §4.1), and SOF would
+    # come that much later than the sender's look at the bus, in the frame another node began meanwhile
+    ifs = d.profile("IFS", nom=0, min=0, max=INF)
 
     def send(n: int, src: str, dst: str) -> None:
         d.xfer(n, stuffed, owner="tx", prof=one, src=src, dst=dst, msb_first=True, resync=True, abort=True)
@@ -174,13 +176,16 @@ def build(bit_cycles: int = 80, error_flag: bool = False, tolerance_ppm: int = 1
     d.xfer(1, frame, owner="tx", prof=quiet, src="ones", check=True, abort=True)
     with d.only("tx"):
         d.raw_delay(10 * P)                        # past the quiet check, so SOF comes right after its own
-    # up to and with SOF: the sender takes its words and waits for 11 recessive bits on R
+    # Up to and with SOF. The sender takes its words and waits for 11 recessive bits, 6 cycles a turn: SOF
+    # then comes within 3 cycles of where a controller that waits too has its own (R 5 cycles after D),
+    # so the IDs decide
     label("frame")
     with d.only("tx"):
         for r in ("r0", "r1", "r2", "r3", "r4"):
             d.pop(r)
+        d.raw_delay(P // 2)                        # for the others to be waiting for SOF, however quiet it is
         d.label("busy")
-        d.li("r7", 11 * P // 6 + 1)
+        d.li("r7", 11 * P // 6 - 1)
         d.label("idle")
         d.raw_jpin(ack, 0, "busy")
         d.alu("sub", "r7", "r7", 1)
