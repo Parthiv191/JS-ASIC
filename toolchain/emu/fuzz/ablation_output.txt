@@ -1,0 +1,47 @@
+Seeds: b594 8449 103b 90f7 9169 ece1 48ea 6f5d c361 5ccf e514 c838 9c83 43fe b833 6a5c 05fa b929 e36d 7492 958e 4032 8eb6 4248 9528 98f6 8f22 bd30 b0dd 609f 6da7 ef28 caa4 42c0 7b9b 4063 e330 9ba4 7689 bba3
+
+| Device | Hint | Found of 40: in / out / random | Median messages | Median chip time, in | Random: 1 message in | Random hits, expected (p) |
+|---|---|---|---|---|---|---|
+| pin_early_exit_compare | time | 12 / 0 / 0 | >30000 / >30000 / >30000 | not found | 4294967296 | 0, 0.0002794 (1) |
+| modem_escape_plus_plus_plus | time | 40 / 0 / 1 | 604.5 / >30000 / >30000 | 29 ms | 4206628 | 1, 0.2853 (0.5) |
+| temperature_sensor_busy_window | time | 40 / 34 / 40 | 295.5 / 12260 / 335 | 8 ms | 516 | 2391, 2325 (0.18) |
+| eeprom_locked_page_write | time | 40 / 0 / 22 | 1400 / >30000 / 18809 | 48 ms | 32768 | 33, 36.62 (0.62) |
+| bootloader_password_compare | time | 33 / 0 / 0 | 19366 / >30000 / >30000 | 980 ms | 1437262763 | 0, 0.0008349 (1) |
+| secure_element_retry_backoff | time | 19 / 0 / 0 | >30000 / >30000 / >30000 | not found | 16777216 | 0, 0.07153 (1) |
+| leak | time | 40 / 0 / 0 | 4922 / >30000 / >30000 | 170 ms | 8388608 | 0, 0.1431 (1) |
+| silent_constant_time_service_code | none | 2 / 2 / 7 | >30000 / >30000 / >30000 | not found | 65536 | 10, 18.31 (0.052) |
+| retired_unlock_honeypot | both | 39 / 25 / 30 | 2726 / 22006.5 / 14271 | 99 ms | 21959 | 55, 54.65 (1) |
+
+Part 1, 12 tests in one Holm family:
+
+| Device | vs timing out | speed | p | vs blind random | speed | p |
+|---|---|---|---|---|---|---|
+| pin_early_exit_compare | wins | 1.13 | 0.0015 | wins | 1.13 | 0.0015 |
+| modem_escape_plus_plus_plus | wins | 47.85 | 2.2e-11 | wins | 47.05 | 2.2e-11 |
+| temperature_sensor_busy_window | wins | 37.98 | 8.2e-11 | no difference | 1.19 | 0.41 |
+| eeprom_locked_page_write | wins | 20.28 | 2.2e-11 | wins | 13.00 | 3.7e-09 |
+| bootloader_password_compare | wins | 1.57 | 1.9e-09 | wins | 1.57 | 1.9e-09 |
+| secure_element_retry_backoff | wins | 1.18 | 1.9e-05 | wins | 1.18 | 1.9e-05 |
+
+**With timing beats timing out: HOLDS** (6 wins, 0 no difference, 0 losses, of 6).
+
+**With timing beats blind random: HOLDS** (5 wins, 1 no difference, 0 losses, of 6).
+
+Not tested, for reading only:
+
+- leak (time): against timing out wins, speed 4.51; against blind random wins, speed 4.51
+- silent_constant_time_service_code (none): against timing out no difference, speed 1.00; against blind random no difference, speed 0.90
+- retired_unlock_honeypot (both): against timing out wins, speed 2.87; against blind random wins, speed 2.38
+
+Part 2, against blind random, one Holm family of 6 per row. Cells: found of 40, and the outcome.
+
+| Token | Base | Jitter | pin_early_exit_compare | modem_escape_plus_plus_plus | temperature_sensor_busy_window | eeprom_locked_page_write | bootloader_password_compare | secure_element_retry_backoff | Holds |
+|---|---|---|---|---|---|---|---|---|---|
+| stock | 400 | 0 | 2, no difference | 6, no difference | 36, loses | 11, no difference | 4, no difference | 7, no difference | no |
+| aimed | 400 | 0 | 12, wins | 40, wins | 40, no difference | 40, wins | 33, wins | 19, wins | yes |
+| stock | 400 | 64 | 0, no difference | 3, no difference | 34, loses | 6, loses | 0, no difference | 6, no difference | no |
+| aimed | 400 | 64 | 28, wins | 40, wins | 40, loses | 40, wins | 10, wins | 39, wins | no |
+| stock | 4000 | 0 | 0, no difference | 0, no difference | 34, loses | 2, loses | 1, no difference | 1, no difference | no |
+| aimed | 4000 | 0 | 12, wins | 40, wins | 40, no difference | 40, wins | 33, wins | 19, wins | yes |
+| stock | 4000 | 64 | 0, no difference | 0, no difference | 34, loses | 0, loses | 0, no difference | 1, no difference | no |
+| aimed | 4000 | 64 | 28, wins | 40, wins | 40, loses | 40, wins | 10, wins | 39, wins | no |

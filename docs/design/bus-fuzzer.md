@@ -15,6 +15,8 @@ program-visible, so changes to them need the verification role's OK.
 - 2026-12-26: §9.7 has the result. The variant is not built: on two of 16 unseen devices it was more than 2
   times slower than blind random. In the model, it beat feedback off and blind random on 10 of the 16. §8's
   result stands for the chip.
+- 2026-12-28: §10 shows, in the model, that the fuzzer wins on timing-only devices because it sees response time, and that a
+  slower device hides the hint.
 
 ## 1. Idea
 
@@ -29,7 +31,7 @@ such as multi-step unlock sequences, hidden registers, or commands that hang the
   rejected as noise.
 - **Observer.** Engine 0's own followed steps (the device's replies) feed the fingerprint:
   reply data, ACK/NACK bits, response latency, timeouts and timing-window violations. Timing
-  goes in, not just bytes. Engine 1 may monitor and log at the same time, but its events don't
+  goes in too, as a power-of-two bucket (§3). Engine 1 may monitor and log at the same time, but its events don't
   enter the fingerprint in v1.
 - **Either side.** In the target role, engine 0 impersonates a device and mutates its own
   replies, to fuzz a host's driver code.
@@ -132,7 +134,9 @@ XFER bytes first, then COND latency.
 - Every event kind raised during the iteration (`isa.md` §7, bus exits included) sets its bit
   in the event mask. `fz.end` folds the mask in as 2 bytes, so *which* things went wrong counts,
   and *when* doesn't.
-- `bucket(m) = min(15, floor(log2(m + 1)))`, so cycle jitter doesn't look like new behaviour.
+- `bucket(m) = min(15, floor(log2(m + 1)))`: a wait looks new only when it crosses a power of two.
+  On a long wait that hides jitter and small hints alike. Jitter on a short wait, or across an edge,
+  still looks new (§10).
 
 | Step | Tokens |
 |---|---|
@@ -197,6 +201,10 @@ loop:  reset prefix                      ; device to a known state (steps, or RA
   nondeterministic unless every iteration starts with a reset prefix.
 - **Saturation.** The bitmap fills and slots get evicted (pinned ones never). The host or a
   standalone run reads out, clears and reseeds.
+- **Slow devices hide timing hints.** The latency token is a power-of-two bucket. With 10 to 20 µs, or
+  100 to 200 µs, added to every answer, the fuzzer beat blind random on none of six timing-only devices
+  (§10). A followed `HOLD` before the wait brings the hint back if the device answers steadily and never
+  in under half the `HOLD`.
 - **Single messages.** Each input is one message. Sequences need larger slots (stretch).
 - **Where on-chip pays off.** On slow buses (UART, I2C) a host-driven loop is almost as fast.
   On-chip wins on fast buses and **standalone** runs, which we decided to support.
@@ -257,7 +265,8 @@ within 30K), then the distinct fingerprints at the end.
 - **Learning beats the baseline:** on every device with partial feedback, in every seed. Coverage
   is ~3–6× the baseline's, and the baseline never reaches a planted behaviour.
 - **leak equals unlock, run for run.** The RDY latency splits the inputs exactly as the reply
-  does, so timing feedback alone is enough (the "timing goes in" claim of §1).
+  does, so timing feedback is enough on this device, which answers a byte that matches
+  nothing in 0.9 µs. With 10 to 20 µs added to every answer, the fuzzer found leak in 0 of 40 runs (§10).
 - **magic:** neither finds it. Learning needs partial feedback; a 16-bit magic value with none
   is ~1 in 10⁷ per iteration either way.
 - **The 16-bit LFSR** of the earlier draft, same setup: unlock 1/5 and hang 4/5 in 100K
@@ -801,3 +810,40 @@ Excluded: 0 of 16.
 - **Mixed beats blind random alone: HOLDS** (10 wins, 4 no difference, 2 loses, 0 excluded).
 
 (9173 s)
+
+## 10. Is response time why it wins on timing-only devices? (2026-12-28)
+
+On these devices every answer is the same until the planted state, and only the time to answer changes. The plan and
+the rules are in `toolchain/emu/fuzz/ablation_plan.md`, committed before the runs (this change's PR
+keeps both commits; `main` has them squashed). The six devices had already been used in §8 and §9, so this explains a
+known result. It is not new evidence on unseen devices.
+
+> In our model, on six emulated devices whose only clue is response time, the fuzzer did better with response time fed
+> back than without it on all six. It beat blind random messages on five and lost on none.
+>
+> The clue has to move the wait across a power of two in clock cycles: with 10 to 20 µs, or 100 to 200 µs, added to
+> every answer, the same fuzzer beat random on none of the six and lost on one or two.
+
+40 paired seeds, 30 000 messages a run, §8.3's test with one Holm family of 12. Cells: response time fed back / not fed
+back / blind random. The fuzzer wins every comparison (p at most 0.0015) but one.
+
+| Device | Found, of 40 | Median messages to it | A plain timing attack |
+|---|---|---|---|
+| pin_early_exit_compare | 12 / 0 / 0 | >30000 / >30000 / >30000 | 915 |
+| modem_escape_plus_plus_plus | 40 / 0 / 1 | 604.5 / >30000 / >30000 | 556 |
+| temperature_sensor_busy_window | 40 / 34 / 40 | 295.5 / 12260 / 335 (no difference, p = 0.41) | 305 |
+| eeprom_locked_page_write | 40 / 0 / 22 | 1400 / >30000 / 18809 | 641 |
+| bootloader_password_compare | 33 / 0 / 0 | 19366 / >30000 / >30000 | 778 |
+| secure_element_retry_backoff | 19 / 0 / 0 | >30000 / >30000 / >30000 | 650 |
+
+- **A plain timing attack needs fewer messages on five of the six.** It tries the 256 values of one byte at a time and
+  keeps the one whose answer time stands out. It has to know that the device checks its input byte by byte.
+- **`pin_early_exit_compare`** showed no difference in §8.6 on 20 other seeds. Here it wins, with 12 finds of 40.
+- **Read from the runs, not printed by the report.** The fuzzer found `leak` in 40 of 40 runs, and in 0 with 10 to 20 µs
+  added (arm `stock, base 400`). With a `HOLD`'s effect modelled, 1.6 µs of jitter raised `pin_early_exit_compare`'s
+  median fingerprints from 4 to 153 (arms `aimed`), so jitter looks like new behaviour.
+- **Not run:** a campaign with the `HOLD` of §5, and any of this on the chip or on a real device.
+
+Everything the report prints, part 2 included, is in `ablation_output.txt`, and the runs are in `heldout/runs_timing.csv`
+(SHA-256 `c0463c6ea08a72758d98e7f64bef4b7b8aed6d93a78316127b6ecb33b04f5cc3`). Run it with
+`cd toolchain && python -m emu.fuzz.ablation report emu/fuzz/heldout/runs_timing.csv`. The attack and the `HOLD` are in `tests/test_fuzz_ablation.py`.
