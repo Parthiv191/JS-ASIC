@@ -366,3 +366,16 @@ def test_a_task_that_would_grade_wrongly_is_refused(task, kw, what):
 def test_a_probe_that_returns_nothing_is_the_tasks_fault(tmp_path):
     with pytest.raises(trial.TaskError, match="probe"):
         grade(spi_task(probe=lambda img: None), attempt(tmp_path, SPI_ATTEMPT))
+
+
+def test_frame_words_that_cut_a_frame_are_refused(task):
+    """The rtl check would run part of a frame as a whole one, and fail a right attempt."""
+    import dataclasses
+    from types import SimpleNamespace
+    three = lambda w: [list(w[i:i + 3]) for i in range(0, len(w), 3)]
+    o = SimpleNamespace(waveform=lambda f, *a, **k: task.oracle.waveform([x for g in f for x in g], *a, **k),
+                        decode=lambda *a, **k: (three(task.oracle.decode(*a, **k)[0]), []))
+    t = dataclasses.replace(task, words=[1, 2, 3, 4, 5, 6], frames=three, oracle=o, frame_words=(3, 1))
+    trial.check_task(t)
+    with pytest.raises(trial.TaskError, match="frame_words"):
+        trial.check_task(dataclasses.replace(t, frame_words=(1, 1)))

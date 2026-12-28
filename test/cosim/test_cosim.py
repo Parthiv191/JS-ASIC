@@ -3359,12 +3359,10 @@ async def test_trial(dut, role):
     want = task.want(role, words, reply)
     assert not whole or et.rx == want and not et.violations, \
         f"on the model: pushed {et.rx}, want {want}; logged {et.violations[:4]}"
-    if rep.settled:
-        await cosim(dut, rep, role)
-    else:   # a receiver that polls never goes idle (the library's Wiegand): the host stops the run near its
-        # end, or this role's own if it HALTs before that (a stop must land while it runs)
-        end = rep.trace.ticks if et.halt_cycle is None else et.cycle_tick[et.halt_cycle]
-        await cosim(dut, rep, role, stop_at=end - 1000)
+    if rep.settled or et.halt_cycle is not None:   # a role that HALTed is done, whatever the others still do
+        await cosim(dut, replace(rep, settled=True), role)
+    else:   # a receiver that polls never goes idle (the library's Wiegand): the host stops the run near its end
+        await cosim(dut, rep, role, stop_at=task.max_ticks - 1000)
 
 
 # ---------------------------------------------------------------- last: tb.v's invariants

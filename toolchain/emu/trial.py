@@ -219,6 +219,11 @@ def check_task(task: Task) -> None:
     for role in ALL:
         got = task.want(role)
         need(isinstance(got, list) and all(isinstance(x, int) for x in got), f"what {role.name} pushes is {got!r}, not a list of words")
+    w, r, whole = rtl_words(task)       # the rtl check runs fewer words: they must give the first of the same frames and pushes
+    if whole:
+        for what, got, full in [("frames", task.oracle_frames(w, r), task.oracle_frames())] + [
+                (f"what {x.name} pushes", task.want(x, w, r), task.want(x)) for x in ALL]:
+            need(got == full[:len(got)], f"{what} for the first {len(w)} + {len(r)} host words: {got}, not the start of {full} (frame_words?)")
     for prof in task.profiles:
         waves = task.oracle.waveform(task.oracle_frames(), prof, CLK, rng_seed=7)
         need(set(waves) <= set(task.lines), f"{prof}: the oracle's lines {sorted(waves)}, the task's {sorted(task.lines)}")

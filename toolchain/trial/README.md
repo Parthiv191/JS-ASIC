@@ -39,6 +39,14 @@ image that runs its own scenario and returns what is wrong. Without it a program
 checksum grades full. The same goes for the party that clocks or answers (`replay_oracle` False): only
 the attempt's own other half meets it, so a controller that misses the card's quickest answer grades full. There a
 `probe` is required: run the attempt's one role, and force the oracle's other half onto the lines at the card's limits. `od` names the card's open-drain lines; without it their kind is only listed in the report.
+A probe runs the attempt on the model itself (`emu/model/system.py`: `System`, `EngineSpec`, `host_push`, `run`; the helpers
+`glitches` and `wire` are in `emu/trial.py`). Look a line up by its name, as an attempt declares its lines in any order.
+`glitches` puts an oracle's tick 0 at run tick 400 (`OFFSET`), and `wire` calls run tick 4 its tick 0. An answer that depends on the
+attempt's own edges takes two runs: one to find them, one with the answer in place. A probe that raises counts against the
+attempt, so try it on a right program and on a wrong one.
+`lines` holds every line on the card, one the oracle doesn't know included: any other line fails `compile`. A line that both
+parties drive is open drain on this chip, so it belongs in `od` whatever the card's maker calls it. A receiver that polls never
+goes idle and runs for all of `max_ticks`, so set that to a little over what the words take.
 `python -m emu.trial check TASK_DIR` refuses a task that can't be graded (no words, cut frames, an oracle that
 doesn't read its own senders, nothing apart from the attempt to check its receivers); run it on every task before the hash.
 
