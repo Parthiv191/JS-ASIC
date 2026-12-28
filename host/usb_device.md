@@ -7,8 +7,9 @@ simulated host.
 
 - The Basys 3 with its own USB cable. That cable powers it and carries the commands.
 - A USB-A plug with four open wires, or a USB-A male breakout board.
-- One 1.5 kΩ resistor, 5 % or better, and jumper wires.
+- One 1.3 kΩ resistor, 1 %, and jumper wires.
 - A multimeter.
+- A cheap powered USB hub, to go between the plug and the computer.
 
 The computer that sees the mouse can be the one that runs the script.
 
@@ -17,13 +18,12 @@ The computer that sees the mouse can be the one that runs the script.
 | USB wire (usual colour) | Goes to |
 |---|---|
 | D+ (green) | JB pin 1 |
-| D- (white) | JB pin 2, and one end of the 1.5 kΩ resistor |
+| D- (white) | JB pin 2, and one end of the 1.3 kΩ resistor |
 | GND (black) | JB pin 5 |
 | 5 V (red) | nothing: tape its end |
 | the resistor's other end | JB pin 3 |
 
-The board's own 200 Ω in pin 3 adds to the resistor, so D- gets about 1.7 kΩ where USB asks for 1.5 kΩ ±5 %. We
-expect that to work, but nobody has tried it.
+USB asks for 1.5 kΩ ±5 % from D- to 3.3 V. The board's own 200 Ω in pin 3 makes up the rest.
 
 Colours differ between cables. Find the 5 V wire with the multimeter before you connect any of them.
 
@@ -43,7 +43,7 @@ need them, so keep both bitstreams.
 1. With the USB plug out of the computer, wire up and check the table again.
 2. Program the new bitstream, all switches down. Run `python host/bringup.py --port COM5 id`: ID 0x5E.
 3. On Linux, start `sudo dmesg -w` in another window. On Windows, open Device Manager.
-4. Put the USB plug in the computer. Nothing should happen yet: the resistor has no voltage.
+4. Put the USB plug in the hub, and the hub in the computer. Nothing should happen yet: the resistor has no voltage.
 5. Run `python host/usb_device.py --port COM5`. The computer should find a low-speed device 1209:0001, a mouse,
    and the pointer should draw squares.
 6. Press Ctrl-C. The computer should report an unplug. Then take the plug out.
