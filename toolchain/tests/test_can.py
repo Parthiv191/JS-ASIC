@@ -6,7 +6,7 @@ import os
 import can_bus as bus
 import can_oracle as oracle
 import pytest
-from can_bus import ACK, FRAME, Node
+from can_bus import ACK, FRAME, Node, frame, heard, pushes, words
 
 from emu import sigrok
 from emu.compiler import CompileError, compile_desc
@@ -15,7 +15,6 @@ from emu.protocols import can
 
 HZ, P = 40_000_000, 80
 TX, RX, MON = Role.P0, Role.P1, Role.MON
-SOF = 1851          # the sender's first SOF, on D, with a quiet bus from RUN
 
 
 @functools.cache
@@ -23,8 +22,10 @@ def image(**params):
     return compile_desc(can.build(**params))
 
 
-def frame(ident, data=(), rtr=0, dlc=None):
-    return dict(id=ident, rtr=rtr, dlc=len(data) if dlc is None else dlc, data=list(data))
+@functools.cache
+def sof(at=0):
+    """The tick of the sender's first SOF, on a quiet bus."""
+    return bus.first_sof(image(), at)
 
 
 SMALL = frame(0x123, [1, 2, 3])
@@ -34,20 +35,8 @@ FRAMES = [frame(0x555, [0x0F, 0xF0, 0x3C, 0xA5, 0x5A, 0xFF, 0x00, 0x81][:n]) for
     frame(0x000, [0x00] * 8), frame(0x7EF, [0xFF] * 8), REMOTE, frame(1477, [146]), frame(1467)]
 
 
-def words(frames):
-    return [w for f in frames for w in can.words(f["id"], f["data"], f["rtr"], f["dlc"])]
-
-
-def pushes(frames, acked=True):
-    return [w for f in frames for w in can.pushes(f["id"], f["data"], f["rtr"], f["dlc"], acked)]
-
-
-def heard(frames, acked=True):
-    return [dict(f, ack=acked) for f in frames], []
-
-
 def length(frames, more=40):
-    return SOF + P * (sum(len(oracle.wire(f)) + 9 for f in frames) + more)
+    return sof() + P * (sum(len(oracle.wire(f)) + 9 for f in frames) + more)
 
 
 def outside(bits, start):
@@ -115,8 +104,8 @@ def test_frames_recorded_from_a_real_controller():
     f = frame(0x222, bytes.fromhex("0011223344"))
     nodes = [Node(RX), Node(MON)]
     r = bus.run(image(bit_cycles=320), nodes, t * tick, [wave])
-    assert [n.rx for n in nodes] == [pushes([f] * 3)] * 2 and not any(n.kinds for n in nodes)
-    assert oracle.decode({"rxd": r}, HZ, bps=125_000) == heard([f] * 3)
+    assert [n.rx for n in nodes] == [pushes(*[f] * 3)] * 2 and not any(n.kinds for n in nodes)
+    assert oracle.decode({"rxd": r}, HZ, bps=125_000) == heard(*[f] * 3)
 
 
 # ------------------------------------------------------------------ good frames
@@ -124,20 +113,20 @@ def test_frames_recorded_from_a_real_controller():
 def test_other_bit_rates(bit_cycles):
     """625 kbit/s, the fastest, then 250 and 125 kbit/s."""
     frames = [FRAMES[8], FRAMES[10], REMOTE, FRAMES[0]]
-    nodes = [Node(TX, words(frames)), Node(RX), Node(MON)]
+    nodes = [Node(TX, words(*frames)), Node(RX), Node(MON)]
     r = bus.run(image(bit_cycles=bit_cycles), nodes, length(frames) * bit_cycles // P)
-    assert [n.rx for n in nodes] == [[0] * 4, pushes(frames), pushes(frames)] and not any(n.kinds for n in nodes)
-    assert oracle.decode({"rxd": r}, HZ, bps=HZ // bit_cycles) == heard(frames)
+    assert [n.rx for n in nodes] == [[0] * 4, pushes(*frames), pushes(*frames)] and not any(n.kinds for n in nodes)
+    assert oracle.decode({"rxd": r}, HZ, bps=HZ // bit_cycles) == heard(*frames)
 
 
 @pytest.mark.parametrize("loop,error_flag", [(2, False), (4, True), (20, False)])
 def test_three_roles_on_one_bus(loop, error_flag):
     """`loop`: a transceiver's delay, D to R, 50 to 500 ns."""
-    nodes = [Node(TX, words(FRAMES)), Node(RX), Node(MON)]
+    nodes = [Node(TX, words(*FRAMES)), Node(RX), Node(MON)]
     r = bus.run(image(error_flag=error_flag), nodes, length(FRAMES), loop=loop)
-    assert [n.rx for n in nodes] == [[0] * len(FRAMES), pushes(FRAMES), pushes(FRAMES)]
+    assert [n.rx for n in nodes] == [[0] * len(FRAMES), pushes(*FRAMES), pushes(*FRAMES)]
     assert not any(n.kinds for n in nodes)
-    assert oracle.decode({"rxd": r}, HZ) == heard(FRAMES)
+    assert oracle.decode({"rxd": r}, HZ) == heard(*FRAMES)
 
 
 @pytest.mark.parametrize("loop", [3, 18])
@@ -145,27 +134,27 @@ def test_three_roles_on_one_bus(loop, error_flag):
 def test_crystals_one_percent_apart(slow, loop):
     """Each party 0.5% off, the most CAN 2.0 allows without its section 9, over full frames, at the
     shortest and the longest transceiver delay that still work then."""
-    nodes = [Node(r, words(FRAMES) if r == TX else [], clock=(99, 100) if r == slow else (1, 1)) for r in (TX, RX)]
+    nodes = [Node(r, words(*FRAMES) if r == TX else [], clock=(99, 100) if r == slow else (1, 1)) for r in (TX, RX)]
     bus.run(image(), nodes, length(FRAMES) * 102 // 100, loop=loop)
-    assert [n.rx for n in nodes] == [[0] * len(FRAMES), pushes(FRAMES)]
+    assert [n.rx for n in nodes] == [[0] * len(FRAMES), pushes(*FRAMES)]
     assert not any(n.kinds for n in nodes)
 
 
 def test_nobody_acknowledges():
     """The sender says so and goes on; nobody hangs."""
-    nodes = [Node(TX, words(FRAMES[:4])), Node(MON)]
+    nodes = [Node(TX, words(*FRAMES[:4])), Node(MON)]
     r = bus.run(image(), nodes, length(FRAMES[:4]))
-    assert [n.rx for n in nodes] == [[can.NO_ACK] * 4, pushes(FRAMES[:4], acked=False)]
-    assert oracle.decode({"rxd": r}, HZ) == heard(FRAMES[:4], acked=False)
+    assert [n.rx for n in nodes] == [[can.NO_ACK] * 4, pushes(*FRAMES[:4], acked=False)]
+    assert oracle.decode({"rxd": r}, HZ) == heard(*FRAMES[:4], acked=False)
 
 
 @pytest.mark.parametrize("ppm", [-9800, 9800])
 def test_our_wire_at_a_controllers_clock_limit(ppm):
     """A receiver at the paper's limit for the reference's bit timing (0.98%) reads the sender's wire."""
     assert oracle.tolerance(**oracle.TIMING) >= abs(ppm) / 1e6
-    nodes = [Node(TX, words(FRAMES)), Node(RX)]
+    nodes = [Node(TX, words(*FRAMES)), Node(RX)]
     r = bus.run(image(), nodes, length(FRAMES))
-    assert oracle.decode({"rxd": r}, HZ, ppm=ppm) == heard(FRAMES)
+    assert oracle.decode({"rxd": r}, HZ, ppm=ppm) == heard(*FRAMES)
 
 
 @pytest.mark.parametrize("profile", sorted(oracle.PROFILES))
@@ -174,8 +163,8 @@ def test_the_references_sender(profile):
     wave = oracle.waveform(FRAMES, profile, HZ, rng_seed=1)["rxd"]
     nodes = [Node(RX), Node(MON)]
     r = bus.run(image(), nodes, wave[-1][0] + 20 * P, [wave])
-    assert [n.rx for n in nodes] == [pushes(FRAMES)] * 2 and not any(n.kinds for n in nodes)
-    assert oracle.decode({"rxd": r}, HZ) == heard(FRAMES)
+    assert [n.rx for n in nodes] == [pushes(*FRAMES)] * 2 and not any(n.kinds for n in nodes)
+    assert oracle.decode({"rxd": r}, HZ) == heard(*FRAMES)
 
 
 EXE = sigrok.find()
@@ -187,7 +176,7 @@ def test_sigrok(acked):
     """Its decoder reads the fields and the stuffing; it doesn't check the CRC, so that is compared.
     It looks for data in a remote frame of a length above 0, which CAN 2.0A says has none (3.1.2)."""
     frames = [f for f in FRAMES if not f["rtr"]] + [frame(0x5C5, rtr=1)]
-    r = bus.run(image(), [Node(TX, words(frames))] + [Node(RX)] * acked, length(frames))
+    r = bus.run(image(), [Node(TX, words(*frames))] + [Node(RX)] * acked, length(frames))
     got = [text for _, text in sigrok.decode(
         {"rxd": r}, length(frames), ["can:can_rx=rxd:nominal_bitrate=500000:sample_point=75"],
         "can=id:rtr:dlc:data:crc-sequence:crc-delimiter:ack-slot:ack-delimiter:eof:warnings", exe=EXE)]
@@ -237,8 +226,8 @@ def test_one_wrong_bit_is_never_a_good_frame(group):
         bus.run(image(), nodes, 25 * P + len(bits) * P + 20 * P, [outside(bits, 25 * P)])
         for n in nodes:
             got, errors = received(n.rx)
-            assert all(g in received(pushes(after))[0] for g in got), (k, n.role, got)
-            assert got and got[-1] == received(pushes(after[1:]))[0][0], (k, n.role, got)
+            assert all(g in received(pushes(*after))[0] for g in got), (k, n.role, got)
+            assert got and got[-1] == received(pushes(*after[1:]))[0][0], (k, n.role, got)
             assert errors == (not reads_as_extended(bits)), (k, n.role)
 
 
@@ -282,7 +271,7 @@ def test_an_error(how, flag_at, kinds, error_flag):
     nodes = [Node(RX), Node(MON)]
     bus.run(image(error_flag=error_flag), nodes, start + (len(bits) + 20) * P, [outside(bits, start)])
     for n in nodes:
-        assert n.rx == [can.ERROR] + pushes(after)
+        assert n.rx == [can.ERROR] + pushes(*after)
         # a monitor logs the flag too, as a bus that isn't quiet yet
         assert n.kinds[:2] == kinds and set(n.kinds) <= {"EDGE", "LEVEL", "ABORT"}
     lows = [(t, t1 - t) for (t, v), (t1, _) in zip(nodes[0].d, nodes[0].d[1:]) if v == 0]
@@ -301,7 +290,7 @@ def test_a_glitch_is_not_a_frame(ns):
     start, glitch = 40 * P, (22 * P, ns * HZ // 10**9, 0)
     nodes = [Node(RX), Node(MON)]
     bus.run(image(error_flag=True), nodes, start + 90 * P, [outside(oracle.wire(SMALL), start)], noise=[glitch])
-    assert [n.rx for n in nodes] == [pushes([SMALL])] * 2 and not any(n.kinds for n in nodes)
+    assert [n.rx for n in nodes] == [pushes(SMALL)] * 2 and not any(n.kinds for n in nodes)
     assert len([1 for _, v in nodes[0].d if v == 0]) == 1
 
 
@@ -315,7 +304,7 @@ def test_an_extended_frame_is_skipped():
     bits += oracle.wire(SMALL)
     nodes = [Node(RX), Node(MON)]
     bus.run(image(error_flag=True), nodes, start + (len(bits) + 20) * P, [outside(bits, start)])
-    assert [n.rx for n in nodes] == [pushes([SMALL])] * 2
+    assert [n.rx for n in nodes] == [pushes(SMALL)] * 2
     assert all(t > start + skipped * P for t, v in nodes[0].d if v == 0)
 
 
@@ -327,15 +316,15 @@ def test_run_in_mid_frame(into):
     wave = [(0, bits[into])] + [(t - into * P, v) for t, v in outside(bits, 0) if t > into * P]
     nodes = [Node(RX), Node(MON)]
     bus.run(image(error_flag=True), nodes, (len(bits) - into + 20) * P, [wave])
-    assert [n.rx for n in nodes] == [pushes([SMALL])] * 2
+    assert [n.rx for n in nodes] == [pushes(SMALL)] * 2
     assert len([1 for _, v in nodes[0].d if v == 0]) == 1          # its ACK, and no error flag
 
 
 # ------------------------------------------------------------------ arbitration
 def contest(ours, theirs, offset=4, loop=4):
     """Another node starts `offset` ticks from our SOF. Returns the nodes, and what the reference hears."""
-    nodes = [Node(TX, words([ours])), Node(RX)]
-    r = bus.run(image(), nodes, SOF + 130 * P, [outside(theirs, SOF + offset)], loop=loop)
+    nodes = [Node(TX, words(ours)), Node(RX)]
+    r = bus.run(image(), nodes, sof() + 130 * P, [outside(theirs, sof() + offset)], loop=loop)
     return nodes, oracle.decode({"rxd": r}, HZ), r
 
 
@@ -351,9 +340,9 @@ def test_losing_arbitration(ident, bits):
         else:
             ours, winner = frame(ident, rtr=1, dlc=1), frame(ident, [0x11])
         nodes, got, _ = contest(ours, oracle.wire(winner))
-        assert got == heard([winner]), k
+        assert got == heard(winner), k
         assert marks(nodes[0]) == [can.LOST + k] and nodes[0].rx == [] and nodes[0].d[-1][1] == 1
-        assert nodes[1].rx == pushes([winner])
+        assert nodes[1].rx == pushes(winner)
 
 
 def test_a_lost_stuff_bit_is_short():
@@ -370,7 +359,7 @@ def test_another_nodes_sof_near_ours(offset):
     winner = SMALL
     nodes, got, _ = contest(frame(0x7C1, [9]), oracle.wire(winner), offset)
     assert got[0][0] == dict(winner, ack=True) and got[1] == []
-    assert nodes[1].rx[:4] == pushes([winner])
+    assert nodes[1].rx[:4] == pushes(winner)
 
 
 @pytest.mark.parametrize("at", [0, 3000])
@@ -378,13 +367,10 @@ def test_another_nodes_sof_near_ours(offset):
 def test_an_earlier_sof_wins(at, offset):
     """Another node's SOF comes after the sender's last look at a quiet bus but is on R as its own is
     due: it leaves the bus, though its ID is the lower one. `at`: when the host queues the frame."""
-    ours, theirs = words([frame(0x123, [9])]), frame(0x7C1, [1, 2])
-    quiet = Node(TX, ours, at=at)
-    bus.run(image(), [quiet], 80 * P)
-    sof = quiet.d[1][0]
-    nodes = [Node(TX, ours, at=at), Node(RX)]
-    r = bus.run(image(), nodes, sof + 100 * P, [outside(oracle.wire(theirs), sof + offset)])
-    assert oracle.decode({"rxd": r}, HZ) == heard([theirs])
+    theirs = frame(0x7C1, [1, 2])
+    nodes = [Node(TX, words(frame(0x123, [9])), at=at), Node(RX)]
+    r = bus.run(image(), nodes, sof(at) + 100 * P, [outside(oracle.wire(theirs), sof(at) + offset)])
+    assert oracle.decode({"rxd": r}, HZ) == heard(theirs)
     assert marks(nodes[0]) == [can.LOST + 12] and nodes[0].rx == []
 
 
@@ -392,7 +378,7 @@ def test_winning_arbitration():
     """The other node withdraws at its lost bit; our frame goes on and is acknowledged."""
     ours = frame(0x123, [9])
     nodes, got, _ = contest(ours, oracle.stuff([0] + oracle.field(0x155, 11)[:5]))
-    assert got == heard([ours]) and nodes[0].rx == [0] and marks(nodes[0]) == []
+    assert got == heard(ours) and nodes[0].rx == [0] and marks(nodes[0]) == []
 
 
 # ------------------------------------------------------------------ a busy bus, a rejected frame
@@ -402,15 +388,15 @@ def test_a_frame_queued_on_a_busy_bus(profile):
     apart: every frame of that node stays whole, and ours loses to one (`LOST`) or comes after them."""
     others = [frame(ident, [k, 0x5A]) for k, ident in enumerate((0x100, 0x2D4, 0x2C1))]
     ours = frame(0x555, [0x33])
-    wave = [(t + SOF, v) for t, v in oracle.waveform(others, profile, HZ, rng_seed=1)["rxd"]]
+    wave = [(t + sof(), v) for t, v in oracle.waveform(others, profile, HZ, rng_seed=1)["rxd"]]
     end = wave[-1][0]
-    for at in range(SOF, end, 701):
-        nodes = [Node(TX, words([ours]), at=at), Node(RX)]
+    for at in range(sof(), end, 701):
+        nodes = [Node(TX, words(ours), at=at), Node(RX)]
         r = bus.run(image(), nodes, end + 130 * P, [wave])
         got, bad = oracle.decode({"rxd": r}, HZ)
         lost = marks(nodes[0])
         assert not bad, (at, bad)
-        assert got == heard(others + [ours] * (not lost))[0], (at, lost)
+        assert got == heard(*others, *[ours] * (not lost))[0], (at, lost)
         assert (nodes[0].rx, lost) == ([0], []) or (nodes[0].rx == [] and len(lost) == 1
                                                     and can.LOST <= lost[0] <= can.LOST + 12), at
 
@@ -425,20 +411,20 @@ def test_the_ids_decide_on_a_full_bus(theirs, lost, loop, profile):
     bits = oracle.wire(rival)
     if lost is None:                                    # it lets go at its first bit that ours beats
         bits = bits[:next(k for k, (a, b) in enumerate(zip(bits, oracle.wire(ours))) if a > b)] + [1]
-    wave = [(t + SOF, v) for t, v in oracle.render(oracle.wire(first) + [1] * 3 + bits, profile, HZ, 1)]
-    for at in range(SOF, SOF + 40 * P, 7 * P + 1):
-        nodes = [Node(TX, words([ours]), at=at), Node(RX)]
-        r = bus.run(image(), nodes, SOF + 220 * P, [wave], loop=loop)
-        assert oracle.decode({"rxd": r}, HZ) == heard([first, ours if lost is None else rival]), at
+    wave = [(t + sof(), v) for t, v in oracle.render(oracle.wire(first) + [1] * 3 + bits, profile, HZ, 1)]
+    for at in range(sof(), sof() + 40 * P, 7 * P + 1):
+        nodes = [Node(TX, words(ours), at=at), Node(RX)]
+        r = bus.run(image(), nodes, sof() + 220 * P, [wave], loop=loop)
+        assert oracle.decode({"rxd": r}, HZ) == heard(first, ours if lost is None else rival), at
         assert marks(nodes[0]) == ([] if lost is None else [can.LOST + lost]), at
 
 
 def flagged(f, at, answered=False):
     """The sender's node after another node's error flag, 6 dominant bits from bit `at` of its frame.
     `answered`: our receiver sends its own, too."""
-    flag = [(0, 1), (SOF + at * P + 4, 0), (SOF + (at + 6) * P + 4, 1)]
-    nodes = [Node(TX, words([f])), Node(RX)]
-    bus.run(image(error_flag=answered), nodes, SOF + (len(oracle.wire(f)) + 20) * P, [flag])
+    flag = [(0, 1), (sof() + at * P + 4, 0), (sof() + (at + 6) * P + 4, 1)]
+    nodes = [Node(TX, words(f)), Node(RX)]
+    bus.run(image(error_flag=answered), nodes, sof() + (len(oracle.wire(f)) + 20) * P, [flag])
     return nodes[0]
 
 
@@ -460,7 +446,7 @@ def test_the_sender_stops_at_an_error_flag():
     for at in range(17, end - 16):
         node = flagged(f, at, answered=True)
         assert marks(node) == [can.FLAGGED] and node.rx == [], at
-        assert node.d[-1][1] == 1 and node.d[-1][0] <= SOF + (at + 9) * P, at
+        assert node.d[-1][1] == 1 and node.d[-1][0] <= sof() + (at + 9) * P, at
 
 
 # ------------------------------------------------------------------ the program

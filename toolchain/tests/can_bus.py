@@ -9,9 +9,30 @@ from dataclasses import dataclass, field
 from emu.isa import TX_DEPTH, Role
 from emu.model.engine import Engine
 from emu.model.system import EngineSpec, Glitch, enabled
+from emu.protocols import can
 
 FRAME, ACK = 0, 1       # the description's lines
 WRITE = 400             # ticks a TXDATA write takes a host that starts after RUN (co-sim's: 334)
+
+
+def frame(ident, data=(), rtr=0, dlc=None) -> dict:
+    """A frame as can_oracle.py has it."""
+    return dict(id=ident, rtr=rtr, dlc=len(data) if dlc is None else dlc, data=list(data))
+
+
+def words(*frames) -> list[int]:
+    """The sender's host words."""
+    return [w for f in frames for w in can.words(f["id"], f["data"], f["rtr"], f["dlc"])]
+
+
+def pushes(*frames, acked=True) -> list[int]:
+    """What a receiver or a monitor pushes."""
+    return [w for f in frames for w in can.pushes(f["id"], f["data"], f["rtr"], f["dlc"], acked)]
+
+
+def heard(*frames, acked=True) -> tuple[list[dict], list]:
+    """What can_oracle.decode returns for them: the frames, and no errors."""
+    return [dict(f, ack=acked) for f in frames], []
 
 
 @dataclass
@@ -91,6 +112,13 @@ def run(img, nodes: list[Node], ticks: int, outside=(), loop: int = 4, noise=())
                 n.rx_at.append(t)
             n.engine.rx.clear()
     return seen
+
+
+def first_sof(img, at: int = 0) -> int:
+    """The tick a sender's first SOF is on D, on a quiet bus, when its host queues a frame at tick `at`."""
+    node = Node(Role.P0, words(frame(0x123)), at=at)
+    run(img, [node], at + 6000)
+    return node.d[1][0]
 
 
 def lows(changes, line: int, end: int) -> list[Glitch]:

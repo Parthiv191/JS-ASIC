@@ -12,7 +12,7 @@ import cocotb
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "toolchain" / d) for d in ("", "tests")]
 import can_bus  # noqa: E402
 import can_oracle as oracle  # noqa: E402
-from can_bus import ACK, FRAME, Node, lows  # noqa: E402
+from can_bus import ACK, FRAME, Node, first_sof, frame, lows, pushes, words  # noqa: E402
 from harness import CODEC, GATES, cosim  # noqa: E402
 
 from emu.compiler import compile_desc  # noqa: E402
@@ -25,19 +25,6 @@ ON = CODEC and not GATES
 HZ, P = 40_000_000, 80
 PINS = (4, 1, 6)        # D, R and a monitor's second R
 TX, RX, MON = Role.P0, Role.P1, Role.MON
-SOF = 1851              # the sender's first SOF, on D, with a quiet bus from RUN
-
-
-def frame(ident, data=(), rtr=0, dlc=None):
-    return dict(id=ident, rtr=rtr, dlc=len(data) if dlc is None else dlc, data=list(data))
-
-
-def pushes(f, acked=True):
-    return can.pushes(f["id"], f["data"], f["rtr"], f["dlc"], acked)
-
-
-def words(f):
-    return can.words(f["id"], f["data"], f["rtr"], f["dlc"])
 
 
 SMALL, FULL = frame(0x123, [1, 2, 3]), frame(0x000, [0, 0, 0xFF, 0xFF, 0x55, 0, 0, 0xA5])
@@ -70,35 +57,36 @@ def case(name, role):
     MARKs, the event kinds)."""
     flag = name.startswith("flag_")
     img = compile_desc(can.build(error_flag=flag))
+    sof = first_sof(img)
     ok = {TX: [0], RX: pushes(SMALL), MON: pushes(SMALL)}
     if name in ("small", "full", "remote"):
         f = {"small": SMALL, "full": FULL, "remote": REMOTE}[name]
         nodes = [Node(r, words(f) if r == TX else []) for r in (role, *(r for r in Role if r != role))]
-        return img, nodes, [], SOF + 150 * P, [0] if role == TX else pushes(f), [], []
+        return img, nodes, [], sof + 150 * P, [0] if role == TX else pushes(f), [], []
     if name == "no_ack":
         nodes = [Node(r, words(SMALL) if r == TX else []) for r in (role, TX if role == MON else MON)]
-        return img, nodes, [], SOF + 100 * P, [1] if role == TX else pushes(SMALL, False), [], []
+        return img, nodes, [], sof + 100 * P, [1] if role == TX else pushes(SMALL, acked=False), [], []
     if name.startswith("lost"):
         k = int(name[4:])
         winner = frame(RIVAL["id"] & ~((1 << (11 - k)) - 1), [0x11])
-        wave = at(oracle.wire(winner, 1), SOF + 4)
-        return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], SOF + 90 * P, [], [can.LOST + k], []
+        wave = at(oracle.wire(winner, 1), sof + 4)
+        return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], sof + 90 * P, [], [can.LOST + k], []
     if name == "late_sof":
-        wave = at(oracle.wire(SMALL, 1), SOF - 8)
-        return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], SOF + 100 * P, [], [can.LOST + 12], []
+        wave = at(oracle.wire(SMALL, 1), sof - 8)
+        return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], sof + 100 * P, [], [can.LOST + 12], []
     if name == "wins":
-        wave = at([0] + oracle.field(0x7D0, 11)[:5], SOF + 4)      # the rival withdraws after its loss
-        return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], SOF + 100 * P, [0], [], []
+        wave = at([0] + oracle.field(0x7D0, 11)[:5], sof + 4)      # the rival withdraws after its loss
+        return img, [Node(TX, words(RIVAL)), Node(RX)], [wave], sof + 100 * P, [0], [], []
     if name.startswith("queued"):                   # the host's words come while another node sends two frames
         after, clock, want, marks = {"queued": (0, "nominal", [], [can.LOST + 1]),       # REMOTE's ID wins
                                      "queued_fast": (0, "crystal_fast", [], [can.LOST + 12]),   # its SOF is first
                                      "queued_late": (60, "crystal_slow", [0], [])}[name]
-        wave = at([b for f in (SMALL, REMOTE) for b in oracle.wire(f, 1) + [1] * 3], SOF, clock)
-        return img, [Node(TX, words(RIVAL), at=SOF + after * P), Node(RX)], [wave], SOF + 240 * P, want, marks, []
+        wave = at([b for f in (SMALL, REMOTE) for b in oracle.wire(f, 1) + [1] * 3], sof, clock)
+        return img, [Node(TX, words(RIVAL), at=sof + after * P), Node(RX)], [wave], sof + 240 * P, want, marks, []
     if name in ("rejected", "stopped"):             # another node's error flag, over the ACK slot or in the data
         first = len(oracle.wire(SMALL)) - 9 if name == "rejected" else 26
-        wave = at([0] * 6 + [1], SOF + first * P + 4)
-        return img, [Node(TX, words(SMALL)), Node(RX)], [wave], SOF + 100 * P, [], [can.FLAGGED], []
+        wave = at([0] * 6 + [1], sof + first * P + 4)
+        return img, [Node(TX, words(SMALL)), Node(RX)], [wave], sof + 100 * P, [], [can.FLAGGED], []
     if name in ("crystal_fast", "crystal_slow"):    # the sender's clock 0.5% off: RESYNC follows it
         nodes = [Node(role)] + ([Node(RX)] if role == MON else [])
         return img, nodes, [at(oracle.wire(FULL, int(role == RX)), 25 * P, name)], 170 * P, pushes(FULL), [], []

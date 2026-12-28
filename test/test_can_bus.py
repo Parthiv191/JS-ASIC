@@ -13,6 +13,7 @@ from cocotb.utils import get_sim_time
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "toolchain" / d) for d in ("", "tests")]
 import can_oracle as oracle  # noqa: E402
+from can_bus import frame, heard, pushes, words  # noqa: E402
 from chip import CS_N, E_FIFO_COUNTS, E_HALTED, E_IRQ_ID, E_ROLE, E_RXDATA, E_STATUS, E_TXDATA  # noqa: E402
 from chip import ENG0, IRQ, RUN, SOFT_RESET, Host, eng_read  # noqa: E402
 
@@ -26,22 +27,6 @@ PERIODS = (25_000, 25_010, 24_900)      # ps: the chips' clocks, up to 0.44% apa
 BIT = 2000                              # ns
 DBG_HALT = 0x0008
 loaded = []                             # the hosts, once their chips hold the program
-
-
-def frame(ident, data=(), rtr=0, dlc=None):
-    return dict(id=ident, rtr=rtr, dlc=len(data) if dlc is None else dlc, data=list(data))
-
-
-def words(*frames):
-    return [w for f in frames for w in can.words(f["id"], f["data"], f["rtr"], f["dlc"])]
-
-
-def pushes(*frames):
-    return [w for f in frames for w in can.pushes(f["id"], f["data"], f["rtr"], f["dlc"])]
-
-
-def heard(*frames):
-    return [dict(f, ack=True) for f in frames], []
 
 
 async def together(*coros):
