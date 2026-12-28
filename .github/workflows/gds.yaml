@@ -310,7 +310,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 flow/netlist_equiv.py tt_submission/*.v --work equiv --sabotage --liberty \
-            /home/runner/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib |
+            /home/runner/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib 2>&1 |
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Logs

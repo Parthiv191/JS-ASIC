@@ -485,7 +485,7 @@ them equal. The netlist is the final routed one, with the PDK's Liberty function
 
 | | |
 |---|---|
-| Proven (numbers of run 52179684070) | from any pair of matched states and for every input: the same 24 output bits, the same 312 SRAM input pins, and for each of the 3,575 flops the same clock, the same reset and the same next value. Reset puts both sides in a matched state, so they stay equal from the first reset on |
+| Proven (numbers of run 52179684070) | from any pair of matched states and for every input: the same 24 output bits, the same 312 SRAM input pins, and for each of the 3,575 flops the same clock, the same reset and the same next value. `rst_n` low puts every flop of both sides in its reset value, whatever the state before, which is a matched state. So they stay equal from the first reset on |
 | Flops that aren't one RTL bit | synthesis made `u_spi.phase` one-hot (2 bits to 4 flops), and holds 110 bits that reset to 1 inverted. 22 RTL bits have no flop: 10 are constant, and 12 always equal another bit (in each engine, 3 of `pf` are `pf_pi` and `pf_li`, 2 of the CRC's `sub` are `pf_pi`, and `cand_stop` is `cand_lvl`). The proof covers each of these too |
 | Not trusted | which flop is which bit. Names and simulation guess it, and a wrong guess fails the proof |
 | Assumed | Yosys, its slang reader and ABC; the Liberty functions; that both SRAMs return the same data for the same inputs. Timing is STA's, the layout is LVS's |

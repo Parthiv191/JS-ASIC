@@ -9,8 +9,9 @@ The argument is an induction over clock edges and resets. Every flop of the netl
 of the RTL that it stands for, a register bit the netlist doesn't have gets a constant or another bit it
 always equals, and what is left is free. Starting from any pair of states so related, ABC then proves for
 every input value that all outputs and SRAM pins agree, and that every flop's clock, reset and next value
-lead to states related the same way. Reset puts both sides in such a pair. The match comes from names and
-simulation, and nothing trusts it: a wrong one makes the proof fail, never pass.
+lead to states related the same way. rst_n low puts both sides in such a pair, which check_reset proves.
+The match comes from names and simulation, and nothing trusts it: a wrong one makes the proof fail, never
+pass.
 """
 import argparse
 import collections
@@ -540,6 +541,21 @@ def cec(work, aig, pairs):
     return [int(n) for n in re.findall(r"\d+", differ[1])], [bits[n] for n in range(len(aig.pis))]
 
 
+def check_reset(side):
+    """From any state, holding rst_n low resets every flop, those whose reset is another flop's output
+    included: the state the induction starts from."""
+    known, news = {}, True
+    while news:
+        aig = Aig()
+        src = sources(aig, side)
+        state = [aig.pi(f"state{i}") for i in range(len(side.flops))]
+        cone = Cones(aig, side, [known.get(i, lit) for i, lit in enumerate(state)], src | {"rst_n[0]": FALSE})
+        news = {i: f.reset_value for i, f in enumerate(side.flops) if i not in known and cone.running(f) == FALSE}
+        known |= news
+    if left := [f.names[0] for i, f in enumerate(side.flops) if i not in known]:
+        raise Refused(f"rst_n doesn't reset {len(left)} flops: " + "; ".join(left[:8]))
+
+
 def check(work, rtl, gate, matched=None):
     if set(rtl.outputs) != set(gate.outputs) or not rtl.outputs:
         raise Refused(f"outputs differ: {sorted(set(rtl.outputs) ^ set(gate.outputs))}")
@@ -557,11 +573,14 @@ def check(work, rtl, gate, matched=None):
     if not gate.flops or len(todo) < least:
         raise Refused(f"only {len(todo)} points to compare, and the netlist has {least}")
     prove(work, aig, todo)
+    check_reset(rtl)
+    check_reset(gate)
     return stands_for, equals, aig, todo
 
 
 # ---- Damaged netlists, each of which must be refused ----
 
+TRIGGER = [f"u_eng0.now_r[{i}]" for i in range(24)] + [f"scratch[{i}]" for i in range(8)]
 Cell = collections.namedtuple("Cell", "kind name pins start end")
 
 
@@ -576,6 +595,12 @@ def cells(text):
 def sabotages(text):
     """(what, the point that must be refused, the damaged netlist), each with one fault."""
     all_ = cells(text)
+
+    def pick(what, fits):
+        if not (found := next((c for c in all_ if fits(c)), None)):
+            raise Refused(f"the self-test finds no {what} to damage in this netlist: pick another")
+        return found
+
     flops = {c.pins["Q"].lstrip("\\"): c for c in all_ if re.match(r"sg13cmos5l_s?df", c.kind)}
     d_of = {c.pins["D"]: c for c in flops.values()}
 
@@ -583,10 +608,12 @@ def sabotages(text):
         body = ", ".join(f".{p}({v} )" for p, v in {**cell.pins, **pins}.items())
         return f"{text[:cell.start]} {kind or cell.kind} {cell.name} ({body});\n{extra}{text[cell.end:]}"
 
+    if gone := [n for n in ["scratch[3]", "crc_poly[0]", "crc_poly[1]", "u_eng1.fpc[0]", *TRIGGER] if n not in flops]:
+        raise Refused(f"the self-test finds no flops {gone} to damage in this netlist: pick others")
     scratch, poly = flops["scratch[3]"], flops["crc_poly[0]"]
-    nand = next(c for c in all_ if c.kind == "sg13cmos5l_nand2_1" and c.pins["Y"] in d_of)
-    buf = next(c for c in all_ if c.kind == "sg13cmos5l_buf_1" and c.pins["X"] in d_of)
-    sram = next(c for c in all_ if c.kind == SRAM)
+    nand = pick("nand2_1 at a flop's D", lambda c: c.kind == "sg13cmos5l_nand2_1" and c.pins["Y"] in d_of)
+    buf = pick("buf_1 at a flop's D", lambda c: c.kind == "sg13cmos5l_buf_1" and c.pins["X"] in d_of)
+    sram = pick("SRAM", lambda c: c.kind == SRAM)
     addr = sram.pins["A_ADDR"].strip("{} ").split(", ")
     addr[0], addr[5] = addr[5], addr[0]
     yield "a gate swapped (nand2 to nor2)", "next value of", edit(nand, "sg13cmos5l_nor2_1")
@@ -598,7 +625,7 @@ def sabotages(text):
     yield "two flops' inputs swapped", "next value of crc_poly", edit(poly, D=flops["crc_poly[1]"].pins["D"])
     yield "two SRAM address pins swapped", "SRAM u_col", edit(sram, A_ADDR="{" + ", ".join(addr) + " }")
     # a trigger 2**-32 of the states pull: random simulation won't see it, only the proof can
-    nets = [flops[f"u_eng0.now_r[{i}]"].pins["Q"] for i in range(24)] + [flops[f"scratch[{i}]"].pins["Q"] for i in range(8)]
+    nets = [flops[n].pins["Q"] for n in TRIGGER]
     trap, level = "", 0
     while len(nets) > 1:
         out = [f"trap_{level}_{i}" for i in range(len(nets) // 4 or 1)]
@@ -653,6 +680,7 @@ def report(rtl, gate, stands_for, equals, aig, todo):
     name = lambda i: rtl.flops[i].names[0]
     unused = [i for i in range(len(rtl.flops)) if i not in held and i not in equals]
     print(f"PROVEN: the netlist and src/ agree at all {len(todo)} points, for every input and every related state")
+    print("  rst_n low puts every flop of both in its reset value, from any state")
     points = collections.Counter(re.match(r"output|SRAM|next value|reset|clock|", what)[0] for what, _, _ in todo)
     print("  " + ", ".join(f"{n} {what or 'constant or duplicate RTL bit'}" for what, n in points.items()))
     print(f"  {sum(a == b for _, a, b in todo)} of them equal by structure, the rest by ABC over {len(aig.ands)} AND gates")
