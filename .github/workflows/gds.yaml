@@ -276,7 +276,7 @@ jobs:
   netlist_equiv:
     needs: gds
     runs-on: ubuntu-24.04
-    # 11.5 min on devOps's server on one shared core, 2.5 GB
+    # 10 to 17 min on devOps's server on one shared core, 2.5 GB
     timeout-minutes: 60
     steps:
       - name: checkout repo
