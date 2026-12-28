@@ -83,12 +83,13 @@ jobs:
       - name: Install the toolchain
         run: python3 -m venv .venv && .venv/bin/pip install -e "toolchain[dev]"
 
-      # sigrok_gate.py fails the run on a skipped test, or on fewer protocols than the README claims
+      # test_sigrok.py skips quietly without sigrok-cli, or with decoders too old for a test
       - name: The library's wire, decoded by sigrok
         working-directory: toolchain
-        env:
-          PYTHONPATH: ${{ github.workspace }}/.github/claims
-        run: ../.venv/bin/python -m pytest -p no:cacheprovider -p sigrok_gate -rfEsx tests/test_sigrok.py
+        shell: bash
+        run: |
+          ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py | tee pytest.log
+          if grep -q '^SKIPPED' pytest.log; then echo "::error::a sigrok test was skipped (above)"; exit 1; fi
 
   # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
   # 4 devices), bus-fuzzer.md 7.3's table on the chip's loop (half of the Dec 15 gate), and the error

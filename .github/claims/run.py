@@ -1,6 +1,6 @@
 """Run every command README.md's "check our claims" section gives a reviewer, as written there.
 
-    python3 .github/claims/run.py [--readme README.md] [--only name,...] [--list]
+    python3 .github/claims/run.py [--readme README.md] [--only name,...]
 
 The commands come out of the README, so the two can't drift. CLAIMS says how each is recognised, how
 a long one is cut short, and how to tell that it ran something. It fails when a command exits non-zero,
@@ -59,6 +59,7 @@ class Claim:
 
 
 CLAIMS = (
+    Claim("packages", r"apt-get install"),
     Claim("setup", r"-m venv \.venv"),
     Claim("toolchain", r"-m pytest", printed(r"(\d+) passed"),
           # -v: pyproject.toml has a -q already, and with a second pytest prints no count
@@ -68,10 +69,10 @@ CLAIMS = (
     Claim("cosim", r"cd test/cosim &&(?!.*COCOTB_TEST_FILTER)", cocotb("test/cosim"),
           short=(" make ", " make COCOTB_TEST_FILTER=test_untimed ")),
     Claim("cosim-one", r"cd test/cosim &&.*COCOTB_TEST_FILTER", cocotb("test/cosim")),
-    # four planted bugs, one a worker, on the first group of tests only: at least one must be caught. --limits skips
-    # the run without a bug (6 min on CI, as long as each bug takes), which cosim and test.yaml's cosim job cover
+    # four planted bugs, one a worker, on the first group of tests only. The run without a bug stays in: if a test
+    # fails there, every bug counts as killed
     Claim("mutation", r"-m emu\.mutate_rtl", printed(r"(\d+) killed,"),
-          short=("--sample 50 ", "--sample 4 --stages directed --limits directed=1800 ")),
+          short=("--sample 50 ", "--sample 4 --stages directed ")),
     Claim("fuzzer", r"-m emu\.fuzz\.evaluate", same_file("toolchain/runs.csv", "toolchain/emu/fuzz/heldout/runs.csv")),
     Claim("formal", r"formal/check\.sh", workflow="formal.yaml"),
 )
@@ -114,6 +115,8 @@ def run(claim: Claim, command: str) -> str:
         if command.count(claim.short[0]) != 1:
             return f"can't be shortened: no single {claim.short[0]!r} in it (update CLAIMS)"
         command = command.replace(*claim.short)
+    for old in ("test/results.xml", "test/cosim/results.xml"):   # an earlier command's results must not pass this one
+        (ROOT / old).unlink(missing_ok=True)
     print(f"$ {command}", flush=True)
     script = f'root=$PWD\n{command}\nrc=$?\n[ $rc = 0 ] || exit $rc\n[ "$PWD" = "$root" ] || exit {MOVED}'
     p = subprocess.Popen(["bash", "-c", script], cwd=ROOT, text=True, errors="replace",
@@ -134,12 +137,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--readme", type=Path, default=ROOT / "README.md")
     ap.add_argument("--only", help="comma-separated names from CLAIMS")
-    ap.add_argument("--list", action="store_true", help="show the commands and stop")
     args = ap.parse_args()
     text = section(args.readme.read_text(encoding="utf-8"))
     found = commands(text)
     problems = [f"names a file that doesn't exist: {p}" for p in missing_files(text)]
     problems += [f"a command CLAIMS doesn't know: {c}" for c in found if not any(re.search(k.match, c) for k in CLAIMS)]
+    # a comment with a command or a test filter in it: nothing runs it, and that is how the test filter broke
+    problems += [f"a command in a comment: {ln}" for ln in re.findall(r"^# .*(?:&&|COCOTB_).*$", text, re.M)]
     todo = []
     for claim in CLAIMS:
         hits = [c for c in found if re.search(claim.match, c)]
@@ -147,16 +151,13 @@ def main() -> int:
             problems.append(f"{claim.name}: {len(hits)} commands in the README match {claim.match!r}, not 1")
         elif not args.only or claim.name in args.only.split(","):
             todo.append((claim, hits[0]))
-    if args.list:
-        print("\n".join(f"{claim.name}: {command}" for claim, command in todo))
-    else:
-        for claim, command in todo:
-            print(f"::group::{claim.name}", flush=True)
-            t0 = time.monotonic()
-            bad = run(claim, command)
-            print(f"::endgroup::\n{claim.name}: {bad or 'ok'} ({time.monotonic() - t0:.0f} s)", flush=True)
-            if bad:
-                problems.append(f"{claim.name}: {bad}: {command}")
+    for claim, command in todo:
+        print(f"::group::{claim.name}", flush=True)
+        t0 = time.monotonic()
+        bad = run(claim, command)
+        print(f"::endgroup::\n{claim.name}: {bad or 'ok'} ({time.monotonic() - t0:.0f} s)", flush=True)
+        if bad:
+            problems.append(f"{claim.name}: {bad}: {command}")
     for p in problems:
         print(f"::error file=README.md::{p}")
     return int(bool(problems))
