@@ -101,7 +101,8 @@ devOps's SPI host (`test/chip.py`) without editing it.
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
 ROLE at `0x2000`, the RTL engine's host words to TXDATA, RUN = 1. With both engines, engine 1's ROLE
 and host words too (at `0x2100`), PIN_CTRL.LOOPBACK with `loopback`, and RUN = 3. Registers are 0
-after reset, as in the model.
+after reset, as in the model. With `reuse_program`, a program that the SRAM model still holds isn't
+written again: that is about 80 % of a CAN case's simulated time, and a reset leaves the SRAM as it was.
 
 ## 2. Pulses
 
