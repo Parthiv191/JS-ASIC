@@ -46,6 +46,7 @@ if not GL:
     import emu.fuzz.unit  # noqa: E402
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
     emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
+    from emu.fuzz.onchip import load  # noqa: E402
     from emu.isa import FZ_HANG_CYCLES, INF, Role  # noqa: E402
     from emu.model.system import EngineSpec, Glitch  # noqa: E402
     from emu.protocols import slack  # noqa: E402
@@ -288,9 +289,7 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     role = role or Role.P0
     other = Role.P1 if role == Role.P0 else Role.P0
     img = img or fz_device(nbytes)
-    unit = (unit_cls or FuzzUnit)(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, bytes(data), energy, pinned)
+    unit = load((unit_cls or FuzzUnit)(cfg), seeds)
     await reset(dut)
     host = Host(dut)
     await fz_setup(host, cfg, seeds)
@@ -581,9 +580,7 @@ async def test_fuzz_armed_only_while_on(dut, off):
     else:
         await fz_setup(host, cfg, seeds)
         iters = unit.stats.iterations   # a clear keeps the iteration count; the LFSR seed is rewritten
-        unit = FuzzUnit(cfg)
-        for slot, (data, energy, pinned) in seeds.items():
-            unit.load(slot, bytes(data), energy, pinned)
+        unit = load(FuzzUnit(cfg), seeds)
         unit.stats.iterations = iters
     st = (await fz_read(host, FZ_STATUS))[0]
     assert st == ST_READY, f"FZ_STATUS {st:#x}: on and disarmed"
@@ -1065,9 +1062,7 @@ async def test_fuzz_bus_exit_no_pop(dut):
     cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
     seeds = {0: (bytes(4), 15, False)}
     for _ in range(2):   # the first run calibrates the monitor's phase (run_iteration)
-        unit = FuzzUnit(cfg)
-        for slot, (data, energy, pinned) in seeds.items():
-            unit.load(slot, bytes(data), energy, pinned)
+        unit = load(FuzzUnit(cfg), seeds)
         rep = replay([EngineSpec(img, Role.P1, fuzz=unit), EngineSpec(img, Role.P0)], 0,
                      glitches=[Glitch(0, 380, 8, 1)])
         e = rep.trace.engines[0]
@@ -1424,9 +1419,7 @@ async def test_fuzz_reset_cost(dut):
 def model_run(cfg, seeds, iters, img, unit_cls=None, at=None, act=None):
     """The model alone, as campaign() runs it: each iteration's staged message, LFSR and finding
     count, then the corpus. `act(unit)` runs after iteration `at`."""
-    unit = (unit_cls or FuzzUnit)(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, bytes(data), energy, pinned)
+    unit = load((unit_cls or FuzzUnit)(cfg), seeds)
     out = []
     for it in range(1, iters + 1):
         replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)

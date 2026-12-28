@@ -27,6 +27,7 @@ from chip import (ACT, COL1, COL2, ENG0, ERR_CLR, E_ROLE, GL, IRQ, RUN, STATUS_H
 from emu.compiler import compile_desc
 from emu.cosim import act, compare_pins, pins, replay
 from emu.desc import Description
+from emu.fuzz.onchip import load
 from emu.fuzz.unit import FuzzConfig, FuzzUnit
 from emu.isa import FzOp, Instr, Op, RawOp, Role, encode
 from emu.model.system import EngineSpec
@@ -206,9 +207,7 @@ async def test_fuzz_gl_campaign(dut):
     cfg = FuzzConfig(seed=0xBEEF, length=MSG, mask=0xFFFFFFFE, bitmap_bits=1024)
     seeds = {0: (bytes(MSG), 15, False)}
     img = fz_loop()
-    unit = Recorder(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, data, energy, pinned)
+    unit = load(Recorder(cfg), seeds)
     rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
     s = unit.stats
     assert (s.iterations, s.hangs) == (ITERS, 1) and 4 <= s.new < ITERS - 1 and s.empty_picks >= 1, s
@@ -317,10 +316,7 @@ async def echo_setup(dut, cfg, seeds):
     for k in range(33):
         if k not in seeds:
             await host.write_words(COL2 + 4 * 8 * k, [0])
-    unit = FuzzUnit(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, bytes(data), energy, pinned)
-    return host, unit
+    return host, load(FuzzUnit(cfg), seeds)
 
 
 async def run_owned(host, img, unit):
