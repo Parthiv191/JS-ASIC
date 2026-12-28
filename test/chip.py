@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # so test modules import chip before emu
 
@@ -274,7 +274,6 @@ class Bench:
         self.task = cocotb.start_soon(self._run())
 
     async def _run(self):
-        from cocotb.triggers import RisingEdge
         d = self.dut
         while True:
             await RisingEdge(d.clk)

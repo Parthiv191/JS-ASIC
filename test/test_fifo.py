@@ -3,15 +3,14 @@ and RXDATA, OVERFLOW, the POP stall and its re-base. Timing claims are derived f
 in each test; programs come from the v1 encoder."""
 
 import cocotb
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
                   E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, HALT, MOSI, RUN, SCK, SOFT_RESET,
                   UNUSED, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted, write_tables,
                   words, lines_with, push, pop, rx_read, host_err)
 
-from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
-from emu.isa import CondKind, cond_operand
+from emu.isa import CondKind, Dst, Instr, Op, Owner, RawOp, Src, cond_operand, encode, li, xfer_operand
 
 OVERRUN, OVERFLOW = 0, 7
 PP0 = line_byte(0, od=False, owner=0, idle=1)
@@ -222,7 +221,6 @@ async def test_pop_retries_on_own_cycles(dut):
     """RTL trace: a stalled POP sees the word in the first cycle w where TX holds it, completes on
     the first own (even) cycle >= w, and its successor starts 2 later (isa §4.0). Pushed at two
     phases so w is odd once and even once."""
-    from cocotb.triggers import RisingEdge
     e = dut.user_project.u_eng0
     for extra in (0, 1):
         await reset(dut)
@@ -253,7 +251,6 @@ async def test_rxdata_read_during_push(dut):
     """A host reads RXDATA from an empty FIFO while the engine PUSHes 0xABCD at some point during
     the read: it gets the whole word and pops it, or 0 and pops nothing (architecture §4), never
     a torn word or a lost one."""
-    from emu.isa import RawOp
     bad = []
     for n in range(188, 404, 8):   # the push lands before, during and after the 2-byte read
         prog = [li(1, 0xABCD), Instr(Op.RAW, sub=int(RawOp.DELAY), operand=n), Instr(Op.PUSH, ra=1),
