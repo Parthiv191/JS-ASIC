@@ -68,10 +68,10 @@ CLAIMS = (
     Claim("cosim", r"cd test/cosim &&(?!.*COCOTB_TEST_FILTER)", cocotb("test/cosim"),
           short=(" make ", " make COCOTB_TEST_FILTER=test_untimed ")),
     Claim("cosim-one", r"cd test/cosim &&.*COCOTB_TEST_FILTER", cocotb("test/cosim")),
-    # three planted bugs, on the first group of tests only: at least one must be caught. --limits skips
+    # four planted bugs, one a worker, on the first group of tests only: at least one must be caught. --limits skips
     # the run without a bug (6 min on CI, as long as each bug takes), which cosim and test.yaml's cosim job cover
     Claim("mutation", r"-m emu\.mutate_rtl", printed(r"(\d+) killed,"),
-          short=("--sample 50 ", "--sample 3 --stages directed --limits directed=1800 ")),
+          short=("--sample 50 ", "--sample 4 --stages directed --limits directed=1800 ")),
     Claim("fuzzer", r"-m emu\.fuzz\.evaluate", same_file("toolchain/runs.csv", "toolchain/emu/fuzz/heldout/runs.csv")),
     Claim("formal", r"formal/check\.sh", workflow="formal.yaml"),
 )
