@@ -99,12 +99,11 @@ import math
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec, slack
+from . import BIG, ProtocolSpec, gap_delay, slack
 
 ERR = 0x100
 NOM_TE = 16667          # 416.67 µs at 40 MHz
 HELD = 6                # Te the gear holds the bus released after a forward frame's stop bits
-BIG = 65534             # the longest bounded wait (INF is 0xFFFF)
 
 
 def halves(byte: int) -> int:
@@ -164,14 +163,7 @@ def build(te: int = NOM_TE, query: bool = False, level: int | None = None, reply
             # past one 16-bit wait: counted from where the ctl finished its last step, 2 Te (its
             # own stop bit) or 1 Te (the gear's, which it follows to the middle) before its end
             extra = gap + (te if query else 2 * te)
-            if extra >= 4094:
-                d.li("r0", extra // 4094)
-                d.label("gap")
-                d.raw_delay(4094)
-                d.alu("sub", "r0", "r0", 1)
-                d.br("gap", cond="nz", reg="r0")
-            if extra % 4094:
-                d.raw_delay(extra % 4094)
+            gap_delay(d, extra, "r0")
     # the forward frame, `gap_te` after the last frame's stop bits
     d.cond("fall", bus, owner="ctl", prof=start)
     d.cond("rise", bus, owner="ctl", prof=half, abort=True)

@@ -50,12 +50,10 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import BIG, ProtocolSpec, delay
 
 ERR = 0x1000            # S2 = 0: a bad standard frame, or extended RC-5's command bit 6
-C6 = ERR
 NOM_HALF = 35556        # 888.9 µs at 40 MHz
-BIG = 65534             # the longest bounded wait (INF is 0xFFFF)
 FRAME = 28              # half-bits from S1's start to the frame's end
 TAIL = 2                # half-bits the receivers check after it
 # Untimed instructions the remote runs between its last tail HOLD and the next S1 fall, other
@@ -152,26 +150,9 @@ def build(half: int = NOM_HALF, period: int = 128, tolerance_ppm: int = 20000) -
         d.alu("xor", "r1", "r1", "r7")
         d.push("r1")
     with d.only("tx"):
-        _delay(d, gap)
+        delay(d, gap)
     d.br("frame")
     return d
-
-
-def _delay(d: Description, cycles: int) -> None:
-    """Untimed delays of `cycles` cycles (rounded up to even, U = 2), counting the loop's own."""
-    cycles += cycles & 1
-    if cycles >= 2 + 4098:
-        n = (cycles - 2) // 4098                                # li, then n × (DELAY, sub, br)
-        cycles -= 2 + 4098 * n
-        d.li("r0", n)
-        d.label("gap")
-        d.raw_delay(4094)
-        d.alu("sub", "r0", "r0", 1)
-        d.br("gap", cond="nz", reg="r0")
-    while cycles > 0:
-        step = min(cycles, 4094)
-        d.raw_delay(step)
-        cycles -= step
 
 
 def payload(rng, n: int, **_) -> dict[str, list[int]]:

@@ -77,11 +77,10 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import ProtocolSpec, delay, raw_delays
 
 NOM_UNIT = 24000        # 600 µs at 40 MHz
 WIDTHS = (12, 15, 20)
-BIG = 65534             # the longest bounded wait (INF is 0xFFFF)
 MAX_UNIT = 32766        # LRISE's max, 5u - 9·(u // 3), fits 16 bits
 LEAD_HOLDS = 9          # HOLD 0 of a third of a unit in the start burst
 TAIL = 2                # HOLD 1 the receivers check after the frame
@@ -231,34 +230,16 @@ def build(unit: int = NOM_UNIT, bits: int = 12, period: int = 75, tolerance_ppm:
             d.alu("xor", "r4", "r4", "r7")
             d.push("r4")
     with d.only("tx"):
-        _delay(d, gap)
+        delay(d, gap)
         # a unit more for each 0 bit: the loop's BR, SUB and BR take 6 cycles
         d.label("zeros")
         d.br("sent", cond="z", reg="r4")
-        _delay(d, u - 6, loop=False)
+        raw_delays(d, u - 6 + (u & 1))
         d.alu("sub", "r4", "r4", 1)
         d.br("zeros")
         d.label("sent")
     d.br("frame")
     return d
-
-
-def _delay(d: Description, cycles: int, loop: bool = True) -> None:
-    """Untimed delays of `cycles` cycles (rounded up to even, U = 2), counting the loop's own
-    (r0); `loop=False` for a straight run of DELAYs."""
-    cycles += cycles & 1
-    if loop and cycles >= 2 + 4098:
-        n = (cycles - 2) // 4098                                # li, then n × (DELAY, sub, br)
-        cycles -= 2 + 4098 * n
-        d.li("r0", n)
-        d.label("gap")
-        d.raw_delay(4094)
-        d.alu("sub", "r0", "r0", 1)
-        d.br("gap", cond="nz", reg="r0")
-    while cycles > 0:
-        step = min(cycles, 4094)
-        d.raw_delay(step)
-        cycles -= step
 
 
 def payload(rng, n: int, bits: int = 12, **_) -> dict[str, list[int]]:

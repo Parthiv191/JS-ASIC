@@ -105,7 +105,7 @@ import math
 
 from ..desc import MON, Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import ProtocolSpec, path_cycles
 
 ERR = 0x1000            # on a pushed word: a pulse of its nibbles was out of 11.5-27.5 ticks
 CRC = 0x2000            # on the third word: the CRC nibble doesn't match the data
@@ -136,23 +136,6 @@ def nibbles(status: int, sig1: int, sig2: int) -> list[int]:
     """A message's 8 nibbles: status, signal 1 and signal 2 MSN first, the CRC."""
     data = [sig1 >> 8 & 15, sig1 >> 4 & 15, sig1 & 15, sig2 >> 8 & 15, sig2 >> 4 & 15, sig2 & 15]
     return [status & 15] + data + [crc4(data)]
-
-
-def _cycles(d: Description, i0: int, i1: int, who: str, skip=frozenset()) -> int:
-    """Cycles `who` spends running steps i0..i1 straight through (as j1850._cycles), leaving out
-    the RAW DELAYs at the indices in `skip`."""
-    n, prev = 0, None
-    for i, s in enumerate(d.steps[i0:i1], i0):
-        if s.block is None:
-            prev = None
-            n += 2
-            continue
-        if s.block != prev:
-            n += 2
-        prev = s.block
-        if who in s.block and i not in skip:
-            n += s.args["n"] + (s.args["n"] & 1) if s.kind == "raw_delay" else 2
-    return n
 
 
 def _chunks(d: Description, n: int) -> list[int]:
@@ -408,7 +391,7 @@ def build(tick: int = NOM_TICK, low: int = 5, frame: int | None = None,
     d.label("sig1")
     d.alu("sub", "r3", "r3", 1)
     d.br("data", cond="nz", reg="r3")
-    if _cycles(d, prev + 1, len(d.steps), "sensor") != _cycles(d, status_rise + 1, entry, "sensor"):
+    if path_cycles(d, prev + 1, len(d.steps), "sensor") != path_cycles(d, status_rise + 1, entry, "sensor"):
         raise AssertionError("the data loop's two ways in differ in length")
     # the loop's way back to its FALL, from its own RISE
     windows.append(([(prev + 1, len(d.steps)), (entry, loop_fall)], after_rise, prev))
@@ -454,7 +437,7 @@ def build(tick: int = NOM_TICK, low: int = 5, frame: int | None = None,
     # waits. Its path from the RISE before (whose action is the anchor) is counted from the RISE's
     # start: the action comes U (2) into it, and its successor starts at once after (isa §4.0).
     for pad, prev, fall in pads:
-        n = (NIB0 - low) * T + 2 - _cycles(d, prev + 1, fall, "sensor", fixed)
+        n = (NIB0 - low) * T + 2 - path_cycles(d, prev + 1, fall, "sensor", fixed)
         if n < 4:
             raise ValueError(f"tick {T}: the sensor's work before a falling edge doesn't fit in "
                              f"{NIB0 - low} ticks")
@@ -465,9 +448,9 @@ def build(tick: int = NOM_TICK, low: int = 5, frame: int | None = None,
     # low 4 to 6 ticks
     for spans, ticks, prev in windows:
         if d.steps[prev].args.get("kind") == "fall" and \
-                sum(_cycles(d, a, b, "sensor") for a, b in spans) + 2 > low * T:
+                sum(path_cycles(d, a, b, "sensor") for a, b in spans) + 2 > low * T:
             raise ValueError(f"tick {T}: the sensor's work after a falling edge doesn't fit in the low")
-        if sum(_cycles(d, a, b, "ecu") for a, b in spans) + 4 > ticks * T:
+        if sum(path_cycles(d, a, b, "ecu") for a, b in spans) + 4 > ticks * T:
             raise ValueError(f"tick {T}: the receivers' work between two edges doesn't fit in "
                              f"{ticks:g} ticks (a sensor 25% fast, lows of {LOW_MIN}-{LOW_MAX} ticks)")
     return d

@@ -94,10 +94,9 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import BIG, ProtocolSpec
 
 NOM_HALF = 10240        # RF/64 at 125 kHz: 256 µs a half-bit at 40 MHz
-BIG = 65534             # the longest bounded wait (INF is 0xFFFF)
 HEADER = 0x1FF          # the shift register after a 0 then nine 1s
 FRAME0 = 0x400          # r6 in a frame: FRAME0 | row << 4 | column
 STOP = FRAME0 | 10 << 4 | 4

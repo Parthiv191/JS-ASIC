@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec, slack
+from . import ProtocolSpec, raw_delays, slack
 
 
 def below(d: Description, r: str, least: int) -> None:
@@ -89,8 +89,7 @@ def build(bit_cycles: int = 160, slots: int = 8, first: int = 1, count: int = 4,
         if pad > 0xFFFF:
             # what the profile can't hold: from the last stop bit's start (its HOLD ends there),
             # so its 2 bits count too; RAW DELAY n waits n cycles
-            for k in range(0, 2 * P + pad, 4094):
-                d.raw_delay(min(4094, 2 * P + pad - k))
+            raw_delays(d, 2 * P + pad)
         d.pop("r6")                                   # slot 1's value: with no data, no packet starts
     d.cond("fall", line, owner="ctl", prof=mbb)       # the BREAK starts, padded to BREAK-to-BREAK
     d.cond("rise", line, owner="ctl", prof=brk, meas="r7")

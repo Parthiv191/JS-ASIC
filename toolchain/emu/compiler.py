@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass, field
+from itertools import groupby
 
 from .desc import MON, SHARED, Description, LaneRef, LineRef, Step
 from .image import IDLE, BusCfg, Image, LaneCfg, LineCfg
@@ -74,6 +75,7 @@ def _owner(desc: Description, name: str | None) -> Owner:
 
 def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
     diags: list[Diagnostic] = []
+    anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)  # a finding about no one step
 
     def err(rule: str, step: Step, msg: str) -> None:
         diags.append(Diagnostic(rule, step.index, step.loc, msg))
@@ -86,50 +88,22 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
              for la in desc.lanes]
 
     # ---- pass 1: layout (pcs, labels, spans) ----
-    layout: list[tuple[str, Step | frozenset[str], int]] = []  # ("role_if", roles, first step idx) or ("step", step)
-    i = 0
-    steps = desc.steps
-    while i < len(steps):
-        s = steps[i]
-        if s.block is None:
-            layout.append(("step", s, s.index))
-            i += 1
-            continue
-        j = i
-        while j < len(steps) and steps[j].block == s.block and steps[j].lead == s.lead:
-            j += 1
-        layout.append(("role_if", s.block, j - i))
-        layout.extend(("step", t, t.index) for t in steps[i:j])
-        i = j
-
+    layout: list[Span | Step] = []  # what each pc holds: a role block's ROLE_IF (its Span) or a step
     labels: dict[str, int] = {}
-    spans: list[Span] = []
     pc_step: list[int] = []
-    pc = 0
-    k = 0
-    while k < len(layout):
-        kind, obj, extra = layout[k]
-        if kind == "role_if":
-            first = layout[k + 1][1]
-            for lb in first.labels:  # a label on a block's first step names the block
-                labels[lb] = pc
-            roles = frozenset(_role(desc, r) for r in obj)
-            spans.append(Span(pc, pc + 1, pc + 1 + extra, roles, lead=first.lead))
-            pc_step.append(first.index)
-            pc += 1
-            for _, t, _ in layout[k + 1:k + 1 + extra]:
-                if t is not first:
-                    for lb in t.labels:
-                        labels[lb] = pc
-                pc_step.append(t.index)
-                pc += 1
-            k += 1 + extra
-        else:
-            for lb in obj.labels:
-                labels[lb] = pc
-            pc_step.append(obj.index)
-            pc += 1
-            k += 1
+    for (block, lead), run in groupby(desc.steps, key=lambda s: (s.block, s.lead)):
+        run = list(run)
+        if block is not None:
+            pc = len(layout)
+            layout.append(Span(pc, pc + 1, pc + 1 + len(run), frozenset(_role(desc, r) for r in block), lead=lead))
+            pc_step.append(run[0].index)
+            labels.update((lb, pc) for lb in run[0].labels)  # a label on a block's first step names the block
+        for s in run:
+            if block is None or s is not run[0]:
+                labels.update((lb, len(layout)) for lb in s.labels)
+            layout.append(s)
+            pc_step.append(s.index)
+    spans = [x for x in layout if isinstance(x, Span)]
 
     def span_of(p: int) -> Span | None:
         for sp in spans:
@@ -143,7 +117,7 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
             return 0
         return labels[name]
 
-    def lane_index(step: Step, ref: LaneRef | LineRef) -> int:
+    def lane_index(ref: LaneRef | LineRef) -> int:
         if isinstance(ref, LaneRef):
             return ref.index
         cfg = LaneCfg(ref.index, None, 0, 0)
@@ -153,7 +127,6 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
 
     abort_pc = 0
     if desc.abort_label is not None:
-        anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
         if desc.abort_label in labels:
             abort_pc = labels[desc.abort_label]
             if span_of(abort_pc) is not None:
@@ -164,21 +137,18 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
 
     # ---- pass 2: rules + instructions ----
     instrs: list[Instr] = []
-    pc = 0
     od_lane: int | None = None  # R1-od-lane: the one clocked lane with an OD data line
     fz_party: str | None = None  # R3-fz: the one party whose role blocks hold the FZ ops
     fz_sends: list[Step] = []    # XFERs with src = fz: the fuzzing party must send in each
-    for kind, obj, extra in layout:
-        if kind == "role_if":
-            mask = role_mask(_role(desc, r) for r in obj)
-            instrs.append(Instr(Op.ROLE_IF, operand=role_if_operand(mask, min(extra, 511))))
-            if extra > 511:
+    for pc, s in enumerate(layout):
+        if isinstance(s, Span):
+            count = s.end - s.start
+            instrs.append(Instr(Op.ROLE_IF, operand=role_if_operand(role_mask(s.roles), min(count, 511))))
+            if count > 511:
                 err("S-range", desc.steps[pc_step[pc]], "role block longer than 511")
-            pc += 1
             continue
-        s: Step = obj
         a = s.args
-        _check_rules(desc, s, lines, lanes, err)
+        _check_rules(desc, s, lines, err)
         if s.kind == "xfer" and isinstance(a["lane"], LaneRef):
             la = desc.lanes[a["lane"].index]
             if la.clk is not None and any(x is not None and lines[x.index].kind == "od"
@@ -200,7 +170,7 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
         if s.kind == "xfer" and a["src"] == "fz":
             fz_sends.append(s)
         try:
-            ins = _instr(desc, s, a, lambda n: target(s, n), lambda r: lane_index(s, r))
+            ins = _instr(desc, s, a, lambda n: target(s, n), lane_index)
         except ValueError as e:
             err("S-range", s, str(e))
             ins = Instr(Op.NOP)
@@ -218,7 +188,6 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
             if here is not None and there is not None and here != there:
                 err("R3-escape", s, "branch between role blocks")
         instrs.append(ins)
-        pc += 1
 
     for s in fz_sends:
         senders = {s.owner}
@@ -231,7 +200,6 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
                             f"{fz_party!r} (isa §5)")
 
     if len(profiles) > NUM_PROFILES or len(lanes) > NUM_LANES or len(lines) > NUM_LINES:
-        anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
         err("S-table", anchor, f"tables exceed limits: {len(profiles)} profiles (max {NUM_PROFILES}), "
                                f"{len(lanes)} lanes (max {NUM_LANES}), {len(lines)} lines (max {NUM_LINES})")
     if len(instrs) > prog_depth:
@@ -242,7 +210,6 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
     sel_master = (lines[desc.bus_cfg[1].index].owner
                   if desc.bus_cfg is not None and desc.bus_cfg[0] == "select" else None)
     for ln in lines:
-        anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
         if ln.gated and ln.kind != "pp":
             err("S-line", anchor, f"line {ln.name!r}: `gated` only on push-pull lines (isa §2)")
         if ln.gated and ln.idle != 1:
@@ -269,7 +236,6 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
     if desc.bus_cfg is not None:
         kind, a, b, confirm = desc.bus_cfg
         bus = BusCfg(BusKind[kind.upper()], a.index, 0 if b is None else b.index, confirm)
-        anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
         if kind == "i2c" and (lines[a.index].kind != "od" or lines[b.index].kind != "od"):
             err("S-bus", anchor, "an I2C bus needs OD lines for SDA (a) and SCL (b)")
         if kind == "se0" and a.index == b.index:
@@ -294,12 +260,10 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
     d2 = [la for la in desc.lanes if la.d2_comp and la.data2 is not None]
     for i, la in enumerate(d2):
         if any(o.data.index == la.data.index and o.data2.index != la.data2.index for o in d2[:i]):
-            anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
             err("S-lane", anchor, f"d2_comp lanes on data line {desc.lines[la.data.index].name!r} name different "
                                   f"data2 lines: during a HOLD on it the chip drives only one (isa §4.10)")
     c = desc.crc_cfg
     if not 1 <= c.width <= 16 or any(v < 0 or v >> c.width for v in (c.poly, c.init, c.xorout)):
-        anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
         err("S-flags", anchor, f"CRC config {c}: width 1..16, and poly, init and xorout fit it (isa §4.4)")
     image = Image(desc.name, desc.parties, words, profiles, lines, lanes, abort_pc, desc.tolerance_ppm, debug,
                   bus=bus, crc=c)
@@ -307,7 +271,6 @@ def lower(desc: Description, prog_depth: int = PROG_DEPTH) -> Lowered:
         try:
             image.table_bytes()  # the bytes the host writes: every field must fit its slot
         except ValueError as e:
-            anchor = desc.steps[0] if desc.steps else Step("nop", {}, None, None, "?", 0)
             err("S-table", anchor, f"tables don't fit the chip: {e}")
     return Lowered(instrs, image, spans, pc_step, diags)
 
@@ -352,8 +315,9 @@ def _drives(desc, s: Step) -> set[int]:
     return set()
 
 
-def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err) -> None:
+def _check_rules(desc, s: Step, lines: list[LineCfg], err) -> None:
     a = s.args
+    la = desc.lanes[a["lane"].index] if s.kind == "xfer" and isinstance(a["lane"], LaneRef) else None
     if s.kind in TIMED:
         if s.block is not None and not s.lead:
             err("R3-timed-in-role", s, f"{s.kind} inside a role block (only a lead block may hold timed steps)")
@@ -374,15 +338,11 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
                                  f"{_name(desc, master.owner)!r}")
             return
         if s.kind in ("cond", "hold"):
-            data = a["line"].index
-            clk = None
+            data, clk = a["line"].index, None
+        elif la is None:
+            data, clk = a["lane"].index, None
         else:
-            ref = a["lane"]
-            if isinstance(ref, LaneRef):
-                la = desc.lanes[ref.index]
-                data, clk = la.data.index, None if la.clk is None else la.clk.index
-            else:
-                data, clk = ref.index, None
+            data, clk = la.data.index, None if la.clk is None else la.clk.index
         ln = lines[data]
         # A step's owner is its data line's owner; only a SHARED OD line takes either party (a
         # push-pull line declared shared takes none: two parties would fight over it)
@@ -400,14 +360,14 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
             # engines tell a leading edge by the level the clock goes to (isa §4.3)
             err("S-lane", s, f"clock line {lines[clk].name!r} idles at {lines[clk].idle}, "
                              f"not at the lane's cpol {la.cpol}")
-        if s.kind == "xfer" and isinstance(ref, LaneRef) and la.stretch and (clk is None or lines[clk].kind != "od"):
+        if la is not None and la.stretch and (clk is None or lines[clk].kind != "od"):
             err("S-bus", s, f"lane {la.name!r} stretches, so its clock must be an OD line")
-        if s.kind == "xfer" and isinstance(ref, LaneRef):
+        if la is not None:
             used = [x.index for x in (la.data, la.clk, la.data2) if x is not None]
             if len(set(used)) != len(used):
                 err("S-lane", s, f"lane {la.name!r} uses one line twice (data, clk and data2 are "
                                  f"distinct lines)")
-        codec = s.kind == "xfer" and isinstance(ref, LaneRef) and (la.nrzi or la.stuff_n or la.d2_comp)
+        codec = la is not None and (la.nrzi or la.stuff_n or la.d2_comp)
         if codec:  # isa §4.10, §5 S-lane
             if clk is not None:
                 err("S-lane", s, f"CODEC lane {la.name!r} has a clock: a CODEC lane is unclocked")
@@ -423,7 +383,7 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
             if s.lead:
                 err("S-lane", s, f"XFER on CODEC lane {la.name!r} in a lead block: nobody follows it there, "
                                  f"so the engines' line state would part (isa §4.10)")
-        if s.kind == "xfer" and isinstance(ref, LaneRef) and la.data2 is not None and not codec:
+        if la is not None and la.data2 is not None and not codec:
             d2 = lines[la.data2.index]
             if clk is None:
                 err("S-lane", s, f"data2 line {d2.name!r} on an unclocked lane (duplex needs a clock)")
@@ -454,8 +414,7 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
         # (§4.7). The bus lane (cpol 1, cpha 1, clocked by SCL) changes SDA with SCL low; another XFER
         # on SDA may change it with SCL high, and a lane clocked by SDA makes its edges there
         sda, scl = desc.bus_cfg[1].index, desc.bus_cfg[2].index
-        la = desc.lanes[ref.index] if isinstance(ref, LaneRef) else None   # ref, clk: the timed step's, above
-        on = {ref.index} if la is None else {x.index for x in (la.data, la.data2) if x is not None}
+        on = {a["lane"].index} if la is None else {x.index for x in (la.data, la.data2) if x is not None}
         if clk == sda or sda in on and not (clk == scl and la.cpol == 1 and la.cpha == 1):
             err("R1-bus", s, f"only COND START/STOP change SDA {lines[sda].name!r} with SCL high: this XFER "
                              f"may change or clock on it then (only a cpol 1, cpha 1 lane clocked by SCL "
@@ -467,7 +426,7 @@ def _check_rules(desc, s: Step, lines: list[LineCfg], lanes: list[LaneCfg], err)
             err("R3-raw-drive", s, f"raw drive of {ln.name!r} outside a role block, or in one MON runs: "
                                    f"only a role block without MON may drive a line by RAW")
         elif ln.kind == "pp":
-            allowed = s.block is not None and s.block <= {_name(desc, ln.owner)}
+            allowed = s.block <= {_name(desc, ln.owner)}
             if not allowed:
                 err("R3-raw-drive", s, f"raw drive of push-pull line {ln.name!r} outside an "
                                        f"only({_name(desc, ln.owner)!r}) block")

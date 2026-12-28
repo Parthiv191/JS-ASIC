@@ -84,8 +84,7 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec, slack
-from .rc5 import _delay
+from . import ProtocolSpec, delay, slack
 
 HEADER, FOOTER = 0x0F, 0x00
 BYTES = 25
@@ -166,7 +165,7 @@ def build(bit_cycles: int = NOM_BIT, channels: int = CHANNELS, fill: int = 1024,
     with d.only("tx"):
         gap = gap_cycles(P, period)
         if gap > 0:
-            _delay(d, gap)
+            delay(d, gap)
         if channels:
             d.pop("r1")
             d.alu("and", "r1", "r1", 0x7FF)

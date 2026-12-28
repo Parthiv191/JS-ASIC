@@ -106,7 +106,7 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import ProtocolSpec, path_cycles
 
 ERR = 0x100             # on a pushed word: a symbol out of window (or, on the IFR, its EOD or NB)
 CRC = 0x200             # on a pushed CRC byte: the frame's CRC is wrong
@@ -134,24 +134,6 @@ def crc8(data) -> int:
 def frame(data) -> list[int]:
     """The tester's host words for one frame: the bytes, then their CRC."""
     return list(data) + [crc8(data)]
-
-
-def _cycles(d: Description, i0: int, i1: int, who: str) -> int:
-    """Cycles `who` spends running steps i0..i1 straight through: U (2) an instruction, a RAW
-    DELAY its n rounded up to even, and a ROLE_IF (2) for each role block, run or skipped (isa
-    §4.0). Adjacent steps of one block share its ROLE_IF, as the compiler lays them out."""
-    n, prev = 0, None
-    for s in d.steps[i0:i1]:
-        if s.block is None:
-            prev = None
-            n += 2
-            continue
-        if s.block != prev:
-            n += 2
-        prev = s.block
-        if who in s.block:
-            n += s.args["n"] + (s.args["n"] & 1) if s.kind == "raw_delay" else 2
-    return n
 
 
 def build(unit: int = NOM_UNIT, nbytes: int = 3, ifr: bool = True, addr: int = 0x10, crc: bool = True,
@@ -185,7 +167,6 @@ def build(unit: int = NOM_UNIT, nbytes: int = 3, ifr: bool = True, addr: int = 0
     # measured, shifted in at bit 0; r2 its ERR (0/1); r3 the symbol's length (MEAS); r4 counts
     # bytes; r6, r7 scratch.
     delays: list[tuple[int, int, str]] = []         # (step index of the RAW DELAY, prev COND idx, sender)
-    loop_entry: dict[str, int] = {}
 
     def window(lo: int, hi: int) -> None:
         """r2 |= r3 outside [lo, hi] cycles."""
@@ -250,7 +231,7 @@ def build(unit: int = NOM_UNIT, nbytes: int = 3, ifr: bool = True, addr: int = 0
         d.raw_delay(2)                               # pads this path to the loop's (below)
     pad = len(d.steps) - 1
     d.label("byte")
-    loop_entry["byte"] = len(d.steps)
+    loop_entry = len(d.steps)
     d.li("r1", 0)
     d.li("r2", 0)
     last = byte("tester", sof_end)
@@ -291,17 +272,17 @@ def build(unit: int = NOM_UNIT, nbytes: int = 3, ifr: bool = True, addr: int = 0
     # The sender's delays: a long symbol's edge 128 µs after the edge before. A COND it does
     # completes at its action, and its successor starts 2 cycles later (every action is on an
     # even cycle, isa §4.0); then the path's instructions up to the RAW DELAY.
-    loop_path = _cycles(d, last + 1, loop_end, "tester")         # bit 7's COND to the BR back
-    sof_path = _cycles(d, sof_end + 1, pad, "tester") + 2        # the pad's ROLE_IF
+    loop_path = path_cycles(d, last + 1, loop_end, "tester")         # bit 7's COND to the BR back
+    sof_path = path_cycles(d, sof_end + 1, pad, "tester") + 2        # the pad's ROLE_IF
     gap = loop_path - sof_path
     if gap < 2:
         raise AssertionError(f"the SOF path is {sof_path} cycles, the loop's {loop_path}: no room to pad")
     d.steps[pad].args["n"] = gap
     for i, prev, who in delays:
         if prev == sof_end:                          # bit 0 of a byte: the loop's path (the SOF's is padded to it)
-            before = 2 + loop_path + _cycles(d, loop_entry["byte"], i, who)
+            before = 2 + loop_path + path_cycles(d, loop_entry, i, who)
         else:
-            before = 2 + _cycles(d, prev + 1, i, who)
+            before = 2 + path_cycles(d, prev + 1, i, who)
         if before + 2 > SHORT * u - 4:
             raise ValueError(f"unit {u}: the {who}'s work between two edges ({before} cycles) doesn't fit "
                              f"in a short symbol ({SHORT * u} cycles)")

@@ -83,14 +83,13 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import BIG, ProtocolSpec, gap_delay
 
 BAD = 0x100             # on an initiator's word: send the block's EOM inverted
 ERR = 0x100             # on a pushed word: its EOM was wrong
 NAK = 0x200             # on a pushed word: the block wasn't acknowledged
 BROADCAST = 15
 NOM_UNIT = 2000         # 50 µs at 40 MHz
-BIG = 65534             # the longest bounded wait (INF is 0xFFFF)
 BIT = 48                # units a bit
 
 
@@ -134,14 +133,7 @@ def build(unit: int = NOM_UNIT, blocks: int = 1, addr: int = 4, bcast_nak: bool 
         # the initiator gets here from the last ACK's HOLD (it finishes a HOLD it does at its
         # start), 12 units before that bit's end
         gap = (gap_bits * BIT + 12) * u if gap_bits else 0
-        if gap >= 4094:
-            d.li("r7", gap // 4094)
-            d.label("gap")
-            d.raw_delay(4094)
-            d.alu("sub", "r7", "r7", 1)
-            d.br("gap", cond="nz", reg="r7")
-        if gap % 4094:
-            d.raw_delay(gap % 4094)
+        gap_delay(d, gap, "r7")
     d.li("r4", blocks + 1)
     # the start bit
     # Low at 6, 21, 39 and 57 units. A data bit in CEC's limits is high 34-41 units after its

@@ -86,7 +86,7 @@ import math
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec, slack
+from . import ProtocolSpec, raw_delays, slack
 
 WIDTH = 0x0FFF          # a pushed word's width, µs
 RANGE = 0x1000          # outside the window, or not measurable (0: too short; 4095: too long)
@@ -243,10 +243,7 @@ def build(unit: int = NOM_UNIT, lo: int = 1000, hi: int = 2000, gap: int = 18500
     with d.only("ctl"):
         # the fall comes W µs after the rise: COND (rise), HOLD, ROLE_IF take 6 cycles, then the
         # pad, then (W - q) turns of `unit` cycles; q·unit = 6 + pad
-        pad = q * u - 6
-        while pad > 0:
-            d.raw_delay(min(pad, 4094))
-            pad -= min(pad, 4094)
+        raw_delays(d, q * u - 6)
         d.label("turn")
         if u > 4:
             d.raw_delay(u - 4)

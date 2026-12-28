@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec, slack
+from . import ProtocolSpec, fold_parity, slack
 
 PARITIES = ("none", "even", "odd")
 
@@ -35,14 +35,6 @@ def parity_bit(word: int, parity: str) -> int:
 def parity_ok(word: int, data_bits: int, parity: str) -> bool:
     """Whether a received word (the data bits, the parity bit above them) has the right parity."""
     return parity == "none" or (word >> data_bits & 1) == parity_bit(word & ((1 << data_bits) - 1), parity)
-
-
-def fold_parity(d: Description, rd: str, tmp: str, width: int) -> None:
-    """rd := the XOR of rd's low `width` bits (up to 16), in bit 0; the bits above it are junk."""
-    for shift in (8, 4, 2, 1):
-        if shift < width:
-            d.alu("shr", tmp, rd, shift)
-            d.alu("xor", rd, rd, tmp)
 
 
 def build(bit_cycles: int = 20, data_bits: int = 8, tolerance_ppm: int = 20000, parity: str = "none",

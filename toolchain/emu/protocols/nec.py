@@ -70,12 +70,11 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import BIG, ProtocolSpec, gap_delay
 
 ERR = 0x100
 REPEAT = 0x200
 NOM_UNIT = 22500        # 562.5 µs at 40 MHz
-BIG = 65534             # the longest bounded wait (INF is 0xFFFF)
 
 
 def lead_plan(unit: int, target_pct: int = 20) -> tuple[int, int, int, int]:
@@ -161,14 +160,7 @@ def build(unit: int = NOM_UNIT, extended: bool = False, gap_units: int = 71,
             d.alu("and", reg, reg, 0xFF)
             d.alu("or", reg, reg, "r7")
         gap = gap_units * u
-        if gap >= 4094:
-            d.li("r0", gap // 4094)
-            d.label("gap")
-            d.raw_delay(4094)
-            d.alu("sub", "r0", "r0", 1)
-            d.br("gap", cond="nz", reg="r0")
-        if gap % 4094:
-            d.raw_delay(gap % 4094)
+        gap_delay(d, gap, "r0")
     # the leading burst. Its sample at 1.5u is what a data burst fails, whatever the remote's
     # pace: a receiver out of step that takes a data burst's fall for the leading burst's sees
     # the space after it there (a burst of s + k units then a space of s - k, at a remote's

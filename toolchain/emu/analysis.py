@@ -29,42 +29,27 @@ def drift(ppm: int, x: int) -> int:
 
 
 # ----------------------------------------------------------------------------- CFG
-def successors(instrs: list[Instr], pc: int, role: Role | None = None) -> list[int]:
-    """Successor pcs. With `role`, ROLE_IF follows that role's path only."""
-    ins = instrs[pc]
-    nxt = [pc + 1] if pc + 1 < len(instrs) else []
+def _next_pcs(instrs: list[Instr], pc: int, role: Role | None = None) -> list[int]:
+    """Where a program can go from pc, a pc past the last word included. With `role`, ROLE_IF
+    follows that role's path only."""
+    ins, nxt = instrs[pc], pc + 1
     if ins.op == Op.HALT:
         return []
     if ins.op == Op.BR:
-        if BrCond(ins.sub) == BrCond.ALWAYS:
-            return [ins.operand]
-        return nxt + [ins.operand]
+        return [ins.operand] if BrCond(ins.sub) == BrCond.ALWAYS else [nxt, ins.operand]
     if ins.op == Op.RAW and ins.sub == RawOp.JPIN:
-        return nxt + [ins.operand & 0x7FF]
+        return [nxt, ins.operand & 0x7FF]
     if ins.op == Op.ROLE_IF:
         mask, count = unpack_role_if(ins.operand)
-        skip = pc + 1 + count
-        skip_l = [skip] if skip < len(instrs) else []
         if role is None:
-            return nxt + [s for s in skip_l if s not in nxt]
-        return nxt if mask >> int(role) & 1 else skip_l
-    return nxt
+            return [nxt, nxt + count]
+        return [nxt if mask >> int(role) & 1 else nxt + count]
+    return [nxt]
 
 
-def _role_successors(instrs: list[Instr], pc: int, role: Role) -> list[int]:
-    """Where `role` can go from pc, a pc past the last word included: ROLE_IF follows the role's
-    own path (descriptions have no BR ROLE)."""
-    ins = instrs[pc]
-    if ins.op == Op.HALT:
-        return []
-    if ins.op == Op.BR:
-        return [ins.operand] if BrCond(ins.sub) == BrCond.ALWAYS else [pc + 1, ins.operand]
-    if ins.op == Op.RAW and ins.sub == RawOp.JPIN:
-        return [pc + 1, ins.operand & 0x7FF]
-    if ins.op == Op.ROLE_IF:
-        mask, count = unpack_role_if(ins.operand)
-        return [pc + 1] if mask >> int(role) & 1 else [pc + 1 + count]
-    return [pc + 1]
+def successors(instrs: list[Instr], pc: int, role: Role | None = None) -> list[int]:
+    """`_next_pcs` inside the program."""
+    return [q for q in _next_pcs(instrs, pc, role) if q < len(instrs)]
 
 
 def check_end(desc, low: Lowered) -> list[Diagnostic]:
@@ -86,7 +71,7 @@ def check_end(desc, low: Lowered) -> list[Diagnostic]:
             if pc in seen:
                 continue
             seen.add(pc)
-            for s in _role_successors(instrs, pc, role):
+            for s in _next_pcs(instrs, pc, role):
                 if s < n:
                     work.append(s)
                 elif instrs[pc].op == Op.ROLE_IF:
@@ -201,7 +186,7 @@ def _leaves(ins: Instr, ln: int, lines, lanes):
     or a bit from ONES at that, an OD data line's let-go of a 0 or an unknown bit (clocked), or
     unknown (unclocked); a RAW: unknown."""
     if ins.op == Op.COND:
-        return 0 if CondKind(unpack_cond(ins.operand)[0]) in (CondKind.FALL, CondKind.START) else 1
+        return 0 if unpack_cond(ins.operand)[0] in (CondKind.FALL, CondKind.START) else 1
     if ins.op == Op.HOLD:   # on a d2_comp lane's data2, the complement (isa §4.10)
         return ins.operand & 1 if ln == ins.line else 1 - (ins.operand & 1)
     if ins.op == Op.XFER:
@@ -258,7 +243,7 @@ def away_regions(instrs: list[Instr], spans: list[Span]) -> list[tuple]:
         followed = [i for i in bus if i.owner in (Owner.P0, Owner.P1) and int(i.owner) != int(leader)]
         if not followed:
             continue
-        kinds = {CondKind(unpack_cond(i.operand)[0]) for i in followed}
+        kinds = {unpack_cond(i.operand)[0] for i in followed}
         if any(i.flags & F_ABORT for i in followed):
             kinds.add(CondKind.START)
         if any(i.op in TIMED_OPS and i.flags & F_ABORT and all(i is not f for f in followed) for i in body):
@@ -313,7 +298,7 @@ def _first_level(ins: Instr, r: Role, line: int, lines, lanes):
     if ins.op == Op.HALT:                                 # it releases OD and gated lines (isa §4.1)
         return 1 if lines[line].kind == "od" or lines[line].gated else False
     if ins.op == Op.COND and does(ins.owner):
-        k = CondKind(unpack_cond(ins.operand)[0])
+        k = unpack_cond(ins.operand)[0]
         if k in (CondKind.FALL, CondKind.RISE):
             return int(k == CondKind.RISE) if ins.line == line else False
         # a SELECT STOP shuts the gates: a gated line is released (isa §2)
@@ -353,7 +338,7 @@ def check_pulses(desc, low: Lowered) -> list[Diagnostic]:
     for pc, ins in enumerate(instrs):
         if ins is None or ins.op != Op.COND or pc + 1 >= len(instrs) or instrs[pc + 1] is None:
             continue
-        k = CondKind(unpack_cond(ins.operand)[0])
+        k = unpack_cond(ins.operand)[0]
         if k not in (CondKind.FALL, CondKind.RISE):
             continue
         post, nxt = int(k == CondKind.RISE), instrs[pc + 1]
@@ -423,7 +408,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
 
     def edge_line(ins: Instr):
         """(kind, line) of a COND: START/STOP are on bus_a."""
-        k = CondKind(unpack_cond(ins.operand)[0])
+        k = unpack_cond(ins.operand)[0]
         return k, (bus_a if k in (CondKind.START, CondKind.STOP) else ins.line)
 
     def drives(pc: int) -> list[tuple[Role, int]]:
@@ -473,7 +458,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
         while grew:
             grew = False
             for pc in range(sp.start, sp.end):
-                if pc not in ok and any(s == sp.end or s in ok for s in _role_successors(instrs, pc, leader)):
+                if pc not in ok and any(s == sp.end or s in ok for s in _next_pcs(instrs, pc, leader)):
                     ok.add(pc)
                     grew = True
         return ok
@@ -624,7 +609,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
                     continue
                 seen.add(q)
                 nxt = instrs[q]
-                if nxt.op in (Op.COND, Op.HOLD, Op.XFER):
+                if nxt.op in TIMED_OPS:
                     continue
                 if (nxt.op == Op.RAW and nxt.sub in (RawOp.SET, RawOp.REL) and nxt.ra == line and r in runs(q)
                         and not (nxt.sub == RawOp.SET and nxt.operand & 1 == level)
@@ -719,7 +704,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
                     continue
                 best[q] = [(bt, btb) for bt, btb in best.get(q, ()) if not (t <= bt and tb <= btb)] + [(t, tb)]
                 nxt = instrs[q]
-                timed = nxt.op in (Op.COND, Op.HOLD, Op.XFER)
+                timed = nxt.op in TIMED_OPS
                 falls = scl_falls(q, r, t, tb)
                 if falls and (not timed or q in lead_pcs or falls in ("HOLD 0", "an XFER")):
                     where = " in a lead block (nobody follows it)" if timed and q in lead_pcs else ""
@@ -744,7 +729,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             if q in seen:
                 continue
             seen.add(q)
-            if instrs[q].op in (Op.COND, Op.HOLD, Op.XFER) and q not in lead_pcs:
+            if instrs[q].op in TIMED_OPS and q not in lead_pcs:
                 out.add(q)
             else:
                 work += successors(instrs, q, role)
@@ -831,7 +816,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
         else:
             edge_on(st, line, "maybe", pc)
 
-    def scl_rises(st, pc: int, ins: Instr, r: Role) -> None:
+    def scl_rises(st, pc: int) -> None:
         """On I2C, SCL doesn't rise while a let-go may still release SDA: an SDA rise with SCL
         high is a STOP to the others."""
         vals = [st[int(q)][bus_a] for q in _PARTIES]
@@ -872,7 +857,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
 
     def step(st, pc: int, walker: Role) -> None:
         ins, ex = instrs[pc], runs(pc)
-        if ins.op in (Op.COND, Op.HOLD, Op.XFER):
+        if ins.op in TIMED_OPS:
             # a timed step opens the gate of every engine that runs it (isa §2): its gated lines
             # stay released, at the pull-up, but a RAW SET now drives them
             for q in ex:
@@ -907,20 +892,10 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             la = lanes[ins.line]
             if la.clk is not None:
                 edge_on(st, la.clk, "xfer", pc, nom_of(ins))
-            const = {Src.ZERO: 0, Src.ONES: 1}.get(unpack_xfer(ins.operand)[1])
             for x in {la.data, la.data2} - {None, la.clk}:
                 edge_on(st, x, "maybe", pc)     # nothing, unless x clocks a lane
             for q, dl in drives(pc):
-                if dl == la.clk:
-                    v = la.cpol
-                elif _is_codec(la):  # NRZI and stuffing: the last level isn't the last bit (isa §4.10)
-                    v = None
-                elif lines[dl].kind == "pp" or const == 1:
-                    v = const
-                elif la.clk is not None:  # the let-go holds the last bit until the next clock edge
-                    v = _LG if const == 0 else _LGX
-                else:
-                    v = None
+                v = _leaves(ins, dl, lines, lanes)
                 # a party that may be away (in its lead block's exit) may not drive it at all
                 st[int(q)][dl] = _join(v, st[int(q)][dl]) if gone(q, pc, walker) else v
         elif ins.op == Op.RAW and ins.sub in (RawOp.SET, RawOp.REL):
@@ -1007,9 +982,9 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
             raw_up = (ins.op == Op.RAW and ins.ra == scl and r in runs(pc)
                       and (ins.sub == RawOp.REL or ins.sub == RawOp.SET and ins.operand & 1))
             if scl is not None and (raw_up or mine and (
-                    (ins.op == Op.COND and ins.line == scl and CondKind(unpack_cond(ins.operand)[0]) == CondKind.RISE)
+                    (ins.op == Op.COND and ins.line == scl and unpack_cond(ins.operand)[0] == CondKind.RISE)
                     or (ins.op == Op.HOLD and ins.line == scl and ins.operand & 1))):
-                scl_rises(st, pc, ins, r)
+                scl_rises(st, pc)
             # R1-bus on I2C: only COND START/STOP change SDA with SCL high (the others take any such
             # edge as a START or STOP, isa §4.7), so a HOLD, COND FALL/RISE or RAW SET/REL on SDA
             # comes with SCL low, or leaves SDA where it is
@@ -1092,7 +1067,7 @@ def check_levels(desc, low: Lowered) -> list[Diagnostic]:
 
 
 def _aborts(ins: Instr) -> bool:
-    return ins.op in (Op.COND, Op.HOLD, Op.XFER) and bool(ins.flags & F_ABORT)
+    return ins.op in TIMED_OPS and bool(ins.flags & F_ABORT)
 
 
 def _entries(low: Lowered) -> list[int]:
@@ -1194,7 +1169,7 @@ def _steps(low: Lowered) -> dict[int, _Step]:
     out = {}
     stretch_clocks = {la.clk for la in img.lanes if la.stretch and la.clk is not None}
     for pc, ins in enumerate(low.instrs):
-        if ins.op not in (Op.COND, Op.HOLD, Op.XFER):
+        if ins.op not in TIMED_OPS:
             continue
         prof = img.profiles[ins.prof] if ins.prof < len(img.profiles) else img.profiles[0]
         kw = {"abort": bool(ins.flags & F_ABORT)}
@@ -1224,7 +1199,7 @@ def _steps(low: Lowered) -> dict[int, _Step]:
             kw["follow_only"] = img.bus.kind == BusKind.SE0
         elif ins.op == Op.COND and ins.line in stretch_clocks:
             # isa §4.3: COND RISE clk waits for the release to be seen
-            kw["stretch_wait"] = ins.op == Op.COND and unpack_cond(ins.operand)[0] == CondKind.RISE
+            kw["stretch_wait"] = unpack_cond(ins.operand)[0] == CondKind.RISE
         out[pc] = _Step(pc, ins.op, ins.owner, prof, **kw)
     return out
 
@@ -1452,7 +1427,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
     i0, img = instrs[0], low.image
     watched = []
     if i0.op == Op.COND:
-        k = CondKind(unpack_cond(i0.operand)[0])
+        k = unpack_cond(i0.operand)[0]
         if k == CondKind.RISE or (k == CondKind.FALL and img.lines[i0.line].kind == "pp"):
             watched.append(i0.line)
     elif i0.op == Op.XFER and img.lanes[i0.line].clk is not None:
@@ -1609,7 +1584,7 @@ def check_timing(desc, low: Lowered) -> list[Diagnostic]:
             clk = None  # the clock owner's start when it doesn't run s: its start of a lead block's S
             if s.clocked and s.clk_owner not in st:
                 sp, succ = _lead_clock(low, steps, s)
-                if succ is not None and (prev is None or not sp.start <= prev.pc < sp.end)                         and sp.end in per_role[s.clk_owner]:
+                if succ is not None and (prev is None or not sp.start <= prev.pc < sp.end) and sp.end in per_role[s.clk_owner]:
                     clk = _start(prev, s.clk_owner, *per_role[s.clk_owner][sp.end])
             _pair_checks(s, st, a_edge, ppm, diags, clk)
     return diags.list()

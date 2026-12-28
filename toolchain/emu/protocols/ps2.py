@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import EDGE_LAT, INF, QUANT, U
-from . import ProtocolSpec
+from . import ProtocolSpec, fold_parity, raw_delays
 
 ERR = 0x100
 PREP = 30   # cycles of the device's role block before its first RAW DELAY: its ROLE_IF and the
@@ -102,10 +102,7 @@ def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap
         # r1 := the parity of r0's 8 bits, folded down to bit 0
         d.alu("shr", "r1", "r0", 4)
         d.alu("xor", "r1", "r1", "r0")
-        d.alu("shr", "r2", "r1", 2)
-        d.alu("xor", "r1", "r1", "r2")
-        d.alu("shr", "r2", "r1", 1)
-        d.alu("xor", "r1", "r1", "r2")
+        fold_parity(d, "r1", "r2", 4)
         d.alu("and", "r1", "r1", 1)
         # the bits after the start bit: data, odd parity (the even parity flipped), stop
         d.alu("xor", "r1", "r1", 1)
@@ -120,8 +117,7 @@ def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap
         for n in (max(0, H + gap_cycles - setup - PREP), None, setup):
             if n is None:
                 d.raw_set(data, 0)
-            for k in range(0, n or 0, 4094):
-                d.raw_delay(min(4094, n - k))
+            raw_delays(d, n or 0)
     d.cond("fall", clk, owner="dev", prof=start)
     with d.only("host", "mon"):
         d.raw_get("r7", data)                    # the start bit, read on CLK's fall
@@ -130,14 +126,7 @@ def build(half_cycles: int = 1500, ldelay: int = 4, timeout_halves: int = 4, gap
     with d.only("host", "mon"):
         # r4 := the parity of the 9 data and parity bits: 1 if it is odd, as it should be
         d.alu("and", "r4", "r3", 0x1FF)
-        d.alu("shr", "r5", "r4", 8)
-        d.alu("xor", "r4", "r4", "r5")
-        d.alu("shr", "r5", "r4", 4)
-        d.alu("xor", "r4", "r4", "r5")
-        d.alu("shr", "r5", "r4", 2)
-        d.alu("xor", "r4", "r4", "r5")
-        d.alu("shr", "r5", "r4", 1)
-        d.alu("xor", "r4", "r4", "r5")
+        fold_parity(d, "r4", "r5", 9)
         # r6 := ERR unless start = 0, stop = 1 and the parity is odd: bit 0 of
         # start | ~(stop & parity), moved up to bit 8
         d.alu("shr", "r6", "r3", 9)

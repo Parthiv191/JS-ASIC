@@ -99,14 +99,13 @@ from __future__ import annotations
 
 from ..desc import Description
 from ..isa import INF
-from . import ProtocolSpec
+from . import BIG, ProtocolSpec
 
 PERR, V, U, C = 1, 2, 4, 8          # each subframe's status nibble
 LEFT = 4                            # the left nibble's shift
 BLOCK = 0x100
 PAT = {"B": 0b001, "M": 0b100, "W": 0b010}   # h4-h6, LSB first, after a line at 0
 DEFAULT_CS = 0x0200_0000            # consumer, PCM, 48 kHz (byte 3 = 0x02)
-BIG = 65534
 
 
 def build(half: int = 200, block: int = 192, channel_status: int = DEFAULT_CS,

@@ -107,20 +107,14 @@ import math
 
 from ..desc import Description
 from ..isa import U
-from . import ProtocolSpec
+from . import ProtocolSpec, even_up, exact_wait
 
 ERR = 0x8000
-CHUNK = 4094            # the longest RAW DELAY that is a multiple of U
-SPIN = 4092             # the RAW DELAY in a counted wait's loop: with its ALU and BR, 4096 a turn
 LEVELS = ((0, 0), (1, 0), (1, 1), (0, 1))   # (A, B) in phases 0-3
 TURN = 4 * U            # the idle count's loop: JPIN, JPIN, SUB, BR
 ENTRY_B = 5 * U         # from a handler's look at B to the next phase's entry's
 GUARD = 40              # a receiver's cycles from an edge to its first look at the idle count,
                         # and from the count running out to its first look after the push
-
-
-def even_up(n: int) -> int:
-    return n + (n & 1)
 
 
 def idle_delay(idle_cycles: int) -> int:
@@ -204,19 +198,7 @@ def build(step_cycles: int = 4000, idle_cycles: int = 40000, gap_cycles: int | N
     names = itertools.count()
 
     def wait(n: int, reg: str) -> None:
-        """Exactly n cycles (n even): RAW DELAYs, or a counted loop of them on `reg`."""
-        if n > 4 * CHUNK:
-            k = (n - U) // (SPIN + 2 * U)
-            desc.li(reg, k)
-            lbl = f"wait{next(names)}"
-            desc.label(lbl)
-            desc.raw_delay(SPIN)
-            desc.alu("sub", reg, reg, 1)
-            desc.br(lbl, "nz", reg)
-            n -= U + k * (SPIN + 2 * U)
-        while n > 0:
-            desc.raw_delay(min(CHUNK, n))
-            n -= min(CHUNK, n)
+        exact_wait(desc, n, reg, f"wait{next(names)}")
 
     desc.label("top")
     # ---- the encoder: r0 the phase between moves, r1 the steps left, r2 scratch, r5 the waits

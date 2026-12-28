@@ -70,11 +70,9 @@ import math
 
 from ..desc import Description
 from ..isa import U
-from . import ProtocolSpec
+from . import ProtocolSpec, even_up, exact_wait, fold_parity
 
 ERR = 0x8000
-CHUNK = 4094            # the longest RAW DELAY that is a multiple of U (4095 rounds up to 4096)
-SPIN = 4092             # the RAW DELAY in a counted wait's loop: with its ALU and BR, 4096 a turn
 WORDS = ("r0", "r1", "r2", "r3")
 POLL = 4 * U            # the timed-out poll's turn: JPIN, JPIN, ALU, BR
 GUARD = 400             # cycles a receiver may take between a pulse's end, or a frame's, and
@@ -83,10 +81,6 @@ GUARD = 400             # cycles a receiver may take between a pulse's end, or a
 
 def words(bits: int) -> int:
     return bits // 16 + 1
-
-
-def even_up(n: int) -> int:
-    return n + (n & 1)
 
 
 def parity_ranges(bits: int) -> tuple[range, range]:
@@ -184,19 +178,7 @@ def build(bits: int = 26, pulse_cycles: int = 2000, interval_cycles: int = 40000
     names = itertools.count()
 
     def wait(n: int, reg: str) -> None:
-        """Exactly n cycles (n even): RAW DELAYs, or a counted loop of them on `reg`."""
-        if n > 4 * CHUNK:
-            turns_ = (n - U) // (SPIN + 2 * U)
-            desc.li(reg, turns_)
-            lbl = f"wait{next(names)}"
-            desc.label(lbl)
-            desc.raw_delay(SPIN)
-            desc.alu("sub", reg, reg, 1)
-            desc.br(lbl, "nz", reg)
-            n -= U + turns_ * (SPIN + 2 * U)
-        while n > 0:
-            desc.raw_delay(min(CHUNK, n))
-            n -= min(CHUNK, n)
+        exact_wait(desc, n, reg, f"wait{next(names)}")
 
     desc.label("frame")
     # ---- the reader: r0..r3 the frame, r4 the bits left, r5 the wait loop, r6 scratch
@@ -288,9 +270,7 @@ def build(bits: int = 26, pulse_cycles: int = 2000, interval_cycles: int = 40000
                         desc.li("r6", mask)
                         desc.alu("and", "r6", "r6", c[j])
                         desc.alu("xor", acc, acc, "r6")
-                for sh in (8, 4, 2, 1):
-                    desc.alu("shr", "r6", acc, sh)
-                    desc.alu("xor", acc, acc, "r6")
+                fold_parity(desc, acc, "r6", 16)
             desc.alu("xor", "r6", "r4", 1)               # bit 0: even bits' parity and odd bits' NOT
             desc.alu("and", "r6", "r6", "r5")
             desc.alu("xor", "r6", "r6", 1)

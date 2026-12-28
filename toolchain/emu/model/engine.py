@@ -373,19 +373,9 @@ class Engine:
         """A bus exit (isa §4.1, §4.7): normal, not a fault: a BUS record, no ABORT, no VIOL; the
         flag stays set. It releases OD lines, sets tb := now and goes to abort_pc."""
         self.log("BUS")
-        self._letgo.clear()
-        for i, ln in enumerate(self.lines):
-            if ln.kind == "od":
-                self.drv[i] = None
-        self._close_gates()
-        self._codec_reset()
-        self.tb = self.now
-        self._reanchor(self.now)
-        self.pc = self.image.abort_pc
-        self._abort_at = self.now
+        self._to_abort_pc()
         self._step = None
-        if self._proc is not None:
-            self._proc.close()
+        self._proc.close()
         self._proc = self._resume_after_exit()
 
     def _resume_after_exit(self) -> Gen:
@@ -580,16 +570,23 @@ class Engine:
             self.fuzz.abort()
             self._hang = True
         self._step = None
-        self._letgo.clear()
-        for i, ln in enumerate(self.lines):
-            if ln.kind == "od":
-                self.drv[i] = None
-        self._close_gates()
+        self._to_abort_pc()
+
+    def _to_abort_pc(self) -> None:
+        self._release_lines()
         self._codec_reset()
         self.tb = self.now
         self._reanchor(self.now)
         self.pc = self.image.abort_pc
         self._abort_at = self.now
+
+    def _release_lines(self) -> None:
+        """OD and gated lines let go; PP lines keep their level."""
+        self._letgo.clear()
+        for i, ln in enumerate(self.lines):
+            if ln.kind == "od":
+                self.drv[i] = None
+        self._close_gates()
 
     # ------------------------------------------------------------------ interpreter
     @staticmethod
@@ -627,10 +624,7 @@ class Engine:
             if ins is None or reserved(ins) or ins.op in UNBUILT or (ins.op == Op.CRC and not self.crc_unit):
                 self.log("ILLEGAL")
                 yield from self._halt()
-            handler = getattr(self, f"_op_{ins.op.name.lower()}", None)
-            if handler is None:
-                raise NotImplementedError(f"{ins.op.name} is not in the model yet (pc {self.pc})")
-            yield from handler(ins)  # its last yield ends its completion cycle
+            yield from getattr(self, f"_op_{ins.op.name.lower()}")(ins)  # its last yield ends its completion cycle
             if self._abort_at is not None:
                 # abort_pc is fetched on the first own cycle >= t + 1 and starts 2 later (isa §4.0)
                 t, self._abort_at = self._abort_at, None
@@ -642,11 +636,7 @@ class Engine:
     def _halt(self) -> Gen:
         # isa §4.1: PP lines keep their level, OD and gated lines are released (a halted engine
         # runs no detector, so it would never see the STOP that releases a gated line)
-        self._letgo.clear()
-        for i, ln in enumerate(self.lines):
-            if ln.kind == "od":
-                self.drv[i] = None
-        self._close_gates()
+        self._release_lines()
         self.halted = True
         self.halt_cycle = self.now
         self.idle = True
@@ -975,25 +965,7 @@ class Engine:
             return n - 1 - k if msb else k
 
         if self.does(ins):
-            if src == Src.FIFO:
-                if not self.tx:
-                    self.host_wait = True
-                    while not self.tx:  # checked every cycle: a step isn't tied to own cycles
-                        self.idle = True
-                        yield
-                    self.host_wait = False
-                    self.tb = max(self.tb, self.now)  # the stall re-base: the step starts now
-                    self.host_waits.append(self.now)
-                v = self.tx.popleft()
-            elif src == Src.ZERO:
-                v = 0
-            elif src == Src.ONES:
-                v = mask
-            elif src == Src.FZ:
-                v = self._fz_byte()
-            else:
-                v = self.regs[reg_of(src)]
-            v &= mask
+            v = yield from self._xfer_src(src, mask)
             base = self.tb
             if self.lines[line].kind == "pp":  # dst = src; complete on the last bit
                 for k in range(n):
@@ -1258,6 +1230,23 @@ class Engine:
 
         drove = [False] * len(dl)
 
+        def timed_out() -> Gen:
+            """The step's end after a TIMEOUT: an abort, or no dst and no push, `to` set, and what it
+            drove let go as usual."""
+            if ins.flags & F_ABORT:
+                self._abort()
+                yield
+                return
+            for i in readback:
+                if drove[i]:
+                    self._letgo[dl[i]] = (lane, own_clk, ld, None, self.now)
+            self.to = True
+            self.tb = self.now
+            self._reanchor(self.now)
+            self._record(ins, "do" if do else "follow")
+            self.pc += 1
+            yield
+
         def launch_bit(k: int) -> None:
             for i, m in enumerate(mine):
                 if m:
@@ -1298,19 +1287,7 @@ class Engine:
                     elif p.max != INF and self.now - EDGE_LAT - (wait - H) > p.max + QUANT:
                         # counted from the previous edge (t - H), as a clock follower counts
                         self.log("TIMEOUT", measured=self.now - EDGE_LAT - (wait - H), lo=p.min, hi=p.max)
-                        if ins.flags & F_ABORT:
-                            self._abort()
-                            yield
-                            return
-                        for i in readback:
-                            if drove[i]:
-                                self._letgo[dl[i]] = (lane, own_clk, ld, None, self.now)
-                        self.to = True
-                        self.tb = self.now
-                        self._reanchor(self.now)
-                        self._record(ins, "do" if do else "follow")
-                        self.pc += 1
-                        yield
+                        yield from timed_out()
                         return
                 while wait is None and ei < len(edges) and edges[ei][0] + shift <= self.now:
                     self.drive(clk, edges[ei][1])
@@ -1364,20 +1341,7 @@ class Engine:
                             pending.append((max(self.now, e + ld), ntrail))
                 elif p.max != INF and self.now - ref > p.max + QUANT:  # an edge wins (isa §4.1)
                     self.log("TIMEOUT", measured=self.now - ref, lo=p.min, hi=p.max)
-                    if ins.flags & F_ABORT:
-                        self._abort()
-                        yield
-                        return
-                    # no dst, no push; the step ends here, and what it drove is let go as usual
-                    for i in readback:
-                        if drove[i]:
-                            self._letgo[dl[i]] = (lane, own_clk, ld, None, self.now)
-                    self.to = True
-                    self.tb = self.now
-                    self._reanchor(self.now)
-                    self._record(ins, "do" if do else "follow")
-                    self.pc += 1
-                    yield
+                    yield from timed_out()
                     return
                 while pending and pending[0][0] <= self.now:
                     launch_bit(pending[0][1])
