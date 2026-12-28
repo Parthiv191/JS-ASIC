@@ -154,4 +154,4 @@ async def test_can_on_a_bus(dut, name, role):
     form error with and without error flags."""
     if not ON:
         raise RuntimeError("needs an RTL build with the CODEC")
-    await cosim(dut, on_the_bus(name, role), role)
+    await cosim(dut, on_the_bus(name, role), role, reuse_program=True)
