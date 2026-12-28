@@ -29,7 +29,7 @@ def plug(chip: Chip) -> None:
     chip.run(1)
 
 
-def move(chip: Chip, dx: int, dy: int, buttons: int = 0, timeout: float = 10.0) -> None:
+def move(chip: Chip, dx: int, dy: int, buttons: int = 0, timeout: float = 60.0) -> None:
     """Waits for room for both words and sends them in one frame: a doorbell whose report is late leaves the
     firmware in a POP, deaf to the bus. TimeoutError when the computer doesn't poll, as when it didn't enumerate."""
     end = time.monotonic() + timeout
