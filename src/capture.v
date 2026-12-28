@@ -6,7 +6,7 @@
 //
 // Each cycle's candidates, in order: a TIME_EXT (when Δt >= 4096), BUS, EVENT (kind order; kind
 // 9, a bus exit, makes none), then the one step record (DATA, MEAS or MARK). The 2-entry queue is
-// column 2's write register (in mem_port, written the next cycle) and `h`: with `h` empty it
+// column 2's write register (in col2_port, written the next cycle) and `h`: with `h` empty it
 // takes the first two candidates, else one, as `h` moves to the write register. It takes fewer
 // as column 2 fills, and a TIME_EXT only together with its record. The rest are dropped and
 // counted in CAP_LOST. p, the stamp of the last queued record, moves only when one is queued.

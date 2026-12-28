@@ -1,6 +1,6 @@
 `default_nettype none
 
-// Top level, bring-up layers 1-5 (architecture §5):
+// Top level. What it holds, in the order it was built (architecture §5's bring-up, then the fuzz unit):
 //   1. TESTMODE: clock, reset and every pad, no SPI or SRAM needed (§2).
 //   2. Host SPI with the global ID, VERSION, SCRATCH and STATUS registers (§4).
 //   3. GPIO override and LOOPBACK: the host drives the pins through PIN_CTRL,
@@ -32,7 +32,7 @@ module tt_um_prot_emu_SAP (
   parameter CODEC = 1;      // the CODEC lanes (isa §4.10) and the SE0 detector (§4.7); 0: their LANE bits and
                             // bus_kind 3 do nothing
   parameter CRC = 1;        // each engine's CRC unit (engine.v crc_unit); 0: CRC ops are ILLEGAL (isa §4.4)
-  localparam SRAM_STORE = 1;  // its staging and slot metadata live in column 2 (fuzz.v builds no other value)
+  localparam SRAM_STORE = 1;  // the fuzz unit's staging and slot metadata live in column 2 (the only build)
   localparam SLOTS = 32;    // corpus slots: 32 or 16
   parameter [2:0] DEBUG = 7;   // Plus debug (architecture §5), a bit each: 1 BREAK_PC, 2 DBG_STEP, 4 DBG_EXEC
 
@@ -259,7 +259,7 @@ module tt_um_prot_emu_SAP (
   wire [15:0] e1_viol_clr = {(ewr1 && off == 8'h07) ? hwdata : 8'h00,
                              (ewr1 && off == 8'h06) ? hwdata : 8'h00};
 
-  // Illegal accesses (architecture §4); the rest need later blocks
+  // Illegal accesses (architecture §4), but for the debug commands' (dbg_refuse, above)
   wire mem_wr = hwr & (in_col1 | in_col2);
   wire mode_lock = mem2_busy & (hwdata[0] ^ mem2_mode);   // changing MEM2_MODE while busy
   // SLOT_META writes column 2 through the fuzz unit: refused, as a raw write, while column 2 is busy
@@ -567,8 +567,8 @@ module tt_um_prot_emu_SAP (
       .f_en(e0_fetch | e1_fetch), .f_addr(e1_fetch ? e1_fetch_addr : e0_fetch_addr), .dout(col1_dout)
   );
 
-  // STAGE_DATA and FINDING[0..1]'s low bytes read column 2 through the host path when they live
-  // there, and only in MEM2_MODE 0: in MEM2_MODE 1 the column holds capture records
+  // STAGE_DATA and FINDING[0..1]'s low bytes read column 2 through the host path, and only in
+  // MEM2_MODE 0: in MEM2_MODE 1 the column holds capture records
   wire stage_rd = hrd & in_fz & fz_hc & ~mem2_mode;
   col2_port u_col2 (
       .clk(clk), .rst_n(rst_n_sync),
@@ -579,7 +579,7 @@ module tt_um_prot_emu_SAP (
       .rdata_q(col2_q), .lost_q(col2_lost), .dout(col2_dout)
   );
 
-  // ---- Read path (architecture §4: a multicycle path) ----
+  // ---- Read path (architecture §4): several cycles in the logic, one in STA (no SDC exception) ----
   // A read is captured 4 cycles after `hrd` (the SRAM needs 3), and the frame gives it >= 60.
   // Multi-byte registers read through one frame-scoped snapshot: a low byte's fetch takes the
   // bytes above it into `snap`, and a higher byte reads `snap` only if the fetch just before it,
@@ -654,7 +654,7 @@ module tt_um_prot_emu_SAP (
   // FINDING[0..1] (the fuzz unit's live registers; MASK is the host's and needs no snapshot)
   wire g_multi = in_glob & ((off == 8'h12) | (off == 8'h13) | (off == 8'h14) | (off == 8'h15));
   wire f_multi = in_fz & ((off[7:2] == 6'h01) | (off[7:2] == 6'h03) | (off[7:2] == 6'h04));   // 04-07, 0C-13
-  // FINDING[0..1] (0C-13): a low byte that lost column 2 reads 0 (rule 8); STAGE_DATA keeps
+  // FINDING[0..1] (0C-13): a low byte that lost column 2 reads 0 (architecture §4); STAGE_DATA keeps
   // the host path's previous word on a refusal (bus-fuzzer §7.2 #19)
   wire f_find = in_fz & ((off[7:2] == 6'h03) | (off[7:2] == 6'h04));
   wire [1:0] m_byte = in_eng ? e_byte : (in_fz & (off[7:2] != 6'h01)) ? off[1:0] : {1'b0, off[0]};
@@ -728,8 +728,8 @@ module tt_um_prot_emu_SAP (
     end
   end
 
-  // ---- Outputs: every pin from a flop; the TESTMODE mux is the only gate ----
-  // uo_out: 0 MISO, 1 IRQ, 2 ERR, 3 flash SCK, 4 flash CS_N, 5 flash MOSI, 6 REPORT, 7 ACT
+  // ---- Outputs: from flops, through the TESTMODE mux; uio also through the drive merge and LOOPBACK ----
+  // uo_out: 0 MISO, 1 IRQ, 2 ERR, 7 ACT. 3-6 (flash SCK, CS_N, MOSI, REPORT) hold their reset levels in v1
   reg [7:0] uo_q;
   always @(posedge clk or negedge rst_n_sync) begin
     if (!rst_n_sync) uo_q <= 8'b0101_0000;
@@ -799,8 +799,8 @@ module mem_port #(
 
 endmodule
 
-// Column 2 and its three clients (architecture §3), in priority order: the fuzz unit (straight
-// from its flops, ahead of the rest, byte-masked; MEM2_MODE 0), the capture writer (MEM2_MODE 1)
+// Column 2 and its three clients (architecture §3), in priority order: the fuzz unit (not
+// registered here, ahead of the rest, byte-masked; MEM2_MODE 0), the capture writer (MEM2_MODE 1)
 // and the host. The capture writer and the host are registered here, next to the macro, and
 // A_DOUT drives only flops: rdata_q and the fuzz unit's rdq. Every host read reports, with its
 // word, whether it lost the port: to a capture write in its own cycle, or to the fuzz unit in the

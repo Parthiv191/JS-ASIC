@@ -1,7 +1,7 @@
 `default_nettype none
 
 // One RM_IHPSG13_1P_512x32 macro = 512 words x 32 bits,
-// so one 32-bit ISA word per access without pairing two 16-bit macros.
+// so one access is one 32-bit word.
 //
 // Read latency is one cycle: `rdata` shows mem[addr] after the clock edge that
 // samples `en` (with `we` low), and holds that value until the next read.
