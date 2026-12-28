@@ -10,7 +10,7 @@ of the RTL that it stands for, a register bit the netlist doesn't have gets a co
 always equals, and what is left is free. Starting from any pair of states so related, ABC then proves for
 every input value that all outputs and SRAM pins agree, and that every flop's clock, reset and next value
 lead to states related the same way. Reset puts both sides in such a pair. The match comes from names and
-random simulation, and nothing trusts it: a wrong one makes the proof fail, never pass.
+simulation, and nothing trusts it: a wrong one makes the proof fail, never pass.
 """
 import argparse
 import collections
@@ -29,7 +29,8 @@ SRAM = "RM_IHPSG13_1P_512x32_c2_bm_bist"
 SRAM_BOX = ROOT / "flow" / f"blackbox-{SRAM}.v"
 FALSE, TRUE = 0, 1  # AIG literals: 2 * node + inverted
 WORDS = 2048        # random patterns per simulation round
-ABC_SECONDS = 1800  # the proof takes 2.5 minutes
+QUIET = 12          # simulation rounds without news that end a search
+ABC_SECONDS = 1800  # the proof takes 3 minutes
 
 
 class Refused(Exception):
@@ -89,6 +90,8 @@ def read_netlist(work, netlist, liberty):
     srams = len(re.findall(rf"^ *{SRAM} ", text, re.M))
     if (flops, srams) != (len(side.flops), len(side.srams)) or not flops or not srams:
         raise Refused(f"the netlist's text has {flops} flops and {srams} SRAMs; Yosys kept {len(side.flops)} and {len(side.srams)}")
+    if any(d[0] == "x" for d in side.driver.values()):
+        raise Refused("a net of the netlist has no value")
     return side
 
 
@@ -198,18 +201,27 @@ class Aig:
         return lambda lit: words[lit >> 1] ^ (mask if lit & 1 else 0)
 
     def write(self, path, outputs):
+        """The outputs' cone as an AIGER file, with every input kept."""
         def number(n):
             out = bytearray()
             while n > 127:
                 out.append(n & 127 | 128)
                 n >>= 7
             return bytes(out + bytes([n]))
-        i, a = len(self.pis), len(self.ands)
+        inputs = len(self.pis)
+        used = {lit >> 1 for lit in outputs}
+        for n in range(inputs + len(self.ands), inputs, -1):
+            if n in used:
+                used.update(f >> 1 for f in self.ands[n - inputs - 1])
+        new = {n: n for n in range(inputs + 1)}
+        cone = [n for n in range(inputs + 1, inputs + len(self.ands) + 1) if n in used]
+        new |= {n: k for k, n in enumerate(cone, inputs + 1)}
         with open(path, "wb") as f:
-            f.write(f"aig {i + a} {i} 0 {len(outputs)} {a}\n".encode())
-            f.write("".join(f"{lit}\n" for lit in outputs).encode())
-            for n, (x, y) in enumerate(self.ands, i + 1):
-                f.write(number(2 * n - y) + number(y - x))
+            f.write(f"aig {inputs + len(cone)} {inputs} 0 {len(outputs)} {len(cone)}\n".encode())
+            f.write("".join(f"{new[lit >> 1] * 2 | lit & 1}\n" for lit in outputs).encode())
+            for n in cone:
+                x, y = (new[lit >> 1] * 2 | lit & 1 for lit in self.ands[n - inputs - 1])
+                f.write(number(2 * new[n] - y) + number(y - x))
 
 
 class Cones:
@@ -256,15 +268,9 @@ class Cones:
         return self.lit(flop.rst) ^ flop.rst_pos
 
 
-def sources(aig, rtl, gate):
+def sources(aig, rtl):
     """The free inputs: the pins and what the SRAMs return, which both sides share, and the RTL's x bits."""
-    names = [{d[1] for d in s.driver.values() if d[0] in ("input", "sram")} for s in (rtl, gate)]
-    if names[0] != names[1]:
-        raise Refused(f"inputs or SRAM outputs differ: {sorted(names[0] ^ names[1])[:10]}")
-    undefined = [d[1] for d in rtl.driver.values() if d[0] == "x"]
-    if any(d[0] == "x" for d in gate.driver.values()):
-        raise Refused("a net of the netlist has no value")
-    return {n: aig.pi(n) for n in sorted(names[0]) + undefined}
+    return {d[1]: aig.pi(d[1]) for d in sorted(rtl.driver.values(), key=str) if d[0] in ("input", "sram", "x")}
 
 
 # ---- Which netlist flop stands for which RTL bit: a guess the proof checks ----
@@ -299,7 +305,7 @@ def match_recoded(rtl, gate, name, bits, named, loose):
     if len(others) > 7 or len(named) > len(others):
         raise Refused(f"{name}: {len(bits)} RTL bits became {len(named)} named flops; no rule here matches that")
     aig, mask, rng = Aig(), 2 ** WORDS - 1, random.Random(3)
-    src = sources(aig, rtl, gate)
+    src = sources(aig, rtl)
     r_now = [aig.pi(f"r{i}") for i in range(len(rtl.flops))]
     g_now = [aig.pi(f"g{i}") for i in range(len(gate.flops))]
     r_cone, g_cone = Cones(aig, rtl, r_now, src), Cones(aig, gate, g_now, src)
@@ -322,7 +328,7 @@ def match_recoded(rtl, gate, name, bits, named, loose):
     raise Refused(f"{name}: recoded by synthesis, and no one-hot reading of its flops fits")
 
 
-def match(rtl, gate):
+def match(work, rtl, gate):
     """Returns (stands_for, equals). stands_for[g]: the RTL bit (an index) or Code of netlist flop g.
     equals[r]: the constant "reset" or the RTL bit that bit r always equals, where the netlist has no r."""
     by_name = {n: i for i, f in enumerate(rtl.flops) for n in f.names}
@@ -332,8 +338,9 @@ def match(rtl, gate):
         if (m := re.fullmatch(r"(.*)\[(\d+)\]\[(\d+)\]", n)) and n not in by_name:
             array[m[1]][n] = int(m[2]), int(m[3])
     for a, bits in array.items():
-        width = 1 + max(b for _, b in bits.values())
         size = sum(f"{a}[{i}]" in by_name for i in range(4096))
+        rows, most = 1 + max(row for row, _ in bits.values()), 1 + max(b for _, b in bits.values())
+        width = next((w for w in range(most, size + 1) if size % w == 0 and size // w >= rows), most)
         for n, (row, b) in bits.items():
             if (flat := f"{a}[{size - (row + 1) * width + b}]") in by_name:
                 by_name[n] = by_name[flat]
@@ -355,65 +362,116 @@ def match(rtl, gate):
         loose = [g for g in range(len(gate.flops)) if g not in stands_for and g not in named]
         stands_for |= match_recoded(rtl, gate, name, bits, named, loose)
 
-    # the rest by behaviour: start with all in one class, and split a class whose members' next values
-    # differ in a random simulation where members of a class are equal (relative to reset)
-    aig = Aig()
-    src = sources(aig, rtl, gate)
-    r_now = [aig.pi(f"r{i}") for i in range(len(rtl.flops))]
-    g_now = [aig.pi(f"g{i}") for i in range(len(gate.flops))]
-    r_cone, g_cone = Cones(aig, rtl, r_now, src), Cones(aig, gate, g_now, src)
-    loose = [g for g in range(len(gate.flops)) if g not in stands_for]
-    items = [("r", i) for i in range(len(rtl.flops))] + [("g", g) for g in loose]
-    flop = {("r", i): f for i, f in enumerate(rtl.flops)} | {("g", g): gate.flops[g] for g in loose}
-    after = {i: (r_cone if i[0] == "r" else g_cone).next(flop[i]) for i in items}
-    kind = dict.fromkeys(items, 0)  # class 0 holds what never leaves its reset value
-    rng, mask, quiet = random.Random(1), 2 ** WORDS - 1, 0
+    search = Search(work, rtl, gate)
+    stands_for = search.pair(stands_for)
+    return stands_for, search.copies(stands_for)
 
-    def biased():
-        a, b = rng.getrandbits(WORDS), rng.getrandbits(WORDS)
-        return rng.choice([a, a, a & b, a | b])
 
-    while quiet < 12:
-        word = collections.defaultdict(biased, {0: 0})
-        now = {i: word[kind[i]] ^ mask * flop[i].reset_value for i in items}
-        r_word = [now["r", i] for i in range(len(rtl.flops))]
-        g_word = [now[("g", g)] if ("g", g) in now else
-                  meaning(rtl, gate, g, stands_for[g], r_word, mask) for g in range(len(gate.flops))]
-        value = aig.simulate([biased() for _ in src] + r_word + g_word, mask)
-        ids = {(0, 0): 0}
-        new = {i: ids.setdefault((kind[i], value(after[i]) ^ mask * flop[i].reset_value), len(ids)) for i in items}
-        quiet = quiet + 1 if len(ids) == len(set(kind.values()) | {0}) else 0
-        kind = new
+class Search:
+    """Finds what names don't tell, by simulation of both sides' next values."""
 
-    classes = collections.defaultdict(list)
-    for (side, i), k in kind.items():
-        if side == "r":
-            classes[k].append(i)
-    # members random patterns couldn't tell apart (two bits of a register that is rarely written): each
-    # flop takes the bit, not yet taken, whose next value reads the most similar set of signals
-    signal = {lit >> 1: ("pin", n) for n, lit in src.items() if not n.startswith("x")}
-    signal |= {lit >> 1: kind["r", i] for i, lit in enumerate(r_now)}
-    signal |= {g_now[g] >> 1: kind.get(("g", g), kind["r", h] if isinstance(h, int) else h)
-               for g, h in [(g, stands_for.get(g)) for g in range(len(gate.flops))]}
-    taken = set()
-    for g in loose:
-        mates = classes[kind["g", g]]
-        if not mates:
-            raise Refused(f"no RTL register behaves like netlist flop {gate.flops[g].names[0]}")
-        if len(mates) > 1:
-            reads = aig.support(after["g", g], signal)
-            mates = sorted(mates, key=lambda i: (i in taken, len(reads ^ aig.support(after["r", i], signal))))
-        stands_for[g] = mates[0]
-        taken.add(mates[0])
-    held = {b for h in stands_for.values() for b in (h.bits if isinstance(h, Code) else (h,))}
-    equals = {}
-    for i in set(range(len(rtl.flops))) - held:
-        twin = [m for m in classes[kind["r", i]] if m in held]
-        if kind["r", i] == 0:
-            equals[i] = "reset"
-        elif twin:
-            equals[i] = twin[0]
-    return stands_for, equals
+    def __init__(self, work, rtl, gate):
+        self.work, self.rtl, self.gate = work, rtl, gate
+        self.aig, self.rng, self.mask = Aig(), random.Random(1), 2 ** WORDS - 1
+        self.src = sources(self.aig, rtl)
+        self.r_now = [self.aig.pi(f"r{i}") for i in range(len(rtl.flops))]
+        self.g_now = [self.aig.pi(f"g{i}") for i in range(len(gate.flops))]
+        r_cone, g_cone = Cones(self.aig, rtl, self.r_now, self.src), Cones(self.aig, gate, self.g_now, self.src)
+        self.r_next, self.g_next = [r_cone.next(f) for f in rtl.flops], [g_cone.next(f) for f in gate.flops]
+
+    def word(self):
+        return self.rng.getrandbits(WORDS)
+
+    def near(self, pattern):
+        """Words for every input: the pattern with one bit in 16 flipped."""
+        return [self.mask * bit ^ self.word() & self.word() & self.word() & self.word() for bit in pattern]
+
+    def simulate(self, r_word, equals, stands_for, g_word, src_word=None):
+        """Next values when the RTL bits hold r_word, except that `equals` ties some to others, and the
+        netlist flops what they stand for, or else g_word. All words are relative to the reset value."""
+        for i, k in equals.items():
+            r_word[i] = 0 if k == "reset" else r_word[k]
+        r_word = [w ^ self.mask * f.reset_value for w, f in zip(r_word, self.rtl.flops)]
+        g_word = [meaning(self.rtl, self.gate, g, stands_for[g], r_word, self.mask) if g in stands_for else
+                  g_word[g] ^ self.mask * f.reset_value for g, f in enumerate(self.gate.flops)]
+        value = self.aig.simulate((src_word or [self.word() for _ in self.src]) + r_word + g_word, self.mask)
+        return ([value(n) ^ self.mask * f.reset_value for n, f in zip(self.r_next, self.rtl.flops)],
+                [value(n) ^ self.mask * f.reset_value for n, f in zip(self.g_next, self.gate.flops)])
+
+    def pair(self, named):
+        """`named`, and an RTL bit for each netlist flop without a name. Start with all those flops and all
+        RTL bits without a flop in one class, tied together, and split a class whose members' next values differ."""
+        stands_for = dict(named)
+        lone = sorted(set(range(len(self.rtl.flops))) - having_flops(stands_for))
+        loose = [g for g in range(len(self.gate.flops)) if g not in stands_for]
+        kind, awake, quiet = dict.fromkeys([("r", i) for i in lone] + [("g", g) for g in loose], 0), set(), 0
+
+        def split(pattern=None):
+            nonlocal kind
+            near = self.near(pattern) if pattern else None
+            r_now = near[len(self.src):] if near else [self.word() for _ in self.rtl.flops]
+            word = collections.defaultdict(self.word)
+            for i in lone:  # one word per class
+                r_now[i] = word.setdefault(kind["r", i], r_now[i])
+            r_after, g_after = self.simulate(r_now, {}, stands_for, {g: word[kind["g", g]] for g in loose},
+                                             near and near[:len(self.src)])
+            awake.update(i for i in lone if r_after[i] != r_now[i])
+            ids = {}
+            before = len(set(kind.values()))
+            kind = {(side, i): ids.setdefault((k, (r_after if side == "r" else g_after)[i]), len(ids)) for (side, i), k in kind.items()}
+            return len(ids) > before
+
+        while quiet < QUIET:
+            quiet = 0 if split() else quiet + 1
+        # random patterns seldom write a register, and until one does its bits look alike: have ABC find an
+        # input that changes a bit, and simulate around it
+        for i in lone:
+            if i not in awake and (pattern := self.changing(i)):
+                for _ in range(4):
+                    split(pattern)
+        for g in loose:
+            mates = [i for i in lone if kind["r", i] == kind["g", g]]
+            if not mates:
+                raise Refused(f"no RTL register behaves like netlist flop {self.gate.flops[g].names[0]}")
+            stands_for[g] = mates[0]
+            lone.remove(mates[0])
+        return stands_for
+
+    def changing(self, i):
+        """Inputs, relative to reset, for which RTL bit i doesn't keep its value."""
+        found = cec(self.work, self.aig, [(self.r_next[i], self.r_now[i])])
+        if found is None:
+            return None
+        return found[1][:len(self.src)] + [b ^ f.reset_value for b, f in zip(found[1][len(self.src):], self.rtl.flops)]
+
+    def copies(self, stands_for):
+        """What each RTL bit without a flop always equals, if anything: "reset" or a bit that has its flop."""
+        held = having_flops(stands_for)
+        lone = sorted(set(range(len(self.rtl.flops))) - held)
+        equals, quiet = dict.fromkeys(lone, "reset"), 0
+        while quiet < QUIET:
+            r_after, _ = self.simulate([self.word() for _ in self.rtl.flops], equals, stands_for, {})
+            moved = [i for i in equals if r_after[i]]
+            quiet = 0 if moved else quiet + 1
+            for i in moved:
+                del equals[i]
+        if len(equals) == len(lone):
+            return equals
+        # the rest: try the bits whose next value reads the most similar signals, not counting itself
+        signal = {lit >> 1: n for n, lit in self.src.items()} | {lit >> 1: i for i, lit in enumerate(self.r_now)}
+        reads = {i: self.aig.support(self.r_next[i], signal) - {i} for i in [*held, *lone]}
+        near = {i: sorted(held, key=lambda k: (len(reads[i] ^ reads[k]), k)) for i in lone if i not in equals}
+        for turn in range(8):
+            trial = {i: ks[turn] for i, ks in near.items() if i not in equals}
+            for _ in range(QUIET if trial else 0):
+                r_after, _ = self.simulate([self.word() for _ in self.rtl.flops], equals | trial, stands_for, {})
+                trial = {i: k for i, k in trial.items() if r_after[i] == r_after[k]}
+            equals |= trial
+        return equals
+
+
+def having_flops(stands_for):
+    return {b for h in stands_for.values() for b in (h.bits if isinstance(h, Code) else (h,))}
 
 
 # ---- The proof ----
@@ -421,7 +479,7 @@ def match(rtl, gate):
 def obligations(rtl, gate, stands_for, equals):
     """The AIG and the list of (what, RTL literal, netlist literal) that must agree for every input."""
     aig = Aig()
-    src = sources(aig, rtl, gate)
+    src = sources(aig, rtl)
     free = [aig.pi(f"state{i}") if i not in equals else None for i in range(len(rtl.flops))]
     now = [free[i] if i not in equals else
            rtl.flops[i].reset_value if equals[i] == "reset" else
@@ -460,27 +518,40 @@ def prove(work, aig, todo):
         bad = [what for what, a, b in todo if value(a) != value(b)]
         if bad:
             raise Refused(f"{len(bad)} of {len(todo)} points differ in simulation: " + "; ".join(bad[:8]))
-    aig.write(work / "rtl.aig", [a for _, a, _ in todo])
-    aig.write(work / "gate.aig", [b for _, _, b in todo])
+    if found := cec(work, aig, [(a, b) for _, a, b in todo]):
+        raise Refused("ABC found an input that tells the sides apart at " + "; ".join(todo[n][0] for n in found[0]))
+
+
+def cec(work, aig, pairs):
+    """None if ABC proves each pair of literals equal for every input. Otherwise the pairs that differ
+    (their indices) for an input it found, and that input's bits."""
+    aig.write(work / "a.aig", [a for a, _ in pairs])
+    aig.write(work / "b.aig", [b for _, b in pairs])
     # ABC's own limits (20 s, 10,000 conflicts) end undecided, which is a refusal too
-    out = subprocess.run(["yosys-abc", "-c", f"cec -n -T {ABC_SECONDS} -C 1000000 {work}/rtl.aig {work}/gate.aig"],
+    out = subprocess.run(["yosys-abc", "-c", f"cec -n -T {ABC_SECONDS} -C 1000000 {work}/a.aig {work}/b.aig"],
                          text=True, capture_output=True).stdout
     (work / "abc.log").write_text(out)
-    if m := re.search(r"^Verification failed for at least \d+ outputs: *((?:po\d+ ?)+)", out, re.M):
-        raise Refused("ABC found an input that tells the sides apart at " + "; ".join(todo[int(n)][0] for n in re.findall(r"\d+", m[1])))
-    if not re.search(r"^Networks are equivalent", out, re.M):
+    if re.search(r"^Networks are equivalent", out, re.M):
+        return None
+    differ = re.search(r"^Verification failed for at least \d+ outputs: *((?:po\d+ ?)+)", out, re.M)
+    bits = {int(n): int(b) for n, b in re.findall(r"\bpi(\d+) = 1'h([01])", out)}
+    if not differ or len(bits) != len(aig.pis):
         raise Refused("ABC proved nothing:\n" + out[-500:])
+    return [int(n) for n in re.findall(r"\d+", differ[1])], [bits[n] for n in range(len(aig.pis))]
 
 
 def check(work, rtl, gate, matched=None):
     if set(rtl.outputs) != set(gate.outputs) or not rtl.outputs:
         raise Refused(f"outputs differ: {sorted(set(rtl.outputs) ^ set(gate.outputs))}")
+    given = [{d for d in s.driver.values() if d[0] in ("input", "sram")} for s in (rtl, gate)]
+    if given[0] != given[1]:
+        raise Refused(f"inputs or SRAM outputs differ: {sorted(given[0] ^ given[1])[:10]}")
     if {n: set(p) for n, p in rtl.srams.items()} != {n: set(p) for n, p in gate.srams.items()}:
         raise Refused(f"SRAMs or their pins differ: {sorted(rtl.srams)} and {sorted(gate.srams)}")
     if matched:  # by flop name, from the netlist before it was damaged: no refusal is down to a poor match
         stands_for, equals = {g: matched[0][f.names[0]] for g, f in enumerate(gate.flops)}, matched[1]
     else:
-        stands_for, equals = match(rtl, gate)
+        stands_for, equals = match(work, rtl, gate)
     aig, todo = obligations(rtl, gate, stands_for, equals)
     least = len(gate.outputs) + sum(len(p) for p in gate.srams.values()) + 3 * len(gate.flops)
     if not gate.flops or len(todo) < least:
@@ -578,7 +649,7 @@ def report(rtl, gate, stands_for, equals, aig, todo):
     kinds = collections.Counter("one-hot" if isinstance(h, Code) else
                                 "inverted" if rtl.flops[h].reset_value != gate.flops[g].reset_value else "same"
                                 for g, h in stands_for.items())
-    held = {b for h in stands_for.values() for b in (h.bits if isinstance(h, Code) else (h,))}
+    held = having_flops(stands_for)
     name = lambda i: rtl.flops[i].names[0]
     unused = [i for i in range(len(rtl.flops)) if i not in held and i not in equals]
     print(f"PROVEN: the netlist and src/ agree at all {len(todo)} points, for every input and every related state")
