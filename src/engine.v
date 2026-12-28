@@ -8,7 +8,7 @@
 // ldelay, CLK_PHASE, TIMEOUT, duplex, the OD let-go, clock stretching), with ABORT into abort_pc.
 // PUSH/POP and src/dst FIFO; the bus detector, bus exits and gated lines. By parameter: the CODEC
 // lanes and the SE0 bus (CODEC), CRC (crc_unit below), the fuzz unit's port on engine 0 (FZ;
-// without it engine 0's FZ ops only take their cycles, isa §4.6) and the debug commands (DEBUG).
+// without it engine 0's FZ ops take their cycles and set rd := 0, isa §4.6) and the debug commands (DEBUG).
 // On engine 1 FZ is ILLEGAL, as CRC is without its unit.
 //
 // Fetch and issue (isa §4.0): own cycles are those with ph == E. An
@@ -1169,8 +1169,8 @@ module engine #(
   // lane's clock for the next launching edge (lg_L): the clock owner sees its own drive change the
   // clock to lg_L, others detect the edge. It then releases the lines ldelay after (owner) or at
   // max(detect, e + ldelay) (others), unless a drive of a line cancels it first. A new let-go
-  // replaces it, releasing at once any line the new one doesn't hold (isa §4.3, which names the one
-  // case where that differs from a tracker per line; the model does the same).
+  // replaces it, releasing at once any line the new one doesn't hold (isa §4.3, which says where
+  // that differs from a tracker per line; the model does the same).
   reg         lg_v1, lg_v2, lg_L, lg_own, lg_wait;
   reg  [2:0]  lg_p1, lg_p2, lg_cp;
   reg  [3:0]  lg_ld, lg_cnt;
