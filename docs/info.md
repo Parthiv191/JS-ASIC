@@ -17,21 +17,19 @@ owner-labelled description. The same program runs in any role: controller, targe
   cycles, engine 1 on odd). Each engine has 8 registers and TX/RX FIFOs, and can play any party
   on the bus or monitor it.
 - **Protocol pins** are `uio[7:0]` (IO0–IO7). Lines can be push-pull or open-drain; every output
-  comes straight from a flop.
+  is driven from flops.
 - **A host** (the demo board's microcontroller, or a PC through an FPGA bridge) loads the program
   and tables over SPI, starts the engines and moves data through the FIFOs.
 - **Learning bus fuzzer** on engine 0: it mutates the bytes the chip sends and keeps the inputs
-  that make the device respond in a new way (reply, ACK, timing). Its corpus and coverage bitmap
-  live in the second SRAM. The Dec 15 gate kept it in the build; a `FUZZ` parameter of 0 builds
-  the chip without it, and the host then runs the same algorithm over SPI.
+  that make the device respond in a new way (reply, ACK, response time as a power-of-two bucket). Its corpus and coverage bitmap
+  live in the second SRAM. A `FUZZ` parameter of 0 builds the chip without it.
 - **CRC unit** in each engine: any CRC up to 16 bits, set up by the host, fed by the program.
 - **Capture log:** timestamped records of one engine's bus events, read back by the host.
 - **Debug:** TESTMODE pad test, LOOPBACK (the two engines talk on-chip), GPIO override, DBG_HALT
-  and register readback.
-- **In the RTL, off in this build:** line coding for low-speed USB (`CODEC`) and three more debug
-  commands (`DEBUG`: breakpoint, single step, run one instruction).
-- **Planned, behind build parameters:** standalone boot from SPI flash with a text report on
-  `uo[6]`.
+  and register readback, a breakpoint, single step, and running one instruction from the host.
+- **Line coding** for low-speed USB (`CODEC`: NRZI, bit stuffing, a complement line).
+- **Not in this version:** standalone boot from SPI flash and the text report. Their pins are reserved: `ui[3]` and
+  `ui[4]` are ignored, and `uo[3..6]` hold their idle levels.
 
 Full design: `docs/design/` in the repository (chip spec, architecture, ISA).
 
@@ -56,9 +54,7 @@ returns one dummy byte first.
   FPGA.
 - **The pads have no pull-ups or pull-downs**, so the board supplies them. The demo board's I/O is 3.3 V.
   - Open-drain protocol lines need pull-ups: 2.2–4.7 kΩ for I2C SDA and SCL.
-  - Drive the straps `ui[4]` (BOOT) and `ui[7]` (TESTMODE) low unless you mean to use them; a floating
-    TESTMODE enters the pad test at reset.
+  - Drive the strap `ui[7]` (TESTMODE) low unless you mean to use it; left floating, it can enter the pad
+    test at reset.
   - Unused `uio` pins are inputs and may float; nothing reads them.
 - The device under test on `uio`: a sensor, EEPROM, SPI flash or microcontroller.
-- Optional, for standalone mode (planned): an SPI flash on `ui[3]` and `uo[3..5]`, and a
-  USB-UART adapter on `uo[6]` REPORT (115200 baud).
