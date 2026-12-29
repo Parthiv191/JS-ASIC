@@ -25,7 +25,7 @@ import sys
 # below #135's fast hold, +0.065 ns on top of its 0.10 ns uncertainty (decisions 12-11)
 HOLD_MIN = 0.02
 SETUP_MIN = 1.0  # ns, every corner
-# threaded routing isn't repeatable: one src/ took 13 iterations locally and 53 on CI (#136, run 48831791290)
+# not a property of the design: one src/ took 13 iterations locally and 53 on CI (#136, run 48831791290)
 DRT_ITERS_WARN = 40
 UTIL_WARN = 0.60  # architecture §9's target
 WARN = 0.85  # of an SRAM pin's slew or cap limit: reported, not gated

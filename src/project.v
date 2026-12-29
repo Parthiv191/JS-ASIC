@@ -1,6 +1,6 @@
 `default_nettype none
 
-// Top level. What it holds, in the order it was built (architecture §5's bring-up, then the fuzz unit):
+// Top level. What it holds, in the order it was built (architecture §5's bring-up, then column 2's users):
 //   1. TESTMODE: clock, reset and every pad, no SPI or SRAM needed (§2).
 //   2. Host SPI with the global ID, VERSION, SCRATCH and STATUS registers (§4).
 //   3. GPIO override and LOOPBACK: the host drives the pins through PIN_CTRL,
@@ -9,7 +9,7 @@
 //   5. Engine 0 running a program from column 1 (engine.v), with the shared
 //      PROF, LINE, LANE, ABORT_PC, CRC and BUS tables.
 //   6. Engine 1 (own cycles ph = 1), and LOOPBACK between the two engines.
-//   7. The fuzz unit on engine 0 (fuzz.v, bus-fuzzer.md), on column 2 in MEM2_MODE 0.
+//   7. On column 2, the capture writer (capture.v, MEM2_MODE 1) and engine 0's fuzz unit (fuzz.v, MEM2_MODE 0).
 // Pins as in architecture §8.
 module tt_um_prot_emu_SAP (
     input  wire [7:0] ui_in,    // Dedicated inputs

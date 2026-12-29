@@ -18,9 +18,10 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      # false also when this exact hardware tree already passed gds and every job after it on this
-      # branch or on main (gds_pass below; GitHub restores a cache from no other branch): a docs fix or
-      # a merge of main that changes no hardware skips the 3-5 h chain
+      # false also when this exact hardware tree already passed gds, precheck, the GL tests and the GL
+      # co-sim on this branch or on main (gds_pass below; GitHub restores a cache from no other branch): a
+      # docs fix or a merge of main that changes no hardware skips the 3-5 h chain. netlist_equiv isn't
+      # asked and skips too: its verdict is in the run that built the layout
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -268,7 +269,8 @@ jobs:
   # tests and co-sim above only try it on their stimulus. Then the same check on 12 damaged copies of the
   # netlist: each must be refused, so a check that stopped comparing fails here. It reports and doesn't gate
   # until it has passed a few layouts here: a fix to the script changes flow/, which costs a new layout.
-  # Before a layout is submitted, its run's summary must say PROVEN and have no MISSED or REFUSED line
+  # Before a layout is submitted, its run's summary must say PROVEN, then list 12 refused copies, with no
+  # MISSED or REFUSED line (a run that hit the time limit can say PROVEN and list fewer)
   netlist_equiv:
     needs: gds
     runs-on: ubuntu-24.04
