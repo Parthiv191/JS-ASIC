@@ -514,7 +514,7 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     (`irq_id_kept`). The harness stops the engines and clears VIOL and IRQ, as a host would.
     One engine on the chip, RTL only.
     `reuse_program`: a program the SRAM still holds from an earlier test isn't written again, which is
-    most of a short run's time. A reset doesn't touch the SRAM (architecture §2). RTL only."""
+    most of a short run's time. A reset doesn't touch the SRAM (it resets flops only, architecture §2). RTL only."""
     _check_build(dut, bool(rep.debug))
     both = rep.engine1 is not None
     if poll_rx and both:

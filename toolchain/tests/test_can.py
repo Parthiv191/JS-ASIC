@@ -70,6 +70,14 @@ def test_the_references_crc_is_can():
     assert oracle.number(oracle.crc([b for c in b"123456789" for b in oracle.field(c, 8)])) == 0x059E
 
 
+@pytest.mark.parametrize("ident,data,crc", [(0x110, "0011", 0x4C12), (0x550, "aabbccddeeff0a0b", 0x4FBC)])
+def test_a_real_controllers_crc(ident, data, crc):
+    """The CRC sequences on a Microchip MCP2515's CAN_RX pin, from sigrok-dumps' captures of its demo board
+    (can/microchip_mcp2515dm-bm, the four 125 kbit/s bus-load files; the commit is RECORDED's). Every other CRC
+    of an 8-byte frame here is the reference's own."""
+    assert oracle.number(oracle.body(frame(ident, bytes.fromhex(data)))[-15:]) == crc
+
+
 # Three frames on a Microchip MCP2515's CAN_RX pin at 125 kbit/s, acknowledged on their bus: how long the
 # pin stayed at each level, in samples at 4 MHz, from the first SOF on. From sigrok-dumps,
 # can/microchip_mcp2515dm-bm/mcp2515dm-bm-125kbits_msg_222_5bytes.sr (github.com/sigrokproject/sigrok-dumps,

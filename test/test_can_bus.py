@@ -147,8 +147,9 @@ async def test_arbitration(dut, ours, theirs, bit):
 @cocotb.parametrize((("at", "lost"), [(20, True), (31, True), (90, False)]))
 async def test_a_frame_queued_on_a_busy_bus(dut, at, lost):
     """Another node sends two frames with lower IDs, 3 bits apart, on a slow clock. a's host queues a frame
-    `at` bits after they begin: it loses to the second one, or goes out after it. Every frame is whole."""
-    others, ours = [frame(0x100, [k, 0x5A]) for k in range(2)], frame(0x555)     # 8 pushes, a full FIFO
+    `at` bits after they begin: it loses to the second one, or goes out after it. Every frame is whole.
+    Their ID has two recessive bits by its third: over a dominant bit, a SOF that comes late does no harm."""
+    others, ours = [frame(0x300, [k, 0x5A]) for k in range(2)], frame(0x555)     # 8 pushes, a full FIFO
     hosts = await bring_up(dut, (TX, RX, MON), 100)
     edges = record(dut)
     await start(hosts, ([], [], []))

@@ -27,7 +27,8 @@ PINS = (4, 1, 6)        # D, R and a monitor's second R
 TX, RX, MON = Role.P0, Role.P1, Role.MON
 
 
-SMALL, FULL = frame(0x123, [1, 2, 3]), frame(0x000, [0, 0, 0xFF, 0xFF, 0x55, 0, 0, 0xA5])
+# 0xF8: the stuff bit after its five 1s is the first of the next five 0s, so it must count in their run
+SMALL, FULL = frame(0x123, [1, 2, 3]), frame(0x000, [0xF8, 0, 0xFF, 0xFF, 0x55, 0, 0, 0xA5])
 REMOTE = frame(0x5C5, rtr=1, dlc=5)
 RIVAL = frame(0x7C1, [9])       # its first five bits are recessive: a stuff bit follows the fifth
 

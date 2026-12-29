@@ -34,8 +34,8 @@ jobs:
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
-  # the library's wire decoded by sigrok (test_sigrok.py, the README's claim). The pytest job has no
-  # sigrok-cli and skips that file, so this job installs it and fails on a skip. Its own job, so a failed
+  # the library's wire decoded by sigrok (test_sigrok.py and test_can.py's test_sigrok, the README's claim). The
+  # pytest job has no sigrok-cli and skips them, so this job installs it and fails on a skip. Its own job, so a failed
   # fetch of sigrok can't fail pytest. No setup-python: sigrok's decoders run in the system's Python,
   # and setup-python's library paths would put another one in front of it
   sigrok:
