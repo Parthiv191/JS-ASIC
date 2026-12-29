@@ -69,6 +69,20 @@ then a STOP on SELECT with `bus_confirm` 0) #1079, which took a candidate's kind
 | One USB case at gate level (`GATES=yes`) | synthesis of the lanes | The netlist has the lanes since #232, and devOps's `test/test_accept_codec.py` passes 16 of 16 on it (12-26). Co-sim's CODEC cases skip at gate level: open, low priority, as the RTL co-sim and the netlist's own tests cover both halves |
 | A `CODEC=0` build running a CODEC image | plain lanes and no SE0, against a model built without the CODEC (a `codec_unit` flag, as `crc_unit`) | `test_without_the_codec`: the library `usb_ls` in every role on a `CODEC=0` build, the second step of CI's `cosim_codec` job (before #232, the default build). It found that without the CODEC the RTL's owner does a COND STOP on the SE0 bus, which the model had follow-only: the spec now says so (decisions 12-23) |
 
+### Blind-trial record (`docs/blind-trial.md` §3, §6)
+
+Published before the draw, so nobody can change the pool or pick the tasks after seeing the round's
+randomness. The pool stays private until the last attempt is graded, then it is committed and
+anyone can rerun `hash` and `draw` (`toolchain/trial/README.md`).
+
+| Item | Value |
+|---|---|
+| `trial-rtl` commit | `2ba06089f25396f6711ad3645a4cd873b4407d0b` (#247) |
+| Pool | 16 tasks, 48 files: `variants` 4, `new` 12. Before the hash, each was checked (`emu.trial check`, the oracle's self-test) and validated by a session that never wrote it: a reference program grades full with `--rtl`, and the task's probes catch planted faults. The fixes from validation (cards made solvable, timing windows bounded so `max_ticks` covers every legal party, probes added) are logged with the pool |
+| Pool hash (SHA-256) | `611b1f762298cbd88698ff49739cae95bbe4d7412c31619a3d5c2d9ce9b6513d` |
+| drand round (`quicknet`) | **35276212**, published 2026-12-30 12:00:00 UTC (Unix 1798632000) |
+| Draw | `draw POOL/variants <randomness> 2`, `draw POOL/new <randomness> 6` |
+
 ## 2. Rule coverage
 
 One row per rule isa.md names (§5, §6) and per event kind (§7), with the test files that name it.
