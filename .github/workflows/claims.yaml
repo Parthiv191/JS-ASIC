@@ -1,0 +1,34 @@
+name: claims
+# The commands README.md gives a reviewer, run as the README has them (.github/claims/run.py). The
+# other workflows run the same suites in full but from command lines of their own, so on 12-28 four of
+# the README's were broken with every check green. On push, so the change that breaks one shows it
+# Mondays too: a new hypothesis or pytest-xdist (not pinned) can break one with no push
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '47 7 * * 1'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  readme_commands:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60   # about 27 min (estimate from 42 min with the slower mutation run, 12-28), and runners vary by 2x
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - uses: ./.github/actions/apt-retry
+
+      # no sim-setup: it would put cocotb on PATH, which hides a command that needs the venv there. The README's own
+      # apt line installs the rest. GitHub's image already has all of it but iverilog, so only a missing iverilog
+      # shows here. A stock Ubuntu has no `python`, only `python3`
+      - name: A reviewer's machine
+        run: |
+          sudo rm -f /usr/bin/python /usr/local/bin/python
+          if command -v python; then echo "::warning::python is on PATH here (above), so a README command that needs it would pass"; fi
+
+      - name: Run the README's commands
+        run: python3 .github/claims/run.py

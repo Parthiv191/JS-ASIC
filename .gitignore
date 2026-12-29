@@ -33,3 +33,5 @@ tt/
 gds_render.png
 test/output/
 test/**/*.log
+# the README's fuzzer command writes it
+toolchain/runs.csv

@@ -34,6 +34,60 @@ jobs:
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
+  # the library's wire decoded by sigrok (test_sigrok.py, the README's claim). The pytest job has no
+  # sigrok-cli and skips that file, so this job installs it and fails on a skip. Its own job, so a failed
+  # fetch of sigrok can't fail pytest. No setup-python: sigrok's decoders run in the system's Python,
+  # and setup-python's library paths would put another one in front of it
+  sigrok:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # what sigrok-cli 0.8.0-git-f44dd91, test_sigrok.py's reference, was built from. Ubuntu's
+      # package has libsigrokdecode 0.5.3, too old for three of the tests
+      LIBSIGROK: 0bc2487778e660f4d3116729b6f4aee2b1996bb0
+      LIBSIGROKDECODE: 71f451443029322d57376214c330b518efd84f88
+      SIGROK_CLI_COMMIT: f44dd91347e7ac797cefc23162b9fcf0b7329f1f
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - uses: ./.github/actions/apt-retry
+
+      # only what reading a VCD needs: no hardware drivers, no language bindings
+      - name: Build sigrok-cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y autoconf automake libtool pkg-config python3-dev python3-venv libglib2.0-dev libzip-dev
+          prefix=$RUNNER_TEMP/sigrok
+          export PKG_CONFIG_PATH=$prefix/lib/pkgconfig LDFLAGS=-Wl,-rpath,$prefix/lib
+          build() {   # repo, commit, configure options
+            local src=$RUNNER_TEMP/src/$1
+            git init -q "$src"
+            for i in 1 2 3 4 5 6; do
+              timeout 300 git -C "$src" fetch -q --depth 1 "https://github.com/sigrokproject/$1" "$2" && break
+              echo "fetch of $1 failed ($i), retrying"; sleep 30
+            done
+            git -C "$src" checkout -q "$2"
+            (cd "$src" && ./autogen.sh && ./configure -q --prefix="$prefix" "${@:3}" && make -s -j"$(nproc)" install)
+          }
+          build libsigrok "$LIBSIGROK" --disable-all-drivers --disable-bindings
+          build libsigrokdecode "$LIBSIGROKDECODE"
+          build sigrok-cli "$SIGROK_CLI_COMMIT"
+          echo "SIGROK_CLI=$prefix/bin/sigrok-cli" >> "$GITHUB_ENV"
+          "$prefix/bin/sigrok-cli" --version
+
+      - name: Install the toolchain
+        run: python3 -m venv .venv && .venv/bin/pip install -e "toolchain[dev]"
+
+      # test_sigrok.py skips quietly without sigrok-cli, or with decoders too old for a test
+      - name: The library's wire, decoded by sigrok
+        working-directory: toolchain
+        shell: bash
+        run: |
+          ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py | tee pytest.log
+          if grep -q '^SKIPPED' pytest.log; then echo "::error::a sigrok test was skipped (above)"; exit 1; fi
+
   # bus-fuzzer.md §6.1's and §7.3's experiments and §8's error rate: 3 min in one process locally, so main and manual runs only
   fuzz_long:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
