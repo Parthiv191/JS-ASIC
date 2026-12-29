@@ -859,7 +859,7 @@ async def test_fuzz_port_steal(dut, at):
 def fz_tok(wait=0):
     """ctl: fz.next, fz.tok of a constant, `wait` cycles if given, fz.end. ctl follows no step, so
     fz.tok's is the iteration's only token."""
-    d = Description("fz_tok_only", parties=("ctl", "dev"))
+    d = Description("fz_tok", parties=("ctl", "dev"))
     d.line("tx", owner="ctl", idle=1)
     with d.only("ctl"):
         d.fz_next("r0")
@@ -1536,7 +1536,9 @@ async def test_fuzz_ring_clear(dut):
     await campaign(dut, cfg, seeds, iters, check_every=2, img=img, between=clear)
 
 
-REPLAY = (9, 3)   # LFSR seed, iterations: a DELETE, a DUP, a SPLICE and a point op, all masked, at 32 and 16 slots
+# LFSR seed, iterations: a DELETE, a DUP, a SPLICE and point ops, all masked, at 32 and 16 slots. The 32-byte
+# message's DELETE, DUP and SPLICE are at bytes 26, 20 and 29, so they need MASK's upper bits.
+REPLAY = (229, 3)
 
 
 @cocotb.test(skip=GL)

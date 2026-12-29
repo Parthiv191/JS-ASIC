@@ -333,7 +333,7 @@ def fz_stream(n):
 
 @cocotb.test(skip=GL)
 async def test_slot_meta_vs_refill(dut):
-    """SLOT_META's length byte written while engine 0 streams src = FZ bytes, swept over 8 start
+    """SLOT_META's length byte written while engine 0 streams src = FZ bytes, swept over 4 start
     cycles (both refill parities). architecture §4 drops a SLOT_META write only while the unit
     is busy (FZ_STATUS.busy) or in MEM2_MODE 1, silently; a raw column 2 write here sets
     host_err. A write in the cycle of a refill is dropped with neither. RTL: the sampled
@@ -373,16 +373,24 @@ async def test_slot_meta_vs_refill(dut):
 async def test_col2_busy_while_fuzzing(dut):
     """With the unit on (after FZ_CTRL.clear, MEM2_MODE 0) and engine 0 running, column 2 is busy
     though the unit's sequencer is idle (bus-fuzzer §7.2 #13): STATUS.mem2_busy is set, a raw
-    write and a MEM2_MODE change set host_err and change nothing, a raw read returns 0 and sets
-    host_err (architecture §4). Stopped, the column is the host's again."""
+    write, a SLOT_META write and a MEM2_MODE change set host_err and change nothing, a raw read
+    returns 0 and sets host_err (architecture §4). Stopped, the column is the host's again."""
+    slot = 5
+    meta = [COL2 + 4 * (K_BASE + slot // 4), COL2 + 4 * (LP_BASE + slot // 2)]   # its key and length
     host = await fz_start(dut, words=[br_self(0)])
     await host.write_words(COL2 + 4 * PRIME, [SENTINEL])
+    await host.write(FZ + SLOT_SEL, [slot])
+    empty = [await host.read_words(a, 1) for a in meta]
     await host.write(RUN, [1])
     assert (await host.read(STATUS, 1))[0] & 0x08, "mem2_busy while engine 0 fuzzes"
     assert not (await fz_read(host, 0x01))[0] & 1, "FZ_STATUS.busy"
     await host.write_words(COL2 + 4 * PRIME, [0x12345678])
     assert await host_err(host), "a column 2 write while busy"
     await host.write(ERR_CLR, [1])
+    for off, byte in ((SLOT_META, 0x17), (SLOT_META + 1, 0x1F)):   # a length, then a pinned key
+        await host.write(FZ + off, [byte])
+        assert await host_err(host), f"a SLOT_META write (0x{off:02x}) while busy"
+        await host.write(ERR_CLR, [1])
     await host.write(MEM2_MODE, [1])
     assert await host_err(host) and (await host.read(MEM2_MODE, 1))[0] == 0, "MEM2_MODE changed while busy"
     await host.write(ERR_CLR, [1])
@@ -391,4 +399,5 @@ async def test_col2_busy_while_fuzzing(dut):
     await host.write(ERR_CLR, [1])
     await host.write(RUN, [0])
     assert await host.read_words(COL2 + 4 * PRIME, 1) == [SENTINEL], "the refused write landed"
+    assert [await host.read_words(a, 1) for a in meta] == empty, "a refused SLOT_META write landed"
     assert not await host_err(host), "a served column 2 read sets no host_err"
