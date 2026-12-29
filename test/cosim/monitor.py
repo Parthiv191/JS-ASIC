@@ -27,8 +27,8 @@ class Monitor:
         self.index = (0, 1) if both else (eng,)
         self.engs = [] if gates else [getattr(dut.user_project, f"u_eng{i}") for i in self.index]
         self.eng = self.engs[0] if self.engs else None
-        # a duplex MON's data2 sample (architecture §5): opt-in while tests in test/ still drop
-        # those pulses from the expected trace (README §2)
+        # a duplex MON's data2 sample (architecture §5): harness.cosim() asks for it by default
+        # (12-28); test/'s own users pass it
         self.sample2 = sample2 and self.eng is not None
         if self.sample2 and not all(hasattr(e, "tr_sample2") for e in self.engs):
             raise RuntimeError("sample2: this engine has no tr_sample2 (architecture §5)")

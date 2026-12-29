@@ -20,7 +20,7 @@ from .isa import (
 ROLES = (Role.P0, Role.P1, Role.MON)
 BIG = 1 << 40            # "unbounded" accumulated window / gap
 A_CAP = 1 << 22          # anchor distance beyond which a loop counts as unanchored
-SET_CAP = 64             # distinct (A, LO, HI, SA) tuples tracked per pc
+SET_CAP = 4096           # distinct (A, LO, HI, SA) tuples tracked per pc (64 until 12-28)
 
 
 def drift(ppm: int, x: int) -> int:
@@ -1353,22 +1353,35 @@ def _anchor_states(low: Lowered, steps: dict[int, _Step], diags: _Diags) -> dict
     state: dict[int, set[tuple[int, int, int, int]]] = {}
 
     def walk(start: int) -> None:
+        # a worklist of the states each pc has gained since it was last walked, so each state is
+        # advanced once (walking a pc's whole set again made a long unanchored loop quadratic).
+        # An edge whose states were refused stays shut, as before: then every later walk of its pc
+        # offered them again, and as the set it checks only grows, refused them again
         state[start] = {(0, 0, 0, 0)}
+        fresh = {start: set(state[start])}
+        shut: set[tuple[int, int]] = set()
         work = [start]
         while work:
             pc = work.pop()
-            out = {u for t in state[pc] for u in _advances(steps.get(pc), t, low.image.tolerance_ppm)}
+            todo = fresh.pop(pc, None)
+            if not todo:
+                continue
+            out = {u for t in todo for u in _advances(steps.get(pc), t, low.image.tolerance_ppm)}
             for s in successors(instrs, pc):
+                if (pc, s) in shut:
+                    continue
                 cur = state.setdefault(s, set())
                 new = out - cur
                 if not new:
                     continue
-                if any(t[0] > A_CAP for t in new) or len(cur | new) > SET_CAP:
+                if any(t[0] > A_CAP for t in new) or len(cur) + len(new) > SET_CAP:   # new is out - cur
                     diags.add("T1-unanchored", s, "the timeline is never re-anchored here (the anchor distance "
-                                                  "passes 2^22, or more than 64 anchor states meet): add a "
+                                                  f"passes 2^22, or more than {SET_CAP} anchor states meet): add a "
                                                   "followed COND or a clocked XFER")
+                    shut.add((pc, s))
                     continue
                 cur |= new
+                fresh.setdefault(s, set()).update(new)
                 work.append(s)
 
     # an abort or a bus exit restarts at abort_pc, whose first timed step re-anchors (T5-abort):
