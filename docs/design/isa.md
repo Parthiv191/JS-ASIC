@@ -567,8 +567,10 @@ slot count `S`.
     is D+ rising, and an SE0 (end of packet, keep-alive) makes no edge on D+, so a COND RISE waits
     for the next packet. With `data` = D− an SE0 would look like a start of packet.
   - Sending an EOP needs both lines low at once, which no timed step does yet (open): the
-    library's `usb_ls` host does it with RAW SETs in its role block. A device answering needs the
-    lines' ownership to turn around (open).
+    library's `usb_ls` host does it with RAW SETs in its role block. A device has to turn both
+    lines around, which no description can say (R1-owner). A raw image can: `emu/usb_device.py`, a
+    mouse, on the RTL in simulation (12-28). It takes the lines by the owner of each step, starts its
+    EOP with a COND FALL on whichever line is high, and lets go with RAW RELs.
   - CAN, behind a transceiver: its D (TXD) and R (RXD) are two pins, so a node follows one PP line
     and drives the other. The library's `can` sends, acknowledges or monitors 11-bit frames, one role
     at a time. A sender stops when it loses arbitration (contested on the RTL, 12-28), and at another
