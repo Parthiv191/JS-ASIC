@@ -22,18 +22,15 @@ import cocotb
 from cocotb.handle import Force, Release
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "toolchain"))
-sys.path.insert(0, str(HERE / "cosim"))
+from chip import (COL2, ENG0, E_HALTED, E_NOW, E_STATUS, E_VIOL, GL, IRQ, RUN, MEM2_MODE, Host, eng_read, get_reg,
+                  reset, set_reg, load_image)
 
-from chip import (COL2, ENG0, E_HALTED, E_NOW, E_ROLE, E_STATUS, E_VIOL, GL, IRQ, RUN, Host, eng_read,  # noqa: E402
-                  get_reg, reset, set_reg)
+sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
 
 FZ = 0x4000
 FZ_CTRL, FZ_STATUS, FZ_LEN, FZ_MODE, LFSR_SEED = 0x00, 0x01, 0x02, 0x03, 0x04
 FINDINGS_COUNT, MASK, FINDING, STAGE_SEL, STAGE_DATA, SLOT_SEL, SLOT_META = 0x06, 0x08, 0x0C, 0x14, 0x15, 0x16, 0x18
 ST_BUSY, ST_READY, ST_LOST, ST_ARMED = 1, 2, 4, 8
-MEM2_MODE = 0x0A   # global: 0 = column 2 is the fuzz unit's, 1 = capture's (architecture §4)
 NSLOTS = int(os.environ.get("FZ_SLOTS", "32"))
 K_BASE, LP_BASE, BM_BASE = (0x090, 0x098, 0x100) if NSLOTS == 16 else (0x110, 0x120, 0x180)   # column 2 words (fuzz.v)
 BM_BITS = 8192 if NSLOTS == 16 else 4096   # the largest bitmap with room in column 2 (§7.2 #1)
@@ -49,12 +46,12 @@ if not GL:
     import emu.fuzz.unit  # noqa: E402
     from emu.fuzz.unit import FuzzConfig, FuzzUnit  # noqa: E402
     emu.fuzz.unit.SLOTS = NSLOTS   # the model reads it at call time
+    from emu.fuzz.onchip import load  # noqa: E402
     from emu.isa import FZ_HANG_CYCLES, INF, Role  # noqa: E402
     from emu.model.system import EngineSpec, Glitch  # noqa: E402
     from emu.protocols import slack  # noqa: E402
 
 
-# ---------------------------------------------------------------- the device under fuzz
 def fz_device(nbytes: int):
     """ctl (engine 0, the fuzzer) runs fz.next r0, then per message byte sends it (src = FZ) on tx;
     dev takes it into r2 and, after a loop of (byte & 15) rounds, answers on rx with byte ^ 0xA5.
@@ -104,7 +101,6 @@ def fz_device(nbytes: int):
     return compile_desc(d, check_timing=False)
 
 
-# ---------------------------------------------------------------- host access
 async def fz_read(host, off, n=1):
     return await host.read(FZ + off, n)
 
@@ -186,7 +182,6 @@ def model_findings(unit):
     return unit.findings_count & 0xFFFF, [(0, 0, 0)] * (2 - len(log)) + log
 
 
-# ---------------------------------------------------------------- one iteration, co-simulated
 if not GL:   # the co-sim monitor needs the RTL's trace port
     class Mon(Monitor):
         """The co-sim monitor, stoppable: each iteration gets its own. Until engine 0 runs again it
@@ -294,15 +289,11 @@ async def campaign(dut, cfg, seeds, iters, nbytes=2, check_every=8, stats=None, 
     role = role or Role.P0
     other = Role.P1 if role == Role.P0 else Role.P0
     img = img or fz_device(nbytes)
-    unit = (unit_cls or FuzzUnit)(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, bytes(data), energy, pinned)
+    unit = load((unit_cls or FuzzUnit)(cfg), seeds)
     await reset(dut)
     host = Host(dut)
     await fz_setup(host, cfg, seeds)
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(role)])
+    await load_image(host, img, role)
     u = dut.user_project.g_fz.u_fz
     assert int(u.SLOTS.value) == NSLOTS == len(unit.length), "the RTL's or the model's slot count"
     assert int(u.lfsr.value) == unit.lfsr, "LFSR after the seed write"
@@ -544,9 +535,7 @@ async def rerun(dut, host, img, unit):
     the model; returns VIOL's ABORT bit and NOW at the HALT."""
     await host.write(RUN, [0])
     await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     rep = replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "misaligned after the campaign"
     assert await eng_read(host, E_STATUS) & E_HALTED, "engine 0 should have halted"
@@ -591,9 +580,7 @@ async def test_fuzz_armed_only_while_on(dut, off):
     else:
         await fz_setup(host, cfg, seeds)
         iters = unit.stats.iterations   # a clear keeps the iteration count; the LFSR seed is rewritten
-        unit = FuzzUnit(cfg)
-        for slot, (data, energy, pinned) in seeds.items():
-            unit.load(slot, bytes(data), energy, pinned)
+        unit = load(FuzzUnit(cfg), seeds)
         unit.stats.iterations = iters
     st = (await fz_read(host, FZ_STATUS))[0]
     assert st == ST_READY, f"FZ_STATUS {st:#x}: on and disarmed"
@@ -786,9 +773,7 @@ async def test_fuzz_read_before_next(dut, clear, mode):
         await fz_setup(host, cfg, seeds)
         await host.write_words(COL2 + 4 * 8 * NSLOTS, spare)
     img = fz_reads(40, staged=False)
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     rep = replay([EngineSpec(img, Role.P0, fuzz=FuzzUnit(cfg)), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "the module's first RUN: misaligned"
 
@@ -808,14 +793,11 @@ async def test_fuzz_reads_0_when_off(dut, mode):
     u = dut.user_project.g_fz.u_fz
     assert not int(u.on.value) and int(u.pf_f.value), "the unit should be off with a nonzero byte staged"
     img = fz_reads(40, staged=False)
-    for addr, data in img.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     rep = replay([EngineSpec(img, Role.P0), EngineSpec(img, Role.P1)], 0)
     assert await run_iteration(dut, host, rep), "misaligned after the campaign"
 
 
-# ---------------------------------------------------------------- forced collisions on column 2
 # fuzz.v's sequencer states that use column 2 (S_SCAN yields to the src = FZ refill already):
 # S_IDLE (fz.next's first key read), the pick, the copy, the point ops and their writes (in S_OP
 # and S_FIN), the bitmap, the decay and the save
@@ -874,15 +856,17 @@ async def test_fuzz_port_steal(dut, at):
     assert want <= set(hits), f"no pop forced in states {sorted(want - set(hits))}"
 
 
-def fz_tok_only():
-    """ctl: fz.next, fz.tok of a constant, fz.end. ctl follows no step, so fz.tok's is the
-    iteration's only token."""
-    d = Description("fz_tok_only", parties=("ctl", "dev"))
+def fz_tok(wait=0):
+    """ctl: fz.next, fz.tok of a constant, `wait` cycles if given, fz.end. ctl follows no step, so
+    fz.tok's is the iteration's only token."""
+    d = Description("fz_tok", parties=("ctl", "dev"))
     d.line("tx", owner="ctl", idle=1)
     with d.only("ctl"):
         d.fz_next("r0")
         d.li("r3", 0x5A)
         d.fz_tok("r3")
+        if wait:
+            d.raw_delay(wait)
         d.fz_end("r1")
     d.halt()
     return compile_desc(d, check_timing=False)
@@ -925,13 +909,12 @@ async def test_fuzz_tok_with_step(dut):
     inj = cocotb.start_soon(step_tokens())
     st = {}
     await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
-                   img=fz_tok_only(), unit_cls=StepThenTok)
+                   img=fz_tok(), unit_cls=StepThenTok)
     inj.cancel()
     assert forced == list(range(1, 7)), forced
     assert all(len(it["tokens"]) == 3 for it in st["iters"]), [it["tokens"] for it in st["iters"]]
 
 
-# ---------------------------------------------------------------- duplex lanes and bus exits
 BUS_BIT = 1 << 9   # the BUS event kind's bit in the event mask (isa §7)
 
 
@@ -1079,9 +1062,7 @@ async def test_fuzz_bus_exit_no_pop(dut):
     cfg = FuzzConfig(seed=0x3C5A, length=4, bitmap_bits=BM_BITS)
     seeds = {0: (bytes(4), 15, False)}
     for _ in range(2):   # the first run calibrates the monitor's phase (run_iteration)
-        unit = FuzzUnit(cfg)
-        for slot, (data, energy, pinned) in seeds.items():
-            unit.load(slot, bytes(data), energy, pinned)
+        unit = load(FuzzUnit(cfg), seeds)
         rep = replay([EngineSpec(img, Role.P1, fuzz=unit), EngineSpec(img, Role.P0)], 0,
                      glitches=[Glitch(0, 380, 8, 1)])
         e = rep.trace.engines[0]
@@ -1091,14 +1072,12 @@ async def test_fuzz_bus_exit_no_pop(dut):
         await reset(dut)
         host = Host(dut)
         await fz_setup(host, cfg, seeds)
-        for addr, data in img.host_writes():
-            await host.write(addr, data)
-        await host.write(ENG0 + E_ROLE, [int(Role.P1)])
+        await load_image(host, img, Role.P1)
         if await run_iteration(dut, host, rep):
             return
     raise AssertionError("the monitor stayed misaligned")
 
-# ---------------------------------------------------------------- token_lost
+
 def queue_kept(arrivals, depth=4):
     """The token queue of bus-fuzzer §2-§3, cycle by cycle: arrivals[c] reach it in cycle c, in
     order. Each cycle it first hands its oldest token to the fingerprint, then takes that cycle's
@@ -1111,21 +1090,6 @@ def queue_kept(arrivals, depth=4):
         for t in arr:
             (q if len(q) < depth else lost).append(t)
     return out + q, lost
-
-
-def fz_tok_wait():
-    """ctl: fz.next, fz.tok of 0x5A, 20 idle cycles, fz.end: no step, so fz.tok's is the
-    iteration's only token unless more are forced in."""
-    d = Description("fz_tok_wait", parties=("ctl", "dev"))
-    d.line("tx", owner="ctl", idle=1)
-    with d.only("ctl"):
-        d.fz_next("r0")
-        d.li("r3", 0x5A)
-        d.fz_tok("r3")
-        d.raw_delay(20)
-        d.fz_end("r1")
-    d.halt()
-    return compile_desc(d, check_timing=False)
 
 
 @cocotb.test(skip=GL)
@@ -1192,14 +1156,13 @@ async def test_fuzz_token_lost(dut):
     inj = cocotb.start_soon(force())
     st = {}
     unit = await campaign(dut, cfg, {0: (b"\x01\x02\x03\x04", 15, False)}, 6, check_every=3, stats=st,
-                          img=fz_tok_wait(), unit_cls=Lossy, between=reset_after_4, max_queue=4)
+                          img=fz_tok(wait=20), unit_cls=Lossy, between=reset_after_4, max_queue=4)
     inj.cancel()
     assert forced == [at], forced
     assert len(unit.lost) == 2 and len(st["iters"][at - 1]["tokens"]) == 7, (unit.lost, st["iters"][at - 1])
     assert st["worst"]["queue"] == 4, st["worst"]
 
 
-# ---------------------------------------------------------------- fz.next right after a hang
 def fz_abort_next(path, late):
     """ctl: fz.next, one src = FZ byte (so the src = FZ element the unit shows next is a data
     byte, not the next message's length), then follows dev's COND on rx with ABORT, which dev
@@ -1254,7 +1217,6 @@ async def test_fuzz_next_after_hang(dut, path, late, mode):
     check_slowest(dut, st, f"{path} late {late} {mode}")
 
 
-# ---------------------------------------------------------------- the tightest legal path after a hang
 SLOWEST_SEED = {(32, "fixed"): 616, (32, "wire"): 31, (16, "fixed"): 310, (16, "wire"): 14}
 
 
@@ -1361,7 +1323,6 @@ async def test_fuzz_next_after_hang_legal(dut, late, mode):
     assert spare and None not in spare, f"fz.next came while the hang's save still ran: {spare}"
 
 
-# ---------------------------------------------------------------- FZ_CTRL bit 1's column 2 writes
 S_RST = 3
 JUNK_FL = 0x02A5A5A5   # FL junk the host writes before the second reset
 
@@ -1452,17 +1413,13 @@ async def test_fuzz_reset_cost(dut):
     assert await fz_read(host, FINDING, 8) == [0] * 8
 
 
-
-# ---------------------------------------------------------------- the ring (round 4 of the pick, bus-fuzzer §3.2)
 # Each ring test first shows, on the model alone, that its rule done wrong (a plant) changes the
 # run: a staged message, the LFSR, the finding count or the corpus. An RTL with that rule would then
 # fail the test's draw-for-draw comparison.
 def model_run(cfg, seeds, iters, img, unit_cls=None, at=None, act=None):
     """The model alone, as campaign() runs it: each iteration's staged message, LFSR and finding
     count, then the corpus. `act(unit)` runs after iteration `at`."""
-    unit = (unit_cls or FuzzUnit)(cfg)
-    for slot, (data, energy, pinned) in seeds.items():
-        unit.load(slot, bytes(data), energy, pinned)
+    unit = load((unit_cls or FuzzUnit)(cfg), seeds)
     out = []
     for it in range(1, iters + 1):
         replay([EngineSpec(img, Role.P0, fuzz=unit), EngineSpec(img, Role.P1)], 0)
@@ -1577,3 +1534,29 @@ async def test_fuzz_ring_clear(dut):
             fresh(unit)
 
     await campaign(dut, cfg, seeds, iters, check_every=2, img=img, between=clear)
+
+
+# LFSR seed, iterations: a DELETE, a DUP, a SPLICE and point ops, all masked, at 32 and 16 slots. The 32-byte
+# message's DELETE, DUP and SPLICE are at bytes 26, 20 and 29, so they need MASK's upper bits.
+REPLAY = (229, 3)
+
+
+@cocotb.test(skip=GL)
+@cocotb.parametrize(msg=[bytes.fromhex("5a13cf"), bytes(range(0x40, 0x60))])
+async def test_fuzz_replay(dut, msg):
+    """MASK 0 replays one message: it sits in every slot, pinned, and every mutation is a no-op, so each
+    fz.next stages it unchanged. 5a13cf hangs the device. A DELETE, DUP or point op that ignored the mask
+    would change a byte here. A SPLICE would not, since every donor is the same message."""
+    seed, iters = REPLAY
+    cfg = FuzzConfig(seed=seed, length=len(msg), mask=0, bitmap_bits=BM_BITS)
+    st = {}
+
+    async def staged_unchanged(it, host, unit):
+        got = await rtl_staged(host, len(msg))
+        assert got == msg, f"iteration {it}: staged {got.hex()}, not {msg.hex()}"
+
+    await campaign(dut, cfg, {k: (msg, 1, True) for k in range(NSLOTS)}, iters, nbytes=3, stats=st,
+                   between=staged_unchanged)
+    ran = {t.rstrip(" 0123456789") for i in st["iters"] for t in i["trace"]}
+    assert ran == {"pick", "masked", "masked delete", "masked dup", "masked splice"}, ran
+    assert st["log"] and all(f.slot is None for f in st["log"]), "no finding, or one was saved"

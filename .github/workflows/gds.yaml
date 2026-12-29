@@ -18,9 +18,10 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      # false also when this exact hardware tree already passed gds, precheck and the GL tests on this
-      # branch or on main (gds_pass below; GitHub restores a cache from no other branch): a docs fix or
-      # a merge of main that changes no hardware skips the 3-5 h chain
+      # false also when this exact hardware tree already passed gds, precheck, the GL tests and the GL
+      # co-sim on this branch or on main (gds_pass below; GitHub restores a cache from no other branch): a
+      # docs fix or a merge of main that changes no hardware skips the 3-5 h chain. netlist_equiv isn't
+      # asked and skips too: its verdict is in the run that built the layout
       hw: ${{ steps.diff.outputs.hw == 'true' && steps.cache.outputs.cache-hit != 'true' }}
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -120,11 +121,7 @@ jobs:
             echo "::warning::the flow used a PDK other than the prefetched one; update PDK_HASH"
           fi
 
-      # how close each sign-off check is to its limit (the flow's reports list violators only), the
-      # nets routed far beyond their pins' half-perimeter (reported, never gated; an error there only
-      # warns), and gates: hold and setup, which main passes with margin, and LVS, the power grid, the
-      # SRAMs' supply pins, router DRC and antennas (headroom.py). A failed gate, a missing report or a
-      # crash fails gds, so precheck, gl_test and cosim_gl skip
+      # a failed gate, a missing report or a crash fails gds, so precheck, gl_test and cosim_gl skip
       - name: Sign-off headroom
         if: success() || failure()
         run: python3 .github/scripts/headroom.py runs/wokwi "$GITHUB_STEP_SUMMARY"
@@ -140,9 +137,8 @@ jobs:
         with:
           tools-ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
 
-  # the TT gl_test action's steps (gl_test@715292c), in shards: the whole suite took 63 min on
-  # main (run 49086998084). test/shard.py takes every Nth test; N and k come from the matrix, so
-  # no slice is left out, and skipped tests still skip
+  # the TT gl_test action's steps (gl_test@715292c), in shards (test/shard.py): the whole suite took
+  # 63 min on main (run 49086998084)
   gl_shard:
     needs: gds
     runs-on: ubuntu-24.04
@@ -216,8 +212,7 @@ jobs:
       - name: Every shard passed
         run: test "${{ needs.gl_shard.result }}" = success
 
-  # co-sim on the gate-level netlist (test/cosim/README.md §5), set up as gl_shard sets up its run,
-  # in shards the same way: 62 min whole on main (run 49086998084)
+  # test/cosim/README.md §5; in shards: 62 min whole on main (run 49086998084)
   cosim_gl:
     needs: gds
     runs-on: ubuntu-24.04
@@ -270,6 +265,72 @@ jobs:
           name: cosim_gl_results-${{ matrix.shard }}
           path: test/cosim/results.xml
 
+  # a proof that the routed netlist computes what src/*.v computes (flow/netlist_equiv.py), where the GL
+  # tests and co-sim above only try it on their stimulus. Then the same check on 12 damaged copies of the
+  # netlist: each must be refused, so a check that stopped comparing fails here. It reports and doesn't gate
+  # until it has passed a few layouts here: a fix to the script changes flow/, which costs a new layout.
+  # Before a layout is submitted, its run's summary must say PROVEN, then list 12 refused copies, with no
+  # MISSED or REFUSED line (a run that hit the time limit can say PROVEN and list fewer)
+  netlist_equiv:
+    needs: gds
+    runs-on: ubuntu-24.04
+    # 10 to 17 min on devOps's server on one shared core, 2.5 GB
+    timeout-minutes: 60
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - name: Download the netlist
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: tt_submission
+
+      # the artifact brings its own src/ and info.yaml, over the checkout's
+      - name: The layout's src/ is this commit's
+        run: git diff --exit-code -- src info.yaml
+
+      - name: PDK version
+        shell: bash
+        run: echo "PDK_VERSION=$(jq -r .PDK_VERSION tt_submission/pdk.json)" >> "$GITHUB_ENV"
+
+      - name: Install the PDK
+        uses: TinyTapeout/ciel-action@7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6  # v1
+        with:
+          pdk_name: ihp-sg13cmos5l
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: /home/runner/pdk
+
+      # yosys with the slang plugin and yosys-abc, the build formal.yaml pins
+      - name: Install the OSS CAD Suite
+        uses: YosysHQ/setup-oss-cad-suite@c7845bc0d335c8076aa22047e85972caa8a916df  # v4.1.0
+        with:
+          version: '2026-12-01'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prove the netlist equal to src/, and refuse 12 damaged copies
+        id: prove
+        continue-on-error: true
+        timeout-minutes: 50   # under the job's 60: a step that runs out counts as a failure, so the warning and the logs still come
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u flow/netlist_equiv.py tt_submission/*.v --work equiv --sabotage --liberty \
+            /home/runner/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib 2>&1 |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Say so if it was refused
+        if: steps.prove.outcome == 'failure'
+        run: echo "::warning title=netlist_equiv::NOT PROVEN. Read this job's summary before submitting this layout"
+
+      - name: Logs
+        if: steps.prove.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: netlist_equiv-logs
+          path: |
+            equiv/*.log
+            equiv/*.aig
+
   viewer:
     needs: gds
     # branch runs must not overwrite the page built from main
@@ -282,7 +343,6 @@ jobs:
     steps:
       - uses: TinyTapeout/tt-gds-action/viewer@cb8b42247b1281559588339aa31dc0229e10a273  # the ttihp27a tag, 12-23: LibreLane 3.1.0, PDK e73adb40
 
-  # records that this hardware tree passed the whole chain, for the changes job's skip above
   gds_pass:
     needs: [changes, gds, precheck, gl_test, cosim_gl]
     if: needs.gds.result == 'success' && needs.precheck.result == 'success' && needs.gl_test.result == 'success' && needs.cosim_gl.result == 'success'

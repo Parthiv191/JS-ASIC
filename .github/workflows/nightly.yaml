@@ -1,9 +1,7 @@
 name: nightly
-# What a push can't afford (verification's 12-13 asks, #133 items 3 and 5): the slow co-sim test
-# (isa §4.1's 2^22 clamp, COSIM_SLOW) and the random co-sim programs drawn from a new seed each
-# night, so they reach programs the per-push seeds (COSIM_SEED_BASE 0) never draw, and the UART proof
-# under clock drift, too slow for the push job's formal/check.sh. A failing night opens an issue: no
-# required check sees a scheduled run.
+# What a push can't afford: the slow co-sim test (isa §4.1's 2^22 clamp), co-sim programs from a new
+# seed each night, which the per-push seeds (COSIM_SEED_BASE 0) never draw, and the UART proof under
+# clock drift. A failing night opens an issue: no required check sees a scheduled run.
 on:
   schedule:
     - cron: '17 7 * * *'

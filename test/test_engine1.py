@@ -5,20 +5,17 @@ so one RUN write starts it 1 clk after engine 0 (isa §4.0). Times below are eng
 unless stated; engine 1's `now` is engine 0's minus 1."""
 
 import os
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
+from chip import (COL1, E_EVT, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, GL, HALT, LOOPBACK, PIN_CTRL,
+                  RUN, UNUSED, PIN_OE, SOFT_RESET, DBG_HALT, MEM2_MODE, CAP_CTRL, CAP_COUNT, LINE, E_FV_PC, E_FV_KIND,
+                  E_FIFO_COUNTS, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables, words,
+                  lines_with, load_image)
 
 from emu.isa import (BrCond, CondKind, Dst, F_ABORT, Instr, Op, Owner, RawOp, Role, Src, cond_operand, li,
                      role_if_operand, xfer_operand)
-
-from chip import (COL1, E_EVT, E_HALTED, E_NOW, E_PC, E_ROLE, E_STATUS, E_VIOL, ENG0, FIFOS_EMPTY, GL, HALT, LOOPBACK,
-                  PIN_CTRL, RUN, UNUSED, Host, eng_read, get_reg, line_byte, reset, set_reg, wait_halted, write_tables,
-                  words, lines_with)
 
 CUT = os.environ.get("CUT", "")   # make CUT=fuzz,capture: a build without those units
 if not GL:
@@ -38,7 +35,7 @@ async def run_both(host, prog, roles=(0, 1), lines=None, profs=None, lanes=None,
     await host.write(RUN, [0])
     await write_tables(host, profs, lanes, abort_pc)
     if lines is not None:
-        await host.write(0x0430, list(lines))
+        await host.write(LINE, list(lines))
     await host.write_words(COL1, words(prog))
     for e, r in enumerate(roles):
         await host.write(ENG0 + 0x100 * e + E_ROLE, [r])
@@ -158,7 +155,6 @@ async def test_engines_one_clk_apart(dut):
     assert starts["e0"][1] == 2 and starts["e1"][1] == 2, starts
 
 
-# ---------------------------------------------------------------- RUN 1 -> 0 (architecture §4)
 # RUN falls on a ph = 0 cycle (isa §4.0), so an engine's last running cycle is always ph = 1:
 # engine 1's own cycle, and one where a timed step of either engine may complete. A stop must
 # lose nothing that cycle did: "its state stays readable" (architecture §4), r0-r7 keep their
@@ -285,14 +281,11 @@ async def test_stop_keeps_step_write(dut, eng):
     assert not bad, "\n".join(bad)
 
 
-# ---------------------------------------------------------------- the first stopped cycle
 # RUN falls on a ph = 0 cycle, so NOW after a stop is even on engine 0 and odd on engine 1. A step
 # still running then must not act in that cycle: the engine did not run it, so nothing of what the
 # step would do at cycle NOW may reach RX, VIOL, FIRST_VIOL, the capture log or the fuzz unit.
 # Each test calibrates NOW for a stop at offset 0 (the SPI timing alone sets it), then places
 # one-shot steps of both parities a few cycles later, so the sweep's stop passes over them.
-MEM2_MODE, CAP_CTRL, CAP_COUNT, DBG_HALT, PIN_OE, SOFT_RESET = 0x0A, 0x10, 0x12, 0x08, 0x0D, 0x05
-E_FIFO_COUNTS, E_FV_PC, E_FV_KIND = 0x03, 0x0C, 0x0E
 KIND_BIT = {"OVERRUN": 0, "EARLY": 1, "TIMEOUT": 2, "LEVEL": 3, "EDGE": 4, "CLK_PHASE": 5, "ABORT": 6,
             "OVERFLOW": 7, "UNDERRUN": 8, "BUS": 9, "ILLEGAL": 10}
 DELAY_LONG = Instr(Op.RAW, sub=int(RawOp.DELAY), operand=4000)
@@ -499,7 +492,6 @@ async def test_first_viol_rearm_race(dut):
     assert not bad, "\n".join(bad)
 
 
-# decisions 12-10: DBG_HALT freezes the let-go tracker with the engine's time.
 @cocotb.test(skip=GL)
 async def test_dbg_halt_keeps_letgo(dut):
     """DBG_HALT keeps an engine's drives, OD lines included (decisions 12-02: a debug stop
@@ -517,10 +509,7 @@ async def test_dbg_halt_keeps_letgo(dut):
     await reset(dut)
     dut.uio_in.value = 0xFF
     host = Host(dut)
-    tables, program = img.host_writes()
-    await host.write(*tables)
-    await host.write(*program)
-    await host.write(ENG0 + E_ROLE, [int(Role.P0)])
+    await load_image(host, img, Role.P0)
     await host.write(RUN, [1])
     await ClockCycles(dut.clk, 20)
     await host.write(DBG_HALT, [1])

@@ -38,7 +38,7 @@ module fuzz #(
     input  wire        hwr,
     input  wire [7:0]  off,
     input  wire [7:0]  hwdata,
-    output reg  [7:0]  hrd_b,      // the register at off (read through a multicycle path)
+    output reg  [7:0]  hrd_b,      // the register at off (the host samples it 4 cycles after its `rd`)
     output reg  [23:0] hrd_up,     // at a multi-byte register's low byte: its bytes 1-3 (the host snapshots them)
     output wire        hc,         // the register at off is in column 2 (STAGE_DATA, FINDING's low bytes)
     output wire [8:0]  hc_addr,    // ... its word

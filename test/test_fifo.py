@@ -2,32 +2,18 @@
 and RXDATA, OVERFLOW, the POP stall and its re-base. Timing claims are derived from isa §4.0-§4.3
 in each test; programs come from the v1 encoder."""
 
-import sys
-from pathlib import Path
-
 import cocotb
-from cocotb.triggers import ClockCycles
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import Dst, Instr, Op, Owner, Src, encode, li, xfer_operand
-from emu.isa import CondKind, cond_operand
+from cocotb.triggers import ClockCycles, RisingEdge
 
 from chip import (COL1, CS_N, E_EVT, E_FIFO_COUNTS, E_HALTED, E_NOW, E_RUNNING, E_RX_EMPTY, E_RX_FULL, E_RXDATA,
                   E_STATUS, E_TB, E_TX_EMPTY, E_TX_FULL, E_TXDATA, E_VIOL, ENG0, GL, HALT, MOSI, RUN, SCK, SOFT_RESET,
-                  STATUS_HOST_ERR, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted,
-                  write_tables, words, lines_with)
+                  UNUSED, Bench, Host, eng_read, get_reg, line_byte, reset, run_program, wait_halted, write_tables,
+                  words, lines_with, push, pop, rx_read, host_err)
+
+from emu.isa import CondKind, Dst, Instr, Op, Owner, RawOp, Src, cond_operand, encode, li, xfer_operand
 
 OVERRUN, OVERFLOW = 0, 7
 PP0 = line_byte(0, od=False, owner=0, idle=1)
-
-
-def push(ra):
-    return Instr(Op.PUSH, ra=ra)
-
-
-def pop(rd):
-    return Instr(Op.POP, rd=rd)
 
 
 async def tx_write(host, values):
@@ -38,25 +24,21 @@ async def tx_write(host, values):
     await host.write(ENG0 + E_TXDATA, data, pair=True)
 
 
-async def rx_read(host, n, eng=0):
-    """n words of RXDATA in one pair-mode frame; each pops once its high byte has shifted out."""
-    b = await host.read(ENG0 + 0x100 * eng + E_RXDATA, 2 * n, pair=True)
-    return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
-
-
 async def counts(host, eng=0):
     c = await eng_read(host, E_FIFO_COUNTS, 1, eng)
     return c & 0x0F, c >> 4   # (tx, rx)
 
 
+def pushes(vals):
+    """A program that PUSHes `vals` and HALTs, in words."""
+    return words([i for v in vals for i in (li(1, v), push(1))] + [HALT])
+
+
 async def start_pushes(host, vals, run):
-    """Load a program that PUSHes `vals` and HALTs, and start the engines in `run` (RUN's bits).
+    """Load pushes(vals) and start the engines in `run` (RUN's bits).
     Host writes only: no read frame touches RXDATA's snapshot."""
-    prog = []
-    for v in vals:
-        prog += [li(1, v), push(1)]
     await host.write(RUN, [0])
-    await host.write_words(COL1, words(prog + [HALT]))
+    await host.write_words(COL1, pushes(vals))
     await host.write(RUN, [run])
 
 
@@ -65,13 +47,9 @@ async def test_push_rxdata(dut):
     """PUSH writes the RX FIFO in order; RXDATA streams it out (the low byte's read-ahead takes the
     next entry while the previous high byte is still shifting); empty reads 0 and pops nothing."""
     vals = [0x1234, 0xBEEF, 0x0001, 0x8000, 0x5A5A]
-    prog = []
-    for v in vals:
-        prog += [li(1, v), push(1)]
-    prog.append(HALT)
     await reset(dut)
     host = Host(dut)
-    await run_program(host, words(prog))
+    await run_program(host, pushes(vals))
     await wait_halted(host)
     assert await counts(host) == (0, 5)
     assert await eng_read(host, E_STATUS) == E_HALTED | E_TX_EMPTY
@@ -98,13 +76,9 @@ async def test_rx_partial_read_does_not_pop(dut):
 async def test_rx_overflow(dut):
     """The 9th PUSH into the 8-deep RX FIFO is dropped with OVERFLOW (VIOL bit 7, evt bit 4); the
     engine doesn't stall (isa §4.9)."""
-    prog = []
-    for v in range(1, 10):
-        prog += [li(1, v), push(1)]
-    prog.append(HALT)
     await reset(dut)
     host = Host(dut)
-    await run_program(host, words(prog))
+    await run_program(host, pushes(range(1, 10)))
     await wait_halted(host)
     assert await counts(host) == (0, 8)
     assert await eng_read(host, E_STATUS) & E_RX_FULL
@@ -124,7 +98,7 @@ async def test_txdata_pop(dut):
     assert await counts(host) == (4, 0)
     assert await eng_read(host, E_STATUS) & E_TX_FULL
     await tx_write(host, [0x5555])
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     assert await counts(host) == (4, 0)
     await run_program(host, words([pop(1), pop(2), pop(3), pop(4), HALT]))
     await wait_halted(host)
@@ -247,7 +221,6 @@ async def test_pop_retries_on_own_cycles(dut):
     """RTL trace: a stalled POP sees the word in the first cycle w where TX holds it, completes on
     the first own (even) cycle >= w, and its successor starts 2 later (isa §4.0). Pushed at two
     phases so w is odd once and even once."""
-    from cocotb.triggers import RisingEdge
     e = dut.user_project.u_eng0
     for extra in (0, 1):
         await reset(dut)
@@ -278,15 +251,13 @@ async def test_rxdata_read_during_push(dut):
     """A host reads RXDATA from an empty FIFO while the engine PUSHes 0xABCD at some point during
     the read: it gets the whole word and pops it, or 0 and pops nothing (architecture §4), never
     a torn word or a lost one."""
-    from emu.isa import RawOp
-    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
     bad = []
     for n in range(188, 404, 8):   # the push lands before, during and after the 2-byte read
         prog = [li(1, 0xABCD), Instr(Op.RAW, sub=int(RawOp.DELAY), operand=n), Instr(Op.PUSH, ra=1),
                 Instr(Op.HALT)]
         await reset(dut)
         host = Host(dut)
-        await run_program(host, [encode(i) for i in prog], 0, lines)
+        await run_program(host, [encode(i) for i in prog], 0, UNUSED)
         lo, hi = await host.read(ENG0 + E_RXDATA, 2)
         await wait_halted(host)   # the push has happened
         left = await eng_read(host, E_FIFO_COUNTS) >> 4

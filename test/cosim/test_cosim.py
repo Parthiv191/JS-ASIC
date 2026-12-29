@@ -651,6 +651,27 @@ async def test_bus_confirm_0(dut, role):
 
 
 @cocotb.test()
+@cocotb.parametrize(role=gl_one([Role.P1, Role.MON]))
+async def test_bus_confirm_255(dut, role):
+    """isa §4.7: bus_confirm 255, the field's largest: a candidate is confirmed once its count reaches 255,
+    which is also where the RTL's count saturates. START, STOP, START, STOP on SELECT, 400 cycles apart,
+    followed. No co-sim test had a confirm above 8: a count saturating one short, at 254, which never
+    confirms, survived RTL mutation testing (12-27, #3378)."""
+    d = Description("bc255", parties=("a", "b"))
+    cs = d.line("cs", owner="a", idle=1)
+    d.bus("select", cs, confirm=255)
+    w = d.profile("W", nom=400, min=0, max=INF)
+    for k, kind in enumerate(["start", "stop", "start", "stop"]):
+        d.cond(kind, owner="a", prof=w, meas=f"r{k + 1}")
+    d.halt()
+    rep = model(compile_desc(d), role)
+    et = rep.trace.engines[0]
+    assert [k for _, k in et.bus_events] == ["START", "STOP"] * 2, et.bus_events
+    assert et.halted and not et.events, (et.regs, et.events)
+    await cosim(dut, rep, role)
+
+
+@cocotb.test()
 @cocotb.parametrize(case=gl_one(["gated", "open"]))
 async def test_select_stop_mid_xfer(dut, case):
     """isa §2, §4.7: a SELECT STOP shuts the gate, and drives to gated lines do nothing until the next
@@ -2874,30 +2895,33 @@ async def test_a30_resync_on_time(dut, rule, role):
 
 
 @cocotb.test(skip=GATES)
-@cocotb.parametrize(rule=A30_RULES, role=[Role.P1, Role.MON], flag=["check", "resync"])
-async def test_a30_control_in_window(dut, rule, role, flag):
+@cocotb.parametrize(role=[Role.P1, Role.MON], flag=["check", "resync"])
+async def test_a30_control_in_window(dut, role, flag):
     """Control: HOLD 1 (96-104 of 100), then the XFER on time; a's edge at boundary 0 is inside the window.
-    Both rules match the RTL."""
+    Both rules give the same model run (so it is simulated once), and it matches the RTL."""
     d = Description("a30c", parties=("a", "b"))
     x = d.line("x", owner="a", idle=1)
     d.hold(x, 1, owner="a", prof=d.profile("J", nom=100, min=96, max=104))
     d.xfer(1, x, owner="a", prof=d.profile("B", nom=40, min=0, max=INF), src="zero", dst="r1", **{flag: True})
     d.halt()
-    rep = _a30_run(compile_desc(d), role, rule, peers=True)
+    img = compile_desc(d)
+    rep, old = (_a30_run(img, role, r, peers=True) for r in A30_RULES)
+    assert rep == old, "the control differs between the rules: it no longer controls"
     assert not rep.trace.engines[0].events and rep.trace.wire_edges[0]
     await cosim(dut, rep, role)
 
 
 @cocotb.test(skip=GATES)
-@cocotb.parametrize(rule=A30_RULES, chk=[True, False])
-async def test_a30_control_late_bounded(dut, rule, chk):
-    """Control: the late start again, max 20 instead of INF. Both rules match the RTL, so the late start
-    isn't what differed."""
+@cocotb.parametrize(chk=[True, False])
+async def test_a30_control_late_bounded(dut, chk):
+    """Control: the late start again, max 20 instead of INF. Both rules give the same model run (so it is
+    simulated once), and it matches the RTL, so the late start isn't what differed."""
     from emu.image import Profile
     from emu.isa import F_CHK, F_RESYNC
     img = _a30_late(F_CHK | F_ABORT if chk else F_RESYNC)
     img.profiles[1] = Profile("B", 0, 16, 20)
-    rep = _a30_run(img, Role.P1, rule, glitches=A30_FALL)
+    rep, old = (_a30_run(img, Role.P1, r, glitches=A30_FALL) for r in A30_RULES)
+    assert rep == old, "the control differs between the rules: it no longer controls"
     assert {e.kind for e in rep.trace.engines[0].events} == ({"EDGE", "ABORT"} if chk else {"OVERRUN"})
     await cosim(dut, rep, Role.P1)
 

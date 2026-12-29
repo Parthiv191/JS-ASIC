@@ -9,37 +9,22 @@ All checks go through the pins, except test_trace_port, which reads the tr_* tra
 hierarchy and is skipped at gate level (synthesis removes it)."""
 
 import random
-import sys
-from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-# The v1 encoder is pure Python with no dependencies; CI installs only test/requirements.txt.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, role_if_operand
-
 from chip import (FIFOS_EMPTY, COL1, E_FV_KIND, E_FV_PC, E_HALTED, E_IRQ_ID, E_NOW, E_PC, E_RUNNING, E_STATUS, E_TB,
-                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, STATUS_HOST_ERR, Host, eng_read, get_reg,
-                  line_byte, reset, run_program, set_reg, wait_halted, words)
+                  E_VIOL, ENG0, ERR_CLR, GL, HALT, IRQ, LINE, RUN, SOFT_RESET, DBG_HALT, K_ILLEGAL, IRQ_PIN, ERR_PIN,
+                  UNUSED, Host, eng_read, get_reg, line_byte, reset, run_program, set_reg, wait_halted, words, br, raw,
+                  lines_with, host_err)
+
+from emu.isa import AluOp, BrCond, F_IRQ, F_REG, Instr, Op, RawOp, Role, encode, li, reserved, role_if_operand
 
 U = 2
-IRQ_PIN, ERR_PIN = 1 << 1, 1 << 2
-K_ILLEGAL = 10
-UNUSED_LINES = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]  # 0x68 + i
 
 
 def alu(op, rd, ra, b, reg=False):
     return Instr(Op.ALU, rd=rd, ra=ra, sub=int(op), operand=b, flags=F_REG if reg else 0)
-
-
-def br(cond, target, ra=0):
-    return Instr(Op.BR, ra=ra, sub=int(cond), operand=target)
-
-
-def raw(op, line=0, rd=0, operand=0):
-    return Instr(Op.RAW, rd=rd, ra=line, sub=int(op), operand=operand)
 
 
 NOP = Instr(Op.NOP)
@@ -56,8 +41,6 @@ async def start(dut, prog, role=0, lines=None):
     await run_program(host, words(prog), role, lines)
     return host
 
-
-# ---------------------------------------------------------------- straight-line code, time
 
 @cocotb.test()
 async def test_li_halt_timing(dut):
@@ -118,8 +101,6 @@ async def test_delay(dut):
         assert got == 2 + delay_cost(n), f"DELAY {n}: HALT at now {got}, want {2 + delay_cost(n)}"
 
 
-# ---------------------------------------------------------------- branches and roles
-
 @cocotb.test()
 async def test_branches(dut):
     """BR ALWAYS / Z / NZ: each writes a marker on the path it takes."""
@@ -169,13 +150,11 @@ async def test_roles(dut):
         assert await eng_read(host, E_NOW, 3) == 2 + ran * U, role.name
 
 
-# ---------------------------------------------------------------- lines and pins
-
 @cocotb.test()
 async def test_lines_drive(dut):
     """RUN drives owned non-gated PP lines to idle; RAW SET/REL drive the mapped pin; HALT keeps
     PP levels and releases OD lines; stopping releases everything."""
-    lines = list(UNUSED_LINES)
+    lines = list(UNUSED)
     lines[0] = line_byte(2, od=False, owner=0, idle=1)   # L0: pin 2, PP, P0, idle 1
     lines[1] = line_byte(5, od=True, owner=2, idle=1)    # L1: pin 5, OD, shared
     lines[2] = line_byte(6, od=False, owner=1, idle=0)   # L2: pin 6, PP, P1 (not ours)
@@ -205,7 +184,7 @@ async def test_lines_drive(dut):
 @cocotb.test()
 async def test_lines_read(dut):
     """RAW GET reads the mapped pin; RAW JPIN branches on its level."""
-    lines = list(UNUSED_LINES)
+    lines = list(UNUSED)
     lines[4] = line_byte(7, od=True, owner=2, idle=1)  # L4: pin 7, released: an input
     prog = [raw(RawOp.GET, line=4, rd=1),                         # 0
             raw(RawOp.JPIN, line=4, operand=1 << 11 | 4),         # 1: pin high -> 4
@@ -222,8 +201,6 @@ async def test_lines_read(dut):
         assert await get_reg(host, 1) == level
         assert await get_reg(host, 2) == (0x5555 if level else 0xAAAA)
 
-
-# ---------------------------------------------------------------- MARK, IRQ, ILLEGAL, errors
 
 @cocotb.test()
 async def test_mark_irq(dut):
@@ -267,17 +244,17 @@ async def test_host_err(dut):
     await ClockCycles(dut.clk, 20)
     assert await eng_read(host, E_STATUS) == E_RUNNING | FIFOS_EMPTY
     await host.write_words(COL1 + 4 * 8, [0x12345678])
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     await host.write(ERR_CLR, [1])
-    assert not (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert not await host_err(host)
     await set_reg(host, 1, 0x0000)
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     await host.write(ERR_CLR, [1])
     await host.write(LINE, [0x00])
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR
+    assert await host_err(host)
     await host.write(ERR_CLR, [1])
     await host.read_words(COL1, 1)   # a column 1 read while running: unspecified data (architecture §4)
-    assert (await host.read(0x0003, 1))[0] & STATUS_HOST_ERR, "column 1 read while running"
+    assert await host_err(host), "column 1 read while running"
     await host.write(RUN, [0])
     await ClockCycles(dut.clk, 4)
     assert await get_reg(host, 1) == 0x4242, "REG_DATA write landed while running"
@@ -338,14 +315,10 @@ def reserved_words():
 async def test_reserved_illegal(dut):
     """Every reserved code halts as ILLEGAL in its start cycle (isa §3): NOP at 2, the reserved
     instruction at 4 (VIOL bit 10, FIRST_VIOL at pc 1), nothing after it runs, NOW stays 4."""
-    try:
-        from emu.isa import reserved   # the model's list (verification #15), once merged
-    except ImportError:
-        reserved = None
     await reset(dut)
     host = Host(dut)
     for name, ins in reserved_words().items():
-        if reserved is not None and not isinstance(ins, int):
+        if not isinstance(ins, int):
             assert reserved(ins), f"{name}: the model does not call it reserved"
         await set_reg(host, 1, 0)
         await run_program(host, words([NOP, ins, li(1, 1), HALT]))
@@ -356,7 +329,6 @@ async def test_reserved_illegal(dut):
         assert await eng_read(host, E_NOW, 3) == 4, name
         await host.write(ENG0 + E_VIOL, [0xFF, 0xFF])  # clear for the next one
 
-# ---------------------------------------------------------------- trace port (RTL only)
 
 def expected_starts(prog, role=0):
     """(pc, now) of each instruction start, from isa §4.0 directly, for untimed programs."""
@@ -421,10 +393,9 @@ async def test_trace_port(dut):
 async def test_soft_reset_releases_pins(dut):
     """SOFT_RESET on a running engine releases its pins and keeps them released, whichever
     clock phase the write lands in: the engine must not take its start step again."""
-    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
-    lines[0] = line_byte(0, od=False, owner=0, idle=0)   # PP, P0, idle 0: driven from the start
+    lines = lines_with(L0=line_byte(0, od=False, owner=0, idle=0))   # PP, P0, idle 0: driven from the start
     loop = Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=0)
-    for pre in range(4):   # every alignment of the write with the two phases
+    for pre in range(4):
         await reset(dut)
         host = Host(dut)
         await run_program(host, [encode(loop)], 0, lines)
@@ -448,7 +419,6 @@ async def test_dbg_halt(dut):
     halted and not running, its registers stay put, and the host may rewrite the program. When
     the bit clears, the engine refetches the word it stopped at, so the rewritten program runs:
     here every word becomes HALT, and the increment the engine had prefetched must not run."""
-    DBG_HALT = 0x0008
     inc = alu(AluOp.ADD, 1, 1, 1)
     prog = [inc] * 400 + [Instr(Op.HALT)]   # straight-line: whatever word it stops at is an inc
     await reset(dut)

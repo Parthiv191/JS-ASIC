@@ -494,5 +494,133 @@
   "code": "state <= rst_q ? init : next & (mask | {16{~trunc}});",
   "nth": 0,
   "why": "{17{~trunc}} widens the OR to 17 bits; state is 16 bits, so the extra top bit is dropped in the assignment"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 202,
+  "desc": "if (c) -> if (1'b0)",
+  "code": "if (!rst_n) go_r <= 1'b0;",
+  "nth": 0,
+  "why": "the engines' reset (rst_n_sync, project.v's 2-flop synchronizer) is released only after at least 2 clock edges with RUN, brk, dbg_exec and dbg_halt all 0, and go_r <= run & ... is 0 on each of them"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 202,
+  "desc": "1'b0 -> 1'b1",
+  "code": "if (!rst_n) go_r <= 1'b0;",
+  "nth": 0,
+  "why": "go is held at 1 through reset and into the first cycle after it, but its readers (start through bound, and dbg_rs) both need RUN, which is 0 for many cycles after reset; go_r <= run & ... is 0 at the first edge after reset"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 215,
+  "desc": "if (c) -> if (1'b0)",
+  "code": "if (!rst_n) begin",
+  "nth": 0,
+  "why": "the engines' reset (rst_n_sync, project.v's 2-flop synchronizer) is released only after at least 2 clock edges with RUN, brk, dbg_exec and dbg_halt all 0, and match <= brk[9] & ... and hit <= bound & ... are 0 on each of them (brk resets to 0; bound needs RUN)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 216,
+  "desc": "1'b0 -> 1'b1",
+  "code": "match <= 1'b0;",
+  "nth": 0,
+  "why": "brk_q is held at 1 through reset and into the first cycle after it, but its one reader is start, which needs bound and so RUN, 0 for many cycles after reset; match <= brk[9] & ... is 0 from the first edge after reset (brk resets to 0)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 398,
+  "desc": "if (c) -> if (1'b0)",
+  "code": "if (!rst_n)                        dbg_h <= 1'b0;",
+  "nth": 0,
+  "why": "the engines' reset (rst_n_sync, project.v's 2-flop synchronizer) is released only after at least 2 clock edges with RUN, brk, dbg_exec and dbg_halt all 0, and the !run branch clears dbg_h on each of them"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 398,
+  "desc": "1'b0 -> 1'b1",
+  "code": "if (!rst_n)                        dbg_h <= 1'b0;",
+  "nth": 0,
+  "why": "halted reads 1 through reset and the first cycle after it; the !run branch then clears dbg_h. Only the simulation-only trace (tr_halted) shows that cycle, outside any run: the host can't read STATUS that soon, dbg_ok (DBG_STEP, DBG_EXEC) needs run_eff, and every other reader of dbg_h needs RUN"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1106,
+  "desc": "if (c) -> if (1'b0)",
+  "code": "if (!rst_n) begin",
+  "nth": 2,
+  "why": "the engines' reset (rst_n_sync, project.v's 2-flop synchronizer) is released only after at least 2 clock edges with RUN, brk, dbg_exec and dbg_halt all 0: the first gives ex_q = 0 (dbg_exec), the second ex_r = 0 (ex_go needs ex_q)"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1107,
+  "desc": "1'b0 -> 1'b1",
+  "code": "ex_q <= 1'b0;",
+  "nth": 0,
+  "why": "ex_q is 1 in the first cycle after reset, so the engine decides on pf, which resets to a NOP: a NOP passes takes (no exec_no, so no host_err), and ex runs it the cycle after, which changes nothing. Visible only if pf's reset value were an op takes refuses or one with an effect"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1108,
+  "desc": "1'b0 -> 1'b1",
+  "code": "ex_r <= 1'b0;",
+  "nth": 0,
+  "why": "ex is 1 in the first cycle after reset, so act runs pf, which resets to a NOP: it changes nothing. Visible only if pf's reset value were an op with an effect"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1117,
+  "desc": "1'b0 -> 1'b1",
+  "code": "assign ex_go   = 1'b0;",
+  "nth": 0,
+  "why": "not built in the shipped chip (DEBUG = 7 builds g_exec). In a build without DBG_EXEC (CI's DBG 0, 1 and 2) ex_go = 1 cuts the CRC state to the width in every cycle pf holds a CRC op, not only at a run's start or a resume: it shows only if a stopped or halted engine's pf is a CRC op while the host narrows the width and widens it again before the next RUN or resume. test_debug at DBG 0, 1 and 2 passes with it planted"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1374,
+  "desc": "del: pf_pi <= dbg_word[19:17];",
+  "code": "pf_pi    <= dbg_word[19:17];",
+  "nth": 0,
+  "why": "DBG_EXEC runs only untimed words (takes needs untimed), and pf_pi feeds only the profile index, which a timed step's start (st) and the step block read; a resume refetches fpc (dbg_rs), and fetch_d reloads pf_pi before any start. Kept, the copy holds fpc's word's field, the value the refetch loads anyway"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1375,
+  "desc": "del: pf_li <= dbg_word[22:21];",
+  "code": "pf_li    <= dbg_word[22:21];",
+  "nth": 0,
+  "why": "DBG_EXEC runs only untimed words (takes needs untimed), and pf_li feeds only the lane mux, read through sel by a timed step's start (st) and the CODEC slot logic of a step; a resume refetches fpc (dbg_rs), and fetch_d reloads pf_li before any start. Kept, the copy holds fpc's word's field, the value the refetch loads anyway"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1536,
+  "desc": "if (c) -> if (1'b0)",
+  "code": "if (dbg_rs) pf_valid <= 1'b0;",
+  "nth": 0,
+  "why": "a resume's clear of pf_valid shows only in the next cycle, never an own cycle (ph toggles every cycle, and dbg_rs needs own), and pf_valid's one reader is bound, which needs own; by the next own cycle the refetch dbg_rs started has landed (fetch_d, for either engine and for DBG_STEP) and set pf_valid in both, and no abort comes while halted. pf_valid is already 1 at a debug stop (dbg_h is set only at bound), so setting it is no change. As for the start's clear. formal/fetch's prove task kills it (12-27): its helper pf_valid -> !fetch_d (fetch_formal.sv:166) fails the cycle after the resume, internal state no pin shows"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1536,
+  "desc": "del: pf_valid <= 1'b0;",
+  "code": "if (dbg_rs) pf_valid <= 1'b0;",
+  "nth": 0,
+  "why": "a resume's clear of pf_valid shows only in the next cycle, never an own cycle (ph toggles every cycle, and dbg_rs needs own), and pf_valid's one reader is bound, which needs own; by the next own cycle the refetch dbg_rs started has landed (fetch_d, for either engine and for DBG_STEP) and set pf_valid in both, and no abort comes while halted. pf_valid is already 1 at a debug stop (dbg_h is set only at bound), so setting it is no change. As for the start's clear. formal/fetch's prove task kills it (12-27): its helper pf_valid -> !fetch_d (fetch_formal.sv:166) fails the cycle after the resume, internal state no pin shows"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1536,
+  "desc": "1'b0 -> 1'b1",
+  "code": "if (dbg_rs) pf_valid <= 1'b0;",
+  "nth": 0,
+  "why": "a resume's clear of pf_valid shows only in the next cycle, never an own cycle (ph toggles every cycle, and dbg_rs needs own), and pf_valid's one reader is bound, which needs own; by the next own cycle the refetch dbg_rs started has landed (fetch_d, for either engine and for DBG_STEP) and set pf_valid in both, and no abort comes while halted. pf_valid is already 1 at a debug stop (dbg_h is set only at bound), so setting it is no change. As for the start's clear. formal/fetch's prove task kills it (12-27): its helper pf_valid -> !fetch_d (fetch_formal.sv:166) fails the cycle after the resume, internal state no pin shows"
+ },
+ {
+  "file": "src/engine.v",
+  "line": 1574,
+  "desc": "8'hFF -> 8'h0",
+  "code": "if (!dbg_h && cand_v && cand_n != 8'hFF) cand_n <= cand_n + 8'd1;",
+  "nth": 0,
+  "why": "the count saturating at 0 instead of 255 differs only once a candidate's count reaches 255, and cand_n >= bus_cf (at most 255) confirms it in that cycle (conf_old), which clears cand_v; cand_n is read only under cand_v (conf_old, conf_age in the confirming cycle, before the increment lands), and a new candidate sets it to 1. test_bus_confirm_255 runs a confirm of 255 and passes with the mutant planted"
  }
 ]

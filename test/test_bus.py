@@ -12,34 +12,30 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import ClockCycles
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
+from chip import (ACT, COL1, DBG, E_EVT, E_NOW, E_REG_DATA, E_REG_SEL, E_ROLE, ENG0, GL, HALT, LINE, RUN, SOFT_RESET,
+                  DBG_HALT, DBG_STEP, E_BREAK, Bench, Host, eng_read, get_reg, line_byte, lines_with, model, nxt, reset,
+                  run_program, wait_halted, words, write_tables)
 
 from emu.isa import EDGE_LAT, QUANT, BusKind, CondKind, Instr, Op, Owner, RawOp, cond_operand, encode
 
-from chip import (ACT, COL1, DBG, E_EVT, E_NOW, E_REG_DATA, E_REG_SEL, E_ROLE, ENG0, GL, HALT, LINE, RUN, SOFT_RESET,
-                  Bench, Host, eng_read, get_reg, line_byte, lines_with, model, nxt, reset, run_program, wait_halted,
-                  words, write_tables)
-
 BUS_KIND, BUS_AB, BUS_CONFIRM = 0x0454, 0x0455, 0x0456
-DBG_HALT, DBG_STEP, E_BREAK = 0x0008, 0x0009, 0x10
 CODEC = os.environ.get("CODEC") != "0"
 
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import cosim
     from emu.compiler import compile_desc
-    from emu.cosim import replay
     from emu.desc import Description
     from emu.isa import Role
-    from emu.model.system import EngineSpec, Glitch
+    from emu.model.system import Glitch
 
 
-async def cosim_pins(dut, rep, role, sample2=False):
+async def cosim_pins(dut, rep, role):
     """Co-sim (trace and registers), then every pin of every line against the model's drives:
     released <-> oe 0; a level <-> oe 1 and that level (an OD line drives only 0)."""
     await reset(dut)            # the bench samples from here: no X
     bench = Bench(dut)
-    await cosim(dut, rep, role, sample2=sample2)
+    await cosim(dut, rep, role)
     drives = rep.trace.engines[rep.engine].drives
     end = (rep.trace.engines[rep.engine].halt_cycle or len(drives)) - 1
     for t in range(1, min(end, len(drives))):
@@ -48,6 +44,17 @@ async def cosim_pins(dut, rep, role, sample2=False):
             out, oe = bench.pin(t, i if ln.pin is None else ln.pin)   # pin: default its index
             got = None if not oe else out
             assert got == want, f"line {i} at now {t}: RTL {got}, model {want}"
+
+
+def finish(d, **kw):
+    """MARK 1 and HALT; an abort goes to MARK 2 and HALT."""
+    d.mark(1)
+    d.halt()
+    d.label("exit")
+    d.mark(2)
+    d.halt()
+    d.abort_to("exit")
+    return compile_desc(d, **kw)
 
 
 def i2c_write(confirm=None):
@@ -70,13 +77,7 @@ def i2c_write(confirm=None):
     d.hold(sda, 0, owner="m", prof=bit)
     d.hold(scl, 1, owner="m", prof=bit)
     d.cond("stop", owner="m", prof=cnd, meas="r6")
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d)
+    return finish(d)
 
 
 def spi_select():
@@ -100,13 +101,7 @@ def spi_select():
     d.hold(cs, 0, owner="m", prof=setup)
     d.xfer(8, lane, owner="m", prof=bit, src="r0", dst="r1", abort=True)
     d.cond("stop", owner="m", prof=cnd)
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d)
+    return finish(d)
 
 
 def kinds(rep):
@@ -150,7 +145,7 @@ async def test_select_gated(dut, role):
         miso = [d[3] for d in rep.trace.engines[0].drives]
         assert 1 in miso or 0 in miso, "the target never drives MISO"
         assert miso[-1] is None, "MISO is not released after CS rises"
-    await cosim_pins(dut, rep, r, sample2=True)
+    await cosim_pins(dut, rep, r)
 
 
 @cocotb.test(skip=GL)
@@ -169,13 +164,10 @@ async def test_raw_evt_same_cycle(dut):
     high, confirm 1) is confirmed at w + 2 + 1, odd for w = 20 and even (a RAW EVT's start) for
     w = 21: either way exactly one read sees it."""
     SDA, SCL = 0, 1
-    evt = Instr(Op.RAW, sub=int(RawOp.EVT), operand=0x01)
     prog = [Instr(Op.RAW, sub=int(RawOp.DELAY), operand=20)]
     prog += [Instr(Op.RAW, sub=int(RawOp.EVT), rd=k, operand=0x01) for k in (1, 2, 3, 4)]
     prog += [Instr(Op.RAW, sub=int(RawOp.EVT), rd=5, operand=0), HALT]
-    lines = [line_byte(i, od=True, owner=2, idle=1) for i in range(8)]
-    lines[SDA] = line_byte(SDA, od=True, owner=2, idle=1)
-    lines[SCL] = line_byte(SCL, od=True, owner=0, idle=1)   # P0 owns scl: P1 runs the detector
+    lines = lines_with(L1=line_byte(SCL, od=True, owner=0, idle=1))   # P0 owns scl: P1 runs the detector
     for w in (20, 21):
         await reset(dut)
         dut.uio_in.value = 1 << SDA | 1 << SCL
@@ -214,13 +206,7 @@ def i2c_scl_first(stretch):
     d.hold(sda, 0, owner="m", prof=bit)
     d.cond("rise", scl, owner="m", prof=cnd)
     d.cond("stop", owner="m", prof=cnd, meas="r6")
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d)
+    return finish(d)
 
 
 @cocotb.test(skip=GL)
@@ -276,7 +262,6 @@ async def test_late_bits_one_per_cycle(dut, role):
     await cosim_pins(dut, model(compile_desc(d, check_timing=False), r), r)
 
 
-# ---------------------------------------------------------------- a bus exit takes nothing
 # A bus exit is decided before the step acts (isa §4.7): a src = FIFO or FZ XFER that exits in
 # its start cycle pops no word or byte, and a follower that exits logs no sample.
 def spi_fifo():
@@ -298,13 +283,7 @@ def spi_fifo():
     d.raw_delay(60)
     d.xfer(8, lane, owner="m", prof=bit, src="fifo", dst="r2", abort=True)
     d.cond("stop", owner="m", prof=cnd)
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d, check_timing=False)
+    return finish(d, check_timing=False)
 
 
 SPI_FIFO_BYTE2 = 4   # COND START, HOLD, byte 1, DELAY, byte 2
@@ -325,8 +304,7 @@ async def test_fifo_xfer_bus_exit(dut, glitch):
     host. Without the glitch both bytes go."""
     img = spi_fifo()
     gl = [Glitch(0, 240, 8, 1)] if glitch else []
-    specs = [EngineSpec(img, Role.P1)] + [EngineSpec(img, r) for r in Role if r != Role.P1]
-    rep = replay(specs, 0, glitches=gl, tx={0: [0xA5, 0x3C], 1: [0x11, 0x22]})
+    rep = model(img, Role.P1, glitches=gl, tx={0: [0xA5, 0x3C], 1: [0x11, 0x22]})
     e = rep.trace.engines[0]
     assert exit_at_start(rep, SPI_FIFO_BYTE2) if glitch else "BUS" not in kinds(rep)
     assert e.tx_left == int(glitch)
@@ -349,13 +327,7 @@ def late_follow():
     d.raw_delay(60)
     d.xfer(8, dat, owner="m", prof=bit, src="r0", dst="r1", abort=True)
     d.cond("stop", owner="m", prof=cnd)
-    d.mark(1)
-    d.halt()
-    d.label("exit")
-    d.mark(2)
-    d.halt()
-    d.abort_to("exit")
-    return compile_desc(d, check_timing=False)
+    return finish(d, check_timing=False)
 
 
 LATE_BYTE = 4   # LI, COND START, HOLD, DELAY, the byte
@@ -374,7 +346,6 @@ async def test_bus_exit_no_sample(dut):
     await cosim_pins(dut, rep, Role.P1)
 
 
-# ---------------------------------------------------------------- a debug stop freezes the detector
 # isa §4.0: a debug halt freezes `now`, `tb` and the detector. The expected values come from §4.0, §4.2 and
 # §4.7 counted in the engine's own time, in which a stop is only the 2 cycles its resume costs.
 A, B = 1, 2                      # the levels of the bus lines: bus_a on pin 0, bus_b on pin 1

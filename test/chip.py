@@ -6,9 +6,9 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # test.py and test_inv.py set no path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))   # so test modules import chip before emu
 
 from emu.isa import Instr, Op, encode  # noqa: E402
 
@@ -88,8 +88,9 @@ async def reset(dut, ui=CS_N):
     await ClockCycles(dut.clk, 10)
 
 
-# ---------------------------------------------------------------- engines
-RUN, SOFT_RESET, IRQ, ERR_CLR = 0x0004, 0x0005, 0x0006, 0x0007
+RUN, SOFT_RESET, IRQ, ERR_CLR, DBG_HALT, DBG_STEP = 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009
+# MEM2_MODE: 0 = column 2 is the fuzz unit's, 1 = capture's (architecture §4)
+MEM2_MODE, CAP_CTRL, CAP_COUNT = 0x000A, 0x0010, 0x0012
 LINE = 0x0430
 ENG0 = 0x2000
 E_ROLE, E_STATUS, E_PC, E_VIOL, E_EVT, E_IRQ_ID = 0x00, 0x02, 0x04, 0x06, 0x08, 0x0A
@@ -99,6 +100,8 @@ E_RUNNING, E_HALTED = 1 << 0, 1 << 1
 E_TX_FULL, E_TX_EMPTY, E_RX_FULL, E_RX_EMPTY = 1 << 2, 1 << 3, 1 << 4, 1 << 5
 FIFOS_EMPTY = E_TX_EMPTY | E_RX_EMPTY
 E_FIFO_COUNTS, E_TXDATA, E_RXDATA = 0x03, 0x30, 0x32
+E_BREAK, E_EXEC = 0x10, 0x20
+K_ILLEGAL = 10   # isa §7
 
 
 def line_byte(pin, od=False, owner=2, idle=1, gated=False):
@@ -116,6 +119,22 @@ def lines_with(**cfg):
     for k, v in cfg.items():
         t[int(k[1:])] = v
     return t
+
+
+def br(cond, target, ra=0):
+    return Instr(Op.BR, ra=ra, sub=int(cond), operand=target)
+
+
+def raw(op, line=0, rd=0, operand=0):
+    return Instr(Op.RAW, rd=rd, ra=line, sub=int(op), operand=operand)
+
+
+def push(ra):
+    return Instr(Op.PUSH, ra=ra)
+
+
+def pop(rd):
+    return Instr(Op.POP, rd=rd)
 
 
 def words(prog):
@@ -154,32 +173,43 @@ def check_wave(bench, pin, drives, idle, t0, t1, what=None):
             f"{what + ': ' if what else ''}pin {pin} at now {t}: out {out} oe {oe}, want {want}"
 
 
-def model(img, role, glitches=()):
-    """The model's run of `img` for a co-sim: the RTL's engine 0 in `role`, the others in every other role."""
+def model(img, role, glitches=(), tx=None):
+    """The model's run of `img` for a co-sim: the RTL's engine 0 in `role`, the others in every other role.
+    `tx`: {engine: its TX FIFO's words at the start}."""
     from emu.cosim import replay
     from emu.isa import Role
     from emu.model.system import EngineSpec
     specs = [EngineSpec(img, role)] + [EngineSpec(img, r) for r in Role if r != role]
-    return replay(specs, 0, glitches=glitches)
+    return replay(specs, 0, glitches=glitches, tx=tx)
 
 
 async def host_err(host):
     return bool((await host.read(STATUS, 1))[0] & STATUS_HOST_ERR)
 
 
+def eng_base(eng):
+    return ENG0 + 0x100 * eng
+
+
 async def eng_read(host, off, n=1, eng=0):
     """An engine register, little-endian."""
-    return int.from_bytes(bytes(await host.read(ENG0 + 0x100 * eng + off, n)), "little")
+    return int.from_bytes(bytes(await host.read(eng_base(eng) + off, n)), "little")
 
 
 async def get_reg(host, i, eng=0):
-    await host.write(ENG0 + 0x100 * eng + E_REG_SEL, [i])
+    await host.write(eng_base(eng) + E_REG_SEL, [i])
     return await eng_read(host, E_REG_DATA, 2, eng)
 
 
 async def set_reg(host, i, v, eng=0):
-    await host.write(ENG0 + 0x100 * eng + E_REG_SEL, [i])
-    await host.write(ENG0 + 0x100 * eng + E_REG_DATA, [v & 0xFF, v >> 8])
+    await host.write(eng_base(eng) + E_REG_SEL, [i])
+    await host.write(eng_base(eng) + E_REG_DATA, [v & 0xFF, v >> 8])
+
+
+async def rx_read(host, n, eng=0):
+    """n words of RXDATA in one pair-mode frame; each pops once its high byte has shifted out."""
+    b = await host.read(eng_base(eng) + E_RXDATA, 2 * n, pair=True)
+    return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
 
 
 async def wait_halted(host, eng=0, tries=50):
@@ -187,6 +217,14 @@ async def wait_halted(host, eng=0, tries=50):
         if await eng_read(host, E_STATUS, 1, eng) & E_HALTED:
             return
     raise AssertionError("engine never halted")
+
+
+async def load_image(host, img, role=None):
+    """Write a compiled image, then engine 0's role if given."""
+    for addr, data in img.host_writes():
+        await host.write(addr, data)
+    if role is not None:
+        await host.write(ENG0 + E_ROLE, [int(role)])
 
 
 async def run_program(host, words, role=0, lines=None):
@@ -199,9 +237,8 @@ async def run_program(host, words, role=0, lines=None):
     await host.write(RUN, [1])
 
 
-# ---------------------------------------------------------------- tables and a cycle-exact bench
 PROF, LANE_T, ABORT_PC = 0x0400, 0x0438, 0x044A
-ACT = 1 << 7
+IRQ_PIN, ERR_PIN, ACT = 1 << 1, 1 << 2, 1 << 7   # uo_out
 
 
 def clocked_lane(data, clk, cpol=0, cpha=0, ldelay=0, data2=None, stretch=False):
@@ -238,7 +275,6 @@ class Bench:
         self.task = cocotb.start_soon(self._run())
 
     async def _run(self):
-        from cocotb.triggers import RisingEdge
         d = self.dut
         while True:
             await RisingEdge(d.clk)
@@ -249,7 +285,7 @@ class Bench:
             if self.k_act is None and uo & ACT:
                 self.k_act = self.k
             if self.k_act is not None:
-                now = self.k - self.k_act + 2   # this sample's cycle
+                now = self.k - self.k_act + 2
                 if now + 1 in self.at:          # on the wire from the next cycle
                     d.uio_in.value = self.at[now + 1]
             self.k += 1

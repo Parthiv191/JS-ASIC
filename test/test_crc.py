@@ -9,9 +9,9 @@ from dataclasses import dataclass
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_RXDATA, E_VIOL, ENG0, ERR_CLR, GL, HALT, LINE, RUN,
-                  SOFT_RESET, Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg, wait_halted,
-                  words, write_tables)
+from chip import (COL1, E_FV_KIND, E_FV_PC, E_NOW, E_PC, E_ROLE, E_VIOL, ENG0, ERR_CLR, GL, HALT, LINE, RUN, SOFT_RESET,
+                  DBG_HALT, K_ILLEGAL, Host, eng_read, get_reg, host_err, line_byte, lines_with, reset, set_reg,
+                  wait_halted, words, write_tables, push, eng_base, rx_read, load_image)
 
 from emu.compiler import compile_desc
 from emu.desc import Description
@@ -19,12 +19,8 @@ from emu.isa import F_REG, AluOp, BrCond, CrcOp, Instr, Op, Owner, RawOp, U, li,
 
 CUT = "crc" in os.environ.get("CUT", "")
 CRC_CFG = 0x044C       # width, flags (bit 0 lsb_first), poly, init, xorout (architecture §4)
-DBG_HALT = 0x0008
-K_ILLEGAL = 10         # isa §7
 BOTH = (0, 1)
 
-
-# ---------------------------------------------------------------- the reference
 
 @dataclass(frozen=True)
 class Cfg:
@@ -84,8 +80,6 @@ class Ref:
         self.held = reflect(reg, w) if cfg.lsb_first else reg
 
 
-# ---------------------------------------------------------------- helpers
-
 RESET = Instr(Op.CRC, sub=int(CrcOp.RESET))
 
 
@@ -97,16 +91,8 @@ def get(rd):
     return Instr(Op.CRC, rd=rd, sub=int(CrcOp.GET))
 
 
-def push(ra):
-    return Instr(Op.PUSH, ra=ra)
-
-
 def alu(op, rd, ra, operand, flags=0):
     return Instr(Op.ALU, rd=rd, ra=ra, sub=int(op), operand=operand, flags=flags)
-
-
-def base(eng):
-    return ENG0 + 0x100 * eng
 
 
 def rand_cfg(rng, w, lsb_first):
@@ -126,13 +112,6 @@ async def go(host):
     for e in BOTH:
         await wait_halted(host, e)
 
-
-async def pushed(host, eng, n):
-    b = await host.read(base(eng) + E_RXDATA, 2 * n, pair=True)
-    return [b[2 * i] | b[2 * i + 1] << 8 for i in range(n)]
-
-
-# ---------------------------------------------------------------- results
 
 CATALOGUE = {   # name: (configuration, check value of "123456789"); the first three are isa §4.4's
     "CCITT-FALSE": (Cfg(16, 0x1021, 0xFFFF, 0, False), 0x29B1),
@@ -161,8 +140,7 @@ async def test_check_value(dut, name):
     d.halt()
     await reset(dut)
     host = Host(dut)
-    for addr, data in compile_desc(d).host_writes():
-        await host.write(addr, data)
+    await load_image(host, compile_desc(d))
     await go(host)
     got = [await get_reg(host, 2, e) for e in BOTH]
     assert got == [want, want], [f"{g:#x}" for g in got]
@@ -195,13 +173,11 @@ async def test_every_width_and_length(dut, lsb_first):
             await set_reg(host, 1, refs[e].r[1], e)
         await go(host)
         for e in BOTH:
-            want, got = refs[e].run(prog, cfg), await pushed(host, e, 8)
+            want, got = refs[e].run(prog, cfg), await rx_read(host, 8, e)
             if got != want:
                 bad.append((e, cfg, got, want))
     assert not bad, f"{len(bad)} wrong, the first: {bad[0]}"
 
-
-# ---------------------------------------------------------------- op sequences
 
 @cocotb.test(skip=CUT)
 async def test_random_ops(dut):
@@ -232,7 +208,7 @@ async def test_random_ops(dut):
             await set_reg(host, 0, refs[e].r[0], e)
         await go(host)
         for e in BOTH:
-            want, got = refs[e].run(prog, cfg), await pushed(host, e, 8)
+            want, got = refs[e].run(prog, cfg), await rx_read(host, 8, e)
             assert got == want, f"run {k}, engine {e}, {cfg}: r0-r7 {got}, want {want}"
             assert await eng_read(host, E_NOW, 3, e) == 2 + U * len(prog), f"run {k}, engine {e}: NOW"
             assert await eng_read(host, E_VIOL, 2, e) == 0, f"run {k}, engine {e}: VIOL"
@@ -257,8 +233,6 @@ async def test_state_under_a_new_configuration(dut, lsb_first):
         got = [await get_reg(host, 2, e) for e in BOTH]
         assert got == [want, want], f"{cfg}: {[f'{g:#x}' for g in got]}, want {want:#x}"
 
-
-# ---------------------------------------------------------------- RUN, SOFT_RESET and reset
 
 LOOP = [RESET, alu(AluOp.ADD, 1, 1, 1), feed(1, 16), feed(1, 5), Instr(Op.BR, sub=int(BrCond.ALWAYS), operand=1)]
 READ = [get(2), HALT]
@@ -349,8 +323,6 @@ async def test_width_written_twice_while_stopped(dut):
     assert [await get_reg(host, 2, e) for e in BOTH] == [cfg.init] * 2
 
 
-# ---------------------------------------------------------------- next to other steps, and under DBG_HALT
-
 @cocotb.test(skip=CUT)
 @cocotb.parametrize(n=[1, 2, 3, 4])
 async def test_feed_right_after_a_step_writes_ra(dut, n):
@@ -417,8 +389,6 @@ async def test_width_changed_under_dbg_halt(dut, lsb_first):
     assert [[await get_reg(host, r, e) for r in (1, 2)] for e in BOTH] == [[0x1F, ref.held]] * 2
 
 
-# ---------------------------------------------------------------- ILLEGAL
-
 async def check_illegal(host, subs):
     """Each CRC sub in `subs`, with random other bits, at pc 1 on both engines: the engine halts there as
     ILLEGAL in the start cycle (isa §3), having written no register."""
@@ -427,7 +397,7 @@ async def check_illegal(host, subs):
         w = int(Op.CRC) << 27 | rng.getrandbits(27) & ~(15 << 17) | sub << 17
         await load(host, [li(3, 0xBEEF), w, li(3, 1), HALT])
         for e in BOTH:
-            await host.write(base(e) + E_VIOL, [0xFF, 0xFF])
+            await host.write(eng_base(e) + E_VIOL, [0xFF, 0xFF])
         await go(host)
         for e in BOTH:
             got = (await eng_read(host, E_VIOL, 2, e), await eng_read(host, E_FV_PC, 2, e),

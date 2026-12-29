@@ -17,12 +17,10 @@ from pathlib import Path
 
 import cocotb
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
-
-from emu.isa import (Dst, F_ABORT, F_CHK, F_MSB, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand)
-
 from chip import (E_EVT, E_FV_KIND, E_NOW, E_TB, E_VIOL, GL, HALT, UNUSED, Bench, Host, clocked_lane, eng_read, get_reg,
                   line_byte, reset, run_program, wait_halted, write_tables, nxt, after_abort, model, check_wave)
+
+from emu.isa import Dst, F_ABORT, F_CHK, Instr, Op, Owner, RawOp, Src, encode, li, xfer_operand
 
 EDGE_LAT = 3
 TIMEOUT, CLK_PHASE, ABORT, UNDERRUN = 2, 5, 6, 8
@@ -232,11 +230,8 @@ async def test_underrun(dut):
         assert bench.pin(t, DAT) == (1, 1), f"now {t}: ONES"
 
 
-# ---------------------------------------------------------------- co-sim against the model
-# The model (toolchain/emu/model) is the reference: each case runs one description on the model in
-# every party and on the RTL in one role, through verification's harness (test/cosim, imported).
-# It compares the trace port and r0-r7, not the RTL's own pin drives (the hand tests above check
-# those), so it is RTL only.
+# The co-sim harness compares the trace port and r0-r7, not the RTL's own pin drives: the hand tests
+# above check those.
 if not GL:
     sys.path.insert(0, str(Path(__file__).resolve().parent / "cosim"))
     from harness import RUN_S0, cosim
@@ -329,13 +324,11 @@ DUPLEX = {"mode0": dict(), "mode3": dict(cpol=1, cpha=1), "od_miso": dict(od2=Tr
 @cocotb.test(skip=GL)
 @cocotb.parametrize(case=list(DUPLEX), role=["P0", "P1", "MON"])
 async def test_cosim_duplex(dut, case, role):
-    """Duplex in every role. MON samples both lines in one cycle, and the trace port has one
-    tr_sample: until architecture §5 has the second sample (tr_sample2, tr_line2, proposed in
-    this PR), MON is compared without its data2 sample pulses (registers in full)."""
+    """Duplex in every role. MON samples both lines in one cycle: data2's sample is on tr_sample2."""
     r = Role[role]
     rep = model(duplex(**DUPLEX[case]), r)
     assert [et.regs[1] for et in rep.trace.engines] == [0x3CA4] * 3, "duplex packing"
-    await cosim(dut, rep, r, sample2=True)
+    await cosim(dut, rep, r)
 
 
 def i2c(ld=3, H=12, stretch=True):

@@ -25,14 +25,11 @@ jobs:
       - name: Install the toolchain
         run: pip install -e "toolchain[dev]"
 
-      # Compiler, timing rules and reference model (toolchain/tests). CompileWarning
-      # is an error here, as set in toolchain/pyproject.toml.
+      # CompileWarning is an error here (toolchain/pyproject.toml)
       - name: Run pytest
         working-directory: toolchain
         run: python -m pytest -p no:cacheprovider -rfEs
 
-      # verification's host driver, bringup.py layers and Arduino peer (host/) against fake serial
-      # ports: no chip or board needed. With them, the gds sign-off gates on a small broken run each
       - name: Host tests
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
@@ -91,9 +88,7 @@ jobs:
           ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py | tee pytest.log
           if grep -q '^SKIPPED' pytest.log; then echo "::error::a sigrok test was skipped (above)"; exit 1; fi
 
-  # the fuzzer's full experiments (FUZZ_LONG): learning against the no-feedback baseline (5 seeds x
-  # 4 devices), bus-fuzzer.md 7.3's table on the chip's loop (half of the Dec 15 gate), and the error
-  # rate of 8's evaluation. 3 min in one process locally, so main and manual runs only
+  # bus-fuzzer.md §6.1's and §7.3's experiments and §8's error rate: 3 min in one process locally, so main and manual runs only
   fuzz_long:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

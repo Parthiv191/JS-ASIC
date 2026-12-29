@@ -478,6 +478,20 @@ engine 0's prefetch bits `pf_li` or `pf_pi`. The gate is +1.00 ns, slow corner, 
 - **The clock tree gets a 7th level above 448 clusters** of at most 8 flops, about 130 more buffers. The chip has 3,575
   flops, and 3,585 always exceed it. 3,575 did in 2 of 4 runs of one variant, so any new block is likely to.
 
+**The netlist equals the RTL, proven** (`flow/netlist_equiv.py`, the `netlist_equiv` job after every gds). It held on
+eight layouts, runs 52220258752 (`main` at 722dda4), 52179684070, 51870721979, 52141911686, 51169394083, 50965897971, 47279881406 and 47084970940, each
+against its own `src/`. The job reports and doesn't gate until it has passed a few layouts on CI. Yosys reads both sides, ABC proves
+them equal. The netlist is the final routed one, with the PDK's Liberty functions for its cells; `src/` is read without
+`TECH_CELLS`, as simulation and `formal/` read it.
+
+| | |
+|---|---|
+| Proven (numbers of run 52179684070) | from any pair of matched states and for every input: the same 24 output bits, the same 312 SRAM input pins, and for each of the 3,575 flops the same clock, the same reset and the same next value. `rst_n` low puts every flop of both sides in its reset value, whatever the state before, which is a matched state. So they stay equal from the first reset on. No logic gate sits in any clock or reset path |
+| Flops that aren't one RTL bit | synthesis made `u_spi.phase` one-hot (2 bits to 4 flops), and holds 110 bits that reset to 1 inverted. 22 RTL bits have no flop: 10 are constant, and 12 always equal another bit (in each engine, 3 of `pf` are `pf_pi` and `pf_li`, 2 of the CRC's `sub` are `pf_pi`, and `cand_stop` is `cand_lvl`). The proof covers each of these too |
+| Not trusted | which flop is which bit. Names and simulation guess it, and a wrong guess fails the proof |
+| Assumed | Yosys, its slang reader, ABC and this script. Yosys's `flatten`, `memory_map` and `techmap` run in synthesis too, so a bug there could hide. The Liberty functions: checked by hand on 12-28 against the PDK's Verilog views for the 38 cell types used, 0 differences. That both SRAMs return the same data for the same inputs. `src/` means what synthesis reads, so a wrong sensitivity list is not seen. Timing is STA's; LVS ties the layout to the powered copy of this netlist |
+| Can it fail | each run also damages the netlist in 12 ways (a wrong gate, an inverted net, a lost reset, a gated one, swapped SRAM address pins, a bit that goes wrong in one state of 2³²) and fails unless every copy is refused (they reuse the undamaged netlist's flop match) |
+
 ## 10. Open
 
 | Item | Decide by |

@@ -18,14 +18,12 @@ from pathlib import Path
 import cocotb
 from cocotb.triggers import RisingEdge
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "toolchain"))
+from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, MEM2_MODE, CAP_CTRL, CAP_COUNT,
+                  STATUS, Host, reset, run_program, wait_halted, model, load_image)
 
 from emu.isa import AluOp, BrCond, Instr, Op, RawOp, Role, encode, li, role_if_operand
 
-from chip import (COL1, COL2, E_ROLE, ENG0, ERR_CLR, GL, HALT, RUN, STATUS_HOST_ERR, Host, reset, run_program,
-                  wait_halted, model)
-
-STATUS, MEM2_MODE, CAP_CTRL, CAP_COUNT, CAP_LOST = 0x03, 0x0A, 0x10, 0x12, 0x14
+CAP_LOST = 0x14
 MEM2_BUSY = 1 << 3
 T_DATA, T_BUS, T_EVENT, T_MARK, T_MEAS, T_TIME_EXT = 0, 1, 2, 3, 4, 15
 K_OVERRUN, K_LEVEL = 0, 3
@@ -86,8 +84,6 @@ async def run_straight(dut, prog, shift=0):
     return host
 
 
-# ---------------------------------------------------------------- Δt (straight-line programs)
-
 @cocotb.test()
 @cocotb.parametrize(shift=[0, 1, 2])
 async def test_mark_dt(dut, shift):
@@ -114,8 +110,6 @@ async def test_time_ext(dut, shift):
     assert same(recs, want) and lost == 0, f"shift {shift}:\n{show(recs)}"
 
 
-# ---------------------------------------------------------------- column 2 full, restart
-
 @cocotb.test()
 async def test_full_then_restart(dut):
     """600 MARKs, 6 cycles apart (MARK, SUB, BR NZ): column 2 keeps the first 512, CAP_LOST counts
@@ -130,8 +124,6 @@ async def test_full_then_restart(dut):
     assert await u16(host, CAP_COUNT) == 0 and await u16(host, CAP_LOST) == 0
 
 
-# ---------------------------------------------------------------- MEM2_MODE, busy, host access
-
 @cocotb.test()
 async def test_mem2_busy(dut):
     """Column 2 is busy while capture is on: STATUS.mem2_busy, changing MEM2_MODE and writing
@@ -144,13 +136,11 @@ async def test_mem2_busy(dut):
 
     await host.write_words(COL2, [0x11223344])
     assert await host.read_words(COL2, 1) == [0x11223344]
-    # enabled with MEM2_MODE 0: not busy, and a program's MARKs land nowhere
     await host.write(CAP_CTRL, [1])
     await run_program(host, [encode(mark(5)), encode(HALT)])
     await wait_halted(host)
     assert not await status() & MEM2_BUSY and await u16(host, CAP_COUNT) == 0
     assert await host.read_words(COL2, 1) == [0x11223344]
-    # on
     await cap_start(host)
     assert await status() & (MEM2_BUSY | STATUS_HOST_ERR) == MEM2_BUSY
     assert (await host.read(CAP_CTRL, 2)) == [0x01, 0x00]
@@ -163,7 +153,7 @@ async def test_mem2_busy(dut):
     assert await status() & STATUS_HOST_ERR, "a column 2 write while busy was not refused"
     await host.write(ERR_CLR, [1])
     assert await host.read_words(COL2, 1) == [0], "column 2 doesn't read 0 while busy"
-    assert await status() & STATUS_HOST_ERR, "a refused column 2 read sets host_err (rule 5, decisions 12-11)"
+    assert await status() & STATUS_HOST_ERR, "a refused column 2 read sets host_err (architecture §4, decisions 12-11)"
     await host.write(ERR_CLR, [1])
     await host.write(CAP_CTRL, [0x7E])                    # report_en (not built), shift 15, engine 1, off
     assert (await host.read(CAP_CTRL, 1))[0] == 0x3E and not await status() & MEM2_BUSY
@@ -171,8 +161,6 @@ async def test_mem2_busy(dut):
     assert not await status() & STATUS_HOST_ERR and (await host.read(MEM2_MODE, 1))[0] == 0
     assert await host.read_words(COL2, 1) == [0x11223344], "the refused write landed"
 
-
-# ---------------------------------------------------------------- engine select
 
 @cocotb.test()
 async def test_engine_select(dut):
@@ -195,8 +183,6 @@ async def test_engine_select(dut):
         assert same(recs, [(T_MARK, None, 0x10 + e)]) and lost == 0, f"engine {e}:\n{show(recs)}"
 
 
-# ---------------------------------------------------------------- protocol runs against the model
-
 def follows_data2(img, ins, role):
     """A duplex XFER's data2, which the engine doesn't own (isa §4.3)."""
     lane = img.lanes[ins.line]
@@ -213,7 +199,7 @@ def reference(rep, role, shift=0):
     for ev in et.events:
         if ev.kind == "MARK":
             by[ev.cycle].append((20, T_MARK, ev.measured))
-        elif ev.kind != "BUS":            # a bus exit makes no record
+        elif ev.kind != "BUS":
             k = EVENT_CODES[ev.kind]
             by[ev.cycle].append((1 + k, T_EVENT, ev.pc << 4 | k))
     for r in et.records:
@@ -257,9 +243,7 @@ async def run_replay(dut, rep, role, shift, n):
     dut.uio_in.value = rep.stimulus[0]
     host = Host(dut)
     await host.write_words(COL2, [0xDEADBEEF] * (n + 1))
-    for addr, data in rep.image.host_writes():
-        await host.write(addr, data)
-    await host.write(ENG0 + E_ROLE, [int(role)])
+    await load_image(host, rep.image, role)
     await cap_start(host, shift=shift)
     mon = Monitor(dut, rep.stimulus, RUN_S0, False, sample2=True)
     await host.write(RUN, [1])
