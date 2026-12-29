@@ -34,7 +34,7 @@ jobs:
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
-  # the library's wire decoded by sigrok (test_sigrok.py and test_can.py's test_sigrok, the README's claim). The
+  # the library's wire decoded by sigrok (test_sigrok.py and test_can.py's test_sigrok, the README's claim), and the USB device's session. The
   # pytest job has no sigrok-cli and skips them, so this job installs it and fails on a skip. Its own job, so a failed
   # fetch of sigrok can't fail pytest. No setup-python: sigrok's decoders run in the system's Python,
   # and setup-python's library paths would put another one in front of it
@@ -85,7 +85,7 @@ jobs:
         working-directory: toolchain
         shell: bash
         run: |
-          ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py tests/test_can.py::test_sigrok | tee pytest.log
+          ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py tests/test_can.py::test_sigrok tests/test_usb_device.py::test_sigrok_reads_the_session | tee pytest.log
           if grep -q '^SKIPPED' pytest.log; then echo "::error::a sigrok test was skipped (above)"; exit 1; fi
 
   # bus-fuzzer.md §6.1's and §7.3's experiments and §8's error rate: 3 min in one process locally, so main and manual runs only
