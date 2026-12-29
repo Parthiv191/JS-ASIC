@@ -182,3 +182,200 @@ def test_tasks_get_their_own_oracles(tmp_path):
 def test_the_monitor_runs_slow_too(tmp_path, task):
     rep = grade(task, PRACTICE / "attempt_library.py")
     assert "monitor slow" in rep.checks["roles"].detail
+
+
+# ---- what the review of 12-28 found the grader got wrong ------------------------------------------
+# A reviewer wrote attempts from the public docs alone and found correct ones the grader failed:
+# both hosts supplying data, a receiver that clocks or answers, more pushes than the RX FIFO
+# holds, and the clock tolerance taken twice.
+def test_a_card_tolerance_is_the_total_between_two_parties():
+    """chip-spec §5 and the compiler's `tolerance_ppm` are the total difference between two
+    parties: the grader runs one side off by all of it, not twice it (it was 4 % for 2 %)."""
+    assert trial.off_by(20000) == (49, 50) and trial.off_by(0) == (1, 1)
+
+
+HELDOUT = Path(__file__).resolve().parent / "heldout"
+SPI_LATE = "MISO changed  ns after the shifting edge > t_v  ns"     # the library's documented limit
+
+
+def spi_task(**kw) -> trial.Task:
+    """SPI mode 0, 2 bytes a frame: the controller's host sends a token and the bytes, the
+    peripheral's host the replies, and every role pushes (MISO << 8) | MOSI for each byte."""
+    hs = trial.load(HELDOUT / "spi.py", "trial_oracle_spi")
+
+    def mosi(w):
+        return [x for i, x in enumerate(w) if i % 3]
+
+    def frames(w, r):
+        m = mosi(w)
+        return hs.canonical([{"mosi": bytes(m[i:i + 2]), "miso": bytes(r[i:i + 2])} for i in range(0, len(m), 2)])
+
+    def pushes(w, r):
+        return [s << 8 | m for m, s in zip(mosi(w), r)]
+
+    args = dict(id="spi_duplex", parties=("ctl", "per"), sender="ctl",
+                lines={"cs": "cs", "sclk": "sck", "mosi": "mosi", "miso": "miso"},
+                words=[0, 0x12, 0x34, 0, 0xA5, 0x0F], reply=[0x81, 0x7E, 0x00, 0xFF], oracle=hs, profiles=[],
+                frames=frames, expect=pushes, expect_back=pushes, decode_opts=dict(mode=0), allowed={SPI_LATE},
+                replay_oracle=False, frame_words=(3, 2), max_ticks=200_000)
+    args.update(kw)
+    return trial.Task(**args)
+
+
+SPI_ATTEMPT = "    return get('spi').build(half_cycles=10, words=2)"
+
+
+def test_both_hosts_supply_data(tmp_path):
+    """The peripheral's replies come from its own host: the grader pushes them, and checks what
+    the sender pushes back too. from_oracle is n/a, as a recorded controller can't follow the
+    peripheral's MISO, and n/a doesn't cost the grade."""
+    rep = grade(spi_task(), attempt(tmp_path, SPI_ATTEMPT))
+    assert statuses(rep) == {"compile": "pass", "roles": "pass", "to_oracle": "pass", "from_oracle": "n/a",
+                             "rtl": "not run"}, rep.to_json()
+    rep.checks["rtl"].status = "pass"
+    assert rep.grade == "full"
+
+
+def test_the_replies_are_checked(tmp_path):
+    """The sender's pushes are checked against the replies: a task expecting other ones fails
+    `roles` at the sender."""
+    rep = grade(spi_task(expect_back=lambda w, r: [0] * 4), attempt(tmp_path, SPI_ATTEMPT))
+    assert rep.checks["roles"].status == "fail" and "the sender pushed" in rep.checks["roles"].detail, rep.to_json()
+
+
+def test_the_rtl_check_runs_whole_frames_that_fit_the_fifos(task):
+    """At most TX_DEPTH host words a side, cut at a frame, and no more pushes than RX holds (the
+    co-sim reads RX after the run): 3 pushes a word leaves 2 words. With 9 no frame fits, so the
+    RTL is only compared with the model, on the words that fit TX."""
+    assert trial.rtl_words(task) == (task.words[:4], [], True)
+    assert trial.rtl_words(spi_task()) == ([0, 0x12, 0x34], [0x81, 0x7E], True)
+    import dataclasses
+    triple = dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(3)])
+    assert trial.rtl_words(triple) == (task.words[:2], [], True)
+    nine = dataclasses.replace(task, expect=lambda w: [x for x in w for _ in range(9)])
+    assert trial.rtl_words(nine) == (task.words[:4], [], False)
+
+
+def test_a_monitor_is_replayed_even_where_the_receiver_answers(tmp_path):
+    """A recorded controller can't play against the peripheral, but the monitor drives nothing: it
+    must read the oracle's own SPI, and one sampling on the other edge fails there."""
+    task = spi_task(profiles=["slowest_10khz"], max_ticks=200_000)
+    assert grade(task, attempt(tmp_path, SPI_ATTEMPT)).checks["from_oracle"].status == "pass"
+    other = SPI_ATTEMPT.replace("words=2", "words=2, cpha=1")
+    assert grade(task, attempt(tmp_path, other)).checks["from_oracle"].status == "fail"
+
+
+def test_an_attempt_that_changes_the_toolchain_fails(tmp_path, monkeypatch):
+    """Graded by its own rules otherwise: one raised the checker's cap, and graded full (12-28)."""
+    from emu import analysis
+    monkeypatch.setattr(analysis, "SET_CAP", analysis.SET_CAP)      # put back afterwards
+    rep = grade(spi_task(), attempt(tmp_path, SPI_ATTEMPT + "\n\n\nimport emu.analysis\nemu.analysis.SET_CAP = 1 << 20"))
+    assert rep.checks["compile"].status == "fail" and "emu.analysis.SET_CAP" in rep.checks["compile"].detail
+    assert rep.grade == "failed"
+
+
+def test_a_tasks_own_probe_counts(tmp_path):
+    rep = grade(spi_task(probe=lambda img: ["acknowledged a bad frame"]), attempt(tmp_path, SPI_ATTEMPT))
+    assert rep.checks["from_oracle"].status == "fail" and "bad frame" in rep.checks["from_oracle"].detail
+
+
+# ---- the third review of 12-28 ----------------------------------------------------------------------
+def test_a_mark_and_a_bus_exit_are_no_fault(tmp_path, task):
+    """isa §7: neither sets a VIOL bit. The library's SPI flash ends every READ with a bus exit."""
+    marked = """    return marked()
+
+
+def marked():
+    d = Description("uart", ("tx", "rx"))
+    line, bit = d.line("line", owner="tx", idle=1), d.profile("BIT", nom=347, min=332, max=362)
+    d.label("frame")
+    with d.only("tx"):
+        d.pop("r0")
+    with d.only("rx"):
+        d.mark(1)
+    d.cond("fall", line, owner="tx")
+    d.hold(line, 0, owner="tx", prof=bit)
+    d.xfer(8, line, owner="tx", prof=bit, src="r0", dst="fifo")
+    d.hold(line, 1, owner="tx", prof=bit)
+    d.br("frame")
+    return d
+"""
+    rep = grade(task, attempt(tmp_path, marked))
+    assert statuses(rep) == {"compile": "pass", "roles": "pass", "to_oracle": "pass", "from_oracle": "pass",
+                             "rtl": "not run"}, rep.to_json()
+    import random
+    from emu.protocols import get, run_roles
+    flash = get("spiflash")
+    t = run_roles(flash.build(), trial.ALL, flash.payload(random.Random(1), 3))
+    assert any(ev.kind == "BUS" for et in t.engines for ev in et.events)
+    assert [trial.violations(et) for et in t.engines] == [[], [], []]
+
+
+def test_the_oracles_idle_before_the_first_frame_is_kept(tmp_path, task):
+    """A receiver that must see the line idle before it listens is right: here for 10000 ticks."""
+    import dataclasses
+    from types import SimpleNamespace
+    def late(frames, prof, hz, rng_seed=None):
+        ch = task.oracle.waveform(frames, prof, hz, rng_seed=rng_seed)["tx"]
+        return {"tx": [ch[0]] + [(t - ch[1][0] + 12_000, lv) for t, lv in ch[1:]]}
+    quiet = dataclasses.replace(task, oracle=SimpleNamespace(waveform=late, decode=task.oracle.decode))
+    listens = ("    d = Description('uart', ('tx', 'rx'))\n    line = d.line('line', owner='tx', idle=1)\n"
+               "    bit = d.profile('BIT', nom=347, min=332, max=362)\n    with d.only('rx', 'mon'):\n"
+               "        for _ in range(4):\n            d.raw_delay(2500)\n    d.label('frame')\n    with d.only('tx'):\n"
+               "        for _ in range(4):\n            d.raw_delay(4000)\n        d.pop('r0')\n    d.cond('fall', line, owner='tx')\n    d.hold(line, 0, owner='tx', prof=bit)\n"
+               "    d.xfer(8, line, owner='tx', prof=bit, src='r0', dst='fifo')\n    d.hold(line, 1, owner='tx', prof=bit)\n"
+               "    d.br('frame')\n    return d")
+    rep = grade(quiet, attempt(tmp_path, listens))
+    assert rep.checks["from_oracle"].status == "pass" and rep.checks["roles"].status == "pass", rep.to_json()
+
+
+def test_the_lines_are_the_cards_and_no_other(tmp_path, task):
+    """A private line lets the attempt's two parties talk past the wires another maker's part has."""
+    import dataclasses
+    rep = grade(task, attempt(tmp_path, f"    d = get('uart').build(bit_cycles={BIT})\n    d.line('ready', owner='rx')\n    return d"))
+    assert rep.checks["compile"].status == "fail" and "ready" in rep.checks["compile"].detail
+    od = dataclasses.replace(task, od={"tx"})
+    rep = grade(od, PRACTICE / "attempt_library.py")
+    assert rep.checks["compile"].status == "fail" and "open-drain" in rep.checks["compile"].detail
+
+
+def test_the_rtl_check_alone_is_no_partial(tmp_path, task):
+    """A program that does nothing matches the model on the RTL too."""
+    rep = grade(task, attempt(tmp_path, "    d = Description('x', ('tx', 'rx'))\n    d.line('line', owner='tx')\n    d.halt()\n    return d"))
+    rep.checks["rtl"].status = "pass"
+    assert rep.checks["compile"].status == "pass" and rep.grade == "failed", rep.to_json()
+
+
+@pytest.mark.parametrize("kw, what", [
+    (dict(words=[]), "at least one"), (dict(frame_words=(3, 1)), "whole frames"), (dict(reply=[1, 2]), "reply words"),
+    (dict(profiles=[]), "no probe"), (dict(max_ticks=2_000), "max_ticks"), (dict(replay_oracle=False), "other half"), (dict(od={"sda"}), "od"),
+    (dict(expect=tuple), "not a list"), (dict(frames=lambda w: w[:-1] + [0x77]), None), (dict(lines={"rx": "line"}), "lines")])
+def test_a_task_that_would_grade_wrongly_is_refused(task, kw, what):
+    import dataclasses
+    trial.check_task(task)
+    if what is None:        # an oracle that doesn't read its own sender
+        from types import SimpleNamespace
+        kw = dict(oracle=SimpleNamespace(waveform=task.oracle.waveform, decode=lambda *a, **k: ([], [])))
+        what = "its own sender"
+    if "reply" in kw:
+        kw |= {n: (lambda w, r: w) for n in ("frames", "expect")}
+    with pytest.raises(trial.TaskError, match=what):
+        trial.check_task(dataclasses.replace(task, **kw))
+
+
+def test_a_probe_that_returns_nothing_is_the_tasks_fault(tmp_path):
+    with pytest.raises(trial.TaskError, match="probe"):
+        grade(spi_task(probe=lambda img: None), attempt(tmp_path, SPI_ATTEMPT))
+
+
+def test_frame_words_that_cut_a_frame_are_refused(task):
+    """The rtl check would run part of a frame as a whole one, and fail a right attempt."""
+    import dataclasses
+    from types import SimpleNamespace
+    three = lambda w: [list(w[i:i + 3]) for i in range(0, len(w), 3)]
+    o = SimpleNamespace(waveform=lambda f, *a, **k: task.oracle.waveform([x for g in f for x in g], *a, **k),
+                        decode=lambda *a, **k: (three(task.oracle.decode(*a, **k)[0]), []))
+    t = dataclasses.replace(task, words=[1, 2, 3, 4, 5, 6], frames=three, oracle=o, frame_words=(3, 1))
+    trial.check_task(t)
+    with pytest.raises(trial.TaskError, match="frame_words"):
+        trial.check_task(dataclasses.replace(t, frame_words=(1, 1)))
