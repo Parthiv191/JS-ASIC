@@ -328,6 +328,12 @@ async def _check_debug_state(host, rep: Replay) -> None:
         raise CosimMismatch("what the debugger reads after the run differs:\n  " + "\n  ".join(errs))
 
 
+def _in_column1(dut, words: list[int]) -> bool:
+    """Whether column 1's SRAM model already holds this program."""
+    mem = dut.user_project.u_col1.u_pm.u_sram.i_SRAM_1P_behavioral_bm_bist.memory
+    return all(mem[k].value == w for k, w in enumerate(words))
+
+
 async def _poll(dut, host: Host, got: list[int], stop: list[bool]) -> None:
     """Read RXDATA a word at a time until `stop`, whether or not RX holds a word."""
     k = 0
@@ -486,7 +492,7 @@ async def _stopped(dut, host: Host, mon: Monitor, rep: Replay, stop_at: int, mar
 async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = True,
                 poll_rx: bool = False, before_run=None, after_run=None, fuzz_irq: bool = False,
                 loopback: bool = False, fresh: bool = True, tx_kept: int = 0, irq_id_kept: int = 0,
-                stop_at: int | None = None) -> int | None:
+                stop_at: int | None = None, reuse_program: bool = False) -> int | None:
     """`sample2` (the default) also compares a duplex MON's data2 samples (tr_sample2,
     architecture §5), so a spurious one fails any test; off, the RTL's are not read (a gate-level
     build has no trace port, so none there).
@@ -506,7 +512,9 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
     r0-r7 and `evt` (the model run must start from them: EngineSpec.regs, .evt), the TX FIFO
     (its first `tx_kept` words of `rep.tx`, which aren't written again) and IRQ_ID
     (`irq_id_kept`). The harness stops the engines and clears VIOL and IRQ, as a host would.
-    One engine on the chip, RTL only."""
+    One engine on the chip, RTL only.
+    `reuse_program`: a program the SRAM still holds from an earlier test isn't written again, which is
+    most of a short run's time. A reset doesn't touch the SRAM (it resets flops only, architecture §2). RTL only."""
     _check_build(dut, bool(rep.debug))
     both = rep.engine1 is not None
     if poll_rx and both:
@@ -546,8 +554,10 @@ async def cosim(dut, rep: Replay, role: Role, margin: int = 64, sample2: bool = 
         dut.uio_in.value = stim[0]
     if before_run is not None:
         await before_run(host)
-    for addr, data in rep.image.host_writes():
-        await host.write(addr, data)
+    tables, program = rep.image.host_writes()
+    await host.write(*tables)
+    if not (reuse_program and _in_column1(dut, rep.image.words)):
+        await host.write(*program)
     roles = [role] + ([rep.trace.engines[rep.engine1].role] if both else [])
     for c, (r, words) in enumerate(zip(roles, (rep.tx, rep.tx1))):
         await host.write(ENG0 + 0x100 * c + E_ROLE, [int(r)])

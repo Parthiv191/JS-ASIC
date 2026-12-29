@@ -569,12 +569,15 @@ slot count `S`.
   - Sending an EOP needs both lines low at once, which no timed step does yet (open): the
     library's `usb_ls` host does it with RAW SETs in its role block. A device answering needs the
     lines' ownership to turn around (open).
-  - CAN: sniffing works through a transceiver's RXD. A node can also acknowledge through the
-    transceiver's separate pins: it follows RXD and drives TXD low in the ACK slot, with stuffing
-    on a CODEC lane, CAN's fixed-form tail (CRC delimiter, ACK, end of frame) on a second,
-    unstuffed lane, and CRC-15 from the CRC unit (§4.4); a node written from these docs alone
-    did, on the RTL, with 2 and 8 data bytes (12-28). Arbitration (sending while reading back
-    each bit) and extended IDs are untried.
+  - CAN, behind a transceiver: its D (TXD) and R (RXD) are two pins, so a node follows one PP line
+    and drives the other. The library's `can` sends, acknowledges or monitors 11-bit frames, one role
+    at a time. A sender stops when it loses arbitration (contested on the RTL, 12-28), and at another
+    node's error flag, late: it looks once a byte, and may finish the frame first. On a full bus it may
+    give way to a higher ID that started first. It has no error counters or retransmission, and it
+    skips 29-bit frames. On one wire, with no transceiver, a CODEC lane can only follow: ACK and
+    arbitration need a wired-AND line, a CODEC lane is PP only, and each line has its own pin (§2).
+    The fixed-form tail (CRC delimiter, ACK, end of frame) goes in HOLDs and 1-bit XFERs outside the
+    CODEC lane.
 
 ## 5. Well-formedness rules (compiler)
 

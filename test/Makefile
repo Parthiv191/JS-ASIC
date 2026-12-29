@@ -44,10 +44,16 @@ COMPILE_ARGS    += $(if $(findstring crc,$(CUT)),-DCUT_CRC)
 export CUT
 endif
 
+# BENCH=can: three chips on one CAN bus (can_bus.v), as project.v builds them, and only test_can_bus.py
+ifeq ($(BENCH),can)
+SIM_BUILD				= sim_build/rtl-can
+VERILOG_SOURCES += $(PWD)/can_bus.v
+else
 # CODEC and DBG, each value in its own build
 SIM_BUILD				:= $(SIM_BUILD)-codec$(CODEC)-dbg$(DBG)
 VERILOG_SOURCES += $(PWD)/codec.v $(PWD)/debug.v
 COMPILE_ARGS    += -s codec -DCODEC=$(CODEC) -s debug -DDBG=$(DBG)
+endif
 
 else
 
@@ -78,5 +84,10 @@ COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(if $(findstring fuzz,$(CUT)),,$(c
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_codec$(comma)test_accept_codec
 # test_inv last: it fails if any testbench invariant (tb.v) fired
 COCOTB_TEST_MODULES := $(COCOTB_TEST_MODULES)$(comma)test_debug$(comma)test_chaos$(comma)test_inv
+
+ifeq ($(BENCH),can)
+TOPLEVEL = can_bus
+COCOTB_TEST_MODULES = test_can_bus
+endif
 
 include $(shell cocotb-config --makefiles)/Makefile.sim

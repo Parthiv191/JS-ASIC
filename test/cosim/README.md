@@ -101,7 +101,8 @@ devOps's SPI host (`test/chip.py`) without editing it.
 **Loading:** reset, then `Image.host_writes()` (the tables at 0x0400, the program at 0x1000),
 ROLE at `0x2000`, the RTL engine's host words to TXDATA, RUN = 1. With both engines, engine 1's ROLE
 and host words too (at `0x2100`), PIN_CTRL.LOOPBACK with `loopback`, and RUN = 3. Registers are 0
-after reset, as in the model.
+after reset, as in the model. With `reuse_program`, a program that the SRAM model still holds isn't
+written again: that is about 80 % of a CAN case's simulated time, and a reset leaves the SRAM as it was.
 
 ## 2. Pulses
 
@@ -298,6 +299,7 @@ An OD line driven high for its 1s also fails, in the OD readback test, through t
 | invariants | (all) | last in the module: none of `tb.v`'s always-on invariants (test/test_inv.py's rules) fired in any co-sim test |
 | rxdata polled | P0 | 8 PUSHes 1500 clk apart while the host reads RXDATA throughout the run (`poll_rx`), its gaps varying so the pushes land all through a read: the words it reads, less the empty reads' 0s, are the model's first words in order, and the rest are still in RX (architecture §4). Before devOps's RXDATA fix (#83), a push during a read of an empty RX tore the word or popped it unseen, and the host lost 4 of the 8 |
 | the debug commands (`test_cosim_debug.py`) | P0, P1 on engines 0 and 1 | architecture §5, RTL only, on a chip with all of them (project.v's DEBUG = 7). DBG_HALT at each phase, before RUN, on both engines, inside a RAW DELAY, a HOLD, an XFER, a followed COND, a clocked follower and a stalled POP. BREAK_PC moved through every instruction that starts, on each that a branch, a role block or an abort leaves out, left on a loop's, and past pc 255. A program stepped from end to end. DBG_EXEC of every instruction it runs, on a stopped and on a halted engine, and of every kind it refuses. What a stop must keep: a held open-drain line, the START/STOP detector (I2C, SELECT) and its anchors, the timeout flag, the window since the anchor, the CRC state (with the width changed, or changed and put back, under the halt) and a CODEC lane's level and run (with `stuff_n` changed) |
+| the library's CAN (`test_cosim_can.py`, not in `make`'s list) | tx, rx, mon | RTL only, on a build with the CODEC lanes. `toolchain/tests/can_bus.py` runs every node's bits on a bus of transceivers, on the model; what one node sees on R is then replayed into the RTL. Good frames, a missing ACK, arbitration lost and won, frames queued on a busy bus, another node's error flag, RUN in mid-frame, a glitch, a clock 0.5 % off, and a CRC, a stuff and a form error with and without error flags |
 | random debug | P0, P1 or MON; both engines on k mod 3 = 2 | `COSIM_RANDOM_DEBUG` (24) random programs from `emu/gen` (lines, i2c, spi, crc) from seed 120000 + 100 k, each under a random session of up to 9 writes drawn one at a time, by whether the model's engine is stopped when the write lands |
 
 Every test compares the pins, ACT and the status, at gate level too. The library protocol cases from PS/2 on run one role each at gate level (`gl_one`): RTL co-sim runs every role, and gate level looks for synthesis mismatches and X, which keeps `cosim_gl` inside its time. There, illegal and role branches check
@@ -320,6 +322,7 @@ COSIM_SEED_BASE=100000 COCOTB_TEST_FILTER=test_random make WAVES=0   # new rando
 COSIM_B2B=16 COCOTB_TEST_FILTER=test_back_to_back make WAVES=0       # more back-to-back triples (default 4)
 make GATES=yes PDK_ROOT=<pdk> GL_NETLIST=<netlist.v>            # gate level (default: ../gate_level_netlist.v)
 make COCOTB_TEST_MODULES=test_cosim_codec WAVES=0                  # the CODEC lanes (isa §4.10), on the shipped build
+make COCOTB_TEST_MODULES=test_cosim_can,test_inv WAVES=0           # the library's CAN in every role, then tb.v's invariants
 cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages directed,protocols --json out.json   # RTL mutants
 ```
 
@@ -328,7 +331,7 @@ cd toolchain && python -m emu.mutate_rtl src/engine.v --sample 300 --stages dire
   test keeps every co-sim test in exactly one), stopping at the first that fails. A new test
   belongs in the stage its name matches; `test_the_cosim_stages_split_the_cosim_module` says which.
   `test_cosim_codec.py`'s tests are the `codec` stage;
-  `test_cosim_debug.py`'s are the `debug` stage.
+  `test_cosim_debug.py`'s are the `debug` stage. `test_cosim_can.py` is in no stage.
 
 - `make` builds the chip we ship: `CODEC` and `DEBUG` as `project.v` sets them (1 and 7 since #232),
   and `test_the_shipped_build` checks those defaults are the shipped ones. `CODEC=0` or `1` overrides

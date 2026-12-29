@@ -21,6 +21,7 @@ Makefile's `COCOTB_TEST_MODULES`. See the
 | `test_fuzz.py`, `test_fuzz_gl.py` | the fuzz unit against `toolchain/emu/fuzz/unit.py`: draw for draw at RTL; through the host port and pins (also at gate level) |
 | `test_debug.py` | the Plus debug commands (architecture §5); in a build without some of them (`make DBG=<bits>`), that the ones left out do nothing |
 | `test_chaos.py` | random host activity during a run |
+| `test_can_bus.py` | not in the list: `make BENCH=can` builds three chips on one CAN bus (`can_bus.v`) in place of `tb.v` and runs it alone. The library's `can` sends, acknowledges, monitors, loses arbitration, waits for a busy bus and stops at an error flag |
 | `test_inv.py` | runs last: fails if any `tb.v` invariant fired |
 
 `chip.py` holds the shared helpers.
@@ -43,6 +44,7 @@ export PATH=$PWD/../.venv/bin:$PATH
 make -B COCOTB_TEST_MODULES=test,test_inv   # one suite, then the invariant check
 make -B                                     # every suite
 python check_results.py results.xml         # make passes a run where no test ran; this fails it
+make BENCH=can                              # three chips on one CAN bus: test_can_bus.py
 make -B SIM=verilator EXTRA_ARGS=--timing   # Verilator needs --timing for the models' delays
 ```
 
