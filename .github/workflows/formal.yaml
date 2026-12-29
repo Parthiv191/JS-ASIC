@@ -33,12 +33,10 @@ jobs:
       # alone peaks at 7.4 GB (9.5 GB for reach_full with ring4), all at once ran the 16 GB runner out
       # of memory (12-06), and 2 at once (12.1 GB locally) did too once #129 grew the chip (12-14, ci-failures.md)
       - name: Proofs and reach tasks
-        env:
-          MAKEFLAGS: -j1
         run: |
           mkdir -p formal-logs
           set -o pipefail
-          TMPDIR=$PWD/formal-logs bash formal/check.sh 2>&1 | tee formal-summary.txt
+          TMPDIR=$PWD/formal-logs MAKEFLAGS=-j1 bash formal/check.sh 2>&1 | tee formal-summary.txt
 
       - name: Summary
         if: success() || failure()
