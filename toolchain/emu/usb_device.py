@@ -1,5 +1,5 @@
 """A USB low-speed device as firmware for engine 0: it enumerates, then sends 2-byte mouse reports
-(study draft, plan C2). A raw image, not a description: the compiler has one owner per line (isa
+(plan C2). A raw image, not a description: the compiler has one owner per line (isa
 R1-owner), and a device has to turn D+ and D- around. The chip decides who drives by the owner field of
 each step, so this program receives with steps the PC owns (P0), sends with its own (P1), and lets go
 with RAW REL. T1 to T5 say nothing about it: tests/test_usb_device.py is its check.

@@ -34,10 +34,10 @@ jobs:
         working-directory: host
         run: python -m pytest -p no:cacheprovider -rfEs . ../.github/scripts/test_headroom.py
 
-  # the library's wire decoded by sigrok (test_sigrok.py and test_can.py's test_sigrok, the README's claim), and the USB device's session. The
-  # pytest job has no sigrok-cli and skips them, so this job installs it and fails on a skip. Its own job, so a failed
-  # fetch of sigrok can't fail pytest. No setup-python: sigrok's decoders run in the system's Python,
-  # and setup-python's library paths would put another one in front of it
+  # the library's wire decoded by sigrok (test_sigrok.py and test_can.py's test_sigrok, the README's claim), and the
+  # USB mouse's session. The pytest job has no sigrok-cli and skips them, so this job installs it and fails on a
+  # skip. Its own job, so a failed fetch of sigrok can't fail pytest. No setup-python: sigrok's decoders run in the
+  # system's Python, and setup-python's library paths would put another one in front of it
   sigrok:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -81,7 +81,7 @@ jobs:
         run: python3 -m venv .venv && .venv/bin/pip install -e "toolchain[dev]"
 
       # these skip quietly without sigrok-cli, or with decoders too old for a test
-      - name: The library's wire, decoded by sigrok
+      - name: The library's wire and the USB mouse's, decoded by sigrok
         working-directory: toolchain
         shell: bash
         run: |

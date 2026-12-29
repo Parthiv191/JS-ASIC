@@ -57,7 +57,7 @@ def reads(h):
 
 
 def everything(h):
-    """Enumeration, reports, and every other request the firmware answers."""
+    """Enumeration, reports, and every other request the firmware answers without a STALL."""
     assert h.enumerate() == (DEVICE, CONFIG, REPORT)
     assert h.in_(1) is None and h.in_(1) == bytes([0, 0xE3])
     h.control_write(2, 1, 0, 0x81)               # CLEAR_FEATURE(halt): the next report is DATA0 again
@@ -72,7 +72,7 @@ def everything(h):
 
 
 def trouble(h):
-    """The host 500 ppm fast with jitter: corrupted packets, lost ACKs, a STALL."""
+    """The host 500 ppm fast with jitter: corrupted packets and lost ACKs."""
     assert h.enumerate(addr=77)[0] == DEVICE
     h.corrupt = [25]
     h.drop_acks = 2
