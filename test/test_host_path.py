@@ -334,10 +334,9 @@ def fz_stream(n):
 @cocotb.test(skip=GL)
 async def test_slot_meta_vs_refill(dut):
     """SLOT_META's length byte written while engine 0 streams src = FZ bytes, swept over 4 start
-    cycles (both refill parities). architecture §4 drops a SLOT_META write only while the unit
-    is busy (FZ_STATUS.busy) or in MEM2_MODE 1, silently; a raw column 2 write here sets
-    host_err. A write in the cycle of a refill is dropped with neither. RTL: the sampled
-    (pf_req, FZ_STATUS.busy, mem2_busy) at the write's cycle."""
+    cycles (both refill parities). Column 2 is busy the whole run, so each write is refused with
+    host_err (architecture §4): none may be dropped silently, least of all in the cycle of a refill.
+    The log shows (pf_req, FZ_STATUS.busy, mem2_busy) at each write's cycle."""
     img = fz_stream(24)
     slot, length = 5, 0x17
     top = dut.user_project
