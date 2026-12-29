@@ -30,12 +30,12 @@ if not GL:
     from emu.model.system import Glitch
 
 
-async def cosim_pins(dut, rep, role, sample2=False):
+async def cosim_pins(dut, rep, role):
     """Co-sim (trace and registers), then every pin of every line against the model's drives:
     released <-> oe 0; a level <-> oe 1 and that level (an OD line drives only 0)."""
     await reset(dut)            # the bench samples from here: no X
     bench = Bench(dut)
-    await cosim(dut, rep, role, sample2=sample2)
+    await cosim(dut, rep, role)
     drives = rep.trace.engines[rep.engine].drives
     end = (rep.trace.engines[rep.engine].halt_cycle or len(drives)) - 1
     for t in range(1, min(end, len(drives))):
@@ -145,7 +145,7 @@ async def test_select_gated(dut, role):
         miso = [d[3] for d in rep.trace.engines[0].drives]
         assert 1 in miso or 0 in miso, "the target never drives MISO"
         assert miso[-1] is None, "MISO is not released after CS rises"
-    await cosim_pins(dut, rep, r, sample2=True)
+    await cosim_pins(dut, rep, r)
 
 
 @cocotb.test(skip=GL)

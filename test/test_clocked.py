@@ -324,13 +324,11 @@ DUPLEX = {"mode0": dict(), "mode3": dict(cpol=1, cpha=1), "od_miso": dict(od2=Tr
 @cocotb.test(skip=GL)
 @cocotb.parametrize(case=list(DUPLEX), role=["P0", "P1", "MON"])
 async def test_cosim_duplex(dut, case, role):
-    """Duplex in every role. MON samples both lines in one cycle, and the trace port has one
-    tr_sample: until architecture §5 has the second sample (tr_sample2, tr_line2, proposed in
-    this PR), MON is compared without its data2 sample pulses (registers in full)."""
+    """Duplex in every role. MON samples both lines in one cycle: data2's sample is on tr_sample2."""
     r = Role[role]
     rep = model(duplex(**DUPLEX[case]), r)
     assert [et.regs[1] for et in rep.trace.engines] == [0x3CA4] * 3, "duplex packing"
-    await cosim(dut, rep, r, sample2=True)
+    await cosim(dut, rep, r)
 
 
 def i2c(ld=3, H=12, stretch=True):
