@@ -80,12 +80,12 @@ jobs:
       - name: Install the toolchain
         run: python3 -m venv .venv && .venv/bin/pip install -e "toolchain[dev]"
 
-      # test_sigrok.py skips quietly without sigrok-cli, or with decoders too old for a test
+      # these skip quietly without sigrok-cli, or with decoders too old for a test
       - name: The library's wire, decoded by sigrok
         working-directory: toolchain
         shell: bash
         run: |
-          ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py | tee pytest.log
+          ../.venv/bin/python -m pytest -p no:cacheprovider -rfEsx tests/test_sigrok.py tests/test_can.py::test_sigrok | tee pytest.log
           if grep -q '^SKIPPED' pytest.log; then echo "::error::a sigrok test was skipped (above)"; exit 1; fi
 
   # bus-fuzzer.md §6.1's and §7.3's experiments and §8's error rate: 3 min in one process locally, so main and manual runs only
