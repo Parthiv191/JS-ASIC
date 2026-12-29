@@ -386,7 +386,7 @@ _DIRECTED = (r"test_cosim\.test_(untimed|input_at_now_1|idle_0_start|hold_cond|c
              r"to_cleared_by_next_step|bus_cond_bound|bus_confirm_0|bus_confirm_255|select_stop_mid_xfer|od_letgo_stretched|crc|crc_across_runs|chk_slot0_window_with_max_inf|"
              r"no_invariant_fired)\b")
 _PROTOCOLS = (r"test_cosim\.test_(uart_frame|spi_protocol|i2c_protocol|wiegand_protocol|nec_protocol|spdif_protocol|midi_protocol|spiflash_protocol|quadrature_protocol|servo_protocol|em4100_protocol|sirc_protocol|sbus_protocol|sent_protocol|j1850_protocol|cec_protocol|i2s_protocol|dali_protocol|microwire_protocol|swd_protocol|rc5_protocol|random_program|random_bus_program|"
-              r"random_lead_program|random_spi_program|random_spi_lead_program|random_program_captured|random_stop|random_late_host|random_crc_program|"
+              r"random_lead_program|random_unchecked|random_spi_program|random_spi_lead_program|random_program_captured|random_stop|random_late_host|random_crc_program|"
               r"no_invariant_fired)\b")
 _LIBRARY = (r"test_cosim\.test_(i2c_reg_protocol|i2c_reg_map_protocol|their_controllers_into_our_targets|i2c_short_ldelay|"
             r"uart_protocol|uart_parity_protocol|lin_protocol|dmx512_\w+|onewire_\w+|mdio_\w+|jtag_\w+|"

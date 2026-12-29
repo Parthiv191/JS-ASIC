@@ -2735,6 +2735,52 @@ async def test_random_spi_lead_program(dut, k):
     await cosim(dut, rep, role, sample2=True)   # a duplex MON samples data2 too
 
 
+
+RANDOM_UNCHECKED_RUNS = int(os.environ.get("COSIM_RANDOM_UNCHECKED", "1" if GATES else "20"))
+UNCHECKED_FAMILIES = ("lines", "codec", "spi", "crc", "i2c")
+
+
+def unchecked_case(k: int):
+    """The k-th image the compiler would refuse (`emu/gen/unchecked.py`): family k mod 5, the RTL in
+    role k mod 3, from a refused recipe built without the rule checks on even k // 5 and an
+    accepted one with changed words on odd, the first from seed 140000 + 100 k whose model run
+    replays exactly (no contention, settles in 400,000 ticks) and has pulses to compare. Its lines on
+    pins drawn from the seed, the peers at a tolerance corner (slow on odd k), as `random_case`."""
+    from emu.gen.unchecked import unchecked_image
+    family, role = UNCHECKED_FAMILIES[k % 5], (Role.P0, Role.P1, Role.MON)[k % 3]
+    source = ("rejected", "mutated")[k // 5 % 2]
+    seed = seed0 = SEED_BASE + 140000 + 100 * k
+    for _ in range(SEARCH_TRIES):
+        u = unchecked_image(seed, family)
+        if u is not None and u[2].startswith(source):
+            r, img, how = u
+            rng = random.Random(seed)
+            img = replace(img, lines=[replace(ln, pin=p)
+                                      for ln, p in zip(img.lines, rng.sample(range(8), len(img.lines)))])
+            peer = (1000 - r.ppm // 1000, 1000) if k % 2 else (1, 1)
+            words = {p: [(seed * 7919 + 31 * i) & 0xFFFF for i in range(4 if p == role else 24)]
+                     for p in (Role.P0, Role.P1)}
+            try:
+                rep = model(img, role, peer, host=words, max_ticks=400_000)
+            except ValueError:
+                rep = None      # not replayable: contention, or it never settles
+            if rep is not None and rep.expected and not rep.trace.contention:
+                return r, how, rep, role
+        seed += 1
+    raise AssertionError(f"unchecked_case({k}): no image in {SEARCH_TRIES} seeds from {seed0} fits")
+
+
+@cocotb.test()
+@cocotb.parametrize(k=list(range(RANDOM_UNCHECKED_RUNS)))
+async def test_random_unchecked(dut, k):
+    """An image the compiler would refuse, in one role against the model's peers: a timing slip, or
+    a step's owner, profile or flags changed, a RAW SET or REL dropped in, two steps swapped. isa.md
+    says what every word does whatever the compiler says, and raw images (emu/usb_device.py) live
+    there; every other random test is legal by construction. COSIM_RANDOM_UNCHECKED sets the count."""
+    r, how, rep, role = unchecked_case(k)
+    dut._log.info(f"recipe {r.seed}, {how}, as {role.name}")
+    await cosim(dut, rep, role)
+
 RANDOM_STOP_RUNS = int(os.environ.get("COSIM_RANDOM_STOP", "2" if GATES else "16"))
 
 
