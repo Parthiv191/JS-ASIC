@@ -6,10 +6,11 @@ chip, and isa.md defines what each word does whatever the compiler would say. Tw
 
 - `rejected`: a recipe the compiler refuses on a timing or level rule, built with those checks off.
 - `mutated`: an accepted recipe's image with 1 to 3 words changed: a timed step's owner, profile or
-  a flag (CHK, RESYNC, ABORT), an untimed word made a RAW SET or REL, or two timed steps swapped.
+  a flag (an XFER's CHK, RESYNC or ABORT; a COND's or HOLD's ABORT), an untimed word made a RAW
+  SET or REL, or two timed steps swapped.
 
 No reserved encoding is drawn (ILLEGAL has its own tests), and no step that breaks T4-profile's
-static bounds (`breaks_t4`): such a step's timing is undefined (isa §6), and the model and the chip
+static bounds (`breaks_t4`): such a step's timing is undefined (isa §6 T4-profile), and the model and the chip
 differ there (a clocked XFER of half period 0, 12-29)."""
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ def mutate(words: list[int], nlines: int, nprof: int, rng: random.Random) -> tup
             elif kind == "prof":
                 i = replace(i, prof=rng.randrange(nprof))
             else:
-                i = replace(i, flags=i.flags ^ rng.choice((F_CHK, F_RESYNC, F_ABORT)))
+                i = replace(i, flags=i.flags ^ rng.choice((F_CHK, F_RESYNC, F_ABORT) if i.op == Op.XFER else (F_ABORT,)))   # COND and HOLD read only ABORT
             ins[k] = i
         elif kind == "raw" and plain:
             op = rng.choice((RawOp.SET, RawOp.REL))
@@ -59,21 +60,31 @@ def mutate(words: list[int], nlines: int, nprof: int, rng: random.Random) -> tup
 
 
 def breaks_t4(img) -> bool:
-    """Whether a HOLD or XFER breaks T4-profile's static bounds (analysis.py's T4 checks): a profile
-    out of order, `nom` < 1, a clocked half period < 2, a stretch lane's H < EDGE_LAT + 2, or an
-    `ldelay` > H - EDGE_LAT - 2."""
+    """Whether a timed step breaks T4-profile's static bounds, as analysis.py checks them: a profile
+    out of order (any timed step), `nom` < 1 (HOLD, XFER), and on a clocked lane a half period < 2,
+    a stretch lane's H < EDGE_LAT + 2, or an `ldelay` > H - EDGE_LAT - 2."""
     for w in img.words:
         i = decode(w)
-        if i.op not in (Op.HOLD, Op.XFER):
+        if i.op not in T_OPS:
             continue
         p = img.profiles[i.prof]
-        if not 0 <= p.min <= p.nom <= p.max or p.nom < 1:
+        if not 0 <= p.min <= p.nom <= p.max:
+            return True
+        if i.op == Op.COND:
+            continue
+        if p.nom < 1:
             return True
         lane = img.lanes[i.line] if i.op == Op.XFER else None
         if lane is not None and lane.clk is not None and (
                 p.nom < 2 or lane.stretch and p.nom < EDGE_LAT + 2 or lane.ldelay and lane.ldelay > p.nom - EDGE_LAT - 2):
             return True
     return False
+
+
+def unreplayable(e: ValueError) -> bool:
+    """Whether `emu.cosim.replay` refused the run for what an unchecked image may do (contention, or a
+    run that never settles), not for a harness limit or a model event the trace port can't show."""
+    return str(e).startswith(("push-pull contention in the model run", "the model run didn't settle"))
 
 
 def unchecked_image(seed: int, family: str = "lines"):

@@ -2744,10 +2744,23 @@ def unchecked_case(k: int):
     """The k-th image the compiler would refuse (`emu/gen/unchecked.py`): family k mod 5, the RTL in
     role k mod 3, from a refused recipe built without the rule checks on even k // 5 and an
     accepted one with changed words on odd, the first from seed 140000 + 100 k whose model run
-    replays exactly (no contention, settles in 400,000 ticks) and has pulses to compare. Its lines on
-    pins drawn from the seed, the peers at a tolerance corner (slow on odd k), as `random_case`."""
-    from emu.gen.unchecked import unchecked_image
+    replays exactly (no contention, settles in 400,000 ticks) and has pulses to compare; a changed
+    one only where the RTL's role then runs differently (its pulses or registers), or it would
+    test the legal program again. Its lines on pins drawn from the seed, the peers at a tolerance
+    corner (slow on odd k), as `random_case`."""
+    from emu.gen.check import compile_recipe
+    from emu.gen.unchecked import unchecked_image, unreplayable
     family, role = UNCHECKED_FAMILIES[k % 5], (Role.P0, Role.P1, Role.MON)[k % 3]
+
+    def same_run(rep, r, img):   # the changed words don't change what the RTL's role does
+        legal = replace(compile_recipe(r)[0], lines=img.lines)
+        try:
+            rep0 = model(legal, role, peer, host=words, max_ticks=400_000)
+        except ValueError as e:
+            if not unreplayable(e):
+                raise
+            return False
+        return rep0.expected == rep.expected and rep0.trace.engines[0].regs == rep.trace.engines[0].regs
     source = ("rejected", "mutated")[k // 5 % 2]
     seed = seed0 = SEED_BASE + 140000 + 100 * k
     for _ in range(SEARCH_TRIES):
@@ -2762,9 +2775,11 @@ def unchecked_case(k: int):
                      for p in (Role.P0, Role.P1)}
             try:
                 rep = model(img, role, peer, host=words, max_ticks=400_000)
-            except ValueError:
-                rep = None      # not replayable: contention, or it never settles
-            if rep is not None and rep.expected and not rep.trace.contention:
+            except ValueError as e:
+                if not unreplayable(e):
+                    raise
+                rep = None      # contention, or it never settles
+            if rep is not None and rep.expected and not (source == "mutated" and same_run(rep, r, img)):
                 return r, how, rep, role
         seed += 1
     raise AssertionError(f"unchecked_case({k}): no image in {SEARCH_TRIES} seeds from {seed0} fits")
