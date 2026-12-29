@@ -123,7 +123,7 @@ A name in a test shows that a test expects the rule, not that the test is strong
 | `T1-unanchored` | `test_analysis.py`, `test_mutation_analysis.py` |
 | `T2-window` | `test_analysis.py`, `test_cec.py`, `test_engine_timed.py`, `test_gen.py`, `test_mutation_analysis.py` |
 | `T3-latency` | `test_analysis.py`, `test_gen.py`, `test_lead.py`, `test_mutation_analysis.py` |
-| `T4-profile` | `test_analysis.py`, `test_mutation_analysis.py` |
+| `T4-profile` | `test_analysis.py`, `test_gen_unchecked.py`, `test_mutation_analysis.py` |
 | `T5-abort` | `test_analysis.py`, `test_engine_bus.py`, `test_fz.py`, `test_lead.py`, `test_mutation_analysis.py` |
 | `T5-overrun` | `test_analysis.py`, `test_hold_level.py`, `test_mutation_analysis.py`, `test_r2_pulse.py` |
 | `T5-stall` | `test_analysis.py`, `test_engine_clocked.py`, `test_lead.py` |
