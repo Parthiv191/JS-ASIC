@@ -54,7 +54,7 @@ submit if a later round fails.
 | S9 | A look at what the brief asks against what we show | supervisor | — | Dec 20 | Done; its work is §7 |
 | S10 | Blind trial rules (§7 A3) | supervisor | — | Dec 28 | **Final 12-30**, before the draw ([blind-trial.md](blind-trial.md)); the results go in its §6 |
 | S11 | The submission form: steps and draft answers ([submission.md](submission.md)) | supervisor; the team's humans send it | — | Jan 17 | Drafted 12-30 |
-| S12 | A guide to writing a new protocol, run as written ([writing-a-protocol.md](writing-a-protocol.md)) | supervisor (drafted by devOps) | — | Dec 30 | Done: model and RTL, all roles |
+| S12 | A guide to writing a new protocol, with a worked example | supervisor (drafted by devOps) | the trial's last grade | Jan 6* | Written, and run on the model and the RTL in every role. **Held until the blind trial is graded**, so nobody can ask whether it helped an attempt. The submission form asks for it |
 
 ## 3. Risks
 

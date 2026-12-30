@@ -10,7 +10,7 @@ Status: **draft (2026-12-30)**. The form was read on 12-30; the address went by 
 | 1 | Last hardware change merged (plan §8) | devOps, verification | Jan 12 |
 | 2 | Core run on the FPGA again, on the final RTL | verification, at the board | Jan 15 |
 | 3 | Blind trial graded, the pool committed, the results in the write-up and in answer 2 | verification, supervisor | Jan 15 |
-| 4 | Every number in the README, the write-up and §2 checked against the commit to submit | supervisor | Jan 15 |
+| 4 | The protocol guide on `main` (plan S12), then every number in the README, the write-up and §2 checked against the commit to submit | supervisor | Jan 15 |
 | 5 | Last merge of any kind. Every `main` commit gets its own `gds` run of 4 to 5.5 h, and the form wants the run **of the commit we name** | all | Jan 15 |
 | 6 | That run green: gds, precheck, gate level; `netlist_equiv` says PROVEN with 12 copies refused | devOps | Jan 16 |
 | 7 | Tag that commit `submission` | supervisor | Jan 16 |
@@ -20,13 +20,15 @@ One entry per team. The form doesn't say whether it can be sent again, so we sen
 
 ## 2. Draft answers (100 words at most each)
 
+GUIDE is the page that plan S12 adds, and RESULT is the blind trial's. Both are filled in once the trial is graded.
+
 **What does your chip do, and what makes it unique?**
 
 > It speaks, impersonates, monitors and fuzzes serial buses. A protocol is a short program, written once with each step labelled by who performs it. The same program then runs as controller, target or monitor: we call that role switching. Two engines share the program, so the chip can play both ends of a bus. The compiler checks timing against clock drift and refuses programs that could misread. An on-chip fuzzer mutates messages and keeps those that make a device respond in new ways, with no host in the loop. No protocol's message format is in silicon.
 
 **Which protocols have you demonstrated?**
 
-> The library has 31, each in every role; sigrok decodes 29. On an FPGA with a microcontroller: UART, SPI and monitoring. On the RTL in simulation: the rest, including I2C, CAN with arbitration, and a USB low-speed mouse. On the chip: timing, sampling, framing, CRC, line coding. The host loads programs and moves data words. To try a new protocol, follow docs/writing-a-protocol.md: it writes an encoder interface (SSI) that isn't in our library, in one Python file you can edit, compile and run in every role on the model and the RTL, then load over SPI. Blind trial: RESULT.
+> The library has 31, each in every role; sigrok decodes 29. On an FPGA with a microcontroller: UART, SPI and monitoring. On the RTL in simulation: the rest, including I2C, CAN with arbitration, and a USB low-speed mouse. On the chip: timing, sampling, framing, CRC, line coding. The host loads programs and moves data words. To try a new protocol, follow GUIDE: it writes one that isn't in our library, in one Python file you can edit, compile and run in every role on the model and the RTL, then load over SPI. Blind trial: RESULT.
 
 **Which 2-3 capabilities are you most proud of?**
 

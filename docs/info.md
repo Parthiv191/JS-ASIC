@@ -31,8 +31,7 @@ owner-labelled description. The same program runs in any role: controller, targe
 - **Not in this version:** standalone boot from SPI flash and the text report. Their pins are reserved: `ui[3]` and
   `ui[4]` are ignored, and `uo[3..6]` hold their idle levels.
 
-Full design: `docs/design/` in the repository (chip spec, architecture, ISA). To write your own protocol:
-`docs/writing-a-protocol.md`.
+Full design: `docs/design/` in the repository (chip spec, architecture, ISA).
 
 ## How to test
 

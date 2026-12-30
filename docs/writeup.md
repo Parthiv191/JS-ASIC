@@ -25,7 +25,7 @@ The brief puts flexibility first: can the chip run protocols it wasn't designed 
 
 | The brief asks | Our answer | Detail |
 |---|---|---|
-| Reprogrammable after fabrication | [writing-a-protocol.md](writing-a-protocol.md) adds an encoder bus that isn't in the library, in one file. Programs and tables load over host SPI; no protocol's message format is in silicon | `design/architecture.md` §4 |
+| Reprogrammable after fabrication | programs and tables load over host SPI; no protocol's message format is in silicon | `design/architecture.md` §4 |
 | General purpose | a cycle-level timing ISA. The helpers are blocks a program sets up: a START/STOP, chip-select and USB end-of-packet detector, a CRC unit, and a line coder (NRZI, bit stuffing) | `design/isa.md` |
 | UART, SPI, I2C | all three in every role from one description each, on the FPGA in both directions under LOOPBACK | §9 |
 | Protocols it wasn't designed for | 28 more in the library, each in every role: from PS/2, 1-Wire, JTAG and LIN to CAN, SWD, DALI, HDMI-CEC, J1850, I2S and S/PDIF. 29 of the 31 are decoded by sigrok, which we didn't write; the first 11, and two since, are also checked against senders and decoders by agents that never saw our code. A blind trial on fixed hardware is under way (`blind-trial.md`) | §4, §6 |

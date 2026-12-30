@@ -8,7 +8,6 @@ owner-labelled description. The same program then runs in any role: controller,
 target or monitor. A learning bus fuzzer mutates the messages it sends and keeps
 the ones that make a device respond in new ways.
 
-**Try it:** [write a protocol](docs/writing-a-protocol.md) that isn't in our library, in one Python file, and run it in every role.
 The whole story is in the [write-up](docs/writeup.md).
 
 Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
@@ -18,7 +17,6 @@ Top module: `tt_um_prot_emu_SAP`. Datasheet: [docs/info.md](docs/info.md).
 | Claim | Where the evidence is | Reproduce it |
 |---|---|---|
 | One description runs in every role (controller, target, monitor) | [isa.md](docs/design/isa.md), [toolchain/emu/protocols/](toolchain/emu/protocols) | toolchain tests (below) |
-| A new protocol needs no hardware change | [writing-a-protocol.md](docs/writing-a-protocol.md) | follow it: one file, on the model and the RTL |
 | The RTL matches the model on every protocol pin, every cycle, both engines | [test/cosim/README.md](test/cosim/README.md) | co-sim (below) |
 | The tests would catch a planted bug | [verification.md](docs/design/verification.md) (RTL and model mutation rounds) | mutation testing (below) |
 | Small blocks proved (host SPI, engine 0's fetch and bus detector, fuzz budgets, let-go under DBG_HALT). The host FIFOs are searched, not proved: no counterexample in 50 minutes (12-04) | [formal/README.md](formal/README.md) | `MAKEFLAGS=-j1 bash formal/check.sh` (SymbiYosys, OSS CAD Suite; about 35 min, needs 10 GB of free memory) |

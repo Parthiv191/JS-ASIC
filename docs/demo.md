@@ -47,7 +47,7 @@ passed on the board, except shot 5. Say on screen what is live and what is simul
 | # | Length | On screen | Said |
 |---|---|---|---|
 | 1 | 15 s | the board, a UART program of a few lines, the chip's layout | "This chip speaks serial buses it was never designed for. Each one is a short program." |
-| 2 | 35 s | `writing-a-protocol.md`'s SSI file; it runs on the model and then on the RTL; change `bits`, run again | "This encoder bus isn't in our library. One file describes it. The same program is the master, the encoder and the monitor." |
+| 2 | 35 s | the protocol guide's example file (plan S12); it runs on the model and then on the RTL; change one number, run again | "This bus isn't in our library. One file describes it. The same program is the master, the encoder and the monitor." |
 | 3 | 35 s | steps 6 and 7 (roles swapped with no reload), then step 11: the monitor on the Arduino's SPI bus | "The chip talks to itself, then swaps sides. Here it only listens to someone else's bus." |
 | 4 | 35 s | step 13, `campaign`: the corpus growing, then the finding | "The fuzzer runs on the chip, 24,500 tries a second. It keeps the messages that make the device answer in a new way. It doesn't always beat random guessing, and the write-up shows where." |
 | 5 | 15 s | step 16, the mouse pointer drawing squares. **Cut this shot if the bench run hasn't passed** | "And this is the same chip as a USB mouse." |
