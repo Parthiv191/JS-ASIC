@@ -56,6 +56,54 @@ jobs:
             test/results.xml
             test/output/*
 
+  # the newest Icarus release. The other RTL jobs run Ubuntu's 12, which accepts a signal used before its
+  # declaration; 13 refuses it, and refused engine.v for a while with every check green (#256)
+  icarus13:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+
+      - uses: ./.github/actions/sim-setup
+        with:
+          iverilog: tt13
+
+      # every build the RTL jobs make, compiled only
+      - name: Compile every build
+        shell: bash
+        run: |
+          set -euo pipefail
+          iverilog -V | head -1 | tee version.txt
+          grep -q 'version 13\.' version.txt
+          # its own build folder each: --eval is read before the Makefile sets SIM_BUILD
+          n=0
+          build() { n=$((n + 1)); echo "== $*"; make -s "$@" SIM_BUILD=sim_build/compile$n sim_build/compile$n/sim.vvp; }
+          cd test
+          for d in 0 1 2 3 4 5 6 7; do build DBG=$d; done
+          build CODEC=0 DBG=0
+          build FZ_SLOTS=16
+          for c in fuzz capture crc fuzz,capture; do build CUT=$c; done
+          build BENCH=can
+          cd cosim
+          build CODEC=1
+          build CODEC=0
+
+      - name: A suite and the co-sim's debug cases
+        run: |
+          cd test
+          make COCOTB_TEST_MODULES=test,test_engine,test_timed,test_clocked,test_bus,test_inv
+          python check_results.py results.xml
+          cd cosim
+          make COCOTB_TEST_MODULES=test_cosim_debug
+          python ../check_results.py results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
+        with:
+          paths: test/**/results.xml
+        if: always()
+
   # its own job, in shards: 20 of the test job's 29 min (main run 48702042579)
   test_fuzz:
     runs-on: ubuntu-24.04
@@ -294,7 +342,7 @@ jobs:
         run: |
           cd test
           make BENCH=can
-          python check_results.py results.xml
+          python check_results.py --no-skips results.xml
 
       - name: Test Summary
         uses: test-summary/action@31493c76ec9e7aa675f1585d3ed6f1da69269a86  # v2.4
