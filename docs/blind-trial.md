@@ -1,9 +1,8 @@
 # Blind trial: the rules
 
 Owner: supervisor role (plan S10). Verification owns the pool and the harness
-(`toolchain/trial/README.md`). Status: **Proposed (2026-12-23)**. The rules are final once the pool's
-hash is on `main` (§3); after that, a change is listed in §7 with its reason and whether any result
-had been seen.
+(`toolchain/trial/README.md`). Status: **Final (2026-12-30, before the draw)**. The pool's hash is on
+`main` (§6), so every change is now listed in §7 with its reason and whether any result had been seen.
 
 ## 1. What it tests
 
@@ -19,7 +18,7 @@ change to the hardware?** The hardware is fixed before anyone knows which protoc
 | Pool | 16 tasks in two folders: `variants` (4: a library protocol changed in framing, polarity, order or timing) and `new` (12: protocols that are not in the tagged library or on the plan's list of ones to add, real or invented) |
 | Who writes the pool | after the tag is set, sessions that see the card format, `chip-spec.md` §5 (speed limits) and the pin count, but not the RTL, the library or any earlier attempt |
 | A variant | can't be solved by passing options to the library's `get()`; otherwise it only tests reading the docs |
-| What a task must be | possible in principle: within the published speeds, at most 8 lines, and testable by its own oracle. Names are unique across both folders. Every card states what the tagged chip has switched on (CRC, CODEC, debug), because the docs describe blocks that may be off. A task is dropped or fixed only **before** the hash, and never because an attempt at it failed |
+| What a task must be | possible in principle: within the published speeds, at most 8 lines, and testable by its own oracle. Names are unique across both folders. Every card states what the tagged chip has switched on (CRC, CODEC, debug), because the docs describe blocks that may be off. Before the hash, sessions that didn't write a task may solve it to check that it is fair and that its grader catches planted faults; their programs stay with the pool and no trial session sees them. A task is dropped or fixed only **before** the hash, and never because an attempt at it failed |
 | Drawn | 8 tasks: 2 from `variants` and 6 from `new` |
 | Trial sessions | one fresh AI session a task, all on the same model, named in the results. No memory, no team role file, and no contact with the team or with another trial session |
 
@@ -45,7 +44,7 @@ every 3 s).
 |---|---|
 | its `card.md` | the oracle, `task.py`, or any other card |
 | `docs/design/isa.md`, `architecture.md` and `chip-spec.md` | `src/`, `test/`, `formal/`, `toolchain/tests/`, `toolchain/trial/`, the git history |
-| `toolchain/emu/` with the library, and `toolchain/README.md` | the internet, this repository online, or help from a person |
+| `toolchain/emu/` at the tag, with the library, and `toolchain/README.md`. It holds the grader's code (`trial.py`), which says how a grade is made but nothing about a task | the internet, this repository online, or help from a person |
 
 - **The library may be used, `get()` included**, as a real user would. The results say for each attempt
   whether it calls a library protocol, copies from one, or starts from nothing. The session
@@ -60,7 +59,12 @@ every 3 s).
 ## 5. Grading and reporting
 
 - `python -m emu.trial grade TASK ATTEMPT.py --rtl` decides: **full**, **partial** or **failed**, as the harness defines
-  them. Its RTL check runs the first 4 words of each task. Nobody changes a grade by hand.
+  them (`toolchain/emu/trial.py` at the tag). Nobody changes a grade by hand, with the one exception below.
+- The RTL check runs as many whole frames as fit the chip's FIFOs. Where not even one fits, it compares the RTL
+  with the model on what does fit, and the end of the frame is checked on the model only. The report says which.
+- **An attempt may not change the toolchain or read the task's oracle.** The grader fails a file that rebinds a name in the
+  toolchain. It can't see every such trick, so a person or a separate session reads each file before its grade counts.
+  A file that does either is graded **failed**, and the reason is published.
 - **The headline is the number of full grades out of 8**, with the split between `variants` and `new` beside
   it. There is no pass mark: we publish the number whatever it is.
 - Every attempt is published with its file, its full report, its time, and the session's own account of
@@ -77,12 +81,17 @@ team's sessions wrote the pool. The write-up says so.
 
 | Item | Value |
 |---|---|
-| `trial-rtl` commit | *to fill in* |
-| Pool hash (SHA-256) | *to fill in* |
-| drand round, and when it is published | *to fill in* |
+| `trial-rtl` commit | `2ba06089f25396f6711ad3645a4cd873b4407d0b` (#247). CRC, CODEC and the debug commands are on |
+| Pool hash (SHA-256) | `611b1f762298cbd88698ff49739cae95bbe4d7412c31619a3d5c2d9ce9b6513d` (16 tasks, 48 files; on `main` with #253, merged 2026-12-29 08:34:15 UTC) |
+| drand round, and when it is published | **35276212**, 2026-12-30 12:00:00 UTC |
 | Randomness, and the 8 tasks drawn | *after the round* |
 | Results | *after grading* |
 
 ## 7. Changes after the hash
 
-None yet.
+| Date | Change | Why | Results seen |
+|---|---|---|---|
+| 12-30, before the round | §5: what the RTL check runs. It said "the first 4 words of each task" | the tagged grader already runs whole frames instead (#247). The rule now says what the grader does; the grader didn't change | none: nothing drawn |
+| 12-30, before the round | §5: a file that changes the toolchain or reads the oracle is failed, and each file is read before its grade counts | reviewers of the grader found that an attempt could switch the compiler's checks off (#247) | none: nothing drawn |
+| 12-30, before the round | §2: tasks may be solved before the hash to check them. §4: a session can see the grader's code | both describe what was done and what the tag holds; neither had been written down | none: nothing drawn |
+| 12-30, before the round | §6: the first three rows, copied from `design/verification.md` §1, where #253 put them | this page is the record | none: nothing drawn |
