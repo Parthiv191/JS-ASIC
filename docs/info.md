@@ -10,7 +10,7 @@ You can also include images in this folder and reference them in the markdown. E
 ## How it works
 
 A programmable emulator for serial buses (UART, SPI, I2C, and protocols it wasn't designed for,
-such as SWD, JTAG, LIN, HDMI-CEC or infrared remotes), built for debugging and reverse engineering. Each protocol is a short program for a timing engine, written once as an
+such as CAN, SWD, JTAG, LIN, HDMI-CEC or infrared remotes), built for debugging and reverse engineering. Each protocol is a short program for a timing engine, written once as an
 owner-labelled description. The same program runs in any role: controller, target or monitor.
 
 - **Two identical engines** share a 512-instruction program SRAM (engine 0 fetches on even

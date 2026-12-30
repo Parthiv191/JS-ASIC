@@ -1,8 +1,8 @@
 # Writeup: a role-switching protocol emulator
 
-Owner: supervisor role. The story the judges read. Status: **draft (2026-12-28)**; finished in
+Owner: supervisor role. The story the judges read. Status: **draft (2026-12-30)**; finished in
 the submission week (Jan 11–17). Each section links to the design docs, which have the detail. Numbers
-are from `main` on 12-28 unless a section says otherwise.
+are from `main` on 12-30 unless a section says otherwise.
 
 ## 1. What it is
 
@@ -14,8 +14,8 @@ program runs in any role: controller, target or monitor. That is **role switchin
   bus, or one side and a monitor.
 - **An on-chip learning bus fuzzer** mutates what the chip sends and keeps the inputs that make a
   device respond in new ways. It runs whole campaigns at bus speed with no host in the loop.
-- **30 protocols** are in the library today, from UART, SPI and I2C to SWD, HDMI-CEC, S/PDIF,
-  SENT, infrared remotes and low-speed USB data packets. Each is a program; none has its own controller on the chip.
+- **31 protocols** are in the library today, from UART, SPI and I2C to SWD, HDMI-CEC, S/PDIF,
+  SENT, infrared remotes, CAN and low-speed USB data packets. Each is a program; none has its own controller on the chip.
 
 Scope and limits: `design/chip-spec.md`.
 
@@ -28,7 +28,7 @@ The brief puts flexibility first: can the chip run protocols it wasn't designed 
 | Reprogrammable after fabrication | programs and tables load over host SPI; no protocol's message format is in silicon | `design/architecture.md` §4 |
 | General purpose | a cycle-level timing ISA. The helpers are blocks a program sets up: a START/STOP, chip-select and USB end-of-packet detector, a CRC unit, and a line coder (NRZI, bit stuffing) | `design/isa.md` |
 | UART, SPI, I2C | all three in every role from one description each, on the FPGA in both directions under LOOPBACK | §9 |
-| Protocols it wasn't designed for | 27 more in the library, each in every role: from PS/2, 1-Wire, JTAG and LIN to SWD, DALI, HDMI-CEC, J1850, I2S and S/PDIF. 28 of the 30 are decoded by sigrok, which we didn't write; the first 11, and two since, are also checked against senders and decoders by agents that never saw our code. A blind trial on fixed hardware is next (`blind-trial.md`) | §4, §6 |
+| Protocols it wasn't designed for | 28 more in the library, each in every role: from PS/2, 1-Wire, JTAG and LIN to CAN, SWD, DALI, HDMI-CEC, J1850, I2S and S/PDIF. 29 of the 31 are decoded by sigrok, which we didn't write; the first 11, and two since, are also checked against senders and decoders by agents that never saw our code. A blind trial on fixed hardware is under way (`blind-trial.md`) | §4, §6 |
 | Novelty | role switching; an on-chip learning fuzzer; compiler-checked timing rules | §4, §5 |
 | Verification | the model and the RTL are two independent readings of one spec, compared on every protocol pin, every cycle; twelve layers in all; 100 defects found and fixed by 12-22, before silicon | §6 |
 
@@ -115,6 +115,13 @@ answer, the same fuzzer beat random on none of the six and lost on one or two. T
 but the devices had been used before, so this explains a known result. A plain byte-by-byte timing attack needs fewer
 messages on five of the six (`design/bus-fuzzer.md` §10).
 
+**A second design, tested and not built.** §8's loss suggested mixing random messages into the learning. We fixed the rules,
+then ran it in the model on 16 new devices. It beat both feedback off and blind random on 10, tied on 4 and lost on 2,
+so "beats both" holds, but by one win. Don't read it as a clean win: five of the 16 devices were too long for a limit in
+our tools and were let in after the device file was opened (before any run), and without them the claim fails. On two devices it was more
+than twice as slow as blind random, which our rule doesn't allow, so the chip keeps the first design
+(`design/bus-fuzzer.md` §9).
+
 **On the chip.**
 - **Built** (#100): `src/fuzz.v` on engine 0, behind a Verilog parameter. It has a 32-bit LFSR,
   seed picker, mutator (SPLICE, DUP, DELETE), fingerprint CRC, a 4096-bit coverage bitmap,
@@ -156,7 +163,9 @@ disagree, the spec is fixed or one side is, and the ruling goes in `design/decis
 | Mutation testing | plant a bug in the model or a check: a test must fail | 9 |
 | Fresh-context reviews | reviewers with no history read each change | 39 |
 | Held-out oracles | senders and decoders for the first 11 protocols, Wiegand and NEC, written from the standards and real drivers by agents with no access to the repo; run both ways | 5 |
-| Outside decoder (sigrok) | 28 of the 30 library protocols, run on the model and decoded by sigrok | — |
+| Outside decoder (sigrok) | 29 of the 31 library protocols, run on the model and decoded by sigrok, in CI | — |
+| Outside bus partners | a USB host written from the USB 2.0 text, which rejects 40 planted faults; three chips on one CAN bus | — |
+| Netlist equivalence | after each layout, a proof that the routed netlist computes what `src/` does (11,115 points); 12 damaged copies must be refused | — |
 
 With 8 found outside these layers, that's **100 defects, 16 of them in the chip's RTL or flow**, counted to 12-22 and all fixed before silicon
 (`design/verification.md` §5). Most were in the compiler's timing rules, because the model and
@@ -173,7 +182,7 @@ From `design/architecture.md` §9–10 and the hardware PRs:
 | Item | Value |
 |---|---|
 | Die | 8x4 tiles, two `RM_IHPSG13_1P_512x32` SRAM macros at the right edge (in the middle they walled off Metal3, the only horizontal routing layer) |
-| Utilisation | 61.5% with every block on: both engines, capture, the fuzz unit, the CRC units, the line coder and the debug commands (gds run 52281304092, `main` on 12-28) |
+| Utilisation | 61.5% with every block on: both engines, capture, the fuzz unit, the CRC units, the line coder and the debug commands (gds run 52586532579, `main` on 12-29) |
 | Slow corner (1.08 V, 125 °C) | setup +4.07 ns at 25 ns |
 | Fast corner | hold +0.073 ns |
 | DRC, LVS, antenna, slew, cap | 0; every layout run fails if one appears |
@@ -204,7 +213,19 @@ co-sim and formal, and for hardware changes a full harden, precheck and gate lev
 rest were made by a role. AI was also used to write the held-out oracles (agents with no repo
 access) and for the fresh-context reviews.
 
-*To come:* what worked, what didn't, and what we'd change.
+**How we trusted work that AI wrote.** No session checks itself. The model and the RTL are two readings of the spec, reviewers
+get the change without the author's reasoning, and the strongest checks come from outside our code: sigrok, oracles by
+sessions that never saw the repository, proofs, and the FPGA with a real microcontroller.
+
+| | What we learned |
+|---|---|
+| Worked | two independent readings of one spec: each disagreement showed a bug or a gap in the text |
+| Worked | reviewers with no history: 39 of the first 100 defects, more than any other layer |
+| Worked | writing the rule before the run. It cost us the claim that the fuzzer beats random guessing, which we would otherwise have made |
+| Didn't | trusting a green check. Four of the README's commands were broken while every check passed, because CI ran its own versions. CI now runs the README's (#250) |
+| Didn't | the first area estimate: about 46 % of the die, against 61.5 % routed. Two engines failed sign-off before we made room (§7) |
+| We'd change | check against outside senders and decoders from the first protocol on. When ours came, they found faults in PS/2, DMX512 and MDIO that our own roles had accepted from each other |
+| We'd change | keep layouts short. At 4 to 5 h each, the layout set the pace of the last month |
 
 ## 9. Results
 
@@ -213,7 +234,9 @@ access) and for the fresh-context reviews.
 | M1, first end-to-end chip (Nov 29) | met late, on 12-05: an engine, host SPI and SRAM run UART; hardened, precheck and gate level clean; co-sim passes at gate level on `main`'s netlist (133 of 134) |
 | M2, Core on the FPGA (Dec 13) | met on 12-15, two days late, on a bitstream built from `main`: with an Arduino Mega as the device, UART both ways, SPI as controller and target, the monitor on UART and SPI, and pulse widths within one clock cycle, each 100 times in a row. The I2C rows were waived for want of a 5 V to 3.3 V shifter; I2C stays covered by co-sim in every role, at RTL and gate level |
 | Dec 15 gate | passed: Core on the FPGA, and learning beats the baseline (5/5 against 0/5 on each planted behaviour). The fuzz unit stays in the submitted build |
-| Improvement rounds, final tag | *to come* |
+| Improvement rounds | the CRC units (#214), the line coder and three debug commands (#232), 20 more protocols, the netlist proof (#251). Boot, REPORT and `PROF` were measured and cut (§10) |
+| Blind trial | *to come*: the draw is on 12-30, the results by Jan 5 |
+| Final commit | *to come*: the tag `submission` |
 
 ## 10. Limits
 
@@ -222,9 +245,12 @@ From chip-spec §5–6 and the library's stated limits:
   I2C fast mode, UART to ~2.9 Mbaud; MDIO's 2.5 MHz with no margin.
 - **Some receivers don't resynchronise mid-session** (LIN, 1-Wire, HD44780). 1-Wire would need a
   "wait for a level" step, which the ISA doesn't have, to tell a reset from a long write-0.
-- **Low-speed USB is one packet shape, and there is no Ethernet.** The line coder USB needs (NRZI, bit stuffing) is on
-  the chip. The library's `usb_ls` sends and sniffs a host's data packets, on the RTL in simulation only; it builds no token or
-  handshake packets, and no device answers. 10 Mbit Ethernet is out of reach at 40 MHz: half a bit is 2 clocks.
+- **Low-speed USB has only run in simulation, and there is no Ethernet.** The line coder USB needs (NRZI, bit stuffing) is on
+  the chip. The library's `usb_ls` sends and sniffs data packets. A separate 339-word image is a USB mouse: it enumerates and
+  sends reports to a test host, on the RTL. It is a raw image, because a description gives each line one owner and a USB device
+  takes both and lets go, so the compiler's timing rules don't cover it. No computer has seen it yet. 10 Mbit Ethernet is out of reach at 40 MHz: half a bit is 2 clocks.
+- **CAN is not a full controller:** it has no retransmission, error counters or 29-bit frames, and it notices another node's error
+  flag late (isa §4.10). It hasn't been on a live bus.
 - **Fixed message shapes on some open-drain buses** (DALI, HDMI-CEC, J1850): a program can't branch
   on what it reads there, so the message length is chosen when the program is built.
 - **The fuzzer** fingerprints one message per input and needs a reset prefix for stateful
