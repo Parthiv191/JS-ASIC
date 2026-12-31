@@ -72,5 +72,7 @@ the library UART as its attempt: it grades full, `rtl` included, in about 25 s.
 The hash is SHA-256 over one `<sha256>  <path>` line per file, sorted by path, with line endings
 taken as LF and `.pyc` files left out, so it is the same on any checkout. The draw sorts the
 tasks by SHA-256 of the randomness's bytes followed by the task's name, and takes the first `K`.
-The pool stays outside this repository until the trial ends, as a session with the toolchain
-could otherwise read it.
+The pool stayed outside this repository until the last attempt was graded, as a session with the
+toolchain could otherwise have read it. The trial ran on 12-31: the pool is in `pool/`, the
+validators' notes and reference programs in `validation/`, and every attempt with its report and
+account in `results/` (`results/README.md`).

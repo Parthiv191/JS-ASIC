@@ -1,0 +1,27 @@
+{
+  "task": "onewire_dibit_slots",
+  "attempt": "D:\\trial-runs\\onewire_dibit_slots\\attempt.py",
+  "grade": "full",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "80 words, lines dq (od)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "6 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "pass",
+      "detail": "4 senders"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 0 host words, whole frames), no invariant fired"
+    }
+  }
+}
