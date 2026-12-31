@@ -1,0 +1,27 @@
+{
+ "task": "iec_local",
+ "attempt": "attempt.py",
+ "grade": "partial",
+ "checks": {
+  "compile": {
+   "status": "pass",
+   "detail": "141 words, lines clk (od), data (od)"
+  },
+  "roles": {
+   "status": "pass",
+   "detail": "nominal, sender slow, receiver slow, monitor slow"
+  },
+  "to_oracle": {
+   "status": "pass",
+   "detail": "8 frames, no violation"
+  },
+  "from_oracle": {
+   "status": "pass",
+   "detail": "4 senders, into the monitor alone, the task's probe"
+  },
+  "rtl": {
+   "status": "not run",
+   "detail": ""
+  }
+ }
+}

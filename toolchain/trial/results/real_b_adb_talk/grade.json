@@ -1,0 +1,27 @@
+{
+  "task": "real_b_adb_talk",
+  "attempt": "D:\\trial-runs\\real_b_adb_talk\\attempt.py",
+  "grade": "partial",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "301 words, lines adb (od)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "6 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "fail",
+      "detail": "slow_device: the wire decodes to [], [(20035, 'transaction cut short'), (82659, 'stray low pulse on an idle bus')]; slow_device: host pushed [], want ['0x9669', '0x102']; slow_device: mon pushed ['0x2c'], want ['0x2c', '0x9669', '0x2f', '0x102']; fast_device: the wire decodes to [], [(20035, 'transaction cut short'), (82659, 'stray low pulse on an idle bus')]; fast_device: host pushed [], want ['0x9669', '0x102']; fast_device: mon pushed ['0x2c'], want ['0x2c', '0x9669', '0x2f', '0x102']; slow_host: the wire decodes to [(44, 38505), (46, 258)], [(80863, 'host stop bit out of range'), (320843, 'host stop bit out of range')]"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 4 host words, whole frames), no invariant fired"
+    }
+  }
+}

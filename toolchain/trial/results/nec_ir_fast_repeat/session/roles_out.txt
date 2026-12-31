@@ -1,0 +1,19 @@
+compiled 108 words
+slow=None P0: rx ok=True viol=[] tx_left=0
+slow=None P1: rx ok=True viol=[] tx_left=0
+slow=None MON: rx ok=True viol=[] tx_left=0
+  wire frames: FRRFFRFRFFRFFRRFFR expected FRRFFRFRFFRFFRRFFR match True
+  wire words ok: True problems: []
+  quiescent True ticks 6334033
+slow=0 P0: rx ok=True viol=[] tx_left=0
+slow=0 P1: rx ok=True viol=[] tx_left=0
+slow=0 MON: rx ok=True viol=[] tx_left=0
+  wire frames: FRRFFRFRFFRFFRRFFR expected FRRFFRFRFFRFFRRFFR match True
+  wire words ok: True problems: []
+  quiescent True ticks 6463298
+slow=1 P0: rx ok=True viol=[] tx_left=0
+slow=1 P1: rx ok=True viol=[] tx_left=0
+slow=1 MON: rx ok=True viol=[] tx_left=0
+slow=2 P0: rx ok=True viol=[] tx_left=0
+slow=2 P1: rx ok=True viol=[] tx_left=0
+slow=2 MON: rx ok=True viol=[] tx_left=0

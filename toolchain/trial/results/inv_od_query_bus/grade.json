@@ -1,0 +1,27 @@
+{
+  "task": "inv_od_query_bus",
+  "attempt": "D:\\trial-runs\\inv_od_query_bus\\attempt.py",
+  "grade": "full",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "77 words, lines bus (od)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "5 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "pass",
+      "detail": "4 senders, into the monitor alone, the task's probe"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 4 host words, whole frames), no invariant fired"
+    }
+  }
+}

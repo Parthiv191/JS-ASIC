@@ -1,0 +1,27 @@
+{
+  "task": "real_b_cbm_iec_serial",
+  "attempt": "D:\\trial-runs\\real_b_cbm_iec_serial\\attempt.py",
+  "grade": "full",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "141 words, lines clk (od), data (od)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "10 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "pass",
+      "detail": "4 senders, into the monitor alone, the task's probe"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 0 host words, whole frames), no invariant fired"
+    }
+  }
+}

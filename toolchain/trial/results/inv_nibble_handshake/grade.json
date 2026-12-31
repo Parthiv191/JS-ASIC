@@ -1,0 +1,27 @@
+{
+  "task": "inv_nibble_handshake",
+  "attempt": "D:\\trial-runs\\inv_nibble_handshake\\attempt.py",
+  "grade": "full",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "344 words, lines d0 (pp), d1 (pp), d2 (pp), d3 (pp), fst (pp), stb (pp), ack (pp)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "5 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "pass",
+      "detail": "4 senders, into the monitor alone, the task's probe"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 0 host words, whole frames), no invariant fired"
+    }
+  }
+}

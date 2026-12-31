@@ -1,0 +1,27 @@
+{
+  "task": "nec_ir_fast_repeat",
+  "attempt": "D:\\trial-runs\\nec_ir_fast_repeat\\attempt.py",
+  "grade": "full",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "108 words, lines ir (pp)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "6 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "pass",
+      "detail": "4 senders"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 0 host words, whole frames), no invariant fired"
+    }
+  }
+}

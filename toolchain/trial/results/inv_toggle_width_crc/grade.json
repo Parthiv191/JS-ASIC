@@ -1,0 +1,27 @@
+{
+  "task": "inv_toggle_width_crc",
+  "attempt": "D:\\trial-runs\\inv_toggle_width_crc\\attempt.py",
+  "grade": "full",
+  "checks": {
+    "compile": {
+      "status": "pass",
+      "detail": "408 words, lines line (pp)"
+    },
+    "roles": {
+      "status": "pass",
+      "detail": "nominal, sender slow, receiver slow, monitor slow"
+    },
+    "to_oracle": {
+      "status": "pass",
+      "detail": "5 frames, no violation"
+    },
+    "from_oracle": {
+      "status": "pass",
+      "detail": "4 senders, the task's probe"
+    },
+    "rtl": {
+      "status": "pass",
+      "detail": "3 roles on the RTL (4 + 0 host words, whole frames), no invariant fired"
+    }
+  }
+}
