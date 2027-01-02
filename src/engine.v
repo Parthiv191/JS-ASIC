@@ -519,6 +519,7 @@ module engine #(
   wire [2:0]  c_sr    = sel ? 3'd0 : s_sr;
   wire [5:0]  c_e     = sel ? 6'd0 : s_e;
   wire        c_dx    = sel ? (op == OP_XFER && lane_dx) : s_dx;
+  wire [2:0]  cd_l2;               // data2's line, in the start cycle
   wire [2:0]  c_pin2  = sel ? line_cfg[{cd_l2, 3'd0} +: 3] : s_pin2;
   wire [2:0]  c_line2 = sel ? lane_d2 : s_line2;
   wire        c_od2   = sel ? line_cfg[{cd_l2, 3'd3}] : s_od2;
@@ -575,7 +576,6 @@ module engine #(
   wire signed [23:0] c_samp = fresh ? tbx - h3 : samp_age;
   wire signed [23:0] c_slot_p1 = fresh ? tbx_p1 : slot_age + 24'sd1;
   wire signed [23:0] c_samp_p1 = fresh ? tbx_p1 - h3 : samp_age + 24'sd1;
-  wire signed [23:0] start_p1  = start_age + 24'sd1, stop_p1 = stop_age + 24'sd1;
 
   wire       inp  = sync_s[c_pin];
   wire       edg  = sync_s[c_pin] ^ sync_p[c_pin];
@@ -603,7 +603,6 @@ module engine #(
   wire        cd_more;             // this slot makes a stuff due in the next one
   wire        cd_tail;             // a stuff is due after the last data bit: this slot ends the step
   wire        cd_d2;               // the step drives data2 as data's complement (an XFER or a HOLD)
-  wire [2:0]  cd_l2;               // data2's line, in the start cycle
   reg         cd_slot;             // the step drives or samples a slot this cycle
   generate if (CODEC != 0) begin : g_codec
     reg  [3:0] lv;                 // per lane: the last slot's level, and the run
@@ -712,6 +711,7 @@ module engine #(
   reg         cand_v, cand_stop, cand_lvl;
   reg  [7:0]  cand_n;                  // cycles since the candidate (saturates)
   reg  signed [23:0] start_age, stop_age;   // now - start_e, now - stop_e
+  wire signed [23:0] start_p1  = start_age + 24'sd1, stop_p1 = stop_age + 24'sd1;
   wire        b_a = sync_s[bus_ap], b_ap = sync_p[bus_ap], b_b = sync_s[bus_bp], b_bp = sync_p[bus_bp];
   wire        both_0   = ~b_a & ~b_b;
   wire        cand_new = detects & (bus_se0 ? both_0 & (b_ap | b_bp) : (b_a ^ b_ap) & (~bus_i2c | (b_b & b_bp)));
